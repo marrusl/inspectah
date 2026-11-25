@@ -62,6 +62,21 @@ pub struct LvmVolume {
 pub const ETC_TMPFILES_PREFIX: &str = "/etc/tmpfiles.d/";
 pub const RUN_TMPFILES_PREFIX: &str = "/run/tmpfiles.d/";
 pub const USR_TMPFILES_PREFIX: &str = "/usr/lib/tmpfiles.d/";
+/// Where an unmanaged tmpfiles.d fragment lands: the unmanaged walk
+/// carries `/usr/local`, and systemd reads fragments there.
+pub const USR_LOCAL_TMPFILES_PREFIX: &str = "/usr/local/lib/tmpfiles.d/";
+
+/// The only filename suffix systemd reads in a tmpfiles.d directory.
+pub const TMPFILES_SUFFIX: &str = ".conf";
+
+/// Whether systemd reads `path` as a fragment of the tmpfiles.d
+/// directory `dir` (one of the prefixes above, with its trailing `/`):
+/// a direct child whose name ends in [`TMPFILES_SUFFIX`]. Each consumer
+/// keeps its own list of directories and asks this for each.
+pub fn is_tmpfiles_fragment_in(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|name| name.ends_with(TMPFILES_SUFFIX) && !name.contains('/'))
+}
 
 /// The leading fields of one tmpfiles.d entry, split and unquoted as
 /// `systemd-tmpfiles` reads them. Fields past the group are not kept.
@@ -362,6 +377,37 @@ pub struct StorageSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tmpfiles_fragment_is_a_direct_conf_child_of_its_directory() {
+        let cases = [
+            ("/etc/tmpfiles.d/app.conf", ETC_TMPFILES_PREFIX, true),
+            (
+                "/etc/tmpfiles.d/app.conf.rpmsave",
+                ETC_TMPFILES_PREFIX,
+                false,
+            ),
+            ("/etc/tmpfiles.d/sub/app.conf", ETC_TMPFILES_PREFIX, false),
+            ("/etc/tmpfiles.d/app.conf", USR_TMPFILES_PREFIX, false),
+            (
+                "/usr/local/lib/tmpfiles.d/app.conf",
+                USR_LOCAL_TMPFILES_PREFIX,
+                true,
+            ),
+            (
+                "/usr/local/lib/tmpfiles.d.conf",
+                USR_LOCAL_TMPFILES_PREFIX,
+                false,
+            ),
+        ];
+        for (path, dir, fragment) in cases {
+            assert_eq!(
+                is_tmpfiles_fragment_in(path, dir),
+                fragment,
+                "{path} in {dir}"
+            );
+        }
+    }
 
     /// Each line split as `systemd-tmpfiles` splits it: (type, path,
     /// mode, user, group), or `None` where systemd rejects the line.

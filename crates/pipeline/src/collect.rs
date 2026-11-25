@@ -17,15 +17,19 @@ use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::completeness::{Completeness, InspectorId, SectionData};
 use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
 use inspectah_core::types::destination::Destination;
-use inspectah_core::types::nonrpm::FileType;
+use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
 use inspectah_core::types::os::SystemType;
 use inspectah_core::types::ownership::{
     AccountRef, HostUser, Ownership, OwnershipSection, PathRecord, UserLookup,
 };
 use inspectah_core::types::progress::{InspectorOutcome, ProgressEvent};
-use inspectah_core::types::storage::{ETC_TMPFILES_PREFIX, TmpfilesEntry};
+use inspectah_core::types::storage::{
+    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_LOCAL_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
+};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
+
+use crate::render::configtree::unmanaged_file_withheld;
 
 /// The `inspector` a host account lookup failure's warning names.
 const ACCOUNTS_WARNING_SOURCE: &str = "accounts";
@@ -428,49 +432,49 @@ impl NamedAccounts {
     }
 }
 
-/// Where an unmanaged tmpfiles.d fragment lands: the unmanaged walk
-/// carries `/usr/local`, and systemd reads fragments there.
-const USR_LOCAL_TMPFILES_PREFIX: &str = "/usr/local/lib/tmpfiles.d/";
-
-/// The only filename suffix systemd reads in a tmpfiles.d directory.
-const TMPFILES_SUFFIX: &str = ".conf";
-
-/// Whether `path` is a fragment systemd reads in the tmpfiles.d
-/// directory `dir`: a direct child ending in `.conf`.
-fn is_tmpfiles_fragment(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir)
-        .is_some_and(|name| name.ends_with(TMPFILES_SUFFIX) && !name.contains('/'))
-}
-
 /// Pass `visit` the content of every carried tmpfiles.d fragment, whatever
 /// its disposition: config entries under `/etc/tmpfiles.d/` from the
 /// captured content, and unmanaged files under
 /// `/usr/local/lib/tmpfiles.d/` read from the host, since the snapshot
-/// holds no unmanaged content. An unmanaged symlink is not read: the
-/// image holds the link, not the host bytes behind it. Withheld entries
-/// never ship and are not read. Returns a warning for each unmanaged
-/// fragment the host would not give.
+/// holds no unmanaged content. An unmanaged fragment that is a symlink
+/// is read at its target ([`carried_link_target`]) when the image holds
+/// that target too; otherwise systemd finds nothing behind the link and
+/// it names no account. Withheld entries never ship and are not read.
+/// Returns a warning for each unmanaged fragment the host would not give.
 fn carried_tmpfiles_fragments(
     snapshot: &InspectionSnapshot,
     executor: &dyn Executor,
     mut visit: impl FnMut(&str),
 ) -> Vec<Warning> {
     let config = snapshot.config.iter().flat_map(|c| &c.files);
-    for entry in config.filter(|e| is_tmpfiles_fragment(&e.path, ETC_TMPFILES_PREFIX)) {
+    for entry in config.filter(|e| is_tmpfiles_fragment_in(&e.path, ETC_TMPFILES_PREFIX)) {
         visit(&entry.content);
     }
     let mut unread = Vec::new();
-    let unmanaged = snapshot.unmanaged_files.iter().flat_map(|u| &u.items);
-    for item in unmanaged.filter(|i| {
-        i.file_type != FileType::Symlink && is_tmpfiles_fragment(&i.path, USR_LOCAL_TMPFILES_PREFIX)
-    }) {
-        match executor.read_file(Path::new(&item.path)) {
+    let items = snapshot
+        .unmanaged_files
+        .as_ref()
+        .map_or(&[][..], |u| u.items.as_slice());
+    let fragments = items.iter().filter(|i| {
+        is_tmpfiles_fragment_in(&i.path, USR_LOCAL_TMPFILES_PREFIX)
+            && unmanaged_file_withheld(i).is_none()
+    });
+    for item in fragments {
+        let source = if item.file_type == FileType::Symlink {
+            match carried_link_target(item, items) {
+                Some(target) => target,
+                None => continue,
+            }
+        } else {
+            item
+        };
+        match executor.read_file(Path::new(&source.path)) {
             Ok(content) => visit(&content),
             Err(err) => unread.push(Warning {
                 inspector: ACCOUNTS_WARNING_SOURCE.into(),
                 message: format!(
                     "could not read {} for the accounts its tmpfiles.d lines name: {err}",
-                    item.path
+                    source.path
                 ),
                 severity: Some(WarningSeverity::Warning),
                 ..Default::default()
@@ -478,6 +482,45 @@ fn carried_tmpfiles_fragments(
         }
     }
     unread
+}
+
+/// The carried, not withheld, non-link unmanaged item `link` points at,
+/// resolved lexically against the link's directory as the snapshot
+/// recorded its target. `None` when the image does not hold the target.
+fn carried_link_target<'a>(
+    link: &UnmanagedFile,
+    items: &'a [UnmanagedFile],
+) -> Option<&'a UnmanagedFile> {
+    let target = resolve_link_target(&link.path, &link.link_target)?;
+    items.iter().find(|i| {
+        i.path == target && i.file_type != FileType::Symlink && unmanaged_file_withheld(i).is_none()
+    })
+}
+
+/// The absolute path a link at `link` with target `target` names,
+/// normalized lexically: `.` and empty components dropped, `..` removes
+/// the previous one and stays at `/`. A relative target is taken from
+/// the link's directory. `None` for an empty target.
+fn resolve_link_target(link: &str, target: &str) -> Option<String> {
+    if target.is_empty() {
+        return None;
+    }
+    let base = if target.starts_with('/') {
+        ""
+    } else {
+        link.rsplit_once('/').map_or("", |(dir, _)| dir)
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in base.split('/').chain(target.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(format!("/{}", parts.join("/")))
 }
 
 /// The static hostname, set by `hostnamectl set-hostname` or the installer.
@@ -3021,7 +3064,7 @@ mod account_pass_tests {
     use inspectah_core::traits::progress::NullProgress;
     use inspectah_core::types::FindingKind;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-    use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::nonrpm::UnmanagedFileSection;
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::ownership::{GroupLookup, Mode};
 
@@ -3205,6 +3248,99 @@ d /run/refused 0750 machine$ - -
             assert_eq!(found_user(&section, "appsvc").uid, 1001, "{path}");
             assert_found_group(&section, "appgrp");
             assert_primary_groups_recorded(&section);
+        }
+    }
+
+    const FRAGMENT_LINK: &str = "/usr/local/lib/tmpfiles.d/app.conf";
+    const LINKED_TARGET: &str = "/usr/local/share/app/tmpfiles.conf";
+
+    /// An unmanaged fragment that is a link to `../../share/app/tmpfiles.conf`.
+    fn fragment_link() -> UnmanagedFile {
+        UnmanagedFile {
+            path: FRAGMENT_LINK.into(),
+            file_type: FileType::Symlink,
+            link_target: "../../share/app/tmpfiles.conf".into(),
+            ..Default::default()
+        }
+    }
+
+    fn with_unmanaged(items: Vec<UnmanagedFile>) -> InspectionSnapshot {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.unmanaged_files = Some(UnmanagedFileSection {
+            items,
+            ..Default::default()
+        });
+        snapshot
+    }
+
+    /// A fragment that links to a carried file outside the fragment
+    /// directory names the accounts in the target's content.
+    #[test]
+    fn a_linked_fragment_names_the_accounts_of_its_carried_target() {
+        let snapshot = with_unmanaged(vec![
+            fragment_link(),
+            UnmanagedFile {
+                path: LINKED_TARGET.into(),
+                file_type: FileType::Config,
+                ..Default::default()
+            },
+        ]);
+        let exec = host().with_file(LINKED_TARGET, FRAGMENT);
+        let mut section = OwnershipSection::default();
+        section.paths.insert(
+            dest(LINKED_TARGET),
+            file(named("root", 0), named("root", 0)),
+        );
+
+        let unread = fill(&mut section, &snapshot, &exec);
+
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(names(&section.users), vec!["appsvc", "root"]);
+        assert_eq!(names(&section.groups), vec!["appgrp", "appsvc", "root"]);
+    }
+
+    /// A fragment link whose target the image does not hold names no
+    /// account, though the host has the target.
+    #[test]
+    fn a_linked_fragment_whose_target_is_not_carried_names_nothing() {
+        let snapshot = with_unmanaged(vec![fragment_link()]);
+        let exec = host().with_file(LINKED_TARGET, FRAGMENT);
+        let mut section = OwnershipSection::default();
+
+        let unread = fill(&mut section, &snapshot, &exec);
+
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(section.users.is_empty(), "{:?}", section.users);
+        assert!(section.groups.is_empty(), "{:?}", section.groups);
+    }
+
+    #[test]
+    fn link_targets_resolve_lexically_from_the_link_directory() {
+        let cases = [
+            (
+                "/usr/local/lib/tmpfiles.d/a.conf",
+                "../../share/app/t.conf",
+                Some("/usr/local/share/app/t.conf"),
+            ),
+            (
+                "/usr/local/lib/tmpfiles.d/a.conf",
+                "./b.conf",
+                Some("/usr/local/lib/tmpfiles.d/b.conf"),
+            ),
+            (
+                "/usr/local/lib/tmpfiles.d/a.conf",
+                "/opt/app//t.conf",
+                Some("/opt/app/t.conf"),
+            ),
+            ("/usr/local/a.conf", "../../../../x", Some("/x")),
+            ("/usr/local/a.conf", "", None),
+        ];
+        for (link, target, resolved) in cases {
+            assert_eq!(
+                resolve_link_target(link, target).as_deref(),
+                resolved,
+                "{link} -> {target}"
+            );
         }
     }
 
