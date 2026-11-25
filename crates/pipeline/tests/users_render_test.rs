@@ -1275,3 +1275,108 @@ fn t36_hash_notice_follows_the_users_plan() {
         }
     }
 }
+
+// ============================================================
+// R11: the fixed-id fixture the provisioning gate runs on
+// ============================================================
+
+/// The R11 host: `appuser` at uid 1001 with its private group `appuser`
+/// at gid 1002, and a member of `appgrp` at gid 1050.
+fn r11_host() -> MockExecutor {
+    MockExecutor::new()
+        .with_file("/etc/passwd", &fixture("r11-fixed-ids/passwd"))
+        .with_file("/etc/group", &fixture("r11-fixed-ids/group"))
+}
+
+/// The one line of `text` that starts with `prefix`.
+fn line_starting<'a>(text: &'a str, prefix: &str) -> &'a str {
+    let mut found = text.lines().filter(|l| l.starts_with(prefix));
+    let line = found
+        .next()
+        .unwrap_or_else(|| panic!("no line starting {prefix:?}: {text}"));
+    assert!(
+        found.next().is_none(),
+        "more than one line starting {prefix:?}: {text}"
+    );
+    line
+}
+
+/// The `[[<table>]]` block of `toml` whose `name` is `name`.
+fn toml_block<'a>(toml: &'a str, table: &str, name: &str) -> &'a str {
+    let header = format!("[[{table}]]");
+    let name_line = format!("name = \"{name}\"");
+    toml.split(header.as_str())
+        .skip(1)
+        .map(|rest| rest.split("[[").next().unwrap_or(rest))
+        .find(|block| block.lines().any(|l| l.trim() == name_line))
+        .unwrap_or_else(|| panic!("no {header} block named {name}: {toml}"))
+}
+
+/// R11: the kickstart and the blueprint pin `appuser` at uid 1001 with
+/// primary group `appuser` at gid 1002, and `appgrp` at gid 1050, each
+/// group created before the user; the `Image` users block creates the
+/// same ids. The real-host half of the gate installs from these files.
+#[test]
+fn r11_fixture_pins_uid_and_gid() {
+    let collected = collect_users(&r11_host(), false);
+    assert_eq!(
+        collected.local_user_delivery,
+        LocalUserDelivery::Provisioning,
+        "the scan writes provisioning"
+    );
+    let mut snap = InspectionSnapshot::new();
+    snap.users_groups = Some(collected.clone());
+
+    let ks = users::render_kickstart(&snap);
+    let appuser_group = line_starting(&ks, "group --name=appuser ");
+    let appgrp_group = line_starting(&ks, "group --name=appgrp ");
+    let user = line_starting(&ks, "user --name=appuser ");
+    assert!(
+        appuser_group.split_whitespace().any(|f| f == "--gid=1002"),
+        "{appuser_group}"
+    );
+    assert!(
+        appgrp_group.split_whitespace().any(|f| f == "--gid=1050"),
+        "{appgrp_group}"
+    );
+    for flag in ["--uid=1001", "--gid=1002", "--groups=appgrp"] {
+        assert!(
+            user.split_whitespace().any(|f| f == flag),
+            "{flag} missing: {user}"
+        );
+    }
+    let pos = |line: &str| ks.find(line).expect("line is in the kickstart");
+    assert!(pos(appuser_group) < pos(user), "{ks}");
+    assert!(pos(appgrp_group) < pos(user), "{ks}");
+
+    let toml = users::render_blueprint_toml(&snap);
+    let appuser_block = toml_block(&toml, "customizations.group", "appuser");
+    let appgrp_block = toml_block(&toml, "customizations.group", "appgrp");
+    let user_block = toml_block(&toml, "customizations.user", "appuser");
+    let has = |block: &str, line: &str| block.lines().any(|l| l.trim() == line);
+    assert!(has(appuser_block, "gid = 1002"), "{toml}");
+    assert!(has(appgrp_block, "gid = 1050"), "{toml}");
+    assert!(has(user_block, "uid = 1001"), "{toml}");
+    assert!(has(user_block, "gid = 1002"), "{toml}");
+    let pos = |block: &str| toml.find(block).expect("block is in the blueprint");
+    assert!(pos(appuser_block) < pos(user_block), "{toml}");
+    assert!(pos(appgrp_block) < pos(user_block), "{toml}");
+
+    let image = useradd(collected, &["appuser"]);
+    let block = section(&image);
+    let lines = active(&block);
+    assert!(
+        lines.iter().any(|l| l.contains("groupadd -g 1002 appuser")),
+        "{block}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("groupadd -g 1050 appgrp")),
+        "{block}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("RUN useradd -M -u 1001 -g appuser -G appgrp ")),
+        "{block}"
+    );
+}
