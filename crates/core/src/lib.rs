@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod aggregate;
 pub mod baseline;
 pub mod machine_state;

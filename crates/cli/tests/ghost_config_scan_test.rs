@@ -560,6 +560,7 @@ impl inspectah_core::traits::inspector::Inspector for OstreeConfig {
                 executor: ctx.executor,
                 rpm_state: ctx.rpm_state,
                 baseline_data: ctx.baseline_data,
+                accounts: ctx.accounts,
             },
             progress,
         )

@@ -1746,6 +1746,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         if let SectionData::Rpm(rpm) = &output.section {
@@ -1821,6 +1822,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         if let SectionData::Rpm(rpm) = &output.section {
@@ -1856,6 +1858,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = RpmInspector::new().inspect(&ctx, &NullProgress);
         assert!(matches!(result, Err(InspectorError::Failed { .. })));
@@ -1970,6 +1973,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: Some(&baseline_data),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
 
@@ -2174,6 +2178,7 @@ mod tests {
             source_system: &source,
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             baseline_data: Some(&baseline_data),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
             rpm_state: None,
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2460,6 +2465,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2532,6 +2538,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2584,6 +2591,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2843,6 +2851,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: Some(&baseline_data),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2929,6 +2938,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: Some(&baseline_data),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -3093,6 +3103,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: Some(&baseline_data),
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -3229,6 +3240,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let progress = VecProgress::new();
         RpmInspector::new().inspect(&ctx, &progress).unwrap();
@@ -3321,6 +3333,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let progress = VecProgress::new();
@@ -4784,6 +4797,7 @@ Group: Development Tools
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -4871,6 +4885,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$releasever_major
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         let SectionData::Rpm(rpm) = &output.section else {
@@ -5121,6 +5136,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: baseline,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         let SectionData::Rpm(rpm) = output.section else {
@@ -5470,6 +5486,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
                 executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
                 rpm_state: None,
                 baseline_data: None,
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
             };
             let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
             let failed: Vec<&Warning> = output
@@ -5518,6 +5535,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         let SectionData::Rpm(rpm) = &output.section else {

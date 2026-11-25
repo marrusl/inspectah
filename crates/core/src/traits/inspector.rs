@@ -1,3 +1,4 @@
+use crate::accounts::HostAccounts;
 use crate::baseline::BaselineData;
 use crate::traits::progress::ProgressSink;
 use crate::types::completeness::{InspectorId, SectionData, SourceSystemKind};
@@ -29,6 +30,9 @@ pub struct InspectionContext<'a> {
     pub executor: &'a crate::machine_state::ScreenedExecutor<'a>,
     pub rpm_state: Option<&'a RpmState>,
     pub baseline_data: Option<&'a BaselineData>,
+    /// The scan's account index, built once before the first inspector
+    /// runs: names for the owner and group ids a path records.
+    pub accounts: &'a HostAccounts<'a>,
 }
 
 /// Read-only RPM state provided to non-RPM inspectors during two-phase collection.

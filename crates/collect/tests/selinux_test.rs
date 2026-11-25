@@ -142,6 +142,7 @@ fn test_selinux_inspector_happy_path() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = SelinuxInspector::new()
@@ -224,6 +225,7 @@ fn test_selinux_inspector_disabled() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     // When semanage fails, it falls back to sysfs booleans.
@@ -283,6 +285,7 @@ fn test_selinux_inspector_degraded_no_semanage() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = SelinuxInspector::new().inspect(&ctx, &NullProgress);
@@ -314,6 +317,7 @@ fn test_selinux_inspector_json_roundtrip() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = SelinuxInspector::new()
@@ -540,6 +544,7 @@ fn policy_store_forms_and_order() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output = SelinuxInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -599,6 +604,7 @@ fn policy_store_forms_and_order() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec2),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output2 = SelinuxInspector::new()
         .inspect(&ctx2, &NullProgress)
@@ -645,6 +651,7 @@ fn policy_store_forms_and_order() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec3),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output3 = SelinuxInspector::new()
         .inspect(&ctx3, &NullProgress)
@@ -702,6 +709,7 @@ fn policy_store_forms_and_order() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec4),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output4 = SelinuxInspector::new()
         .inspect(&ctx4, &NullProgress)

@@ -60,6 +60,7 @@ fn scanned_users() -> InspectionSnapshot {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let inspector = UsersGroupsInspector::with_options(UserGroupOptions {
         preserve_password_hashes: true,

@@ -116,6 +116,7 @@ fn happy_path() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -193,6 +194,7 @@ fn lsmod_failure_returns_degraded() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = KernelbootInspector::new().inspect(&ctx, &NullProgress);
@@ -249,6 +251,7 @@ fn tuned_not_installed() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -299,6 +302,7 @@ fn cmdline_with_password() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -347,6 +351,7 @@ fn empty_system() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -397,6 +402,7 @@ fn kernelboot_snapshot() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -452,6 +458,7 @@ fn tuned_detected_profile_auto_includes() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -502,6 +509,7 @@ fn tuned_no_profile_does_not_include() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = KernelbootInspector::new()
@@ -550,6 +558,7 @@ fn inspect(exec: &MockExecutor) -> Result<InspectorOutput, InspectorError> {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     KernelbootInspector::new().inspect(&ctx, &NullProgress)
 }

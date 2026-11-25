@@ -854,6 +854,7 @@ fn test_config_rpm_va_failure_degraded() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = inspector.inspect(&ctx, &NullProgress);
@@ -1218,6 +1219,7 @@ fn test_wave2_rpm_unavailable_fails_all_dependents() {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1244,6 +1246,7 @@ fn test_wave2_rpm_unavailable_fails_all_dependents() {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&empty_rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

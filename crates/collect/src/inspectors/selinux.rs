@@ -895,6 +895,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -924,6 +925,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -952,6 +954,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -974,6 +977,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1015,6 +1019,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = match SelinuxInspector::new().inspect(&ctx, &NullProgress) {
             Ok(output) => output,
@@ -1623,6 +1628,7 @@ virt_use_nfs                   (on   ,  off)  Allow virt to use nfs\n"),
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         match SelinuxInspector::new().inspect(&ctx, &NullProgress) {
             Err(InspectorError::Degraded { partial, reason }) => {
@@ -1687,6 +1693,7 @@ SELinux fcontext                                   type               Context\n\
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1759,6 +1766,7 @@ redis_port_t                    tcp      6380\n";
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1789,6 +1797,7 @@ redis_port_t                    tcp      6380\n";
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1811,6 +1820,7 @@ redis_port_t                    tcp      6380\n";
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1837,6 +1847,7 @@ redis_port_t                    tcp      6380\n";
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

@@ -1,0 +1,7 @@
+root:x:0:0:root:/root:/bin/bash
+appsvc:x:985:985:App service:/var/lib/appsvc:/sbin/nologin
+appwork:x:986:990::/var/lib/appwork:/sbin/nologin
+x:x:987:990::/:/sbin/nologin
+alice:x:1000:1000:Alice:/home/alice:/bin/bash
+backup1:x:2000:2000::/srv/backup:/bin/bash
+backup2:x:2000:2000::/srv/backup:/bin/bash

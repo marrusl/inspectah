@@ -90,12 +90,17 @@ pub fn collect(
         }
     }
 
+    // One account index for the whole scan, read before any inspector
+    // so every wave shares its enumeration and its lookup cache.
+    let accounts = inspectah_collect::accounts::index_host_accounts(executor);
+
     // Wave 1 base context — no rpm_state available yet.
     let base_ctx = InspectionContext {
         source_system: source,
         executor,
         rpm_state: None,
         baseline_data: baseline,
+        accounts: &accounts,
     };
 
     // Wave 1: parallel execution via std::thread::scope.
@@ -148,6 +153,7 @@ pub fn collect(
             executor,
             rpm_state: wave2_rpm_state,
             baseline_data: baseline,
+            accounts: &accounts,
         };
 
         // Wave 2 does not mutate rpm_state — it only reads it.
@@ -1208,6 +1214,104 @@ mod tests {
             }
             other => panic!("expected Incomplete, got {other:?}"),
         }
+    }
+
+    // --- Account index tests ---
+
+    /// Records the owner names one wave's context gives uids 1000 and 3000.
+    struct AccountProbe {
+        id: InspectorId,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<inspectah_core::types::ownership::AccountRef>>>,
+    }
+    impl Inspector for AccountProbe {
+        fn id(&self) -> InspectorId {
+            self.id
+        }
+        fn applicable_to(&self) -> &[SourceSystemKind] {
+            &[SourceSystemKind::PackageBased]
+        }
+        fn inspect(
+            &self,
+            ctx: &InspectionContext<'_>,
+            _progress: &dyn ProgressSink,
+        ) -> Result<InspectorOutput, InspectorError> {
+            let mut seen = self.seen.lock().expect("probe lock");
+            seen.push(ctx.accounts.user_ref(1000));
+            seen.push(ctx.accounts.user_ref(3000));
+            Err(InspectorError::Skipped {
+                reason: "probe".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn test_collect_shares_one_account_index_across_waves() {
+        use inspectah_core::types::account_name::AccountName;
+        use inspectah_core::types::ownership::AccountRef;
+        let ok = |stdout: &str| ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        };
+        let exec = MockExecutor::new()
+            .with_command(
+                "getent passwd",
+                ok("alice:x:1000:1000::/home/alice:/bin/bash\n"),
+            )
+            .with_command(
+                "getent passwd 3000",
+                ok("svc:*:3000:3000::/:/sbin/nologin\n"),
+            );
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let probe = |id| AccountProbe {
+            id,
+            seen: std::sync::Arc::clone(&seen),
+        };
+        // Subscription runs in wave 1, Units in wave 2.
+        let inspectors: Vec<Box<dyn Inspector>> = vec![
+            Box::new(probe(InspectorId::Subscription)),
+            Box::new(probe(InspectorId::Units)),
+        ];
+        collect(
+            &source,
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectors,
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+        );
+
+        let named = |name: &str, id| AccountRef::Named {
+            name: AccountName::parse(name).expect("valid name"),
+            id,
+        };
+        assert_eq!(
+            *seen.lock().expect("probe lock"),
+            vec![
+                named("alice", 1000),
+                named("svc", 3000),
+                named("alice", 1000),
+                named("svc", 3000),
+            ],
+        );
+        // NSS was asked for the enumeration and the by-id lookup once
+        // each, across both waves.
+        let log = exec.command_log();
+        let count = |cmd: &str| log.iter().filter(|c| *c == cmd).count();
+        assert_eq!(count("getent passwd"), 1, "enumerated once per scan");
+        assert_eq!(
+            count("getent passwd 3000"),
+            1,
+            "by-id answer cached across waves"
+        );
+        assert_eq!(
+            count("getent passwd 1000"),
+            0,
+            "enumerated id needs no lookup"
+        );
     }
 
     // --- Redaction hints wiring tests ---

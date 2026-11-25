@@ -183,6 +183,7 @@ fn run(inspector: &dyn Inspector, exec: &MockExecutor) -> InspectorOutput {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     match inspector.inspect(&ctx, &NullProgress) {
         Ok(output) => output,

@@ -155,6 +155,7 @@ fn test_nonrpm_inspector_happy_path() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = NonRpmInspector::new()
@@ -219,6 +220,7 @@ fn test_nonrpm_inspector_empty_system() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = NonRpmInspector::new()
@@ -262,6 +264,7 @@ fn test_nonrpm_inspector_degraded_no_readelf() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = NonRpmInspector::new().inspect(&ctx, &NullProgress);
@@ -323,6 +326,7 @@ fn test_nonrpm_inspector_json_roundtrip() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = NonRpmInspector::new()
@@ -361,6 +365,7 @@ fn test_nonrpm_uses_rpm_state_for_pip_filtering() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec_a),
         rpm_state: Some(&rpm_state_a),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output_a = NonRpmInspector::new()
@@ -383,6 +388,7 @@ fn test_nonrpm_uses_rpm_state_for_pip_filtering() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec_b),
         rpm_state: Some(&rpm_state_b),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output_b = NonRpmInspector::new()
@@ -463,6 +469,7 @@ fn test_nonrpm_pip_filtering_excludes_rpm_owned() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = NonRpmInspector::new()

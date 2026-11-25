@@ -138,6 +138,7 @@ fn happy_path_state_changes() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -279,6 +280,7 @@ fn inventory_has_one_entry_per_unit_with_state_and_preset() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -361,6 +363,7 @@ fn inventory_records_masked_units() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -425,6 +428,7 @@ fn preset_first_match_wins() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -473,6 +477,7 @@ fn preset_glob_matching() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -502,6 +507,7 @@ fn dropin_files_collected() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -530,6 +536,7 @@ fn systemctl_missing_returns_degraded() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UnitsInspector::new().inspect(&ctx, &NullProgress);
@@ -579,6 +586,7 @@ fn unreadable_preset_returns_degraded_not_ok() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UnitsInspector::new().inspect(&ctx, &NullProgress);
@@ -636,6 +644,7 @@ fn empty_system_returns_empty_section() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -684,6 +693,7 @@ fn dropin_with_secret_produces_redaction_hint() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -710,6 +720,7 @@ fn services_snapshot() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -732,6 +743,7 @@ fn preset_matched_entries_capture_matches() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -839,6 +851,7 @@ fn no_preset_matched_entries_without_preset_rules() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -897,6 +910,7 @@ fn test_intent_gate_warns_runtime_linked_bad_and_unknown_states() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -959,6 +973,7 @@ fn test_clean_default_snapshot_produces_zero_state_changes() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -1018,6 +1033,7 @@ fn test_owning_package_batch_query_populates_state_changes() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -1091,6 +1107,7 @@ fn test_owning_package_batch_failure_falls_back_to_individual_queries() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -1117,6 +1134,7 @@ fn scan(exec: &MockExecutor) -> (UnitSection, Vec<String>) {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output = UnitsInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -1517,6 +1535,7 @@ fn unreadable_unit_file_degrades_the_inspector() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&unreadable),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, partial }) => {
@@ -1601,6 +1620,7 @@ fn scan_warnings(exec: &MockExecutor) -> Vec<Warning> {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     UnitsInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -2080,6 +2100,7 @@ fn an_unreadable_enabled_storage_unit_is_listed_once() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&unreadable),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, .. }) => {
@@ -2579,6 +2600,7 @@ fn config_entries(exec: &MockExecutor) -> Vec<ConfigFileEntry> {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let section = match ConfigInspector::new().inspect(&ctx, &NullProgress) {
         Ok(output) => output.section,
@@ -3053,6 +3075,7 @@ fn config_entries_not_degraded(exec: &MockExecutor) -> Vec<ConfigFileEntry> {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output = ConfigInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -3174,6 +3197,7 @@ fn vendor_read_error_under_an_etc_link_does_not_degrade() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&regular),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, .. }) => {
@@ -3494,6 +3518,7 @@ fn unreadable_mount_unit_file_degrades_naming_it() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, .. }) => {
@@ -3994,6 +4019,7 @@ fn degraded(exec: &MockExecutor) -> (UnitSection, String) {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, partial }) => {
@@ -6253,6 +6279,7 @@ fn scan_maybe_degraded(exec: &MockExecutor) -> (UnitSection, Vec<String>, Option
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let (output, reason) = match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Ok(output) => (output, None),

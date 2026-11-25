@@ -2214,6 +2214,7 @@ VARIANT_ID="workstation"
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let output = NonRpmInspector::with_roots(roots)
             .inspect(&ctx, &NullProgress)

@@ -1668,6 +1668,7 @@ com.visualstudio.code\tflathub\tstable
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

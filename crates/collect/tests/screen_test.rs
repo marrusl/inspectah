@@ -159,6 +159,7 @@ fn an_unreadable_carriable_member_is_withheld() {
         executor: &ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let section = match ConfigInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { partial, reason }) => {
@@ -210,6 +211,7 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
         executor: &ScreenedExecutor::new(&exec),
         rpm_state: Some(&rpm_state),
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let output = ConfigInspector::new()
         .inspect(&ctx, &NullProgress)

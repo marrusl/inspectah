@@ -1019,6 +1019,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let inspector = UsersGroupsInspector::new();
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1050,6 +1051,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let inspector = UsersGroupsInspector::new();
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1089,6 +1091,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1232,6 +1235,7 @@ charlie:$5$salt$sha256hash:19700:0:99999:7:::
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1259,6 +1263,7 @@ charlie:$5$salt$sha256hash:19700:0:99999:7:::
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1561,6 +1566,7 @@ nobody:x:65534:
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1584,6 +1590,7 @@ nobody:x:65534:
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -2018,6 +2025,7 @@ devs:x:1002:alice,bob
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 

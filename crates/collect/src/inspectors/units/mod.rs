@@ -3261,6 +3261,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3312,6 +3313,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3348,6 +3350,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3398,6 +3401,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3447,6 +3451,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3472,6 +3477,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3571,6 +3577,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let output = UnitsInspector::new()
@@ -3622,6 +3629,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3680,6 +3688,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3752,6 +3761,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3809,6 +3819,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3862,6 +3873,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3914,6 +3926,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3957,6 +3970,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3994,6 +4008,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -4101,6 +4116,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4149,6 +4165,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4235,6 +4252,7 @@ mod tests {
                 executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
                 rpm_state: None,
                 baseline_data: None,
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
             };
 
             let output = UnitsInspector::new()
@@ -4304,6 +4322,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4389,6 +4408,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             rpm_state: None,
             baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

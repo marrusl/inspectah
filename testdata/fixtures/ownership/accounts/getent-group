@@ -1,0 +1,8 @@
+root:x:0:
+bin:x:1:
+named:x:25:
+appsvc:x:985:
+appgrp:x:990:appwork,x
+alice:x:1000:
+backup:x:2000:
+domain users@ad.example.com:*:1500000:

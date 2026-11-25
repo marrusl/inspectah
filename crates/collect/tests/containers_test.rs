@@ -134,6 +134,7 @@ fn test_containers_inspector_happy_path() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);
@@ -225,6 +226,7 @@ fn test_containers_inspector_empty_system() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);
@@ -298,6 +300,7 @@ fn test_containers_inspector_degraded_podman() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);
@@ -330,6 +333,7 @@ fn test_containers_inspector_json_roundtrip() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);

@@ -90,6 +90,7 @@ fn test_users_inspector_happy_path() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -168,6 +169,7 @@ fn test_users_inspector_shadow_strips_hashes() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -214,6 +216,7 @@ fn test_users_inspector_gshadow_strips_passwords() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -254,6 +257,7 @@ fn test_users_inspector_classification() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -344,6 +348,7 @@ fn test_users_inspector_groups_no_strategy() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -375,6 +380,7 @@ fn test_users_inspector_degraded_shadow() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -412,6 +418,7 @@ fn test_users_inspector_json_roundtrip() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -458,6 +465,7 @@ fn test_users_inspector_records_group_identities() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
     let (section, _) = extract_section(UsersGroupsInspector::new().inspect(&ctx, &NullProgress));
 

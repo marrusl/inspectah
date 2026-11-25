@@ -63,6 +63,7 @@ fn happy_path() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = StorageInspector::new()
@@ -121,6 +122,7 @@ fn credential_detection() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = StorageInspector::new()
@@ -170,6 +172,7 @@ fn findmnt_failure_returns_degraded() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = StorageInspector::new().inspect(&ctx, &NullProgress);
@@ -215,6 +218,7 @@ fn malformed_findmnt_json() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = StorageInspector::new().inspect(&ctx, &NullProgress);
@@ -249,6 +253,7 @@ fn fstab_unreadable_returns_failed() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let result = StorageInspector::new().inspect(&ctx, &NullProgress);
@@ -285,6 +290,7 @@ fn lvm_not_available() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = StorageInspector::new()
@@ -323,6 +329,7 @@ fn empty_fstab() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = StorageInspector::new()
@@ -370,6 +377,7 @@ fn unbacked_directories_reach_the_advisory_and_backed_ones_do_not() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = StorageInspector::new()
@@ -420,6 +428,7 @@ fn storage_snapshot() {
         executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
         rpm_state: None,
         baseline_data: None,
+        accounts: &inspectah_core::accounts::HostAccounts::empty(),
     };
 
     let output = StorageInspector::new()
