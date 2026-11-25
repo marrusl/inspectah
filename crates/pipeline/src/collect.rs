@@ -15,7 +15,9 @@ use inspectah_core::traits::inspector::{
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::completeness::{Completeness, InspectorId, SectionData};
-use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
+use inspectah_core::types::config::{
+    ConfigFileEntry, ConfigShadow, shadow_matching_config_entries,
+};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
 use inspectah_core::types::os::SystemType;
@@ -446,8 +448,14 @@ fn carried_tmpfiles_fragments(
     executor: &dyn Executor,
     mut visit: impl FnMut(&str),
 ) -> Vec<Warning> {
-    let config = snapshot.config.iter().flat_map(|c| &c.files);
-    for entry in config.filter(|e| is_tmpfiles_fragment_in(&e.path, ETC_TMPFILES_PREFIX)) {
+    let config = snapshot
+        .config
+        .as_ref()
+        .map_or(&[][..], |c| c.files.as_slice());
+    for entry in config
+        .iter()
+        .filter(|e| is_tmpfiles_fragment_in(&e.path, ETC_TMPFILES_PREFIX))
+    {
         visit(&entry.content);
     }
     let mut unread = Vec::new();
@@ -461,8 +469,12 @@ fn carried_tmpfiles_fragments(
     });
     for item in fragments {
         let source = if item.file_type == FileType::Symlink {
-            match carried_link_target(item, items) {
-                Some(target) => target,
+            match carried_link_target(item, items, config) {
+                Some(LinkTarget::Unmanaged(target)) => target,
+                Some(LinkTarget::Config(entry)) => {
+                    visit(&entry.content);
+                    continue;
+                }
                 None => continue,
             }
         } else {
@@ -484,16 +496,34 @@ fn carried_tmpfiles_fragments(
     unread
 }
 
-/// The carried, not withheld, non-link unmanaged item `link` points at,
-/// resolved lexically against the link's directory as the snapshot
-/// recorded its target. `None` when the image does not hold the target.
+/// What a fragment link's target is in the image.
+enum LinkTarget<'a> {
+    /// A carried unmanaged file, whose content the host holds.
+    Unmanaged(&'a UnmanagedFile),
+    /// A carried config entry, whose content the snapshot holds.
+    Config(&'a ConfigFileEntry),
+}
+
+/// The carried, not withheld target of `link`, resolved lexically against
+/// the link's directory as the snapshot recorded it: a non-link unmanaged
+/// item, or a config entry whose content was captured. Withheld config
+/// entries are in their own list and never match. One hop only: a target
+/// that is itself a link is not followed. `None` when the image does not
+/// hold the target.
 fn carried_link_target<'a>(
     link: &UnmanagedFile,
     items: &'a [UnmanagedFile],
-) -> Option<&'a UnmanagedFile> {
+    config: &'a [ConfigFileEntry],
+) -> Option<LinkTarget<'a>> {
     let target = resolve_link_target(&link.path, &link.link_target)?;
-    items.iter().find(|i| {
+    let unmanaged = items.iter().find(|i| {
         i.path == target && i.file_type != FileType::Symlink && unmanaged_file_withheld(i).is_none()
+    });
+    unmanaged.map(LinkTarget::Unmanaged).or_else(|| {
+        config
+            .iter()
+            .find(|e| e.path == target && e.content_captured())
+            .map(LinkTarget::Config)
     })
 }
 
@@ -3305,6 +3335,62 @@ d /run/refused 0750 machine$ - -
     fn a_linked_fragment_whose_target_is_not_carried_names_nothing() {
         let snapshot = with_unmanaged(vec![fragment_link()]);
         let exec = host().with_file(LINKED_TARGET, FRAGMENT);
+        let mut section = OwnershipSection::default();
+
+        let unread = fill(&mut section, &snapshot, &exec);
+
+        assert!(unread.is_empty(), "{unread:?}");
+        assert!(section.users.is_empty(), "{:?}", section.users);
+        assert!(section.groups.is_empty(), "{:?}", section.groups);
+    }
+
+    /// An unmanaged fragment linking to `/etc/app/tmpfiles.conf`.
+    fn link_into_etc() -> UnmanagedFile {
+        UnmanagedFile {
+            path: FRAGMENT_LINK.into(),
+            file_type: FileType::Symlink,
+            link_target: "/etc/app/tmpfiles.conf".into(),
+            ..Default::default()
+        }
+    }
+
+    /// A fragment linking to a carried config entry names the accounts
+    /// in the entry's captured content.
+    #[test]
+    fn a_linked_fragment_names_the_accounts_of_its_carried_config_target() {
+        let mut snapshot = with_unmanaged(vec![link_into_etc()]);
+        snapshot.config = Some(ConfigSection {
+            files: vec![config_entry("/etc/app/tmpfiles.conf", FRAGMENT)],
+            withheld: Vec::new(),
+        });
+        let mut section = OwnershipSection::default();
+
+        let unread = fill(&mut section, &snapshot, &host());
+
+        assert!(unread.is_empty(), "{unread:?}");
+        assert_eq!(names(&section.users), vec!["appsvc"]);
+        assert_eq!(names(&section.groups), vec!["appgrp", "appsvc"]);
+    }
+
+    /// A fragment linking to a withheld config entry names nothing,
+    /// though the host has the file.
+    #[test]
+    fn a_linked_fragment_whose_config_target_is_withheld_names_nothing() {
+        let target = "/etc/app/tmpfiles.conf";
+        let mut snapshot = with_unmanaged(vec![link_into_etc()]);
+        snapshot.config = Some(ConfigSection {
+            files: Vec::new(),
+            withheld: vec![inspectah_core::types::machine_state::WithheldConfigEntry {
+                path: target.into(),
+                kind: inspectah_core::types::config::ConfigFileKind::Unowned,
+                package: None,
+                member: inspectah_core::types::machine_state::MachineStateMember::MachineId,
+                mode: None,
+                size: None,
+                aggregate: None,
+            }],
+        });
+        let exec = host().with_file(target, FRAGMENT);
         let mut section = OwnershipSection::default();
 
         let unread = fill(&mut section, &snapshot, &exec);
