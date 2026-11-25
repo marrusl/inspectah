@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use inspectah_core::accounts::HostAccounts;
@@ -11,12 +13,17 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
 };
 use inspectah_core::traits::progress::ProgressSink;
+use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::completeness::{Completeness, InspectorId, SectionData};
 use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
 use inspectah_core::types::destination::Destination;
+use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::os::SystemType;
-use inspectah_core::types::ownership::OwnershipSection;
+use inspectah_core::types::ownership::{
+    AccountRef, HostUser, Ownership, OwnershipSection, PathRecord, UserLookup,
+};
 use inspectah_core::types::progress::{InspectorOutcome, ProgressEvent};
+use inspectah_core::types::storage::{ETC_TMPFILES_PREFIX, TmpfilesEntry};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
 
@@ -310,19 +317,167 @@ fn warn_account_failures(snapshot: &mut InspectionSnapshot, accounts: &HostAccou
 /// snapshot: run once per scan, after every recording (the inspectors'
 /// and the unmanaged walk's), with the index the inspectors used. The
 /// recorder walks all ancestors in one pass, so the content rule wins
-/// over the unmanaged rule whichever collection ran first. Then warns
-/// about any account lookup that failed since the inspectors ran.
+/// over the unmanaged rule whichever collection ran first. Then fills
+/// the accounts the recorded paths and carried tmpfiles.d lines name
+/// ([`fill_ownership_accounts`]), and warns about any account lookup
+/// that failed since the inspectors ran, this pass's own included.
 pub fn finish_ownership(
     snapshot: &mut InspectionSnapshot,
     executor: &dyn Executor,
     accounts: &HostAccounts<'_>,
     ownership: OwnershipRecorder,
 ) {
-    snapshot.ownership = Some(OwnershipSection {
+    let mut section = OwnershipSection {
         paths: ownership.finish(executor, accounts),
         ..Default::default()
-    });
+    };
+    let unread = fill_ownership_accounts(&mut section, snapshot, executor, accounts);
+    snapshot.ownership = Some(section);
+    snapshot.warnings.extend(unread);
     warn_account_failures(snapshot, accounts);
+}
+
+/// Fill `section.users` and `section.groups` (spec § 4.4's pass): every
+/// named owner and group of a recorded file or directory, every account
+/// a carried tmpfiles.d line names, and each found user's primary group.
+/// Runs after the last recording and the ancestor walk, so it sees every
+/// path the scan records. Returns a warning for each carried fragment it
+/// could not read.
+fn fill_ownership_accounts(
+    section: &mut OwnershipSection,
+    snapshot: &InspectionSnapshot,
+    executor: &dyn Executor,
+    accounts: &HostAccounts<'_>,
+) -> Vec<Warning> {
+    let mut named = NamedAccounts::default();
+    // Step 1: the owners and groups of recorded paths.
+    for record in section.paths.values() {
+        if let PathRecord::File { host, .. } | PathRecord::Directory { host, .. } = record {
+            named.add_owner(host);
+        }
+    }
+    // Step 2: the accounts carried tmpfiles.d lines name.
+    let unread = carried_tmpfiles_fragments(snapshot, executor, |content| {
+        named.add_tmpfiles_content(content);
+    });
+
+    section.users = named
+        .users
+        .into_iter()
+        .map(|name| {
+            let lookup = accounts.user(&name);
+            (name, lookup)
+        })
+        .collect();
+    // Step 3: each found user's primary group, when it has a valid name.
+    // An `Unnamed` one stays on the user, which marks it uncreatable.
+    for lookup in section.users.values() {
+        if let UserLookup::Found(HostUser {
+            primary_group: AccountRef::Named { name, .. },
+            ..
+        }) = lookup
+        {
+            named.groups.insert(name.clone());
+        }
+    }
+    section.groups = named
+        .groups
+        .into_iter()
+        .map(|name| {
+            let lookup = accounts.group(&name);
+            (name, lookup)
+        })
+        .collect();
+    unread
+}
+
+/// The account names the ownership section's `users` and `groups` hold,
+/// gathered before any is looked up.
+#[derive(Default)]
+struct NamedAccounts {
+    users: BTreeSet<AccountName>,
+    groups: BTreeSet<AccountName>,
+}
+
+impl NamedAccounts {
+    /// The owner and group of `host`, where the host named them. An
+    /// `Unnamed` one has no account to create, and an unread path none
+    /// to name.
+    fn add_owner(&mut self, host: &Ownership) {
+        let Ownership::Recorded { owner, group, .. } = host else {
+            return;
+        };
+        if let AccountRef::Named { name, .. } = owner {
+            self.users.insert(name.clone());
+        }
+        if let AccountRef::Named { name, .. } = group {
+            self.groups.insert(name.clone());
+        }
+    }
+
+    /// The user and group fields of each line of a tmpfiles.d fragment.
+    /// A field `AccountName` refuses (`-`, a numeric id, a `%`
+    /// specifier, a name the export may not write) is not recorded: a
+    /// number needs no account, and the tmpfiles notice names the rest.
+    fn add_tmpfiles_content(&mut self, content: &str) {
+        for entry in content.lines().filter_map(TmpfilesEntry::parse) {
+            let parse = |field: Option<String>| field.and_then(|f| AccountName::parse(&f).ok());
+            self.users.extend(parse(entry.user));
+            self.groups.extend(parse(entry.group));
+        }
+    }
+}
+
+/// Where an unmanaged tmpfiles.d fragment lands: the unmanaged walk
+/// carries `/usr/local`, and systemd reads fragments there.
+const USR_LOCAL_TMPFILES_PREFIX: &str = "/usr/local/lib/tmpfiles.d/";
+
+/// The only filename suffix systemd reads in a tmpfiles.d directory.
+const TMPFILES_SUFFIX: &str = ".conf";
+
+/// Whether `path` is a fragment systemd reads in the tmpfiles.d
+/// directory `dir`: a direct child ending in `.conf`.
+fn is_tmpfiles_fragment(path: &str, dir: &str) -> bool {
+    path.strip_prefix(dir)
+        .is_some_and(|name| name.ends_with(TMPFILES_SUFFIX) && !name.contains('/'))
+}
+
+/// Pass `visit` the content of every carried tmpfiles.d fragment, whatever
+/// its disposition: config entries under `/etc/tmpfiles.d/` from the
+/// captured content, and unmanaged files under
+/// `/usr/local/lib/tmpfiles.d/` read from the host, since the snapshot
+/// holds no unmanaged content. An unmanaged symlink is not read: the
+/// image holds the link, not the host bytes behind it. Withheld entries
+/// never ship and are not read. Returns a warning for each unmanaged
+/// fragment the host would not give.
+fn carried_tmpfiles_fragments(
+    snapshot: &InspectionSnapshot,
+    executor: &dyn Executor,
+    mut visit: impl FnMut(&str),
+) -> Vec<Warning> {
+    let config = snapshot.config.iter().flat_map(|c| &c.files);
+    for entry in config.filter(|e| is_tmpfiles_fragment(&e.path, ETC_TMPFILES_PREFIX)) {
+        visit(&entry.content);
+    }
+    let mut unread = Vec::new();
+    let unmanaged = snapshot.unmanaged_files.iter().flat_map(|u| &u.items);
+    for item in unmanaged.filter(|i| {
+        i.file_type != FileType::Symlink && is_tmpfiles_fragment(&i.path, USR_LOCAL_TMPFILES_PREFIX)
+    }) {
+        match executor.read_file(Path::new(&item.path)) {
+            Ok(content) => visit(&content),
+            Err(err) => unread.push(Warning {
+                inspector: ACCOUNTS_WARNING_SOURCE.into(),
+                message: format!(
+                    "could not read {} for the accounts its tmpfiles.d lines name: {err}",
+                    item.path
+                ),
+                severity: Some(WarningSeverity::Warning),
+                ..Default::default()
+            }),
+        }
+    }
+    unread
 }
 
 /// The static hostname, set by `hostnamectl set-hostname` or the installer.
@@ -2854,5 +3009,414 @@ mod finalize_tests {
 
         assert_eq!(only_entry(&snap).shadowed_by, None);
         assert!(only_entry(&snap).disposition.is_included());
+    }
+}
+
+/// The account dependency pass (spec § 4.4).
+#[cfg(test)]
+mod account_pass_tests {
+    use super::*;
+    use inspectah_collect::executor::mock::MockExecutor;
+    use inspectah_core::traits::executor::ExecResult;
+    use inspectah_core::traits::progress::NullProgress;
+    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::os::OsRelease;
+    use inspectah_core::types::ownership::{GroupLookup, Mode};
+
+    fn ok(stdout: &str) -> ExecResult {
+        ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        }
+    }
+
+    /// `getent`'s answer for a key NSS does not hold.
+    fn not_found() -> ExecResult {
+        ExecResult {
+            exit_code: 2,
+            ..Default::default()
+        }
+    }
+
+    /// A host whose NSS lists root, `appsvc` (primary group
+    /// `appsvc`), `appgrp`, and `sysd`, whose primary gid 4242 has
+    /// no name. Any other key is a miss.
+    fn host() -> MockExecutor {
+        MockExecutor::new()
+            .with_command(
+                "getent passwd",
+                ok("root:x:0:0:root:/root:/bin/bash\n\
+                    appsvc:x:1001:1001::/opt/app:/sbin/nologin\n\
+                    sysd:x:990:4242::/:/sbin/nologin\n"),
+            )
+            .with_command(
+                "getent group",
+                ok("root:x:0:\nappsvc:x:1001:\nappgrp:x:1002:\n"),
+            )
+            .with_command_prefix("getent passwd ", not_found())
+            .with_command_prefix("getent group ", not_found())
+    }
+
+    fn name(text: &str) -> AccountName {
+        AccountName::parse(text).expect("valid name")
+    }
+
+    fn named(text: &str, id: u32) -> AccountRef {
+        AccountRef::Named {
+            name: name(text),
+            id,
+        }
+    }
+
+    fn recorded(owner: AccountRef, group: AccountRef) -> Ownership {
+        Ownership::Recorded {
+            owner,
+            group,
+            mode: Mode::new(0o644).expect("valid mode"),
+        }
+    }
+
+    fn file(owner: AccountRef, group: AccountRef) -> PathRecord {
+        PathRecord::File {
+            host: recorded(owner, group),
+            clamp: None,
+        }
+    }
+
+    fn dest(path: &str) -> Destination {
+        Destination::new(path).expect("valid destination")
+    }
+
+    /// The fragment's lines: one naming `appsvc:appgrp`, one by
+    /// number, one whose user `AccountName` refuses, one with `-`.
+    const FRAGMENT: &str = "\
+# appsvc runtime directories
+d /run/appsvc 0750 appsvc appgrp -
+d /run/numeric 0750 1234 5678 -
+d /run/refused 0750 machine$ - -
+";
+
+    fn config_entry(path: &str, content: &str) -> ConfigFileEntry {
+        ConfigFileEntry {
+            path: path.into(),
+            content: content.into(),
+            disposition: FindingKind::inventory(),
+            ..Default::default()
+        }
+    }
+
+    fn fill(
+        section: &mut OwnershipSection,
+        snapshot: &InspectionSnapshot,
+        exec: &MockExecutor,
+    ) -> Vec<Warning> {
+        let accounts = inspectah_collect::accounts::index_host_accounts(exec);
+        fill_ownership_accounts(section, snapshot, exec, &accounts)
+    }
+
+    fn names<V>(map: &std::collections::BTreeMap<AccountName, V>) -> Vec<&str> {
+        map.keys().map(AccountName::as_str).collect()
+    }
+
+    fn found_user<'a>(section: &'a OwnershipSection, user: &str) -> &'a HostUser {
+        match section.users.get(&name(user)) {
+            Some(UserLookup::Found(host)) => host,
+            other => panic!("{user} is found, not {other:?}: {:?}", section.users),
+        }
+    }
+
+    fn assert_found_group(section: &OwnershipSection, group: &str) {
+        assert!(
+            matches!(
+                section.groups.get(&name(group)),
+                Some(GroupLookup::Found(_))
+            ),
+            "{group} is found: {:?}",
+            section.groups
+        );
+    }
+
+    /// Every found user's primary group, when named, is in `groups`.
+    fn assert_primary_groups_recorded(section: &OwnershipSection) {
+        for (user, lookup) in &section.users {
+            if let UserLookup::Found(host) = lookup
+                && let AccountRef::Named { name, .. } = &host.primary_group
+            {
+                assert!(
+                    section.groups.contains_key(name),
+                    "{user:?}'s primary group {name:?} is in groups: {:?}",
+                    section.groups
+                );
+            }
+        }
+    }
+
+    /// T24 (scan half): a root-owned fragment whose only reference
+    /// to `appsvc:appgrp` is a line in its content, from config under
+    /// `/etc/tmpfiles.d/` and from an unmanaged file under
+    /// `/usr/local/lib/tmpfiles.d/`.
+    #[test]
+    fn t24_tmpfiles_content_names_accounts() {
+        let etc = "/etc/tmpfiles.d/appsvc.conf";
+        let local = "/usr/local/lib/tmpfiles.d/appsvc.conf";
+
+        let mut from_config = InspectionSnapshot::new();
+        from_config.config = Some(ConfigSection {
+            files: vec![
+                config_entry(etc, FRAGMENT),
+                // Not a fragment systemd reads: its lines name no one.
+                config_entry(
+                    "/etc/tmpfiles.d/appsvc.conf.rpmsave",
+                    "d /x 0755 ghost ghost -\n",
+                ),
+                config_entry("/etc/app/notes.conf", "d /x 0755 ghost ghost -\n"),
+            ],
+            withheld: Vec::new(),
+        });
+        let mut from_unmanaged = InspectionSnapshot::new();
+        from_unmanaged.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: local.into(),
+                file_type: FileType::Config,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        for (snapshot, path) in [(&from_config, etc), (&from_unmanaged, local)] {
+            let exec = host().with_file(local, FRAGMENT);
+            let mut section = OwnershipSection::default();
+            section
+                .paths
+                .insert(dest(path), file(named("root", 0), named("root", 0)));
+
+            let unread = fill(&mut section, snapshot, &exec);
+
+            assert!(unread.is_empty(), "{path}: {unread:?}");
+            assert_eq!(names(&section.users), vec!["appsvc", "root"], "{path}");
+            assert_eq!(
+                names(&section.groups),
+                vec!["appgrp", "appsvc", "root"],
+                "{path}: appgrp from the line, appsvc as its user's primary group"
+            );
+            assert_eq!(found_user(&section, "appsvc").uid, 1001, "{path}");
+            assert_found_group(&section, "appgrp");
+            assert_primary_groups_recorded(&section);
+        }
+    }
+
+    /// An unmanaged fragment the pass cannot read is a warning, not
+    /// a silent gap.
+    #[test]
+    fn an_unreadable_unmanaged_fragment_is_a_warning() {
+        let local = "/usr/local/lib/tmpfiles.d/appsvc.conf";
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: local.into(),
+                file_type: FileType::Config,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let exec = host().with_file_error(local, std::io::ErrorKind::PermissionDenied);
+        let mut section = OwnershipSection::default();
+
+        let unread = fill(&mut section, &snapshot, &exec);
+
+        assert_eq!(unread.len(), 1, "{unread:?}");
+        assert_eq!(unread[0].inspector, ACCOUNTS_WARNING_SOURCE);
+        assert!(unread[0].message.contains(local), "{}", unread[0].message);
+        assert!(section.users.is_empty());
+    }
+
+    /// T25 (scan half): a system user whose primary gid has no name
+    /// keeps `primary_group: Unnamed`; a tmpfiles name NSS does not
+    /// know is `NotFound`.
+    #[test]
+    fn t25_lookup_gaps() {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            files: vec![config_entry(
+                "/etc/tmpfiles.d/gone.conf",
+                "d /run/gone 0750 nosuchuser nosuchgroup -\n",
+            )],
+            withheld: Vec::new(),
+        });
+        let exec = host();
+        let mut section = OwnershipSection::default();
+        section.paths.insert(
+            dest("/etc/sysd/state.conf"),
+            file(named("sysd", 990), named("root", 0)),
+        );
+
+        fill(&mut section, &snapshot, &exec);
+
+        let sysd = found_user(&section, "sysd");
+        assert_eq!(
+            sysd.primary_group,
+            AccountRef::Unnamed {
+                id: 4242,
+                host_name: None
+            }
+        );
+        assert_eq!(
+            section.users.get(&name("nosuchuser")),
+            Some(&UserLookup::NotFound)
+        );
+        assert_eq!(
+            section.groups.get(&name("nosuchgroup")),
+            Some(&GroupLookup::NotFound)
+        );
+        assert_eq!(
+            names(&section.groups),
+            vec!["nosuchgroup", "root"],
+            "the unnamed gid adds no group"
+        );
+    }
+
+    /// Every named owner and group of a recorded file or directory
+    /// is in the maps; an unnamed one, a symlink and an unread path
+    /// add nothing; each found user's primary group is in `groups`.
+    #[test]
+    fn owners_and_groups_of_records() {
+        let exec = host();
+        let mut section = OwnershipSection::default();
+        section.paths.insert(
+            dest("/etc/app/a.conf"),
+            file(named("appsvc", 1001), named("appgrp", 1002)),
+        );
+        section.paths.insert(
+            dest("/etc/app"),
+            PathRecord::Directory {
+                host: recorded(named("root", 0), named("appsvc", 1001)),
+                clamp: None,
+            },
+        );
+        section.paths.insert(
+            dest("/opt/orphan"),
+            file(
+                AccountRef::Unnamed {
+                    id: 5000,
+                    host_name: None,
+                },
+                AccountRef::Unnamed {
+                    id: 5000,
+                    host_name: Some("Bad Name".into()),
+                },
+            ),
+        );
+        section.paths.insert(dest("/opt/link"), PathRecord::Symlink);
+        section.paths.insert(
+            dest("/opt/unread"),
+            PathRecord::File {
+                host: Ownership::Unknown {
+                    reason: "permission denied".into(),
+                },
+                clamp: None,
+            },
+        );
+
+        fill(&mut section, &InspectionSnapshot::new(), &exec);
+
+        assert_eq!(names(&section.users), vec!["appsvc", "root"]);
+        assert_eq!(names(&section.groups), vec!["appgrp", "appsvc", "root"]);
+        assert_eq!(found_user(&section, "root").uid, 0);
+        for group in ["appgrp", "appsvc", "root"] {
+            assert_found_group(&section, group);
+        }
+        assert_primary_groups_recorded(&section);
+    }
+
+    /// The scan's lifecycle: an owner only the unmanaged walk records
+    /// reaches `users`, because the pass runs in `finish_ownership`,
+    /// after the walk, not with the cross-inspector passes.
+    #[test]
+    fn an_unmanaged_owner_lands_in_users_through_the_shared_scan() {
+        let exec = host()
+            .with_dir("/opt", vec!["app"])
+            .with_dir("/opt/app", vec!["run"])
+            .with_file("/opt/app/run", "#!/bin/sh\n")
+            .with_owner("/opt/app/run", 1001, 1002);
+        let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
+        let source = SourceSystem::PackageBased {
+            os_release: OsRelease::default(),
+        };
+        let accounts = inspectah_collect::accounts::index_host_accounts(&screened);
+        let ownership = OwnershipRecorder::new();
+        let mut snapshot = collect_shared(
+            &source,
+            &screened,
+            &[],
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+            &accounts,
+            &ownership,
+        )
+        .state
+        .snapshot;
+        snapshot.unmanaged_files =
+            Some(inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
+                &screened,
+                &ownership,
+                &[],
+                &[],
+            ));
+
+        finish_ownership(&mut snapshot, &screened, &accounts, ownership);
+
+        let section = snapshot.ownership.as_ref().expect("section");
+        assert_eq!(found_user(section, "appsvc").uid, 1001);
+        assert_found_group(section, "appgrp");
+        assert_found_group(section, "appsvc");
+    }
+
+    /// A lookup that fails during the pass reaches the scan's
+    /// warnings, like the inspectors' lookups do.
+    #[test]
+    fn the_pass_lookup_failures_reach_scan_warnings() {
+        let exec = MockExecutor::new()
+            .with_command("getent passwd", ok("root:x:0:0:root:/root:/bin/bash\n"))
+            .with_command("getent group", ok("root:x:0:\n"))
+            .with_command(
+                "getent passwd appsvc",
+                ExecResult {
+                    stderr: "nss backend offline".into(),
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            )
+            .with_command_prefix("getent group ", not_found());
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot.config = Some(ConfigSection {
+            files: vec![config_entry("/etc/tmpfiles.d/appsvc.conf", FRAGMENT)],
+            withheld: Vec::new(),
+        });
+        let accounts = inspectah_collect::accounts::index_host_accounts(&exec);
+
+        finish_ownership(&mut snapshot, &exec, &accounts, OwnershipRecorder::new());
+
+        let warned: Vec<_> = snapshot
+            .warnings
+            .iter()
+            .filter(|w| w.inspector == ACCOUNTS_WARNING_SOURCE)
+            .map(|w| w.message.as_str())
+            .collect();
+        assert!(
+            warned
+                .iter()
+                .any(|m| m.contains("`getent passwd appsvc` failed")),
+            "{warned:?}"
+        );
+        let section = snapshot.ownership.as_ref().expect("section");
+        assert_eq!(
+            section.users.get(&name("appsvc")),
+            Some(&UserLookup::NotFound),
+            "a failed lookup is a miss, with its warning"
+        );
     }
 }
