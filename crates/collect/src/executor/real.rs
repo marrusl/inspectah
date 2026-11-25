@@ -538,13 +538,18 @@ mod tests {
     fn symlink_metadata_reads_the_link_and_file_metadata_its_target() {
         let exec = RealExecutor::new();
         let tmp = tempfile::tempdir().expect("a temp directory");
+        // SAFETY: geteuid() and getegid() are plain syscalls with no
+        // preconditions or invariants.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+        // A new file takes its directory's group on macOS and under a
+        // setgid directory on Linux, so the directory gets the process's
+        // own group first.
+        std::os::unix::fs::chown(tmp.path(), None, Some(gid))
+            .expect("the temp directory takes the process's effective gid");
         let target = tmp.path().join("target.conf");
         let link = tmp.path().join("link.conf");
         std::fs::write(&target, "content").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        // SAFETY: geteuid() and getegid() are plain syscalls with no
-        // preconditions or invariants.
-        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
 
         let lstat = exec.symlink_metadata(&link).unwrap();
         assert!(lstat.is_symlink());

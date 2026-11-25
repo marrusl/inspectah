@@ -1071,6 +1071,47 @@ mod tests {
         );
     }
 
+    /// Links above the final component are followed by both calls, so
+    /// the owner is the resolved path's; a dangling final link is a link
+    /// to `symlink_metadata` and an error to `file_metadata`.
+    #[test]
+    fn test_mock_link_metadata_through_ancestors_and_dangling() {
+        let mock = MockExecutor::new()
+            .with_link("/etc/app", "/var/lib/app")
+            .with_dir("/var/lib/app", vec!["app.conf", "gone.conf"])
+            .with_owner("/var/lib/app", 985, 25)
+            .with_file("/var/lib/app/app.conf", "x")
+            .with_owner("/var/lib/app/app.conf", 986, 26)
+            .with_dangling_link("/var/lib/app/gone.conf", "/missing.conf")
+            .with_owner("/var/lib/app/gone.conf", 987, 27);
+
+        let file = Path::new("/etc/app/app.conf");
+        for meta in [
+            mock.file_metadata(file).unwrap(),
+            mock.symlink_metadata(file).unwrap(),
+        ] {
+            assert!(meta.is_regular());
+            assert_eq!((meta.uid, meta.gid), (986, 26));
+        }
+
+        let dir_link = Path::new("/etc/app");
+        let lstat = mock.symlink_metadata(dir_link).unwrap();
+        assert!(lstat.is_symlink());
+        assert_eq!((lstat.uid, lstat.gid), (0, 0));
+        let stat = mock.file_metadata(dir_link).unwrap();
+        assert!(stat.is_directory());
+        assert_eq!((stat.uid, stat.gid), (985, 25));
+
+        let dangling = Path::new("/etc/app/gone.conf");
+        let lstat = mock.symlink_metadata(dangling).unwrap();
+        assert!(lstat.is_symlink());
+        assert_eq!((lstat.uid, lstat.gid), (987, 27));
+        assert_eq!(
+            mock.file_metadata(dangling).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
     /// The machine-state gate passes `symlink_metadata` through to the
     /// host, as it does `file_metadata`.
     #[test]
