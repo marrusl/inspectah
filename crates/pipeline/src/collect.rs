@@ -17,6 +17,9 @@ use inspectah_core::types::progress::{InspectorOutcome, ProgressEvent};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
 
+/// The `inspector` a host account lookup failure's warning names.
+const ACCOUNTS_WARNING_SOURCE: &str = "accounts";
+
 /// Run all inspectors in parallel via `std::thread::scope`, routing each
 /// inspector's typed SectionData to the corresponding snapshot field.
 ///
@@ -197,6 +200,17 @@ pub fn collect(
         // Cancelled before wave 2 started — no action needed here.
         // The CLI layer emits Interrupted for inspectors not in the snapshot.
     }
+
+    // A failed NSS lookup leaves an owner unnamed; say why, so it is
+    // not read as an orphan id.
+    snapshot
+        .warnings
+        .extend(accounts.failures().iter().map(|failure| Warning {
+            inspector: ACCOUNTS_WARNING_SOURCE.into(),
+            message: failure.to_string(),
+            severity: Some(WarningSeverity::Warning),
+            ..Default::default()
+        }));
 
     // Set completeness based on inspector outcomes
     snapshot.completeness = if failed.is_empty() && degraded.is_empty() {
@@ -1312,6 +1326,57 @@ mod tests {
             0,
             "enumerated id needs no lookup"
         );
+    }
+
+    #[test]
+    fn test_collect_warns_on_failed_account_lookups_only() {
+        let exec = MockExecutor::new()
+            .with_command(
+                "getent passwd",
+                ExecResult {
+                    stderr: "nss backend offline".into(),
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            )
+            .with_command(
+                "getent group",
+                ExecResult {
+                    exit_code: 2,
+                    ..Default::default()
+                },
+            );
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let pipeline = collect(
+            &source,
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &[],
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+        );
+        let warnings: Vec<_> = pipeline
+            .state
+            .snapshot
+            .warnings
+            .iter()
+            .filter(|w| w.inspector == ACCOUNTS_WARNING_SOURCE)
+            .collect();
+        assert_eq!(
+            warnings.len(),
+            1,
+            "the group miss is no failure: {warnings:?}"
+        );
+        assert!(
+            warnings[0]
+                .message
+                .contains("`getent passwd` failed: exit status 1: nss backend offline"),
+            "{}",
+            warnings[0].message
+        );
+        assert_eq!(warnings[0].severity, Some(WarningSeverity::Warning));
     }
 
     // --- Redaction hints wiring tests ---

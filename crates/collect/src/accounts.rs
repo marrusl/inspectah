@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use inspectah_core::accounts::{AccountFacts, GroupEntry, HostAccounts, NssEntry, PasswdEntry};
+use inspectah_core::accounts::{
+    AccountFacts, GroupEntry, HostAccounts, NssEntry, NssFailure, PasswdEntry, run_getent,
+};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::ownership::{
     SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
@@ -18,8 +20,6 @@ const LOCAL_PASSWD_FILES: [&str; 2] = ["/etc/passwd", "/usr/lib/passwd"];
 const LOCAL_GROUP_FILES: [&str; 2] = ["/etc/group", "/usr/lib/group"];
 /// Where packages declare their system accounts.
 const SYSUSERS_DIR: &str = "/usr/lib/sysusers.d";
-/// The command that reads NSS.
-const GETENT: &str = "getent";
 /// The suffix `systemd-sysusers` reads a file for.
 const SYSUSERS_SUFFIX: &str = ".conf";
 /// The id field of a line that has none: `systemd-sysusers` picks the id.
@@ -29,25 +29,29 @@ const SYSUSERS_AUTO_ID: &str = "-";
 /// names enumeration did not list.
 pub fn index_host_accounts(exec: &dyn Executor) -> HostAccounts<'_> {
     let (user_declarations, group_declarations) = sysusers_declarations(exec);
+    let mut failures = Vec::new();
     let facts = AccountFacts {
-        users: enumerate::<PasswdEntry>(exec),
-        groups: enumerate::<GroupEntry>(exec),
+        users: enumerate::<PasswdEntry>(exec, &mut failures),
+        groups: enumerate::<GroupEntry>(exec, &mut failures),
         local_users: local_names(exec, &LOCAL_PASSWD_FILES),
         local_groups: local_names(exec, &LOCAL_GROUP_FILES),
         user_declarations,
         group_declarations,
+        failures,
     };
     HostAccounts::new(exec, facts)
 }
 
-/// `getent <database>`: every entry NSS lists. Empty when it fails; the
-/// index then asks for each id and name by key.
-fn enumerate<E: NssEntry>(exec: &dyn Executor) -> Vec<E> {
-    let result = exec.run(GETENT, &[E::DATABASE]);
-    if !result.success() {
-        return Vec::new();
+/// `getent <database>`: every entry NSS lists. Empty when it fails, with
+/// the failure kept; the index then asks for each id and name by key.
+fn enumerate<E: NssEntry>(exec: &dyn Executor, failures: &mut Vec<NssFailure>) -> Vec<E> {
+    match run_getent(exec, &[E::DATABASE]) {
+        Ok(stdout) => stdout.map_or_else(Vec::new, |text| E::parse_all(&text)),
+        Err(failure) => {
+            failures.push(failure);
+            Vec::new()
+        }
     }
-    E::parse_all(&result.stdout)
 }
 
 /// The account names in `files`, skipping any the host does not have.
@@ -70,11 +74,15 @@ fn local_names(exec: &dyn Executor, files: &[&str]) -> BTreeSet<String> {
 type Declarations = BTreeMap<String, SysusersDeclaration>;
 
 /// The `u` and `g` lines of every `/usr/lib/sysusers.d/*.conf`, in file
-/// name order. The first line that names an account declares it, as
+/// name order. The first line that names a user declares it, as
 /// `systemd-sysusers` creates an account from the first line it reads.
+/// A group's first `g` line declares it wherever it is; the group a `u`
+/// line implies counts only when no `g` line names the group, since
+/// `systemd-sysusers` keeps explicit groups apart and creates them first.
 fn sysusers_declarations(exec: &dyn Executor) -> (Declarations, Declarations) {
     let mut users = Declarations::new();
     let mut groups = Declarations::new();
+    let mut implied_groups = Declarations::new();
     let mut names = exec.read_dir(Path::new(SYSUSERS_DIR)).unwrap_or_default();
     names.sort();
     // `systemd-sysusers` skips hidden files.
@@ -93,38 +101,88 @@ fn sysusers_declarations(exec: &dyn Executor) -> (Declarations, Declarations) {
             },
         };
         for line in text.lines() {
-            let mut fields = line.split_whitespace();
-            let (Some(kind), Some(name)) = (fields.next(), fields.next()) else {
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            // `systemd-sysusers` refuses a line it cannot split.
+            let Some(fields) = sysusers_fields(trimmed) else {
                 continue;
             };
-            let id_field = fields.next().unwrap_or(SYSUSERS_AUTO_ID);
+            let [kind, name, rest @ ..] = fields.as_slice() else {
+                continue;
+            };
+            if name.is_empty() {
+                continue;
+            }
+            let id_field = rest.first().map_or(SYSUSERS_AUTO_ID, String::as_str);
             let declare = |id| SysusersDeclaration {
                 file: file.clone(),
                 id,
             };
-            match kind {
+            match kind.as_str() {
                 "u" | "u!" => {
                     users
-                        .entry(name.to_owned())
+                        .entry(name.clone())
                         .or_insert_with(|| declare(user_line_id(id_field)));
                     // `systemd-sysusers` gives the same-named group the uid
                     // only if that gid is free, so the group is unpinned.
                     if !id_field.contains(':') {
-                        groups
-                            .entry(name.to_owned())
+                        implied_groups
+                            .entry(name.clone())
                             .or_insert_with(|| declare(SysusersId::Unpinned));
                     }
                 }
                 "g" => {
                     groups
-                        .entry(name.to_owned())
+                        .entry(name.clone())
                         .or_insert_with(|| declare(plain_id(id_field)));
                 }
                 _ => {}
             }
         }
     }
+    for (name, declaration) in implied_groups {
+        groups.entry(name).or_insert(declaration);
+    }
     (users, groups)
+}
+
+/// A sysusers.d line's fields, split on whitespace with the quoting
+/// `systemd-sysusers` reads (`extract_first_word` with `EXTRACT_UNQUOTE`):
+/// a `"..."` or `'...'` run is one piece of a field with its quotes
+/// removed, and a backslash takes the next character as it is, inside
+/// quotes or out.
+/// `None` for an unterminated quote or a trailing backslash, a line
+/// `systemd-sysusers` refuses. Only the type, name and id fields are
+/// read, but the whole line must split.
+fn sysusers_fields(line: &str) -> Option<Vec<String>> {
+    let mut fields = Vec::new();
+    let mut chars = line.chars();
+    let mut field: Option<String> = None;
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if let Some(done) = field.take() {
+                    fields.push(done);
+                }
+            }
+            '\\' => field.get_or_insert_with(String::new).push(chars.next()?),
+            quote @ ('"' | '\'') => {
+                let piece = field.get_or_insert_with(String::new);
+                loop {
+                    match chars.next()? {
+                        c if c == quote => break,
+                        '\\' => piece.push(chars.next()?),
+                        other => piece.push(other),
+                    }
+                }
+            }
+            other => field.get_or_insert_with(String::new).push(other),
+        }
+    }
+    fields.extend(field);
+    Some(fields)
 }
 
 /// A `u` line's id: pinned by a plain number before any `:`.
@@ -213,6 +271,8 @@ mod tests {
             .with_command("getent passwd 4000", not_found())
             .with_command("getent group 4000", not_found())
             .with_command("getent passwd nobody9", not_found())
+            .with_command("getent group nogroup9", not_found())
+            .with_command("getent group 4100", not_found())
             // Two names on uid 2000: the by-id answer stands.
             .with_command(
                 "getent passwd 2000",
@@ -395,6 +455,8 @@ mod tests {
         );
         assert_eq!(accounts.user(&name("nobody9")), UserLookup::NotFound);
         assert_eq!(accounts.group(&name("nogroup9")), GroupLookup::NotFound);
+        // Every miss above was getent's "not found", not a failure.
+        assert_eq!(accounts.failures(), vec![]);
 
         let sources: &[(&str, AccountSource)] = &[
             ("root", AccountSource::LocalFiles),    // /etc/passwd
@@ -491,6 +553,185 @@ mod tests {
         ];
         for (field, expected) in cases {
             assert_eq!(user_line_id(field), *expected, "{field}");
+        }
+    }
+
+    fn failed(code: i32, stderr: &str) -> ExecResult {
+        ExecResult {
+            stderr: stderr.into(),
+            exit_code: code,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_failed_getent_is_recorded_apart_from_a_miss() {
+        let exec = MockExecutor::new()
+            // `getent` is not installed: the mock's unregistered-command 127.
+            .with_command("getent group", failed(127, "getent: not found"))
+            .with_command(
+                "getent passwd",
+                ok("alice:x:1000:1000::/home/alice:/bin/bash\n"),
+            )
+            .with_command("getent passwd 4000", not_found())
+            .with_command("getent passwd 5000", failed(1, "sss_nss: backend offline"))
+            .with_timeout_simulation("getent passwd 6000", std::time::Duration::from_secs(30))
+            // An answer for a different uid is not an answer.
+            .with_command(
+                "getent passwd 7000",
+                ok("alice:x:1000:1000::/home/alice:/bin/bash\n"),
+            )
+            .with_command("getent passwd svc", failed(3, ""));
+        let accounts = index_host_accounts(&exec);
+        for _ in 0..2 {
+            for uid in [4000, 5000, 6000, 7000] {
+                assert_eq!(
+                    accounts.user_ref(uid),
+                    AccountRef::Unnamed {
+                        id: uid,
+                        host_name: None,
+                    },
+                    "uid {uid}"
+                );
+            }
+            assert_eq!(accounts.user(&name("svc")), UserLookup::NotFound);
+        }
+        let failures: Vec<(String, String)> = accounts
+            .failures()
+            .into_iter()
+            .map(|f| (f.command, f.reason))
+            .collect();
+        assert_eq!(
+            failures,
+            vec![
+                (
+                    "getent group".into(),
+                    "exit status 127: getent: not found".into()
+                ),
+                (
+                    "getent passwd 5000".into(),
+                    "exit status 1: sss_nss: backend offline".into()
+                ),
+                (
+                    "getent passwd 6000".into(),
+                    "exit status -1: command timed out after 30s: getent passwd 6000".into()
+                ),
+                (
+                    "getent passwd 7000".into(),
+                    "its answer is not the entry asked for".into()
+                ),
+                ("getent passwd svc".into(), "exit status 3".into()),
+            ],
+            "the miss on 4000 is not a failure, and each failure is kept once"
+        );
+        // A failed key is cached like a miss: a hanging `getent` runs once.
+        for command in [
+            "getent passwd 5000",
+            "getent passwd 6000",
+            "getent passwd svc",
+        ] {
+            assert_eq!(calls(&exec, command), 1, "{command}");
+        }
+    }
+
+    /// Sysusers files as (name, content).
+    type SysusersFiles<'a> = &'a [(&'a str, &'a str)];
+
+    /// The declaration `index_host_accounts` gives group `appsvc` from
+    /// sysusers files `files`, with local user and group `appsvc`.
+    fn appsvc_group_declaration(files: &[(&str, &str)]) -> Option<SysusersDeclaration> {
+        let mut exec = MockExecutor::new()
+            .with_command("getent passwd", ok("appsvc:x:985:985::/:/sbin/nologin\n"))
+            .with_command("getent group", ok("appsvc:x:985:\n"))
+            .with_file("/etc/passwd", "appsvc:x:985:985::/:/sbin/nologin\n")
+            .with_file("/etc/group", "appsvc:x:985:\n")
+            .with_dir(
+                "/usr/lib/sysusers.d",
+                files.iter().map(|(file, _)| *file).collect(),
+            );
+        for (file, text) in files {
+            exec = exec.with_file(&format!("/usr/lib/sysusers.d/{file}"), text);
+        }
+        found_group(&index_host_accounts(&exec), "appsvc").declared_by
+    }
+
+    #[test]
+    fn an_explicit_group_line_outranks_an_implied_group() {
+        let explicit = |file| declared(file, SysusersId::Pinned { id: 985 });
+        let cases: &[(SysusersFiles, Option<SysusersDeclaration>)] = &[
+            (
+                &[("a.conf", "u appsvc -\ng appsvc 985\n")],
+                explicit("a.conf"),
+            ),
+            (
+                &[("a.conf", "g appsvc 985\nu appsvc -\n")],
+                explicit("a.conf"),
+            ),
+            (
+                &[("a.conf", "u appsvc -\n"), ("z.conf", "g appsvc 985\n")],
+                explicit("z.conf"),
+            ),
+            (
+                &[("a.conf", "g appsvc 985\n"), ("z.conf", "u appsvc -\n")],
+                explicit("a.conf"),
+            ),
+            // No `g` line: the implied group stands, unpinned.
+            (
+                &[("a.conf", "u appsvc 985\n")],
+                declared("a.conf", SysusersId::Unpinned),
+            ),
+        ];
+        for (files, expected) in cases {
+            assert_eq!(&appsvc_group_declaration(files), expected, "{files:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_sysusers_fields_are_unquoted() {
+        let exec = host()
+            .with_file(
+                "/usr/lib/sysusers.d/appsvc.conf",
+                "u \"appsvc\" - \"App service\" /var/lib/appsvc\n",
+            )
+            .with_file("/usr/lib/sysusers.d/named.conf", "g named \"25\"\n")
+            // Malformed quoting: `systemd-sysusers` refuses the line.
+            .with_file(
+                "/usr/lib/sysusers.d/appwork.conf",
+                "u appwork - \"unterminated\n",
+            );
+        let accounts = index_host_accounts(&exec);
+        assert_eq!(
+            found_user(&accounts, "appsvc").declared_by,
+            declared("appsvc.conf", SysusersId::Unpinned)
+        );
+        assert_eq!(
+            found_group(&accounts, "named").declared_by,
+            declared("named.conf", SysusersId::Pinned { id: 25 })
+        );
+        assert_eq!(found_user(&accounts, "appwork").declared_by, None);
+    }
+
+    #[test]
+    fn sysusers_line_splitting() {
+        let cases: &[(&str, Option<&[&str]>)] = &[
+            ("u appsvc -", Some(&["u", "appsvc", "-"])),
+            ("u  appsvc\t- ", Some(&["u", "appsvc", "-"])),
+            (
+                r#"u "appsvc" "-" "App service""#,
+                Some(&["u", "appsvc", "-", "App service"]),
+            ),
+            ("g 'named' '25'", Some(&["g", "named", "25"])),
+            (r#"u ap"p"'svc' -"#, Some(&["u", "appsvc", "-"])),
+            (r#"u app\ svc -"#, Some(&["u", "app svc", "-"])),
+            (r#"u "a\"b" -"#, Some(&["u", "a\"b", "-"])),
+            (r#"u "" -"#, Some(&["u", "", "-"])),
+            (r#"u "appsvc -"#, None),
+            ("u 'appsvc -", None),
+            ("u appsvc -\\", None),
+        ];
+        for (line, expected) in cases {
+            let expected = expected.map(|fields| fields.iter().map(|f| f.to_string()).collect());
+            assert_eq!(sysusers_fields(line), expected, "{line:?}");
         }
     }
 

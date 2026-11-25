@@ -27,6 +27,60 @@ const GETENT: &str = "getent";
 const PASSWD_DB: &str = "passwd";
 /// `getent`'s group database.
 const GROUP_DB: &str = "group";
+/// `getent`'s exit status for a key the database does not hold: an
+/// answer, not a failure.
+const GETENT_NOT_FOUND: i32 = 2;
+
+/// A `getent` run that gave no answer at all: the command is missing,
+/// timed out, exited with a status other than "not found", or printed a
+/// line that is not the entry asked for. The index keeps these apart
+/// from a genuine miss so the scan can say why an id has no name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NssFailure {
+    /// The command as run, `getent passwd 1000`.
+    pub command: String,
+    pub reason: String,
+}
+
+impl std::fmt::Display for NssFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` failed: {}; owners it would have named are recorded by number",
+            self.command, self.reason
+        )
+    }
+}
+
+/// Run `getent` with `args` as an argument vector. `Ok(Some(stdout))`
+/// for an answer, `Ok(None)` when the database does not hold the key,
+/// `Err` for anything else.
+pub fn run_getent(exec: &dyn Executor, args: &[&str]) -> Result<Option<String>, NssFailure> {
+    let result = exec.run(GETENT, args);
+    match result.exit_code {
+        0 => Ok(Some(result.stdout)),
+        GETENT_NOT_FOUND => Ok(None),
+        code => {
+            let stderr = result.stderr.trim();
+            let reason = if stderr.is_empty() {
+                format!("exit status {code}")
+            } else {
+                format!("exit status {code}: {stderr}")
+            };
+            Err(NssFailure {
+                command: getent_command(args),
+                reason,
+            })
+        }
+    }
+}
+
+fn getent_command(args: &[&str]) -> String {
+    std::iter::once(GETENT)
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// One `passwd` entry, as NSS gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,10 +190,14 @@ pub struct AccountFacts {
     /// The first `/usr/lib/sysusers.d` line that declares each group,
     /// a `u` line's implied group included.
     pub group_declarations: BTreeMap<String, SysusersDeclaration>,
+    /// The `getent` runs that failed while the collector read the host.
+    pub failures: Vec<NssFailure>,
 }
 
 /// One database's answers so far. `None` is a key NSS had no answer for,
-/// kept so it is not asked again.
+/// kept so it is not asked again; a key whose lookup failed is kept as
+/// `None` too, with the failure in [`HostAccounts::failures`], so a
+/// missing or hanging `getent` is not run again for every file.
 #[derive(Debug)]
 struct Table<E> {
     by_name: HashMap<String, Option<E>>,
@@ -184,6 +242,7 @@ pub struct HostAccounts<'a> {
     local_groups: BTreeSet<String>,
     user_declarations: BTreeMap<String, SysusersDeclaration>,
     group_declarations: BTreeMap<String, SysusersDeclaration>,
+    failures: Mutex<Vec<NssFailure>>,
 }
 
 impl<'a> HostAccounts<'a> {
@@ -208,6 +267,7 @@ impl<'a> HostAccounts<'a> {
             local_groups: facts.local_groups,
             user_declarations: facts.user_declarations,
             group_declarations: facts.group_declarations,
+            failures: Mutex::new(facts.failures),
         }
     }
 
@@ -219,6 +279,13 @@ impl<'a> HostAccounts<'a> {
     /// The group a file with `st_gid == gid` names.
     pub fn group_ref(&self, gid: u32) -> AccountRef {
         account_ref(gid, self.name_for_id(&self.groups, gid))
+    }
+
+    /// Every `getent` run that failed so far, in order: the collector's
+    /// enumerations and each lookup since. A lookup made after a caller
+    /// reads this is not in what it got.
+    pub fn failures(&self) -> Vec<NssFailure> {
+        lock(&self.failures).clone()
     }
 
     /// What the host holds for user `name`.
@@ -257,10 +324,7 @@ impl<'a> HostAccounts<'a> {
         if let Some(known) = table.by_id.get(&id) {
             return known.clone();
         }
-        let answer = self
-            .ask(E::DATABASE, &id.to_string())
-            .and_then(|line| E::parse_line(&line))
-            .filter(|entry: &E| entry.id() == id);
+        let answer = self.ask(E::DATABASE, &id.to_string(), |entry: &E| entry.id() == id);
         let name = answer.as_ref().map(|entry| entry.name().to_owned());
         if let Some(entry) = answer {
             table
@@ -285,24 +349,42 @@ impl<'a> HostAccounts<'a> {
         }
         // `AccountName` is never all digits, so `getent` reads it as a
         // name, not an id.
-        let answer = self
-            .ask(E::DATABASE, name.as_str())
-            .and_then(|line| E::parse_line(&line))
-            .filter(|entry: &E| entry.name() == name.as_str());
+        let answer = self.ask(E::DATABASE, name.as_str(), |entry: &E| {
+            entry.name() == name.as_str()
+        });
         table
             .by_name
             .insert(name.as_str().to_owned(), answer.clone());
         answer
     }
 
-    /// The first line of `getent <database> <key>`, run as an argument
-    /// vector, or `None` when NSS has no answer or `getent` failed.
-    fn ask(&self, database: &str, key: &str) -> Option<String> {
-        let result = self.executor?.run(GETENT, &[database, key]);
-        if !result.success() {
-            return None;
-        }
-        result.stdout.lines().next().map(str::to_owned)
+    /// The entry `getent <database> <key>` prints, when it is the one
+    /// asked for (`matches`). `None` when NSS holds no such key, and when
+    /// the run failed, which is recorded in [`Self::failures`].
+    fn ask<E: NssEntry>(
+        &self,
+        database: &str,
+        key: &str,
+        matches: impl Fn(&E) -> bool,
+    ) -> Option<E> {
+        let args = [database, key];
+        let outcome = run_getent(self.executor?, &args).and_then(|answer| match answer {
+            None => Ok(None),
+            Some(stdout) => stdout
+                .lines()
+                .next()
+                .and_then(E::parse_line)
+                .filter(|entry| matches(entry))
+                .map(Some)
+                .ok_or_else(|| NssFailure {
+                    command: getent_command(&args),
+                    reason: "its answer is not the entry asked for".into(),
+                }),
+        });
+        outcome.unwrap_or_else(|failure| {
+            lock(&self.failures).push(failure);
+            None
+        })
     }
 }
 
