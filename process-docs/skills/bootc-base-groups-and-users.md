@@ -107,3 +107,23 @@ above keeps meaningful. A group the scan recorded no name for is written by
 gid too, never as the owner's name. Ask the plan; do not re-derive which
 groups exist from the snapshot, and do not assume a base group from its
 name.
+
+## The `Image` blueprint leaves out the gid of each user the image creates
+
+Under `Image` the users block has already created every user the plan
+accepts, and bootc-image-builder turns `inspectah-users.toml` into an osbuild
+`org.osbuild.users` stage. For a user that already exists, that stage calls
+`usermod` and passes the gid as an int (`useradd` in the same stage wraps it
+in `str()`, `usermod` does not), so `subprocess` raises `TypeError` and the
+build aborts. Seen with osbuild 191 on the RHEL 9 and RHEL 10 builders;
+osbuild `main` still had the bare `["--gid", gid]` on 2026-11-25.
+
+So `render_blueprint_toml` writes a comment in place of `gid` for each user
+`ContainerfileUserPlan::creates_user` names, and keeps the uid and
+everything else. A user the plan refuses is not in the image, so it keeps
+its gid. Group gids stay: `org.osbuild.groups` runs first with
+`"force": true` and accepts groups the image already has, and the users
+stage never passes a group's gid to `usermod`. `Provisioning` gives an
+empty plan, so its blueprint is unchanged. The kickstart fragment needs no
+change: Anaconda warns that the user exists and leaves it alone. Drop the
+workaround once a fixed osbuild ships in the builders.

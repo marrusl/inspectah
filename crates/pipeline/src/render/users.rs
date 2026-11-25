@@ -254,7 +254,11 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
         }
     }
 
-    super::comment::join_lines(&lines)
+    // End on a newline, so a file appended after this one keeps its
+    // first line.
+    let mut out = super::comment::join_lines(&lines);
+    out.push('\n');
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -276,6 +280,13 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     if groups.is_empty() && users.is_empty() {
         return String::new();
     }
+
+    // Under `Image` the users block has already created these users.
+    // Workaround for an osbuild bug: its `org.osbuild.users` stage calls
+    // `usermod` for a user the image has and passes the gid as an int,
+    // which `subprocess` rejects, so bootc-image-builder aborts. Seen on
+    // osbuild 191; `useradd` in the same stage converts it with `str()`.
+    let in_image = ContainerfileUserPlan::from_snapshot(snap);
 
     // Groups
     for g in &groups {
@@ -327,7 +338,12 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
         if uid > 0 {
             lines.push(format!("uid = {uid}"));
         }
-        if gid > 0 {
+        if gid > 0 && in_image.creates_user(name) {
+            lines.push(format!(
+                "# No gid: the image already has {name} with gid {gid}, \
+                 and bootc-image-builder cannot set a gid on a user that exists."
+            ));
+        } else if gid > 0 {
             lines.push(format!("gid = {gid}"));
         }
         if !home.is_empty() {

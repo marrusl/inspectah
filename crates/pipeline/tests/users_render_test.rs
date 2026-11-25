@@ -910,8 +910,8 @@ fn u7_refusals_and_the_plan() {
     assert!(!containerfile.contains(ZED_HASH), "{containerfile}");
     // Outside the Containerfile, the hash is only where the scan keeps it
     // for every included user: the snapshot, and the kickstart and
-    // blueprint fragments, which do not use the plan (they create `zed`
-    // there). Nothing the image build reads carries it.
+    // blueprint fragments, which create `zed` though the plan refuses it.
+    // Nothing the image build reads carries it.
     assert_eq!(
         files_containing(dir.path(), ZED_HASH),
         HASH_HOLDERS,
@@ -921,7 +921,9 @@ fn u7_refusals_and_the_plan() {
     carol_files.insert(0, "Containerfile");
     assert_eq!(files_containing(dir.path(), CAROL_HASH), carol_files);
 
-    // The kickstart and blueprint fragments do not read the new fields.
+    // The kickstart fragment does not read the new fields. The blueprint
+    // reads them only through the plan: without them the plan creates no
+    // user, so carol, whom it created, gets her gid line back.
     let mut without = snap.clone();
     for user in &mut without.users_groups.as_mut().expect("users").users {
         let user = user.as_object_mut().expect("an object");
@@ -932,9 +934,14 @@ fn u7_refusals_and_the_plan() {
         users::render_kickstart(&snap),
         users::render_kickstart(&without)
     );
+    let toml = users::render_blueprint_toml(&snap);
+    let carol_gid = "# No gid: the image already has carol with gid 100, \
+                     and bootc-image-builder cannot set a gid on a user that exists.";
+    assert_eq!(toml.matches(carol_gid).count(), 1, "{toml}");
+    assert!(!toml.contains("already has zed"), "{toml}");
     assert_eq!(
-        users::render_blueprint_toml(&snap),
-        users::render_blueprint_toml(&without)
+        users::render_blueprint_toml(&without),
+        toml.replacen(carol_gid, "gid = 100", 1)
     );
 }
 
@@ -1389,3 +1396,100 @@ fn r11_fixture_pins_uid_and_gid() {
 /// uid 1001 with primary group `appuser` and a member of `appgrp`.
 const R11_IMAGE_USERADD: &str =
     "RUN useradd -M -u 1001 -g appuser -G appgrp -s '/bin/bash' -d '/home/appuser' appuser";
+
+/// The `Image` blueprint leaves out `gid` on each user the Containerfile
+/// users block creates: bootc-image-builder's osbuild `org.osbuild.users`
+/// stage calls `usermod` for a user the image already has and passes the
+/// gid as an int, which aborts the build. The groups keep their gids, the
+/// user keeps its uid, and nothing else changes; `Provisioning` writes the
+/// blueprint as before, byte for byte, and the kickstart fragment is the
+/// same under both.
+#[test]
+fn r11_image_blueprint_drops_the_user_gid() {
+    let collected = collect_users(&r11_host(), false);
+    let mut provisioning = InspectionSnapshot::new();
+    provisioning.users_groups = Some(collected.clone());
+    let image = useradd(collected, &["appuser"]);
+
+    let before = fixture("r11-fixed-ids/provisioning-blueprint.toml");
+    assert_eq!(users::render_blueprint_toml(&provisioning), before);
+
+    let toml = users::render_blueprint_toml(&image);
+    let user_block = toml_block(&toml, "customizations.user", "appuser");
+    let has = |block: &str, line: &str| block.lines().any(|l| l.trim() == line);
+    assert!(
+        !user_block.lines().any(|l| l.trim().starts_with("gid")),
+        "{toml}"
+    );
+    assert!(has(user_block, "uid = 1001"), "{toml}");
+    assert!(
+        has(
+            toml_block(&toml, "customizations.group", "appuser"),
+            "gid = 1002"
+        ),
+        "{toml}"
+    );
+    assert!(
+        has(
+            toml_block(&toml, "customizations.group", "appgrp"),
+            "gid = 1050"
+        ),
+        "{toml}"
+    );
+    let expected = before.replacen(
+        "uid = 1001\ngid = 1002\n",
+        &format!("uid = 1001\n{IMAGE_GID_COMMENT}\n"),
+        1,
+    );
+    assert_ne!(expected, before, "the fixture has the user's gid line");
+    assert_eq!(toml, expected);
+
+    assert_eq!(
+        users::render_kickstart(&image),
+        users::render_kickstart(&provisioning)
+    );
+}
+
+/// The comment the `Image` blueprint writes in place of appuser's gid.
+const IMAGE_GID_COMMENT: &str = "# No gid: the image already has appuser with gid 1002, \
+     and bootc-image-builder cannot set a gid on a user that exists.";
+
+/// Under `Image`, a user the users block refuses is not in the image, so
+/// the blueprint still creates it with its gid.
+#[test]
+fn image_blueprint_keeps_the_gid_of_a_refused_user() {
+    let mut collected = collect_users(&r11_host(), false);
+    for user in &mut collected.users {
+        user.as_object_mut()
+            .expect("object")
+            .remove("primary_group");
+    }
+    let image = useradd(collected, &["appuser"]);
+    assert!(
+        section(&image).contains("# FIXME: user appuser not created"),
+        "{}",
+        section(&image)
+    );
+    let toml = users::render_blueprint_toml(&image);
+    let user_block = toml_block(&toml, "customizations.user", "appuser");
+    assert!(
+        user_block.lines().any(|l| l.trim() == "gid = 1002"),
+        "{toml}"
+    );
+}
+
+/// `inspectah-users.ks` ends with a newline, so a kickstart that appends
+/// another file after it keeps that file's first line whole.
+#[test]
+fn users_kickstart_ends_with_a_newline() {
+    let collected = collect_users(&r11_host(), false);
+    for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+        let mut users = collected.clone();
+        users.local_user_delivery = delivery;
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(users);
+        let ks = users::render_kickstart(&snap);
+        assert!(ks.ends_with('\n'), "{delivery:?}: {ks:?}");
+        assert!(!ks.ends_with("\n\n"), "{delivery:?}: {ks:?}");
+    }
+}

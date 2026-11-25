@@ -5,15 +5,32 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use super::language_packages::sanitize_for_comment;
 use super::safety::{BareWord, has_line_break_or_non_tab_control, single_quote};
 
+/// The kickstart syntax version for the host's release, as Anaconda
+/// names it: `RHEL<major>` for RHEL and CentOS Stream, `F<release>` for
+/// Fedora. `None` when no release is recorded or its major version is
+/// not a number.
+fn kickstart_version(snap: &InspectionSnapshot) -> Option<String> {
+    let os = snap.os_release.as_ref()?;
+    let major: u32 = os.version_id.split('.').next()?.parse().ok()?;
+    match os.id.as_str() {
+        "rhel" | "centos" => Some(format!("RHEL{major}")),
+        "fedora" => Some(format!("F{major}")),
+        _ => None,
+    }
+}
+
 /// Render a kickstart suggestion file from the snapshot.
 pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
-    let mut lines = vec![
-        "#version=RHEL9".into(),
-        String::new(),
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(version) = kickstart_version(snap) {
+        lines.push(format!("#version={version}"));
+        lines.push(String::new());
+    }
+    lines.extend([
         "# Kickstart suggestion -- review and adapt for your environment".into(),
         "# These settings belong at deploy time, not baked into the image.".into(),
         String::new(),
-    ];
+    ]);
 
     // Network
     if let Some(network) = &snap.network {
@@ -182,11 +199,38 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
 mod tests {
     use super::*;
 
+    /// The `#version=` header names the host's release: RHEL and CentOS
+    /// Stream by major version, Fedora as `F<release>`. With no release
+    /// recorded, or one that is not a plain number, there is no header.
     #[test]
-    fn test_kickstart_renders() {
-        let snap = InspectionSnapshot::new();
-        let ks = render_kickstart(&snap);
-        assert!(ks.contains("#version="), "must contain version header");
+    fn test_kickstart_version_header() {
+        let rows = [
+            (Some(("rhel", "10.2")), Some("#version=RHEL10")),
+            (Some(("rhel", "9.8")), Some("#version=RHEL9")),
+            (Some(("centos", "10")), Some("#version=RHEL10")),
+            (Some(("fedora", "44")), Some("#version=F44")),
+            (Some(("rhel", "")), None),
+            (Some(("rhel", "9\n%pre")), None),
+            (None, None),
+        ];
+        for (os, header) in rows {
+            let mut snap = InspectionSnapshot::new();
+            snap.os_release = os.map(|(id, version_id)| inspectah_core::types::os::OsRelease {
+                id: id.into(),
+                version_id: version_id.into(),
+                ..Default::default()
+            });
+            let ks = render_kickstart(&snap);
+            let first = ks.lines().next().unwrap_or_default();
+            match header {
+                Some(h) => assert_eq!(first, h, "{os:?}: {ks}"),
+                None => assert!(!ks.contains("#version="), "{os:?}: {ks}"),
+            }
+            assert!(
+                ks.contains("# Kickstart suggestion"),
+                "{os:?}: the file keeps its header comment: {ks}"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,15 @@
+[[customizations.group]]
+name = "appuser"
+gid = 1002
+
+[[customizations.group]]
+name = "appgrp"
+gid = 1050
+
+[[customizations.user]]
+name = "appuser"
+uid = 1001
+gid = 1002
+home = "/home/appuser"
+shell = "/bin/bash"
+groups = ["appgrp"]

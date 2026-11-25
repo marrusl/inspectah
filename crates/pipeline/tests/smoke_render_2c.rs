@@ -487,8 +487,8 @@ fn smoke_kickstart_scheduled() {
     let snap = snapshot_with_scheduled_tasks();
     let ks = kickstart::render_kickstart(&snap);
     assert!(
-        ks.contains("#version="),
-        "must contain version header even with scheduled data"
+        ks.contains("# Kickstart suggestion"),
+        "must contain the header comment even with scheduled data"
     );
 }
 

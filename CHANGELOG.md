@@ -9,9 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking: snapshot schema 32**: a snapshot from an earlier release no longer loads in `refine` or `aggregate`, because it records a Containerfile choice per user that this release replaces. Re-scan the host.
-- **Every local user is delivered by the kickstart and blueprint**: the per-user Containerfile strategy and the per-user include on a single host are gone. One switch on the users section, Provisioning by default, can also create every local user in the Containerfile, for testing; it warns that this is not for production.
+- **Every local user is delivered by the kickstart and blueprint**: the per-user Containerfile strategy and the per-user include on a single host are gone. One switch on the users section, Provisioning by default, can also create every local user in the Containerfile, for testing; it warns that this is not for production. With that switch on, the blueprint leaves out the gid of each user the image already has, which bootc-image-builder cannot apply.
 
 ### Fixed
+- **`inspectah-users.ks` ends with a newline**: a kickstart that appends another file after it no longer joins that file's first line onto the last `user` line.
+- **`kickstart-suggestion.ks` names the scanned release**: the `#version=` header said `RHEL9` on every host; it now names the host's release, such as `RHEL10` or `F44`, and is left out when no release was recorded.
 - **Choosing a variant in fleet refine changes the exported file**: for a configuration file, drop-in or quadlet whose content differs across hosts, picking another variant and including the path still exported the most common one, and refine showed the chosen variant as excluded. The export now carries the variant you pick. Picking another variant of a language environment no longer keeps the first one included, and leaves environments of other ecosystems in the same directory as they were.
 
 ## [0.9.0-beta.8] - 2026-11-24
