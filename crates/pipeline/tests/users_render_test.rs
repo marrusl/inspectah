@@ -1373,10 +1373,19 @@ fn r11_fixture_pins_uid_and_gid() {
         lines.iter().any(|l| l.contains("groupadd -g 1050 appgrp")),
         "{block}"
     );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("RUN useradd -M -u 1001 -g appuser -G appgrp ")),
-        "{block}"
+    let useradds: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with("RUN useradd "))
+        .collect();
+    assert_eq!(
+        useradds,
+        [R11_IMAGE_USERADD],
+        "exactly one useradd, creating appuser at 1001:1002: {block}"
     );
 }
+
+/// The one `useradd` the R11 `Image` block runs: `appuser`, by name, at
+/// uid 1001 with primary group `appuser` and a member of `appgrp`.
+const R11_IMAGE_USERADD: &str =
+    "RUN useradd -M -u 1001 -g appuser -G appgrp -s '/bin/bash' -d '/home/appuser' appuser";
