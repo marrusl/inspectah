@@ -1109,6 +1109,12 @@ export interface ViewResponse extends RefinedView {
    * Containerfile, for testing.
    */
   local_user_delivery: LocalUserDelivery;
+  /**
+   * Whether the export writes a password hash kept with `preserve` into
+   * an image layer, from the users plan the audit reports read. Always
+   * present.
+   */
+  preserved_hash_in_image: boolean;
   package_groups: GroupInfo[];
   package_provenances?: Record<string, PackageProvenance>;
   session_is_sensitive: boolean;

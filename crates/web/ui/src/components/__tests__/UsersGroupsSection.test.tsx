@@ -2,7 +2,9 @@
  * The users section's one delivery switch (spec § 0): Provisioning by
  * default, Image with a "not recommended for production" warning, and a
  * notice, said once, when Image puts a preserved password hash into an
- * image layer. The user cards have no per-user include or strategy.
+ * image layer. That notice follows the view's `preserved_hash_in_image`,
+ * which Rust derives from the users plan the audit reports read, never the
+ * password choices alone. The user cards have no per-user include or strategy.
  * Rendered through MainContent, the owner of the section's guards.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -43,10 +45,12 @@ const HASH_NOTICE = /written into an image layer/i;
 function view(
   delivery: LocalUserDelivery,
   users: UserDecision[] = [ALICE, BOB],
+  preservedHashInImage = false,
 ): ViewResponse {
   return emptyView({
     users_groups_decisions: users,
     local_user_delivery: delivery,
+    preserved_hash_in_image: preservedHashInImage,
   });
 }
 
@@ -95,21 +99,27 @@ describe("UsersGroupsSection local user delivery", () => {
     ).toBeInTheDocument();
   });
 
-  // Rows: (delivery, alice's password choice, whether the hash notice shows).
-  const hashRows: [LocalUserDelivery, UserDecision["password_choice"], boolean][] =
-    [
-      ["image", "preserve", true],
-      ["provisioning", "preserve", false],
-      ["image", "none", false],
-      ["image", "new", false],
-    ];
+  // Rows: (case, delivery, alice's and bob's password choices, the view's
+  // preserved_hash_in_image as Rust projects it for that case). The notice
+  // shows, once, exactly when the flag is true.
+  type Choice = UserDecision["password_choice"];
+  const hashRows: [string, LocalUserDelivery, Choice, Choice, boolean][] = [
+    ["an accepted preserve user", "image", "preserve", "none", true],
+    ["a refused preserve user only", "image", "preserve", "none", false],
+    ["a preserve user with no crypt hash", "image", "preserve", "none", false],
+    ["accepted and refused preserve users", "image", "preserve", "preserve", true],
+    ["provisioning", "provisioning", "preserve", "preserve", false],
+    ["no preserve user", "image", "none", "new", false],
+  ];
   it.each(hashRows)(
-    "with %s and alice at %s, the hash notice shows: %s",
-    (delivery, choice, shown) => {
-      const alice = { ...ALICE, password_choice: choice };
-      const bob = { ...BOB, password_choice: choice };
-      render(<MainContent {...props(view(delivery, [alice, bob]))} />);
-      expect(screen.queryAllByText(HASH_NOTICE)).toHaveLength(shown ? 1 : 0);
+    "%s (%s): the hash notice shows only when the view says so",
+    (_case, delivery, aliceChoice, bobChoice, written) => {
+      const alice = { ...ALICE, password_choice: aliceChoice };
+      const bob = { ...BOB, password_choice: bobChoice };
+      render(
+        <MainContent {...props(view(delivery, [alice, bob], written))} />,
+      );
+      expect(screen.queryAllByText(HASH_NOTICE)).toHaveLength(written ? 1 : 0);
     },
   );
 

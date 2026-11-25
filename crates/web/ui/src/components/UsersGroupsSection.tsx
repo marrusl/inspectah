@@ -27,6 +27,12 @@ export interface UsersGroupsSectionProps {
   users: UserDecision[];
   /** The section's delivery switch, from the view. */
   localUserDelivery: LocalUserDelivery;
+  /**
+   * Whether the export writes a preserved password hash into an image
+   * layer, from the view: the users plan decides, not the password
+   * choices, so a refused user or one with no crypt hash does not count.
+   */
+  preservedHashInImage: boolean;
   sessionIsSensitive: boolean;
   onViewUpdate: (view: ViewResponse) => void;
   onMutationError: (err: Error) => void;
@@ -70,6 +76,7 @@ const toError = (err: unknown) =>
 export function UsersGroupsSection({
   users,
   localUserDelivery,
+  preservedHashInImage,
   sessionIsSensitive,
   onViewUpdate,
   onMutationError,
@@ -146,10 +153,6 @@ export function UsersGroupsSection({
   );
 
   const image = localUserDelivery === "image";
-  // Under Image, a hash kept with "Keep existing password" goes into an
-  // image layer (spec § 0). Said once, whichever users it is for.
-  const preservedHashInImage =
-    image && users.some((u) => u.password_choice === "preserve");
   const deliveryIsPending = deliveryPending.has(DELIVERY_KEY);
   const shownDeliveryFailure = deliveryFailure.get(DELIVERY_KEY);
 
@@ -251,6 +254,8 @@ export function UsersGroupsSection({
             users from the kickstart or blueprint.
           </Alert>
         )}
+        {/* A hash kept with "Keep existing password" goes into an image
+            layer (spec § 0). Said once, whichever users it is for. */}
         {preservedHashInImage && (
           <Alert
             variant="warning"

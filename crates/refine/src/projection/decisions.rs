@@ -13,6 +13,7 @@ use inspectah_pipeline::render::not_carried::{
     NotCarriedPackage, not_carried_notice_for, not_carried_packages,
 };
 use inspectah_pipeline::render::tmpfiles_accounts::missing_owners;
+use inspectah_pipeline::render::users::preserved_hash_in_image;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::units::{
@@ -84,6 +85,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let tmpfiles_missing_owners = missing_owners(&snap);
 
     // Users/groups from projected snapshot
+    let preserved_hash_in_image = preserved_hash_in_image(&snap);
     let local_user_delivery = snap
         .users_groups
         .as_ref()
@@ -119,6 +121,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         version_changes,
         users_groups,
         local_user_delivery,
+        preserved_hash_in_image,
         is_sensitive,
         baseline_summary,
         not_carried,

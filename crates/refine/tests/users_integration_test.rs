@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_refine::session::RefineSession;
@@ -251,6 +252,63 @@ fn set_local_user_delivery_round_trips() {
         !containerfile.contains("# === Users and Groups ==="),
         "after undo: no users block, got:\n{containerfile}"
     );
+}
+
+/// The preserved-hash disclosure has one source, the users plan: the flag
+/// refine projects for its notice, the notice in the exported Markdown
+/// audit and the one in the HTML audit report of the same projected
+/// snapshot agree, through the switch, a password change and undo. The
+/// refine export leaves the HTML report out, so it is rendered here.
+#[test]
+fn preserved_hash_disclosure_agrees_across_refine_and_both_audits() {
+    const NOTICE: &str = "written into an image layer";
+    let agree = |session: &RefineSession, written: bool, step: &str| {
+        assert_eq!(
+            session.decisions().preserved_hash_in_image,
+            written,
+            "{step}: the projected flag"
+        );
+        let tempdir = tempfile::tempdir().unwrap();
+        let tarball_path = tempdir.path().join("output.tar.gz");
+        session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball_path)
+            .unwrap();
+        let markdown = read_tarball_file(&tarball_path, "output/audit-report.md");
+        let html = inspectah_pipeline::render::report::render_report(
+            &session.snapshot_projected(),
+            &RenderContext { target: None },
+        );
+        for (report, audit) in [("audit-report.md", markdown), ("audit-report.html", html)] {
+            assert_eq!(
+                audit.matches(NOTICE).count(),
+                usize::from(written),
+                "{step}, {report}:\n{audit}"
+            );
+        }
+    };
+
+    // alice is at preserve with a crypt hash.
+    let mut session = RefineSession::new(snapshot_with_alice());
+    agree(&session, false, "provisioning");
+
+    session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        })
+        .unwrap();
+    agree(&session, true, "image, alice at preserve");
+
+    session
+        .apply(RefinementOp::UserPassword(UserPasswordOp::None {
+            username: "alice".into(),
+        }))
+        .unwrap();
+    agree(&session, false, "image, alice at none");
+
+    session.undo().unwrap();
+    agree(&session, true, "after undo");
 }
 
 // ---------------------------------------------------------------------------

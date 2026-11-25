@@ -6507,12 +6507,19 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
 
 /// The users section's delivery switch: the view carries it, the route
 /// sets it and undo restores it; a value other than `provisioning` or
-/// `image` is a bad request.
+/// `image` is a bad request. The view's preserved-hash flag follows it.
 #[tokio::test]
 async fn local_user_delivery_route_sets_the_section_switch() {
     let mut snap = InspectionSnapshot::new();
     snap.users_groups = Some(UserGroupSection {
-        users: vec![serde_json::json!({"name": "admin", "uid": 1000})],
+        users: vec![serde_json::json!({
+            "name": "admin",
+            "uid": 1000,
+            "primary_group": "admin",
+            "group_gids": {"admin": 1000},
+            "password_choice": "preserve",
+            "password_hash": "$6$adminsalt$AdminHashForTheImageLayer"
+        })],
         ..Default::default()
     });
     let app = app(Arc::new(AppState {
@@ -6522,6 +6529,7 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     let (status, view) = get_json(&app, "/api/view").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(view["local_user_delivery"], "provisioning");
+    assert_eq!(view["preserved_hash_in_image"], false);
 
     let (status, view) = post_json(
         &app,
@@ -6531,6 +6539,8 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     .await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["local_user_delivery"], "image");
+    // The image writes admin's preserved hash: the view says so.
+    assert_eq!(view["preserved_hash_in_image"], true);
 
     let (status, body) = post_json(
         &app,
@@ -6544,4 +6554,5 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     assert_eq!(status, StatusCode::OK);
     let (_, view) = get_json(&app, "/api/view").await;
     assert_eq!(view["local_user_delivery"], "provisioning");
+    assert_eq!(view["preserved_hash_in_image"], false);
 }

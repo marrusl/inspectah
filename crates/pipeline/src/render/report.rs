@@ -35,6 +35,7 @@ use super::sysctl_report::{
     VENDOR_CARRIED_LINE, VENDOR_LABEL, VENDOR_NO_CONFIG_ENTRY_LINE, VENDOR_NOT_CARRIED_LINE,
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, line_link_target, sysctl_report,
 };
+use super::users::{PRESERVED_HASH_NOTICE, preserved_hash_in_image};
 
 /// Advisory discriminant for synthesized orphan full-shadow entries. Not an
 /// `AdvisoryType` variant — the finding lives on the drop-in's `shadow_type`,
@@ -1081,6 +1082,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         Some(LocalUserDelivery::Image) => "image",
         _ => "provisioning",
     };
+    // The same plan-derived notice the Markdown audit states, said once.
+    let preserved_hash_notice = preserved_hash_in_image(snap).then_some(PRESERVED_HASH_NOTICE);
     let users_state = section_state(InspectorId::UsersGroups, &snap.completeness);
     let users_state_str = match users_state {
         SectionState::Normal => "normal",
@@ -1352,6 +1355,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         users_list => users_list_val,
         users_count,
         local_user_delivery,
+        preserved_hash_notice,
         users_state => users_state_str,
         // Warnings (always rendered)
         warnings_list => warnings_list_val,

@@ -209,6 +209,7 @@ expression: json
       }
     }
   ],
+  "preserved_hash_in_image": false,
   "quadlets": [
     {
       "content": "[Container]\nImage=quay.io/myorg/myapp:latest",

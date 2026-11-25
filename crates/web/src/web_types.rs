@@ -692,6 +692,10 @@ pub struct ViewResponse {
     /// The users section's delivery switch. Always present;
     /// `provisioning` when the snapshot has no users section.
     pub local_user_delivery: LocalUserDelivery,
+    /// Whether the export writes a password hash kept with `preserve`
+    /// into an image layer, from the users plan the audit reports read:
+    /// refine's notice shows exactly when this is true. Always present.
+    pub preserved_hash_in_image: bool,
     pub package_groups: Vec<GroupInfo>,
     /// Per-package provenance keyed by `"name.arch"` for packages that appear
     /// in the individual zone due to group rendering decisions.

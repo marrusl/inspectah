@@ -10,8 +10,11 @@ default, the plan is empty, so `creates_user` and `guaranteed_gid` answer
 nothing and a tmpfiles.d line names no local account. On a single host the
 per-user `include` is not read anywhere (`included_users`); a fleet
 aggregate (`aggregate_meta` set) still honours it. A preserved password hash
-under `Image` goes into an image layer, and the audit report says so once
-(`writes_preserved_hash`). Ask the plan, never a per-user field.
+under `Image` goes into an image layer, and the Markdown audit, the HTML
+report and refine (the view's `preserved_hash_in_image`) each say so once,
+all from `users::preserved_hash_in_image`: only an accepted user with a
+crypt hash counts, so a refused user or one with no hash draws no notice.
+Ask the plan, never a per-user field or the password choices alone.
 
 Anything that renders account commands for a RHEL bootc image (the
 Containerfile's users block in `crates/pipeline/src/render/users.rs`, and

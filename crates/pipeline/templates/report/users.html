@@ -49,5 +49,10 @@
 {% else %}
 <p class="empty-state">No user accounts detected</p>
 {% endif %}
+{#- Outside the table's condition, as in the Markdown audit: the users plan
+    decides, not which rows the table lists. -#}
+{%- if preserved_hash_notice %}
+<p class="preserved-hash-notice"><strong>Warning:</strong> {{ preserved_hash_notice }}</p>
+{% endif %}
 
 {% endcall %}

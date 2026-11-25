@@ -413,6 +413,15 @@ pub(crate) const PRESERVED_HASH_NOTICE: &str = "Local user delivery is set to Im
      who can pull the image can read it. Deliver users at provisioning to keep \
      hashes out of the image.";
 
+/// Whether the export writes a password hash kept with `preserve` into an
+/// image layer: delivery is `Image` and the users plan accepts at least
+/// one user with a preserved crypt hash. The one source for the notice in
+/// both audit reports and in refine, so a refused user, or one with no
+/// crypt hash, never draws it.
+pub fn preserved_hash_in_image(snap: &InspectionSnapshot) -> bool {
+    ContainerfileUserPlan::from_snapshot(snap).writes_preserved_hash()
+}
+
 /// The next lines of the block: what happens to these accounts on a host
 /// that changed `/etc/passwd` or `/etc/group` locally.
 const UPDATE_COMMENT: [&str; 4] = [

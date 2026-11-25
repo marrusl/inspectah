@@ -30,6 +30,7 @@ export function emptyView(overrides: Partial<ViewResponse> = {}): ViewResponse {
     tuned: [],
     users_groups_decisions: [],
     local_user_delivery: "provisioning",
+    preserved_hash_in_image: false,
     package_groups: [],
     session_is_sensitive: false,
     not_carried_packages: [],

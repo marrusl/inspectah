@@ -54,6 +54,9 @@ pub struct DecisionProjection {
     /// The users section's delivery switch, `Provisioning` when the
     /// snapshot has no users section.
     pub local_user_delivery: LocalUserDelivery,
+    /// Whether the export writes a password hash kept with `preserve`
+    /// into an image layer, from the users plan the audit reports read.
+    pub preserved_hash_in_image: bool,
     pub is_sensitive: bool,
     pub baseline_summary: Option<BaselineSummary>,
     /// The packages the export leaves out as not carried, as its

@@ -515,6 +515,7 @@
       }
     }
   ],
+  "preserved_hash_in_image": false,
   "quadlets": [],
   "repo_groups": [
     {

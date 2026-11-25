@@ -111,6 +111,7 @@
   "not_carried_packages": [],
   "package_groups": [],
   "packages": [],
+  "preserved_hash_in_image": false,
   "quadlets": [],
   "repo_groups": [],
   "repo_owned": [],

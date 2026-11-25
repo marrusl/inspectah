@@ -584,6 +584,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         tuned,
         users_groups_decisions: decisions.users_groups.clone(),
         local_user_delivery: decisions.local_user_delivery,
+        preserved_hash_in_image: decisions.preserved_hash_in_image,
         package_groups,
         package_provenances,
         not_carried_packages: decisions.not_carried.clone(),

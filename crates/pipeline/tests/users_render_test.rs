@@ -1060,7 +1060,7 @@ const HASH_NOTICE: &str = "written into an image layer";
 /// both delivery values, and a single host ignores a user's
 /// `include: false`; the Containerfile users block exists only under
 /// `Image`, with its warning; `Image` with a `preserve` password adds the
-/// audit report's hash notice once. In a fleet aggregate `include: false`
+/// hash notice once to each audit report, Markdown and HTML. In a fleet aggregate `include: false`
 /// still drops the user from all three.
 ///
 /// Rows: (delivery, aggregate, alice's password choice).
@@ -1163,11 +1163,115 @@ fn t36_local_user_delivery() {
             image,
             "{case}: {containerfile}"
         );
-        let audit = std::fs::read_to_string(dir.path().join("audit-report.md")).expect("read");
+        let notices = usize::from(image && choice == "preserve");
+        for report in ["audit-report.md", "audit-report.html"] {
+            let audit = std::fs::read_to_string(dir.path().join(report)).expect("read");
+            assert_eq!(
+                audit.matches(HASH_NOTICE).count(),
+                notices,
+                "{case}, {report}: {audit}"
+            );
+        }
+    }
+}
+
+/// Which of T36's preserved hashes the users plan writes.
+#[derive(Debug, Clone, Copy)]
+enum HashCase {
+    /// alice at `preserve` with a crypt hash: the plan writes it.
+    Accepted,
+    /// alice at `preserve` with a crypt hash, but refused: her primary
+    /// group has no entry, so the block creates no alice.
+    RefusedOnly,
+    /// alice at `preserve` with no hash recorded.
+    MissingHash,
+    /// alice at `preserve` with a value that is not a crypt hash.
+    NotCrypt,
+    /// alice accepted and carol refused, both at `preserve` with a hash.
+    Mixed,
+}
+
+/// T36, the hash notice: it follows the users plan, not the password
+/// choice. It shows, once, exactly when delivery is `Image` and an
+/// accepted user's preserved crypt hash is written into the image, and
+/// the Markdown audit, the HTML audit and the flag refine reads agree.
+///
+/// Rows: (delivery, case, whether the image holds a preserved hash).
+#[test]
+fn t36_hash_notice_follows_the_users_plan() {
+    let exec = spec_host().with_file(
+        "/etc/shadow",
+        &format!("alice:{ALICE_HASH}:19000:0:99999:7:::\n"),
+    );
+    let collected = collect_users_with(
+        &exec,
+        UserGroupOptions {
+            preserve_password_hashes: true,
+            ..Default::default()
+        },
+    );
+
+    let rows = [
+        (LocalUserDelivery::Image, HashCase::Accepted, true),
+        (LocalUserDelivery::Provisioning, HashCase::Accepted, false),
+        (LocalUserDelivery::Image, HashCase::RefusedOnly, false),
+        (LocalUserDelivery::Image, HashCase::MissingHash, false),
+        (LocalUserDelivery::Image, HashCase::NotCrypt, false),
+        (LocalUserDelivery::Image, HashCase::Mixed, true),
+        (LocalUserDelivery::Provisioning, HashCase::Mixed, false),
+    ];
+    for (delivery, hash_case, written) in rows {
+        let case = format!("{delivery:?}, {hash_case:?}");
+        let mut users = collected.clone();
+        users
+            .users
+            .retain(|u| u["name"] == "alice" || u["name"] == "carol");
+        for user in &mut users.users {
+            let alice = user["name"] == "alice";
+            if alice {
+                user["password_choice"] = serde_json::json!("preserve");
+            }
+            match hash_case {
+                HashCase::Accepted => {}
+                HashCase::RefusedOnly if alice => {
+                    user.as_object_mut()
+                        .expect("object")
+                        .remove("primary_group");
+                }
+                HashCase::MissingHash if alice => user["password_hash"] = serde_json::json!(""),
+                HashCase::NotCrypt if alice => user["password_hash"] = serde_json::json!("!!"),
+                HashCase::Mixed if !alice => {
+                    user["password_choice"] = serde_json::json!("preserve");
+                    user["password_hash"] = serde_json::json!(ALICE_HASH);
+                    user.as_object_mut()
+                        .expect("object")
+                        .remove("primary_group");
+                }
+                _ => {}
+            }
+        }
+        users.local_user_delivery = delivery;
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(users);
+
+        assert_eq!(users::preserved_hash_in_image(&snap), written, "{case}");
+        let block = section(&snap);
         assert_eq!(
-            audit.matches(HASH_NOTICE).count(),
-            usize::from(image && choice == "preserve"),
-            "{case}: {audit}"
+            block.contains(&format!("'alice:{ALICE_HASH}'")),
+            written,
+            "{case}: the block writes alice's hash: {block}"
         );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+            .expect("render");
+        for report in ["audit-report.md", "audit-report.html"] {
+            let audit = std::fs::read_to_string(dir.path().join(report)).expect("read");
+            assert_eq!(
+                audit.matches(HASH_NOTICE).count(),
+                usize::from(written),
+                "{case}, {report}: {audit}"
+            );
+        }
     }
 }

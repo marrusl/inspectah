@@ -29,7 +29,7 @@ use super::sysctl_report::{
     VENDOR_CARRIED_LINE, VENDOR_LABEL, VENDOR_NO_CONFIG_ENTRY_LINE, VENDOR_NOT_CARRIED_LINE,
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, VendorLine, fill, line_link_target, sysctl_report,
 };
-use super::users::{ContainerfileUserPlan, PRESERVED_HASH_NOTICE};
+use super::users::{PRESERVED_HASH_NOTICE, preserved_hash_in_image};
 use crate::section_group::SectionGroup;
 
 /// Advisory entry for the Advisories section within a group.
@@ -1209,7 +1209,7 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
             });
             lines.push(String::new());
         }
-        if ContainerfileUserPlan::from_snapshot(snap).writes_preserved_hash() {
+        if preserved_hash_in_image(snap) {
             lines.push(format!("**Warning:** {PRESERVED_HASH_NOTICE}"));
             lines.push(String::new());
         }

@@ -357,6 +357,7 @@
   },
   "tuned": [],
   "local_user_delivery": "image",
+  "preserved_hash_in_image": false,
   "users_groups_decisions": [
     {
       "name": "testuser",
