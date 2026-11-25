@@ -438,14 +438,24 @@ impl Executor for RealExecutor {
     }
 
     fn file_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-        let meta = std::fs::metadata(path)?;
-        Ok(FileMetadata {
-            mode: meta.mode(),
-            size: meta.size(),
-            dev: meta.dev(),
-            ino: meta.ino(),
-            nlink: meta.nlink(),
-        })
+        Ok(file_metadata_of(&std::fs::metadata(path)?))
+    }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        Ok(file_metadata_of(&std::fs::symlink_metadata(path)?))
+    }
+}
+
+/// The fields of `stat` or `lstat` the executor reports.
+fn file_metadata_of(meta: &std::fs::Metadata) -> FileMetadata {
+    FileMetadata {
+        mode: meta.mode(),
+        size: meta.size(),
+        dev: meta.dev(),
+        ino: meta.ino(),
+        nlink: meta.nlink(),
+        uid: meta.uid(),
+        gid: meta.gid(),
     }
 }
 
@@ -519,6 +529,32 @@ mod tests {
         let proc = exec.mount_id(Path::new("/proc")).expect("a mount id");
         assert_ne!(exec.mount_id(Path::new("/")), Some(proc));
         assert_eq!(exec.mount_id(&tmp.path().join("missing")), None);
+    }
+
+    /// `symlink_metadata` reports a link as itself and `file_metadata`
+    /// the file it points at; both carry the owner ids, here the
+    /// process's own.
+    #[test]
+    fn symlink_metadata_reads_the_link_and_file_metadata_its_target() {
+        let exec = RealExecutor::new();
+        let tmp = tempfile::tempdir().expect("a temp directory");
+        let target = tmp.path().join("target.conf");
+        let link = tmp.path().join("link.conf");
+        std::fs::write(&target, "content").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // SAFETY: geteuid() and getegid() are plain syscalls with no
+        // preconditions or invariants.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+
+        let lstat = exec.symlink_metadata(&link).unwrap();
+        assert!(lstat.is_symlink());
+        assert!(!lstat.is_regular());
+        let stat = exec.file_metadata(&link).unwrap();
+        assert!(stat.is_regular());
+        assert_eq!(stat.size, "content".len() as u64);
+        for meta in [lstat, stat] {
+            assert_eq!((meta.uid, meta.gid), (uid, gid));
+        }
     }
 
     #[test]

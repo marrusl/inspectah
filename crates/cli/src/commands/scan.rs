@@ -1679,6 +1679,16 @@ VARIANT_ID="workstation"
                 "not found",
             ))
         }
+
+        fn symlink_metadata(
+            &self,
+            _path: &std::path::Path,
+        ) -> Result<inspectah_core::traits::executor::FileMetadata, std::io::Error> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "not found",
+            ))
+        }
     }
 
     impl inspectah_core::traits::executor::HostRead for ScanTestExecutor {

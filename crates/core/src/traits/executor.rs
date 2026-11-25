@@ -27,8 +27,9 @@ pub enum FileKind {
     Special,
 }
 
-/// What `stat` says of the file a path resolves to, read without opening
-/// it ([`Executor::file_metadata`]).
+/// What `stat` says of the file a path resolves to
+/// ([`Executor::file_metadata`]), or `lstat` of the path itself
+/// ([`Executor::symlink_metadata`]), read without opening it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileMetadata {
     /// `st_mode`: the file type bits and the permission bits.
@@ -37,6 +38,10 @@ pub struct FileMetadata {
     pub dev: u64,
     pub ino: u64,
     pub nlink: u64,
+    /// `st_uid`: the owner's numeric user id.
+    pub uid: u32,
+    /// `st_gid`: the owner's numeric group id.
+    pub gid: u32,
 }
 
 /// The file type bits of `st_mode`.
@@ -45,6 +50,8 @@ const S_IFMT: u32 = 0o170_000;
 const S_IFREG: u32 = 0o100_000;
 /// The file type of a directory in `st_mode`.
 const S_IFDIR: u32 = 0o040_000;
+/// The file type of a symbolic link in `st_mode`.
+const S_IFLNK: u32 = 0o120_000;
 /// The permission bits of `st_mode`, setuid, setgid and sticky included.
 const PERMISSION_BITS: u32 = 0o7777;
 
@@ -57,6 +64,12 @@ impl FileMetadata {
     /// Whether the path resolves to a directory.
     pub fn is_directory(&self) -> bool {
         self.mode & S_IFMT == S_IFDIR
+    }
+
+    /// Whether the path is a symbolic link, which only
+    /// [`Executor::symlink_metadata`] reports.
+    pub fn is_symlink(&self) -> bool {
+        self.mode & S_IFMT == S_IFLNK
     }
 
     /// The permission bits alone, as `chmod` takes them.
@@ -129,9 +142,14 @@ pub trait Executor: Send + Sync {
     fn resolve_final_target(&self, path: &Path) -> io::Result<PathBuf>;
 
     /// `stat`, following symlinks: type and permission bits, size, device,
-    /// inode and link count of the file the path resolves to, without
-    /// opening it.
+    /// inode, link count and owner ids of the file the path resolves to,
+    /// without opening it.
     fn file_metadata(&self, path: &Path) -> io::Result<FileMetadata>;
+
+    /// `lstat`: as [`file_metadata`](Executor::file_metadata), but a final
+    /// symlink is reported as the link itself, with its own owner ids, not
+    /// followed. Links above the final component are followed.
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata>;
 }
 
 /// A host executor the machine-state read gate can wrap

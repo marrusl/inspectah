@@ -674,7 +674,16 @@ impl Executor for RootedHost {
             dev: meta.dev(),
             ino: meta.ino(),
             nlink: meta.nlink(),
+            uid: meta.uid(),
+            gid: meta.gid(),
         })
+    }
+
+    fn symlink_metadata(
+        &self,
+        _path: &Path,
+    ) -> std::io::Result<inspectah_core::traits::executor::FileMetadata> {
+        unimplemented!("the inventory does not lstat a path")
     }
 }
 

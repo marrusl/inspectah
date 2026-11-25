@@ -15,6 +15,13 @@ const DEFAULT_FILE_MODE: u32 = 0o100_644;
 /// The mode a registered directory reports.
 const DIRECTORY_MODE: u32 = 0o040_755;
 
+/// The mode a registered link reports to `symlink_metadata`:
+/// `lrwxrwxrwx`, as Linux gives every symlink.
+const SYMLINK_MODE: u32 = 0o120_777;
+
+/// The owner ids a path reports when no test set them: `root:root`.
+const DEFAULT_OWNER: (u32, u32) = (0, 0);
+
 /// The one device every mock path is on.
 const MOCK_DEV: u64 = 1;
 
@@ -53,6 +60,9 @@ pub struct MockExecutor {
     hard_links: HashMap<String, String>,
     /// Permission and type bits a test set for a file.
     modes: HashMap<String, u32>,
+    /// Owner ids (uid, gid) a test set for a path: a file, a directory or
+    /// a link itself.
+    owners: HashMap<String, (u32, u32)>,
     /// Every `read_file`, `read_head` and `open_read` call, in order.
     read_log: Mutex<Vec<ReadRecord>>,
     dirs: HashMap<String, Vec<String>>,
@@ -115,6 +125,7 @@ impl MockExecutor {
             files: HashMap::new(),
             hard_links: HashMap::new(),
             modes: HashMap::new(),
+            owners: HashMap::new(),
             read_log: Mutex::new(Vec::new()),
             dirs: HashMap::new(),
             raw_dir_entries: HashMap::new(),
@@ -171,6 +182,19 @@ impl MockExecutor {
     pub fn with_file_mode(mut self, path: &str, mode: u32) -> Self {
         self.modes.insert(path.to_string(), mode);
         self
+    }
+
+    /// Set the owner ids `file_metadata` and `symlink_metadata` report for
+    /// a registered path. On a link they are the link's own, which only
+    /// `symlink_metadata` reports; `file_metadata` reports its target's.
+    pub fn with_owner(mut self, path: &str, uid: u32, gid: u32) -> Self {
+        self.owners.insert(path.to_string(), (uid, gid));
+        self
+    }
+
+    /// The owner ids registered for `path`, or [`DEFAULT_OWNER`].
+    fn owner_of(&self, path: &str) -> (u32, u32) {
+        self.owners.get(path).copied().unwrap_or(DEFAULT_OWNER)
     }
 
     /// Every `read_file`, `read_head` and `open_read` call so far, in order.
@@ -268,12 +292,15 @@ impl MockExecutor {
         } else {
             DEFAULT_FILE_MODE
         };
+        let (uid, gid) = DEFAULT_OWNER;
         Ok(FileMetadata {
             mode,
             size: 0,
             dev: MOCK_DEV,
             ino: mock_inode(&String::from_utf8_lossy(bytes)),
             nlink: 1,
+            uid,
+            gid,
         })
     }
 
@@ -601,12 +628,40 @@ impl Executor for MockExecutor {
             .bind_mounts
             .get(&canonical)
             .map_or(canonical.as_str(), |(source, _)| source.as_str());
+        let (uid, gid) = self.owner_of(&canonical);
         Ok(FileMetadata {
             mode,
             size,
             dev: MOCK_DEV,
             ino: mock_inode(inode_of),
             nlink,
+            uid,
+            gid,
+        })
+    }
+
+    /// As `lstat`: every component but the last is resolved through
+    /// registered links. A link there is reported as itself, with the
+    /// owner registered at its own path; anything else as
+    /// `file_metadata` reports it.
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        if path.to_str().is_none() {
+            return self.raw_metadata(path);
+        }
+        let physical = self.resolve(path, false)?;
+        let key = physical.to_str().unwrap_or("");
+        let Some(target) = self.links.get(key) else {
+            return self.file_metadata(&physical);
+        };
+        let (uid, gid) = self.owner_of(key);
+        Ok(FileMetadata {
+            mode: SYMLINK_MODE,
+            size: target.len() as u64,
+            dev: MOCK_DEV,
+            ino: mock_inode(key),
+            nlink: 1,
+            uid,
+            gid,
         })
     }
 }
@@ -975,6 +1030,73 @@ mod tests {
             let err = mock.read_link(Path::new(path)).unwrap_err();
             assert_eq!(err.kind(), kind, "{path}");
         }
+    }
+
+    /// A planted owner reports through both calls; a planted link is a
+    /// link to `symlink_metadata` and its target to `file_metadata`; an
+    /// unplanted owner is root.
+    #[test]
+    fn test_mock_owner_ids_and_link_metadata() {
+        let mock = MockExecutor::new()
+            .with_file("/etc/app/app.conf", "x")
+            .with_owner("/etc/app/app.conf", 985, 25)
+            .with_link("/etc/app/current.conf", "app.conf")
+            .with_owner("/etc/app/current.conf", 7, 8)
+            .with_dir("/etc/app", vec!["app.conf", "current.conf"]);
+        let file = Path::new("/etc/app/app.conf");
+        for meta in [
+            mock.file_metadata(file).unwrap(),
+            mock.symlink_metadata(file).unwrap(),
+        ] {
+            assert!(meta.is_regular());
+            assert_eq!((meta.uid, meta.gid), (985, 25));
+        }
+
+        let link = Path::new("/etc/app/current.conf");
+        let lstat = mock.symlink_metadata(link).unwrap();
+        assert!(lstat.is_symlink());
+        assert_eq!((lstat.uid, lstat.gid), (7, 8));
+        let stat = mock.file_metadata(link).unwrap();
+        assert!(stat.is_regular());
+        assert_eq!((stat.uid, stat.gid), (985, 25));
+
+        let dir = mock.symlink_metadata(Path::new("/etc/app")).unwrap();
+        assert!(dir.is_directory());
+        assert_eq!((dir.uid, dir.gid), (0, 0));
+        assert_eq!(
+            mock.symlink_metadata(Path::new("/etc/app/missing.conf"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+    }
+
+    /// The machine-state gate passes `symlink_metadata` through to the
+    /// host, as it does `file_metadata`.
+    #[test]
+    fn test_screened_symlink_metadata_passes_through() {
+        let mock = MockExecutor::new()
+            .with_file("/etc/app.conf", "x")
+            .with_owner("/etc/app.conf", 985, 25)
+            .with_link("/etc/app-link.conf", "/etc/app.conf")
+            .with_dir("/etc", vec!["app.conf", "app-link.conf"]);
+        let gate = inspectah_core::machine_state::ScreenedExecutor::new(&mock);
+        for path in ["/etc/app.conf", "/etc/app-link.conf"] {
+            let path = Path::new(path);
+            assert_eq!(
+                gate.symlink_metadata(path).unwrap(),
+                mock.symlink_metadata(path).unwrap()
+            );
+            assert_eq!(
+                gate.file_metadata(path).unwrap(),
+                mock.file_metadata(path).unwrap()
+            );
+        }
+        assert!(
+            gate.symlink_metadata(Path::new("/etc/app-link.conf"))
+                .unwrap()
+                .is_symlink()
+        );
     }
 
     #[test]

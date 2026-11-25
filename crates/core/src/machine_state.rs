@@ -1675,6 +1675,10 @@ impl Executor for ScreenedExecutor<'_> {
     fn file_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
         self.inner.file_metadata(path)
     }
+
+    fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
+        self.inner.symlink_metadata(path)
+    }
 }
 
 // ---------------------------------------------------------------------------
