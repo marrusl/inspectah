@@ -23,7 +23,9 @@
 
 Each landing compiles, passes the workspace suite, and stands alone: nothing in it depends on a later one. After Landing 2 a render of the same host produces the same Containerfile, tarball and reports as before it, except the `/var` parents the dedup now keeps.
 
-**If R11 fails** (Task 2), stop: Landing 2 does not start, and decision 13.5 goes back to the project owner.
+**If R11's fixed-id checks fail** (Task 2), stop: Landing 2 does not start, and decision 13.5 goes back to the project owner. A failure of its `Image` tolerance check is a defect in § 0, reported against decision 13.4, and Landing 2 starts only on the project owner's call.
+
+**Interim fleet state.** The work lands on `main` landing by landing. Between Landing 3 and the convergence spec, a fleet export renders every carried file `0600 root:root` with notice rows (§ 5.1, no record is `Unknown`). Accepted (Mark Russell, 2026-11-25): publishing happens only on tags, and the convergence spec gates the 0.9.1-beta.1 tag, so no release carries the interim state. The interim gets no changelog entry. Task 11's `aggregate_interim_fails_closed` pins it until convergence replaces it.
 
 ## Worktrees and landing
 
@@ -38,18 +40,18 @@ Each landing compiles, passes the workspace suite, and stands alone: nothing in 
 
 ## Lanes
 
-- **Rust lane** (default): core, collect, pipeline, refine, cli, and the web crate's Rust tests.
-- **Kit lane** (web frontend, report templates, Axum handlers): Task 1 step group B (the users section switch and its warning, removing the card's checkbox and strategy radios, `setUserStrategy`, the handler and route swap, e2e fixtures); Task 10's two web adapters (`crates/web/src/adapter.rs`, `crates/web/src/aggregate_handlers.rs`, no API change); Task 17's HTML report rows; Task 18 (row detail and notice rows in the refine UI).
+- **Rust lane** (default): core, collect, pipeline, refine, cli, and the web crate's Rust tests. Task 1 step group A also does the handler and route swap in `crates/web/src/{handlers.rs,lib.rs}`: removing `RefinementOp::UserStrategy` breaks the handler until it changes, so the swap belongs to the commit that removes the op.
+- **Kit lane** (web frontend, report templates, Axum handlers): Task 1 step group B (the users section switch, its warning and the `preserve` hash notice, removing the card's checkbox and strategy radios, `setUserStrategy`, e2e fixtures); Task 10's two web adapters (`crates/web/src/adapter.rs`, `crates/web/src/aggregate_handlers.rs`, no API change); Task 17's HTML report rows; Task 18 (row detail and notice rows in the refine UI).
 
 ## Real-host tasks
 
 | Task | Hosts | What runs |
 |---|---|---|
-| 2 (R11, gate) | rhel10, and rhel9 if both install routes are available there | local user `appuser` uid 1001 gid 1002, group `appgrp` gid 1050 on the source host; scan, export, build the image; install once through the image builder's blueprint and once through a kickstart; `getent` checks. Repeat with the switch at `Image` |
-| 20 (builds) | rhel9 and rhel10 | driftify-prepared fixtures for each case, `inspectah scan`, `podman build` of the generated Containerfile on each release's `rhel-bootc` base, `stat` and `runuser` inside the built image: R1 to R4, R5 (build half), R6, R7, R9, R10, R12, R18 |
-| 21 (booted) | rhel9 and rhel10 bootc hosts | install Task 20's images and check the merge, `systemd-sysusers` at boot and the composefs mount, across reboots and `bootc switch`/upgrade: R5 (booted half), R8, R13 to R17, R19 |
+| 2 (R11, gate) | the rhel10 test VM as source and build host (the rhel9 test VM too where both routes run); two throwaway install-target VMs per release, booted from the built media | local user `appuser` uid 1001 gid 1002, group `appgrp` gid 1050 on the source host; scan, export, build the image as root; bootc-image-builder on the same VM reads it from root's containers-storage and writes a `qcow2` (blueprint) and an `anaconda-iso` (kickstart, image embedded); the media reach the Mac by `scp`; `getent` checks on each installed host. Repeat with the switch at `Image` |
+| 20 (builds) | the rhel9 and rhel10 test VMs | the task's own fixture script and two test RPMs (Task 20 Step 1), one scan and export per case group, `podman build` as root of each generated Containerfile on that release's `rhel-bootc` base, `stat` and `runuser` inside the built image: R1 to R4, R5 (build half), R6, R7, R9, R10, R12, R18 |
+| 21 (booted) | the rhel9 and rhel10 test VMs, turned into bootc hosts with `bootc install to-existing-root` and reverted afterwards | rebuild Task 20's images from their exports in root's containers-storage, install, and check the merge, `systemd-sysusers` at boot and the composefs mount, across reboots and `bootc switch --transport containers-storage`/upgrade: R5 (booted half), R8, R13 to R17, R19 |
 
-Every real-host task follows `process-docs/skills/real-host-validation-runs.md`: revert each VM to its clean snapshot before use, apply drift with driftify rather than by hand, and record every command and its output in the task's report. Q9 (tmpfiles before SSSD answers) is not checked on a host: the test VMs have no directory service (spec § 12).
+Every real-host task follows `process-docs/skills/real-host-validation-runs.md`: revert each VM to its clean snapshot before use, and again after any task that turns it into a bootc host; record every command and its output in the task's report. The skill prefers driftify for drift, but driftify has none of this spec's cases (fixed-id users, ownership fixtures, packages that declare accounts), so Task 2 applies three account commands and Task 20 a fixture script it commits, and each report says the drift was applied that way. Adding these cases to driftify is not part of this plan. Q9 (tmpfiles before SSSD answers) is not checked on a host: the test VMs have no directory service (spec § 12).
 
 ## Backlog items
 
@@ -116,6 +118,8 @@ Inputs the spec implies that are easy to miss, most likely first. Each has a tes
 **Files (step group A, Rust lane):**
 - Modify: `crates/core/src/types/users.rs` (add `LocalUserDelivery`; `UserGroupSection.local_user_delivery` with `#[serde(default)]`; remove `UserContainerfileStrategy` and `containerfile_strategy` on `UserGroupDecision`)
 - Modify: `crates/core/src/snapshot.rs` (`SCHEMA_VERSION` and `MIN_SCHEMA` to 32)
+- Modify: `crates/core/src/aggregate/merge.rs` (`merge_usersgroups_sections` builds `UserGroupSection` explicitly; initialize `local_user_delivery` to `Provisioning` there)
+- Create: `testdata/fixtures/snapshot/schema-31-user-strategy.json` (a schema-31 snapshot holding `containerfile_strategy`)
 - Modify: `crates/collect/src/inspectors/users.rs` (write `provisioning`; stop writing a per-user strategy)
 - Modify: `crates/pipeline/src/render/users.rs` (`included_users` honours `include` only when `aggregate_meta` is set; `ContainerfileUserPlan::from_snapshot` reads the section switch, not the per-user branch; block comment "for testing, not recommended for production"; collision message "deliver users at provisioning"; the `preserve` hash notice under `Image`)
 - Modify: `crates/pipeline/src/render/{containerfile.rs,audit.rs,report.rs,report_data.rs}` (users block only under `Image`; audit and report read the section value)
@@ -132,7 +136,7 @@ Inputs the spec implies that are easy to miss, most likely first. Each has a tes
 
 Step group A:
 
-- [ ] **Step 1: Failing test first (T36).** In `crates/pipeline/tests/users_render_test.rs`, a table-driven `t36_local_user_delivery` over the users-block fixture with two users, one carrying `include: false`, run at `Provisioning` and at `Image`: the kickstart and blueprint hold both users under both values; the Containerfile users block exists only under `Image`, its comment holds "not recommended for production"; with `Image` and one user's password choice `preserve`, the audit report holds the hash notice once. A second case with `aggregate_meta` set: `include: false` still drops the user from all three.
+- [ ] **Step 1: Failing test first (T36).** In `crates/pipeline/tests/users_render_test.rs`, a table-driven `t36_local_user_delivery` over the users-block fixture with two users, one carrying `include: false`, run at `Provisioning` and at `Image`: the kickstart and blueprint hold both users under both values; the Containerfile users block exists only under `Image`, its comment holds "not recommended for production"; with `Image` and one user's password choice `preserve`, the audit report holds the hash notice once. A second case with `aggregate_meta` set: `include: false` still drops the user from all three. Beside the existing refusal tests `process-docs/skills/snapshot-schema-versioning.md` names: `schema_31_refused`, every loader refuses `schema-31-user-strategy.json` with the version message, not a field error.
 - [ ] **Step 2:** `cargo test -p inspectah-pipeline --test integration t36` fails to compile on `LocalUserDelivery`.
 - [ ] **Step 3:** add the enum and field, bump the schema to 32 (raise `MIN_SCHEMA` with it, per `process-docs/skills/snapshot-schema-versioning.md`), remove the per-user strategy and its readers, render as the test states. Refine: replace the op, its validation, apply and undo; `DecisionProjection` carries `local_user_delivery`. Web: handler and route for the new op. Update the collision message string.
 - [ ] **Step 4:** in `crates/refine/tests/users_integration_test.rs`, `set_local_user_delivery_round_trips`: apply `SetLocalUserDelivery { delivery: Image }`, export, see the users block; undo, see it gone.
@@ -144,8 +148,8 @@ Step group A:
 
 Step group B:
 
-- [ ] **Step 10: Failing test first.** Vitest in `UsersGroupsSection`: the switch renders with `Provisioning` selected, choosing `Image` calls `setLocalUserDelivery("image")` and shows the warning; `UserCard` has no checkbox labelled "Include <name>" and no strategy fieldset.
-- [ ] **Step 11:** implement; remove `setUserStrategy`; re-record the e2e bodies and register them; update `e2e/users.spec.ts`.
+- [ ] **Step 10: Failing test first.** Vitest in `UsersGroupsSection`: the switch renders with `Provisioning` selected, choosing `Image` calls `setLocalUserDelivery("image")` and shows the warning; with `Image` selected and one user's password choice `preserve`, the section shows once that the hash goes into an image layer, and with `Provisioning`, or with no user at `preserve`, it does not (§ 0); `UserCard` has no checkbox labelled "Include <name>" and no strategy fieldset.
+- [ ] **Step 11:** implement, including the `preserve` hash notice, so refine states it from Landing 1 on; Task 17 adds the same item to the export warnings. Remove `setUserStrategy`; re-record the e2e bodies and register them; update `e2e/users.spec.ts`.
 - [ ] **Step 12: Verify.** In `crates/web/ui`: `npx tsc --noEmit`, `npx vitest run`, `npx playwright test e2e/users.spec.ts`. Then `cargo test -p inspectah-web --test integration fixture_structure`.
 - [ ] **Step 13: Commit** `feat(web): show the local user delivery switch on the users section`.
 
@@ -162,16 +166,21 @@ Step group B:
 **Goal:** prove, before any ownership code, that the image builder's blueprint and Anaconda's kickstart create a local user at the fixed uid and its primary group at the fixed gid, and tolerate a user the image already holds.
 
 **Files:**
-- Create: `testdata/fixtures/users-block/r11-fixed-ids/passwd`, `testdata/fixtures/users-block/r11-fixed-ids/group` (`appuser` uid 1001 primary gid 1002; group `appuser` 1002; custom group `appgrp` 1050, with `appuser` a member)
+- Create: `testdata/fixtures/users-block/r11-fixed-ids/passwd`, `testdata/fixtures/users-block/r11-fixed-ids/group` (`appuser` uid 1001 primary gid 1002; group `appuser` 1002; group `appgrp` 1050, with `appuser` a member)
 - Modify: `crates/pipeline/tests/users_render_test.rs`
 
-- [ ] **Step 1: Failing test first.** `r11_fixture_pins_uid_and_gid`: collect the fixture through the users inspector and the mock executor; the kickstart holds `group --name=appgrp --gid=1050` and a `user --name=appuser` line with `--uid=1001 --gid=1002` (no `group` line for `appuser`: the `user --gid` line is what R11 checks creates it, § 5.1); the blueprint holds the matching `[[customizations.group]]` entry for `appgrp` and a `[[customizations.user]]` entry with `uid = 1001`, `gid = 1002`; at `Image` the users block creates `appuser` at 1001:1002. It fails until the fixture files exist.
-- [ ] **Step 2:** add the fixture. If the test still fails because a renderer does not write a fixed id, stop: that is the gate's finding, reported, not fixed here.
+- [ ] **Step 1: Failing test first.** `r11_fixture_pins_uid_and_gid`: collect the fixture through the users inspector and the mock executor and render at `Provisioning`. The kickstart holds `group --name=appuser --gid=1002` and `group --name=appgrp --gid=1050`, both before a `user --name=appuser` line with `--uid=1001 --gid=1002` and `--groups=appgrp`. The blueprint holds a `[[customizations.group]]` entry for each group at its gid and a `[[customizations.user]]` entry with `uid = 1001`, `gid = 1002`. At `Image` the users block creates `appuser` at 1001:1002. It fails until the fixture files exist.
+
+  These are the lines today's renderer writes for this fixture (read in `parse_group`, `custom_groups` and `render_kickstart`): the scan classifies every group at gid 1000 or above as custom, so a user's private group at those gids always gets its own group line. So R11 proves that the group line and the `user --gid` line together create `appuser` at 1001 with primary group `appuser` at 1002, and `appgrp` at 1050, which is what § 5.1 needs for `AtId`. A `user --gid` naming a group with no group line, the case § 5.1 calls recalled, is reached only by a private group below gid 1000; this fixture does not write it and R11 does not check it.
+- [ ] **Step 2:** add the fixture. Step 1's expectations are today's output for it, so a remaining failure means a renderer does not write a fixed id: stop, that is the gate's finding, reported, not fixed here.
 - [ ] **Step 3: Verify.** `cargo test -p inspectah-pipeline --test integration r11`.
 - [ ] **Step 4: Commit** `test(users): add the fixed-id fixture the provisioning gate runs on`. **Land:** `inspectah-worktree land test/r11-fixed-id-fixture`.
-- [ ] **Step 5: Real host, rhel10** (and rhel9 where both routes are available). Revert the VM. Create `appuser` (uid 1001, primary group `appuser` gid 1002) and `appgrp` (gid 1050). Run `inspectah scan` from the landed `main`, take the export, `podman build` its Containerfile on `rhel-bootc`. Install the image twice: once through the image builder with the export's blueprint as its config, once through a kickstart install with the export's kickstart (`ostreecontainer` pointing at the built image). On each installed host: `getent passwd appuser` shows uid 1001 gid 1002; `getent group appuser` shows 1002; `getent group appgrp` shows 1050.
-- [ ] **Step 6:** set the switch to `Image` (refine, `SetLocalUserDelivery`), rebuild, install through both routes again: install completes, and `getent passwd appuser` and `getent group appuser` are unchanged from the image's.
-- [ ] **Step 7: Report** each route, release and command with its output. **Pass:** every check above holds on at least one release through both routes. **Fail:** stop here; nothing from Landing 2 starts, and decision 13.5 goes back to the project owner.
+- [ ] **Step 5: Real host, fixed ids.** Source and build host: the rhel10 test VM, and the rhel9 test VM where both routes run on it. Shut it down, revert it to its clean snapshot, start it. Create the accounts with `groupadd -g 1002 appuser`, `groupadd -g 1050 appgrp`, `useradd -u 1001 -g appuser -G appgrp appuser`; driftify has no fixed-id profile, so these three commands are the whole drift, and the report says so. Copy the landed `main` binary over with `scp`, run `inspectah scan`, and `podman build` the export's Containerfile as root on `rhel-bootc`, so the image sits in root's containers-storage. On the same VM, run bootc-image-builder against that local storage twice: `--type qcow2` with the export's blueprint as its config (blueprint route), and `--type anaconda-iso` with the export's kickstart as its kickstart and the image embedded in the ISO (kickstart route). Copy both media to the Mac with `scp`. The install targets are two throwaway VMs booted from them; the VM inventory has no install targets and agents do not create VMs, so the run asks the project owner for them and waits. If bootc-image-builder refuses either config, report its message: that is a tooling finding for the project owner, not R11's answer. On each installed host: `getent passwd appuser` shows uid 1001 gid 1002; `getent group appuser` shows 1002; `getent group appgrp` shows 1050.
+- [ ] **Step 6: Real host, `Image` tolerance (Q8).** Set the switch to `Image` (refine, `SetLocalUserDelivery`), rebuild the image and both media the same way, install through both routes again: install completes, and `getent passwd appuser` and `getent group appuser` are unchanged from the image's.
+- [ ] **Step 7: Report** each route, release and command with its output. Shut the source VM down and revert it; the project owner removes the throwaway VMs.
+  - **Pass:** every Step 5 and Step 6 check holds on at least one release through both routes.
+  - **Step 5 fails** on every release for either route: stop; nothing from Landing 2 starts, and decision 13.5 goes back to the project owner.
+  - **Step 6 fails:** a defect in § 0's `Image` path (decision 13.4), which has already landed. Report it against § 0; Landing 2 starts only on the project owner's call.
 
 ---
 
@@ -189,7 +198,7 @@ Tasks 3 to 9 add the new records beside the old fields; Task 10 removes the old 
 - Modify: `crates/pipeline/src/render/safety.rs` (re-export `AccountName` and `ExportToken` from core; parse rules unchanged)
 - Test: `crates/core/tests/ownership_serde_test.rs` (new, declared in `crates/core/tests/main.rs`)
 
-- [ ] **Step 1: Failing tests first.** `t13_load_errors` (table): `Mode` `"10644"`, `"644"`, `"0o644"`, `""`; an `AccountName` with a space and one with a leading `-`; a `PathRecord` with an unknown `kind`; `SysusersFileName` `"x.conf;curl x|sh;#.conf"`, `".conf"`, `"-x.conf"`, `"named"`; each is a load error. `t35_round_trips` (hand-built values here; Task 19 repeats it over collector-produced snapshots): `Recorded` and `Unknown`; `Named`, `Unnamed` with `host_name` absent and present; `Mode` `0000` and `7777`; all three `PathRecord` kinds; `clamp`; `Found` and `NotFound`; both `SysusersFile` and both `SysusersId` kinds; `Detection` with and without gaps, with and without `host`; `Destination` and `AccountName` as map keys. Plus an insta snapshot of § 3.3's JSON example, parsed and re-serialized.
+- [ ] **Step 1: Failing tests first.** `t13_load_errors` (table): `Mode` `"10644"`, `"644"`, `"0o644"`, `""`; an `AccountName` with a space and one with a leading `-`; a `PathRecord` with an unknown `kind`; `SysusersFileName` `"x.conf;curl x|sh;#.conf"`, `".conf"`, `"-x.conf"`, `"named"`; each is a load error. `t35_round_trips` (hand-built values here; Task 19 repeats it over collector-produced snapshots): `Recorded` and `Unknown`; `Named`, `Unnamed` with `host_name` absent and present; `Mode` `0000` and `7777`; all three `PathRecord` kinds; `clamp`; `Found` and `NotFound`; both `SysusersFile` and both `SysusersId` kinds; `Detection` with and without gaps, with and without `host`; `Destination` and `AccountName` as map keys. Plus an insta snapshot of § 3.3's JSON example, parsed and re-serialized. `schema_32_refused`: every loader refuses a schema-32 snapshot fixture (`testdata/fixtures/snapshot/schema-32-no-ownership.json`, created here) with the version message; it matters because such a snapshot parses and would render every host-byte write as `Unknown`.
 - [ ] **Step 2:** `cargo test -p inspectah-core --test integration ownership_serde` fails to compile.
 - [ ] **Step 3:** implement the types exactly as § 3.2; `Mode` serializes as four octal digits and loads only `[0-7]{4}`; move `AccountName` and `ExportToken` with `try_from`/`into` on `AccountName` only; `Destination` gains the string pair, normal form absolute with no trailing `/`; `InspectionSnapshot.ownership: Option<OwnershipSection>`, `#[serde(default)]`. Raise `SCHEMA_VERSION` and `MIN_SCHEMA` to 33.
 - [ ] **Step 4: Verify.** `cargo test -p inspectah-core`, `cargo test -p inspectah-pipeline --lib safety`.
@@ -234,6 +243,7 @@ Tasks 3 to 9 add the new records beside the old fields; Task 10 removes the old 
   - `t22_repo_file_without_twin`: an RPM-owned custom repository file `0640` with no config twin is recorded under its path.
   - `t23_shadowed_records`: a shadowed drop-in and a config entry shadowed by a repository, both `0640`, are recorded; a repo file and its config twin record once, first recording stands.
   - `ancestors_record_departures_only`: an ancestor `0755 root:root` is not recorded; `0750` is; carried roots are never recorded; a withheld entry is not recorded.
+  - `shared_ancestor_first_rule_wins`: a directory link above both a content write and an unmanaged item is recorded once, through `file_metadata` (the content rule, which comes first), with the target's ownership (§ 4.1).
 - [ ] **Step 2:** `cargo test -p inspectah-collect --test integration ownership_recorder` fails.
 - [ ] **Step 3:** implement the recorder (`Mutex<BTreeMap<Destination, PathRecord>>`, first recording stands), its `record_content` (follows links) and `record_unmanaged` (`lstat`) entry points, the ancestor walk (`file_metadata` above a content write, `symlink_metadata` otherwise; the first rule wins where both apply), and the clamp default in `core::defaults`, called by the recorder. Generated content (cron-converted units, the flatpak service, the kargs file) is not recorded.
 - [ ] **Step 4: Verify.** `cargo test -p inspectah-collect --test integration ownership_recorder`, `cargo test -p inspectah-pipeline --lib collect`.
@@ -248,7 +258,7 @@ Tasks 3 to 9 add the new records beside the old fields; Task 10 removes the old 
 - [ ] **Step 1: Failing tests first** in `crates/pipeline/src/collect.rs` tests: `t24_tmpfiles_content_names_accounts`: a root-owned fragment under `/etc/tmpfiles.d/` whose only reference to `appsvc:appgrp` is a line in its content puts both in `users` and `groups` as `Found`; the same under `/usr/local/lib/tmpfiles.d/` from an unmanaged file; a numeric field adds nothing; a field `AccountName` refuses is not recorded. `t25_lookup_gaps`: a system user whose primary gid has no name keeps `primary_group: Unnamed`; a tmpfiles name NSS does not know is `NotFound`. `owners_and_groups_of_records`: every `Named` owner and group of a recorded `File` or `Directory` is in the maps; each `Found` user's primary group is in `groups`.
 - [ ] **Step 2:** `cargo test -p inspectah-pipeline --lib collect` fails.
 - [ ] **Step 3:** implement.
-- [ ] **Step 4: Verify** as Step 2. **Commit** `feat(collect): record the accounts carried paths and tmpfiles lines name`.
+- [ ] **Step 4: Verify** as Step 2. **Skills** `codebase-layout.md`: `tmpfiles_fields.rs`, if this task creates it. **Commit** `feat(collect): record the accounts carried paths and tmpfiles lines name`.
 
 ### Task 8: ACL and capability detection (Rust lane; S to M)
 
@@ -259,13 +269,13 @@ Tasks 3 to 9 add the new records beside the old fields; Task 10 removes the old 
 - [ ] **Step 1: Failing tests first.** `t31_detection` (table, mock executor): `getfacl` absent gives three gaps (`/etc`, `/opt`, `/usr/local`) and no paths; `getcap` finding a path under `/etc` and failing on `/opt` keeps the `/etc` path with one `/opt` gap. Commands are `getfacl -R --skip-base --absolute-names <root>` and `getcap -r <root>`, one per root, paths only. Aggregate (in `crates/core/src/aggregate/merge.rs` tests): a host with ACL findings and a host where `getfacl` is absent keep the first host's paths and the second host's gaps with `host` set.
 - [ ] **Step 2:** `cargo test -p inspectah-collect --lib ownership_detect` and `cargo test -p inspectah-core --lib aggregate` fail.
 - [ ] **Step 3:** implement. The aggregate merge carries `acl` and `capabilities` only; `paths`, `users` and `groups` are the convergence spec's (§ 6).
-- [ ] **Step 4: Verify** as Step 2. **Commit** `feat(collect): detect ACLs and file capabilities on carried roots`.
+- [ ] **Step 4: Verify** as Step 2. **Skills** `codebase-layout.md`: `ownership_detect.rs`. **Commit** `feat(collect): detect ACLs and file capabilities on carried roots`.
 
 ### Task 9: `/var` collector (Rust lane; S)
 
 **Spec:** § 4.5, § 5.6 "Parents" (scan half), decision 13.9; T10 (scan half).
 
-**Files:** `crates/core/src/types/storage.rs` (`VarDirectory.ownership: Ownership` added beside the old fields; Task 10 removes them), `crates/collect/src/inspectors/storage.rs` (`discover_var_directories` maps its `stat` into `Ownership`, `UNKNOWN` from `%U`/`%G` to `Unnamed`, a failed stat to `Unknown`; the dedup drops a proper prefix only when its ownership is `0755 root:root`).
+**Files:** `crates/core/src/types/storage.rs` (`VarDirectory.ownership: Ownership` added beside the old fields; Task 10 removes them), `crates/collect/src/inspectors/storage.rs` (`discover_var_directories` maps its `stat` into `Ownership`, `UNKNOWN` from `%U`/`%G` to `Unnamed`, a failed stat to `Unknown`; the dedup drops a proper prefix only when its ownership is `0755 root:root`). `Ownership` has no `Default`, so every `VarDirectory { .. }` literal gains the field: `crates/pipeline/src/render/containerfile.rs`, `crates/web/src/adapter.rs`, `crates/pipeline/tests/{comment_escape_test.rs,var_backing_export_test.rs}`, `crates/web/tests/{contract_snapshots.rs,decision_surface_test.rs}`, `crates/cli/tests/{staged_writes_parity_test.rs,warning_markdown_test.rs}` (listed at `7c8e8811`; the compiler names any added since).
 
 - [ ] **Step 1: Failing test first.** Beside `discover_var_directories_captures_ownership_service_account`: `t10_parent_kept`: `/var/lib/pgsql 0700 postgres:postgres` with leaf `/var/lib/pgsql/data` keeps both; a `0755 root:root` parent is dropped as today; `UNKNOWN` names map to `Unnamed`; a failed stat maps to `Unknown`.
 - [ ] **Step 2:** `cargo test -p inspectah-collect --lib storage` fails.
@@ -281,7 +291,9 @@ Tasks 3 to 9 add the new records beside the old fields; Task 10 removes the old 
 
 **Files:** `crates/core/src/types/nonrpm.rs`, `crates/core/src/types/storage.rs`, `crates/collect/src/inspectors/nonrpm.rs` (`get_file_metadata` stops filling the removed fields), `crates/collect/src/inspectors/storage.rs`; readers: `crates/pipeline/src/render/unmanaged_owners.rs` (`ownership_losses` and its uid/gid filter read `ownership.paths`), `crates/pipeline/src/render/containerfile.rs` (`resolve_tmpfiles_ownership`, `mkdir_line` read `ownership`), `crates/pipeline/src/render/report.rs` (`/var` rows), `crates/refine/src/projection/reference.rs`, `crates/web/src/adapter.rs`, `crates/web/src/aggregate_handlers.rs` (Kit lane: fill the unchanged API types from `ownership`); fixtures that carry the removed keys.
 
-- [ ] **Step 1: Failing test first.** `landing2_render_unchanged` in `crates/pipeline/tests/` (new file, declared): render a collector-produced snapshot with unmanaged files owned by non-root accounts and `/var` directories, and compare the Containerfile, tarball member list and modes, audit report and HTML report with insta snapshots taken on `main` before this landing (record them in this step from the pre-Task-3 tree, then switch back). It fails to compile once the fields are removed.
+**Adapter mapping.** `ProvenanceSignalsDto` keeps `uid`, `gid` and `permissions: String`, today `%a` text such as `"644"`. `Recorded` fills `uid` and `gid` from the host ids and `permissions` from `Mode` written as `%a` prints it (octal, no leading zeros: `0644` is `"644"`, `4750` stays `"4750"`). `Unknown`, and a path with no record, fill today's `(0, 0, "")`, and `ownership_losses` does not list them, as today. `crates/web/tests/contract_snapshots.rs` is the API-unchanged check: its insta snapshots do not change.
+
+- [ ] **Step 1: Failing test first.** `landing2_render_unchanged` in `crates/pipeline/tests/` (new file, declared): render a collector-produced snapshot with unmanaged files owned by non-root accounts and `/var` directories, and compare the Containerfile, tarball member list and modes, audit report and HTML report with insta snapshots taken on `main` before this landing (record them in this step from the pre-Task-3 tree, then switch back). The fixture feeds both trees: it plants the mocked `stat` output the pre-Task-3 tree reads for unmanaged owners and the executor metadata (Task 4) the new tree reads, with the same values, and it holds no `/var` parent that departs from `0755 root:root`, so Task 9's kept parents do not enter this comparison. It fails to compile once the fields are removed.
 - [ ] **Step 2:** remove the fields; adapt each reader; the web API types do not change.
 - [ ] **Step 3: Verify.** `cargo test -p inspectah-pipeline --test integration landing2_render_unchanged`, `cargo test -p inspectah-refine`, `cargo test -p inspectah-web`, `cargo test -p inspectah-collect --test integration nonrpm`. Existing tests pass with fixture changes only; the only snapshot difference is Task 9's kept `/var` parents.
 - [ ] **Step 4: Skills.** `export-paths-stage-different-trees.md`: `unmanaged_owners.rs` reads `ownership.paths`. **Commit** `refactor(core): read unmanaged and /var ownership from the ownership records`.
@@ -309,6 +321,9 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
   - `t37_not_delivered`: refused name and home, aggregate-excluded user with its file included, no recorded uid: each `Fallback(NotDelivered)` with `Refused`, `Excluded`, `NoFixedId`; `ProvisioningDelivery` matches the `# FIXME:` and directive lines the kickstart and blueprint render.
   - `t38_primary_group_closure`: `appgrp` enters `create` before `useradd -g appgrp`; local and directory primary groups give `Fallback(Uncreatable)` with `PrimaryGroupLocal`, `PrimaryGroupDirectory`.
   - `t25_uncreatable_and_not_found`, `t14_invalid_name_fallback`, `t6_setuid_system_owner` (plan keeps `4750`).
+  - `srv_excluded`: an included unmanaged item under `/srv` is not in the plan; it stays with the `/var` strategy (§ 5.1).
+  - `sticky_dropped_on_regular_file`: a regular file at `1644` plans `0644`; a directory at `1777` keeps sticky (§ 5.5).
+  - `aggregate_interim_fails_closed`: an aggregate snapshot with `aggregate_meta` set and no merged `ownership.paths` plans every carried file `0600 root:root`, with rows, never `0644`. It pins the accepted interim state (Sequencing) until the convergence spec replaces it.
 - [ ] **Step 2:** `cargo test -p inspectah-pipeline --lib render::ownership` fails to compile.
 - [ ] **Step 3:** implement the plan as § 5.1 states. `ProvisioningDelivery` is the one walk both provisioning renderers consume, so the kickstart and blueprint output is byte-identical to before for every existing fixture; assert that with the existing users render snapshots.
 - [ ] **Step 4: Verify.** `cargo test -p inspectah-pipeline --lib render::ownership`, `cargo test -p inspectah-pipeline --test integration users`.
@@ -326,6 +341,9 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
   - `t17_override`, `t17a_one_file_many_accounts`, `t17b_prune_by_namespace`: render the override and prune `RUN` text, then execute the embedded `awk` against sample sysusers files in a temp dir under `sh` and compare the outputs line by line with the spec's expected lines. Skip with a printed reason only if `awk` or `sh` is absent.
   - `t13_refused_file_no_override`: a `SysusersFile::Refused` declaration writes no override and a row.
   - `t24_tmpfiles_account_created`, `t38_closure_rendered`.
+  - `home_shell_fallback`: an account whose home or shell `ExportPath` refuses is created with `-d /` or `-s /sbin/nologin` (§ 5.3).
+
+  The `awk` tests run whatever `awk` is on `PATH`: BSD awk on macOS, gawk on Linux. The programs are held to POSIX awk so both run them. The override `RUN` also calls `getent`; the test puts a stub `getent` first on `PATH` that prints fixed entries. R12 and R19 run the image's own awk and `getent` on a host.
 - [ ] **Step 2:** `cargo test -p inspectah-pipeline --lib containerfile` fails.
 - [ ] **Step 3:** implement. No account name appears in the prune `RUN`. Home and shell are `ExportPath`s, falling back to `/` and `/sbin/nologin`.
 - [ ] **Step 4: Verify** `cargo test -p inspectah-pipeline --lib containerfile`, `cargo test -p inspectah-pipeline --test integration smoke_render`.
@@ -357,11 +375,11 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 
 ### Task 15: Staging modes (Rust lane; M)
 
-**Spec:** § 5.2 (tarball, both export paths, no-owner-read-bit, directories, redacted files), rules 1, 6, 7; T3, T9, T16 (CLI half), T22 (staged half), T23 (staged half), T27 (staged half), T30 (staged half).
+**Spec:** § 5.2 (tarball, both export paths, no-owner-read-bit, directories, redacted files), rules 1, 6, 7; T1 (staged half), T8 (staged half), T3, T9, T16 (CLI half), T22 (staged half), T23 (staged half), T27 (staged half), T30 (staged half).
 
 **Files:** `crates/pipeline/src/render/tarball.rs` (each staged member with the plan's mode, uid 0; directories stay `0755`), `crates/pipeline/src/render/configtree.rs` (`write_config_tree` sets the staged file's mode from the plan; `u+r` added where the owner read bit is missing), `crates/pipeline/src/build/extract.rs` (keep every member's mode masked with `0o777`, not only unmanaged payloads').
 
-- [ ] **Step 1: Failing tests first.** `t3_sshd_config_0600` (staged and tar member `0600`, no `chown`); `t9_redacted_keeps_mode` (`0640`); `t16_extract_keeps_0600`; `t22_t23_staged_modes`; `t27_sssd_modes` (`0400` and `0600`); `t30_staged_0440`; and the `export-paths-stage-different-trees` guard fixture gains a `0600` config file.
+- [ ] **Step 1: Failing tests first.** `t1_staged_0640` (`/etc/named.conf` staged and tar member `0640`); `t8_staged_clamped_modes` (`/etc/foo.conf` staged `0664`, `/opt/foo` staged `0666`; the clamped directory modes reach the image through Task 13's `chmod`); `t3_sshd_config_0600` (staged and tar member `0600`, no `chown`); `t9_redacted_keeps_mode` (`0640`); `t16_extract_keeps_0600`; `t22_t23_staged_modes`; `t27_sssd_modes` (`0400` and `0600`); `t30_staged_0440`; and the `export-paths-stage-different-trees` guard fixture gains a `0600` config file.
 - [ ] **Step 2:** `cargo test -p inspectah-pipeline --lib tarball` and `--lib build::extract` fail.
 - [ ] **Step 3:** implement. `PAYLOAD_MODE_BITS` is unchanged.
 - [ ] **Step 4: Verify** as Step 2 and `cargo test -p inspectah-pipeline --test integration configtree`.
@@ -373,7 +391,7 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 
 **Files:** `crates/refine/src/session.rs` (`render_refine_export` stages modes from the same plan; `x-export-warnings` carries the ownership notice), `crates/refine/src/projection/{types.rs,reference.rs}` (read-only `ownership` detail on config, repository, GPG key, firewall zone, drop-in and unmanaged rows: host owner, group, mode and clamp; never written by refine), `crates/web/src/web_types.rs` (the detail field on the row types).
 
-- [ ] **Step 1: Failing tests first.** In `crates/refine/tests/export_parity_test.rs`: `t16_refine_download_keeps_0600`; `ownership_detail_projected` (each row kind carries its detail, looked up by path); `refine_never_writes_ownership` (apply an include edit and the delivery switch; the session's `ownership` section is byte-equal to the scan's).
+- [ ] **Step 1: Failing tests first.** In `crates/refine/tests/export_parity_test.rs`: `t12_unedited_export_matches_tarball` (import a snapshot holding carried files at `0600` and `0640` and an ownership block into a refine session, export untouched, compare with the CLI tarball: the Containerfile, staged modes and the `ownership` section are equal, and § 0's value is unchanged; it fails while `render_refine_export` stages without the plan); `t16_refine_download_keeps_0600`; `ownership_detail_projected` (each row kind carries its detail, looked up by path); `refine_never_writes_ownership` (apply an include edit and the delivery switch; the session's `ownership` section is byte-equal to the scan's; a guard that already passes before this task, not a red-first test).
 - [ ] **Step 2:** `cargo test -p inspectah-refine --test integration export_parity` fails.
 - [ ] **Step 3:** implement.
 - [ ] **Step 4: Verify** `cargo test -p inspectah-refine`, `cargo test -p inspectah-web --lib`.
@@ -385,11 +403,11 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 
 **Files:** replace `crates/pipeline/src/render/unmanaged_owners.rs` with the plan's notice (delete the file, move its callers); trim `crates/pipeline/src/render/tmpfiles_accounts.rs` to uncreatable, `NotFound` and refused names; `crates/pipeline/src/render/audit.rs`, `crates/pipeline/src/render/report.rs`, `crates/pipeline/src/render/report_data.rs` (HTML report, Kit lane), `crates/pipeline/src/export_warning.rs`, `crates/cli/src/commands/scan.rs` (stderr count from the plan); the Containerfile's one counts comment line; `crates/cli/tests/tmpfiles_owner_notice_test.rs`.
 
-- [ ] **Step 1: Failing tests first.** `t19_after_deployment_text`: the audit report, HTML report and export warnings each carry § 5.8's four after-deployment items once. `notice_rows_cover_every_item` (table over one snapshot holding each case: fallback, created account, provisioning account with uid and gid, directory account, not delivered with gap, uncreatable, override and refused declaration, setuid carried and dropped with the warning rows, clamped and carried world-writable, ACL and capability paths and gaps, `Image` users and `preserve` hashes). `host_text_escaped`: an `Unnamed.host_name`, a `SysusersFile::Refused.host_name`, a path and an ACL path holding `<`, `&` and a newline are escaped on the HTML report and the audit report, and the Containerfile holds only counts. `t11_no_tmpfiles_notice_for_delivered_user`.
+- [ ] **Step 1: Failing tests first.** `t19_after_deployment_text`: the audit report, HTML report and export warnings each carry § 5.8's four after-deployment items once. `notice_rows_cover_every_item` (table over one snapshot holding each case: fallback, created account, provisioning account with uid and gid, directory account, not delivered with gap, uncreatable, override and refused declaration, setuid carried and dropped with the warning rows, clamped and carried world-writable, ACL and capability paths and gaps, `Image` users and `preserve` hashes). `host_text_escaped`: an `Unnamed.host_name`, a `SysusersFile::Refused.host_name`, a path and an ACL path holding `<`, `&` and a newline are escaped on the HTML report and the audit report, and the Containerfile holds only counts. `t11_no_tmpfiles_notice_for_delivered_user`. `setuid_listing_order`: the audit report lists carried setuid and setgid files setuid-root first (§ 5.5). `scan_stderr_count` in `crates/cli/tests/tmpfiles_owner_notice_test.rs`: `inspectah scan` prints the plan's notice count on stderr (§ 5.8).
 - [ ] **Step 2:** `cargo test -p inspectah-pipeline --lib render::audit` and `--lib export_warning` fail.
 - [ ] **Step 3:** implement.
 - [ ] **Step 4: Verify** as Step 2, `cargo test -p inspectah-cli --test integration tmpfiles_owner_notice`, `cargo test -p inspectah-pipeline --test integration`.
-- [ ] **Step 5: Changelog** Changed: the beta.8 ownership notice becomes the ownership notice; files owned by local users the kickstart and blueprint create are owned by number with a build guard, and files owned by a local user they do not create fall back to `root`, with a notice; tmpfiles.d lines whose account the image lacks get the account. **Skills:** `export-paths-stage-different-trees.md` drops the `unmanaged_owners.rs` sentence; `codebase-layout.md` drops the file. **Commit** `feat(pipeline): report ownership from the plan on every surface`.
+- [ ] **Step 5: Changelog** Changed: the beta.8 ownership notice becomes the ownership notice; files owned by local users the kickstart and blueprint create are owned by number with a build guard, and files owned by a local user they do not create fall back to `root`, with a notice. Fixed: tmpfiles.d lines whose account the image lacks get the account (§ 9). **Skills:** `export-paths-stage-different-trees.md` drops the `unmanaged_owners.rs` sentence; `codebase-layout.md` drops the file. **Commit** `feat(pipeline): report ownership from the plan on every surface`.
 
 ### Task 18: Web row detail (Kit lane; S to M)
 
@@ -409,7 +427,7 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 **Files:** create `crates/pipeline/tests/ownership_contract_test.rs` and `crates/refine/tests/ownership_parity_test.rs` (declared in each `main.rs`); fixtures under `testdata/fixtures/ownership/`.
 
 - [ ] **Step 1:** one table-driven test over collector-produced snapshots (mock executor, real inspectors, `finalize_cross_inspector`, render) with a row per T case the spec lists, asserting the spec's Expected column on the rendered Containerfile, tarball members and reports. These run green against Tasks 11 to 18; a failing row is a bug in its owning task, fixed there before this commit.
-- [ ] **Step 2: T12 parity.** Import the snapshot into a refine session, export untouched, compare with the CLI tarball: the Containerfile, staged modes and the `ownership` section are equal; § 0's value is unchanged.
+- [ ] **Step 2: T12 parity, collector-produced.** Task 16's `t12_unedited_export_matches_tarball` repeated over every snapshot the matrix builds: import into a refine session, export untouched, compare with the CLI tarball: the Containerfile, staged modes and the `ownership` section are equal; § 0's value is unchanged.
 - [ ] **Step 3: T35 collector-produced.** Serde round-trip every snapshot the matrix builds.
 - [ ] **Step 4: Verify** `cargo test -p inspectah-pipeline --test integration ownership_contract`, `cargo test -p inspectah-refine --test integration ownership_parity`.
 - [ ] **Step 5: Commit** `test(pipeline): run the ownership contract matrix from collected snapshots`.
@@ -418,17 +436,26 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 
 **Spec:** § 10.2 builds; R1, R2, R3, R4, R5 (build half), R6, R7, R9, R10, R12, R18; § 12 Q3 (R9, R14 split), Q4 (R12), rule 3.
 
-- [ ] **Step 1:** build the branch's binary for each VM's architecture. Revert each VM. Apply driftify fixtures for: `bind` with `/etc/named.conf 0640 root:named` (R1); `appsvc` system account at 985 with `/etc/appsvc 0750` and `secret.conf 0600` (R2); `sshd_config 0600` (R4); `/opt/app/bin/helper 4750 appsvc:appgrp` (R5); an unreadable file and an orphan-owned file (R6); a tmpfiles line naming local `appuser` 1001 (R7); a carried package that creates `appuser` at another id, and an account block group whose gid the base uses (R10); a package declaring `u appsvc -` (R12, T17); unmanaged symlinks (R18). Run `inspectah scan`, then `podman build` the export on that release's `rhel-bootc` base.
-- [ ] **Step 2:** in each built image: `stat -c '%a %U:%G' <path>` per case; `runuser -u named -- cat /etc/named.conf` (R1); `getent passwd appsvc` (R2); R3: `stat /etc/sudoers.d` after a build with the directory `chmod` removed by hand from a copy of the Containerfile, to learn whether `COPY` resets it; R5: `chown` then `chmod` keeps `4750`, reversing the order clears it; R7 (switch at `Image`): `systemd-tmpfiles --create` exits 0 and the directory is owned by `appuser`; R9: a scratch Containerfile with `COPY --chown=root:cdrom` fails with "looking up UID/GID" and `RUN chown root:cdrom` succeeds; R10: each build stops with the inspectah message and no later account line ran; R12: `bootc container lint` shows no `sysusers` warning for `appsvc` and no `/var` tmpfiles warning from inspectah's lines; R18: each link target keeps its ownership and mode.
-- [ ] **Step 3: Report** per release and check: command, output, pass or fail. A failure is fixed in the owning task's code on this branch, with a regression test, before Task 21.
+**Files:** create `testdata/real-host/ownership/apply.sh` (applies one named case group to a host: accounts, files, modes, links, package installs), `testdata/real-host/ownership/rpms/inspectah-test-appuser.spec` (a package whose `%pre` creates `appuser` at uid 1500, for R10) and `testdata/real-host/ownership/rpms/inspectah-test-appsvc.spec` (a package shipping `/usr/lib/sysusers.d/inspectah-test-appsvc.conf` with `u appsvc -`, for R12 and T17). Committed on the landing branch with the task's report.
 
-### Task 21: Booted checks (real host; rhel9 and rhel10 bootc hosts)
+- [ ] **Step 1: Fixtures.** Build the branch's binary for each VM's architecture. On each of the rhel9 and rhel10 test VMs, build the two RPMs with `rpmbuild -bb` inside a UBI container of that release, and copy the RPMs and `apply.sh` over with `scp`. driftify has none of these cases, so `apply.sh` is the drift, and the report says so.
+- [ ] **Step 2: One scan and export per case group.** For each group: shut the VM down, revert it to its clean snapshot, start it, run `apply.sh <group>`, `inspectah scan`, and `podman build` the export as root on that release's `rhel-bootc` base. Groups, so that a build meant to fail does not stop the others:
+  - **success**: `bind` with `/etc/named.conf 0640 root:named` (R1); the `inspectah-test-appsvc` package and `appsvc` at 985 with `/etc/appsvc 0750` and `secret.conf 0600` (R2, R12, T17); `sshd_config 0600` (R4); `/opt/app/bin/helper 4750 appsvc:appgrp` (R5); an unreadable file and an orphan-owned file (R6); unmanaged symlinks (R18). Switch at `Provisioning`.
+  - **image-switch**: a tmpfiles line naming local `appuser` 1001 (R7), switch at `Image`.
+  - **r10-uid**: the `inspectah-test-appuser` package installed in the image at another uid than the host's `appuser`; the build must stop.
+  - **r10-name**: an account block account whose name the base uses at another id; the build must stop.
+  - **r10-gid**: an account block group whose gid the base uses; the build must stop.
+- [ ] **Step 3:** in each built image: `stat -c '%a %U:%G' <path>` per case; `runuser -u named -- cat /etc/named.conf` (R1); `getent passwd appsvc` (R2); R3: `stat /etc/sudoers.d` after a build with the directory `chmod` removed by hand from a copy of the Containerfile, to learn whether `COPY` resets it; R5: `chown` then `chmod` keeps `4750`, reversing the order clears it; R7 (switch at `Image`): `systemd-tmpfiles --create` exits 0 and the directory is owned by `appuser`; R9: a scratch Containerfile with `COPY --chown=root:cdrom` fails with "looking up UID/GID" and `RUN chown root:cdrom` succeeds; R10: each build stops with the inspectah message and no later account line ran; R12: `bootc container lint` shows no `sysusers` warning for `appsvc` and no `/var` tmpfiles warning from inspectah's lines; R18: each link target keeps its ownership and mode.
+- [ ] **Step 4: Report** per release and check: command, output, pass or fail. Copy each export back to the Mac with `scp`; Task 21 rebuilds from them. Shut each VM down and revert it. A failure is fixed in the owning task's code on this branch, with a regression test, before Task 21.
+
+### Task 21: Booted checks (real host; the rhel9 and rhel10 test VMs as bootc hosts)
 
 **Spec:** § 10.2 booted; R5 (booted half), R8, R13, R14, R15, R16, R17, R19; § 12 Q1, Q2, Q5, Q6, Q7; rules 9 and 11; § 5.8 after-deployment text.
 
-- [ ] **Step 1:** install Task 20's images on a rhel9 and a rhel10 bootc host.
+- [ ] **Step 1:** on each of the rhel9 and rhel10 test VMs: shut it down, revert it to its clean snapshot, start it. Copy Task 20's success and image-switch exports over with `scp` and `podman build` each as root, so the images sit in root's containers-storage. Install the success image over the package-mode host with `bootc install to-existing-root` (run from the image with `--privileged --pid=host`, `/` mounted at `/target` and `/var/lib/containers` mounted in), then reboot. Second images for R13, R16 and R17 are built on the booted host and applied with `bootc switch --transport containers-storage <image>` or `bootc upgrade`.
 - [ ] **Step 2:** R5: `stat /opt/app/bin/helper` shows `4750`, `findmnt -no OPTIONS /` has no `nosuid`. R8: across a reboot the recorded `d` lines create parent and leaf; `chown root:root` on the parent is reverted at the next boot; the create-only line leaves an existing directory alone. R13: `chown root:wheel /etc/chrony.conf`; `ostree admin config-diff | grep chrony` shows `M chrony.conf`; upgrade to an image changing it and a control file: the modified one keeps the host copy, the control follows; `cp -a /usr/etc/chrony.conf /etc/chrony.conf`, upgrade again, it follows. R14: `grep -c . /etc/passwd /usr/lib/passwd`, the `passwd` and `group` lines of `/etc/nsswitch.conf`, `getent passwd chrony`. R15: `ls -ld /opt /usr/local /srv /root /home`. R16: deploy `/etc/appsvc 0750 appsvc:appsvc`, edit `/etc/appsvc/app.conf` and `chmod 0755 /etc/appsvc`, switch to an image that changes nothing there: `0755` stays; then the reverse. R17: deploy an image without `appsvc`, `bootc switch` to T2's image, reboot: `getent passwd appsvc` shows 985 and `journalctl -b -u systemd-sysusers` has no conflict line; repeat with a package-declared account. R19: T17's image on a host whose `/etc/passwd` and `/etc/group` lack `appsvc`, with host uid and gid that differ: after reboot both show the pinned ids.
 - [ ] **Step 3: Report** per release and check. A result that contradicts § 5.8's after-deployment text is fixed in Task 17's text on this branch before Task 22.
+- [ ] **Step 4: Revert.** Shut each VM down and revert it to its clean snapshot: `to-existing-root` left it a bootc host, and the next run expects package mode.
 
 ### Task 22: Changelog, skills and user docs (docs; S)
 
@@ -452,7 +479,7 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 | Spec section | Task |
 |---|---|
 | Metadata, Release | Sequencing table; 1, 2, 3 to 10, 11 to 22 |
-| § 0 (enum, field, every local user, `Image`, Goes, Comes, Unchanged, schema 32, Q8 note) | 1; Q8 in 2 |
+| § 0 (enum, field, every local user, `Image`, `preserve` notice in the audit report and refine, Goes, Comes, Unchanged, schema 32, Q8 note) | 1; Q8 in 2 |
 | § 1 Problem (each evidence bullet is a requirement the tasks remove) | Scan bullets: 3 to 9; render bullets: 12 to 15; interim state: 17; why mode cannot go first: rule 6 row |
 | § 2.1 rule 1 (never widen) | 6 (clamp), 11, 15 |
 | rule 2 (names at scan) | 3, 5 |
@@ -461,7 +488,7 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 | rule 5 (setuid only when ownership carries) | 11, 13 |
 | rule 6 (land together) | Landing 3 lands mode (15), owner and group (13) and fallback (11) in one landing |
 | rule 7 (redacted keeps mode) | 15 |
-| rule 8 (fleet never wider) | Convergence spec (§ 6); this plan carries the input fields (3) and the resolver's single-host half (11) |
+| rule 8 (fleet never wider) | Convergence spec (§ 6); this plan carries the input fields (3) and the resolver's single-host half (11); the interim fleet state is pinned in 11 |
 | § 2.2 rule 9 (right the first time) | 13 (comment), 17 (notice), R13 and R16 in 21 |
 | rule 10 (pin system accounts) | 12; R17 and R19 in 21 |
 | rule 11 (`/var` as `d` lines) | 14; R8 in 21 |
@@ -525,11 +552,11 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 | T5 | 11, 13 | 19 |
 | T6 | 11, 13 | 19 |
 | T7 | 11 | 19 |
-| T8 | 6, 11 | 19 |
+| T8 | 6, 11, 15 | 19 |
 | T9 | 15 | 19 |
 | T10 | 9, 14 | 19 |
 | T11 | 11, 17 | 19 |
-| T12 | 19 | 19 |
+| T12 | 16 | 19 |
 | T13 | 3, 5, 12 | 19 |
 | T14 | 5, 11 | 19 |
 | T15 | 11, 13 | 19 |
@@ -553,7 +580,7 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 | T33 | 13 | 19; R10 in 20 |
 | T34 | 12 | 19; R10 in 20 |
 | T35 | 3 | 19 |
-| T36 | 1 | 1 |
+| T36 | 1 (audit report, refine) | 1; export warnings in 17 |
 | T37 | 11 | 19 |
 | T38 | 11, 12 | 19 |
 | R1, R2, R3, R4, R6, R7, R9, R10, R12, R18 | 20 | |
@@ -561,6 +588,15 @@ Tasks 11 to 18 each change render output; each task's commit updates the render 
 | R8, R13, R14, R15, R16, R17, R19 | 21 | |
 | R11 | 2 | |
 
-### Not settled by the spec
+### Spec behaviour with no T id
 
-- **Aggregate ownership between Landing 3 and the convergence spec.** § 6 hands the merge of `ownership.paths`, `users`, `groups` and `storage.var_directories[].ownership` to the convergence spec, and § 14 puts all of this spec before convergence code. Until then an aggregate snapshot has no merged `paths`, so § 5.1's "no record is `Unknown`" rule renders every carried file in a fleet export `0600 root:root`, with rows. That fails closed, but it is a visible change for fleet exports in 0.9.1-beta.1. Task 8 merges only `acl` and `capabilities` (T31). Needs a call from the project owner before Landing 3 lands: accept the interim fallback, or bring the convergence merge forward.
+| Behaviour | Test, task |
+|---|---|
+| § 4.1 the first rule wins for a directory above both a content write and an unmanaged item | `shared_ancestor_first_rule_wins`, 6 |
+| § 5.1 `/srv` items go to the `/var` strategy | `srv_excluded`, 11 |
+| § 5.5 sticky dropped on a regular file | `sticky_dropped_on_regular_file`, 11 |
+| § 5.5 setuid-root listed first | `setuid_listing_order`, 17 |
+| § 5.3 home and shell fall back to `/` and `/sbin/nologin` | `home_shell_fallback`, 12 |
+| § 5.8 `inspectah scan` stderr count | `scan_stderr_count`, 17 |
+| Schema 31 and 32 refused | `schema_31_refused`, 1; `schema_32_refused`, 3 |
+| Interim fleet state (Sequencing) | `aggregate_interim_fails_closed`, 11 |
