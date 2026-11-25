@@ -103,6 +103,7 @@ expression: json
       "system_site_packages": false
     }
   ],
+  "local_user_delivery": "provisioning",
   "machine_state": [
     {
       "content_captured": true,

@@ -40,6 +40,7 @@ use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
+use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::collect::collect;
 use inspectah_pipeline::redaction::{RedactOptions, redact};
 use inspectah_pipeline::render;
@@ -493,18 +494,14 @@ fn scan_like(exec: &MockExecutor) -> InspectionSnapshot {
     if let Some(rpm) = snapshot.rpm.as_mut() {
         scan_dnf_cache_for_repoless(exec, rpm);
     }
-    // The operator's refine decision for the user with keys: create it in
-    // the image. The scan defaults every user to Skip.
-    for user in &mut snapshot
+    // The operator's refine decision for the user with keys, the host's
+    // one local user: create it in the image. The scan delivers users at
+    // provisioning.
+    snapshot
         .users_groups
         .as_mut()
         .expect("the users section")
-        .users
-    {
-        if user["name"] == KEY_USER {
-            user["containerfile_strategy"] = serde_json::json!("useradd");
-        }
-    }
+        .local_user_delivery = LocalUserDelivery::Image;
     snapshot
 }
 

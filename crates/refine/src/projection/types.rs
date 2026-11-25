@@ -14,7 +14,7 @@ use inspectah_core::types::units::{
     InstallUnknown, LinkRelation, ManualLinkCause, MemberLinks, PresetDefault, SystemdDropIn,
     UnitName, UnitState,
 };
-use inspectah_core::types::users::UserGroupDecision;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_pipeline::render::unit_plan::{AdvisoryReason, OmissionReason};
@@ -51,6 +51,9 @@ pub struct DecisionProjection {
     pub repo_groups: Vec<RepoGroup>,
     pub version_changes: Vec<VersionChange>,
     pub users_groups: Vec<UserGroupDecision>,
+    /// The users section's delivery switch, `Provisioning` when the
+    /// snapshot has no users section.
+    pub local_user_delivery: LocalUserDelivery,
     pub is_sensitive: bool,
     pub baseline_summary: Option<BaselineSummary>,
     /// The packages the export leaves out as not carried, as its

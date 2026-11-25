@@ -1,13 +1,19 @@
 use super::FindingKind;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Where the export creates the host's local users. The kickstart and
+/// blueprint always carry every local user; this picks whether the
+/// Containerfile also creates them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[derive(Default)]
-pub enum UserContainerfileStrategy {
+pub enum LocalUserDelivery {
+    /// Kickstart and blueprint only. The production path.
     #[default]
-    Skip,
-    Useradd,
+    Provisioning,
+    /// Also `useradd` in the Containerfile for every local user whose
+    /// line the users block can prove. For testing; not recommended for
+    /// production.
+    Image,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +40,6 @@ pub struct UserGroupDecision {
     #[serde(default)]
     pub disposition: FindingKind,
     pub classification: String,
-    pub containerfile_strategy: UserContainerfileStrategy,
     pub password_choice: UserPasswordChoice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_hash: Option<String>,
@@ -56,6 +61,10 @@ pub struct UserGroupDecision {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UserGroupSection {
+    /// Whether the Containerfile also creates the local users. The scan
+    /// writes `provisioning`; only refine changes it, for the section.
+    #[serde(default)]
+    pub local_user_delivery: LocalUserDelivery,
     #[serde(default)]
     pub users: Vec<serde_json::Value>,
     #[serde(default)]
@@ -83,11 +92,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn user_containerfile_strategy_roundtrip() {
-        let skip: UserContainerfileStrategy = serde_json::from_str("\"skip\"").unwrap();
-        assert_eq!(skip, UserContainerfileStrategy::Skip);
-        let useradd: UserContainerfileStrategy = serde_json::from_str("\"useradd\"").unwrap();
-        assert_eq!(useradd, UserContainerfileStrategy::Useradd);
+    fn local_user_delivery_wire_form() {
+        for (delivery, wire) in [
+            (LocalUserDelivery::Provisioning, "\"provisioning\""),
+            (LocalUserDelivery::Image, "\"image\""),
+        ] {
+            assert_eq!(serde_json::to_string(&delivery).unwrap(), wire);
+            assert_eq!(
+                serde_json::from_str::<LocalUserDelivery>(wire).unwrap(),
+                delivery
+            );
+        }
+    }
+
+    #[test]
+    fn local_user_delivery_defaults_to_provisioning_when_absent() {
+        let section: UserGroupSection = serde_json::from_str("{}").unwrap();
+        assert_eq!(section.local_user_delivery, LocalUserDelivery::Provisioning);
     }
 
     #[test]
@@ -102,16 +123,13 @@ mod tests {
 
     #[test]
     fn user_decision_enum_defaults() {
-        assert_eq!(
-            UserContainerfileStrategy::default(),
-            UserContainerfileStrategy::Skip
-        );
         assert_eq!(UserPasswordChoice::default(), UserPasswordChoice::None);
     }
 
     #[test]
     fn test_usergroup_section_roundtrip() {
         let section = UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
             users: vec![serde_json::json!({
                 "name": "testuser",
                 "uid": 1000,
@@ -146,7 +164,6 @@ mod tests {
             home: "/home/alice".to_string(),
             disposition: FindingKind::included(),
             classification: "interactive".to_string(),
-            containerfile_strategy: UserContainerfileStrategy::Useradd,
             password_choice: UserPasswordChoice::Preserve,
             password_hash: Some("$6$rounds=...".to_string()),
             has_sudo: Some(true),
@@ -174,16 +191,11 @@ mod tests {
             "home": "/home/bob",
             "disposition": {"kind": "actionable", "include": true},
             "classification": "non-interactive",
-            "containerfile_strategy": "skip",
             "password_choice": "none"
         });
 
         let decision: UserGroupDecision = serde_json::from_value(val).unwrap();
         assert_eq!(decision.name, "bob");
-        assert_eq!(
-            decision.containerfile_strategy,
-            UserContainerfileStrategy::Skip
-        );
         assert_eq!(decision.password_choice, UserPasswordChoice::None);
         assert!(decision.has_sudo.is_none());
         assert!(decision.supplementary_groups.is_none());
@@ -199,7 +211,6 @@ mod tests {
             "shell": "/bin/bash",
             "home": "/home/charlie",
             "classification": "interactive",
-            "containerfile_strategy": "skip",
             "password_choice": "none"
         });
 

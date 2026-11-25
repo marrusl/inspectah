@@ -235,7 +235,8 @@ fn test_users_inspector_gshadow_strips_passwords() {
 }
 
 /// Classification: valid login shell -> interactive, nologin/false -> non-interactive.
-/// Also verifies default containerfile_strategy and password_choice fields.
+/// Also verifies the default password_choice, that no user carries a
+/// Containerfile strategy, and that the section's delivery is provisioning.
 #[test]
 fn test_users_inspector_classification() {
     let exec = MockExecutor::new().with_file(
@@ -298,13 +299,21 @@ fn test_users_inspector_classification() {
         "custom (/usr/local/bin/custom) should be non-interactive (unknown shell)"
     );
 
-    // All users should have default containerfile_strategy and password_choice.
+    // The scan writes provisioning for the section, and no per-user
+    // strategy.
+    assert_eq!(
+        section.local_user_delivery,
+        inspectah_core::types::users::LocalUserDelivery::Provisioning
+    );
+    assert_eq!(
+        serde_json::to_value(&section).unwrap()["local_user_delivery"],
+        "provisioning"
+    );
     for user in &section.users {
         let name = user.get("name").and_then(|v| v.as_str()).unwrap_or("?");
-        assert_eq!(
-            user.get("containerfile_strategy").and_then(|v| v.as_str()),
-            Some("skip"),
-            "{name} should have containerfile_strategy=skip"
+        assert!(
+            user.get("containerfile_strategy").is_none(),
+            "{name} should have no containerfile_strategy"
         );
         assert_eq!(
             user.get("password_choice").and_then(|v| v.as_str()),

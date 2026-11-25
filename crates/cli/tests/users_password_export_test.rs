@@ -3,7 +3,7 @@
 //!
 //! The pipeline's U7 test covers the scan export (`render_all`). Refine
 //! renders the same snapshot through its own export, after its own
-//! `UserStrategy` op, so the same host runs through it here: `zed` (no
+//! `SetLocalUserDelivery` op, so the same host runs through it here: `zed` (no
 //! host group for its gid, so refused) and `carol` (accepted), both with
 //! a hash the scan kept.
 
@@ -17,7 +17,7 @@ use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_core::types::users::UserContainerfileStrategy;
+use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::RefinementOp;
 
@@ -133,14 +133,11 @@ fn a_refused_users_hash_stays_out_of_the_refine_export_build() {
     }
 
     let mut session = RefineSession::new(snap);
-    for name in ["zed", "carol"] {
-        session
-            .apply(RefinementOp::UserStrategy {
-                username: name.into(),
-                strategy: UserContainerfileStrategy::Useradd,
-            })
-            .unwrap_or_else(|e| panic!("{name} can be set to useradd: {e:?}"));
-    }
+    session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        })
+        .expect("users can be delivered to the image");
     let dir = tempfile::tempdir().expect("tempdir");
     let tarball = dir.path().join("export.tar.gz");
     session

@@ -624,6 +624,7 @@ mod tests {
 
         // `users_groups`.
         let UserGroupSection {
+            local_user_delivery: _,      // exempt: provisioning or image
             users: _,                    // name, ids, shell, home; ssh keys only when preserved
             groups: _,                   // names, ids, members
             sudoers_rules: _,            // scrubbed: patterns, then the URL pass

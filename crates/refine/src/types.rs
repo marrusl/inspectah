@@ -6,7 +6,7 @@ use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::{FlatpakApp, QuadletUnit};
 use inspectah_core::types::rpm::PackageEntry;
 use inspectah_core::types::units::{SystemdDropIn, UnitName, UnitStateChange};
-use inspectah_core::types::users::UserContainerfileStrategy;
+use inspectah_core::types::users::LocalUserDelivery;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -172,9 +172,10 @@ pub enum RefinementOp {
         include: bool,
     },
 
-    UserStrategy {
-        username: String,
-        strategy: UserContainerfileStrategy,
+    /// Set the users section's one delivery switch: whether the
+    /// Containerfile also creates every local user.
+    SetLocalUserDelivery {
+        delivery: LocalUserDelivery,
     },
     UserPassword(UserPasswordOp),
     SelectVariant {

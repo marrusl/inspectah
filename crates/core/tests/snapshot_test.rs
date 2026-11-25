@@ -155,6 +155,35 @@ fn schema_30_snapshot_is_refused() {
     }
 }
 
+/// A schema-31 snapshot, the last with a per-user Containerfile
+/// strategy: alice is set to `useradd`, and nothing at schema 32 reads
+/// that. The other production loaders' refusal tests read the same
+/// fixture file with `include_str!`.
+const SCHEMA_31_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-31-user-strategy.json");
+
+/// Schema 31 is the last version whose users carry
+/// `containerfile_strategy`. The payload parses at the current version
+/// (the users are JSON objects, and the section's delivery defaults to
+/// provisioning), so an export from it would silently drop the users the
+/// operator had the Containerfile create. The version gate refuses it.
+#[test]
+fn schema_31_refused() {
+    match InspectionSnapshot::load(SCHEMA_31_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 31),
+        other => panic!("expected UnsupportedVersion(31), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_31_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let loaded = InspectionSnapshot::load(&current.to_string())
+        .expect("the same payload loads at the current version");
+    assert_eq!(
+        loaded.users_groups.expect("users").local_user_delivery,
+        inspectah_core::types::users::LocalUserDelivery::Provisioning
+    );
+}
+
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
 #[test]
 fn selinux_boolean_wire_form() {
@@ -851,15 +880,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 31 and the key sets of the package
+/// The snapshot format guard: schema 32 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_31_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 31);
+fn schema_32_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 32);
 
     let package = PackageEntry {
         locked: true,

@@ -17,7 +17,7 @@ use inspectah_core::types::rpm::{
 };
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
-use inspectah_core::types::users::UserGroupSection;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::render::var_dirs::{
     EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing,
 };
@@ -102,16 +102,16 @@ fn package(name: &str, included: bool) -> PackageEntry {
     }
 }
 
-/// A `useradd` user, so tmpfiles ownership resolves to the symbolic name
-/// with no "not guaranteed in image" comment.
+/// A user the image creates (delivery `Image`), so tmpfiles ownership
+/// resolves to the symbolic name with no "not guaranteed in image" comment.
 fn materialized_user(name: &str, uid: u32) -> UserGroupSection {
     UserGroupSection {
+        local_user_delivery: LocalUserDelivery::Image,
         users: vec![serde_json::json!({
             "name": name,
             "uid": uid,
             "gid": uid,
             "include": true,
-            "containerfile_strategy": "useradd",
             "primary_group": name,
             "group_gids": {name: uid}
         })],

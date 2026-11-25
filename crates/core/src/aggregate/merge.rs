@@ -1308,7 +1308,7 @@ use crate::types::storage::StorageSection;
 use crate::types::units::{
     AlsoMember, DefaultTarget, MemberLinks, UnitInventoryEntry, UnitName, UnitSection, UnitState,
 };
-use crate::types::users::UserGroupSection;
+use crate::types::users::{LocalUserDelivery, UserGroupSection};
 
 /// Pick an optional scalar value from a specific host index.
 /// Falls back to `None` if the host has no section or the field is empty.
@@ -2836,6 +2836,9 @@ pub fn merge_usersgroups_sections(
     );
 
     Some(UserGroupSection {
+        // Nothing promotes the switch from a host: a fleet starts at the
+        // production path, like a scan.
+        local_user_delivery: LocalUserDelivery::Provisioning,
         users,
         groups,
         sudoers_rules,

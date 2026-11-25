@@ -19,7 +19,7 @@ use inspectah_core::types::containers::{ComposeFile, ContainerSection, FlatpakAp
 use inspectah_core::types::network::{
     FirewallZone, NMConnection, NetworkSection, ProxyEntry, StaticRouteFile,
 };
-use inspectah_core::types::users::UserGroupSection;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::render::{configtree, containerfile, kickstart, readme};
 use tempfile::TempDir;
 
@@ -130,12 +130,12 @@ fn snapshot_with_flatpaks() -> InspectionSnapshot {
 fn snapshot_with_useradd_users() -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.users_groups = Some(UserGroupSection {
+        local_user_delivery: LocalUserDelivery::Image,
         users: vec![serde_json::json!({
             "name": "appuser",
             "uid": 1500,
             "gid": 1500,
             "include": true,
-            "containerfile_strategy": "useradd",
             "primary_group": "appuser",
             "group_gids": {"appuser": 1500}
         })],
@@ -151,14 +151,12 @@ fn snapshot_with_sysusers() -> InspectionSnapshot {
             serde_json::json!({
                 "name": "dbus",
                 "uid": 81,
-                "include": true,
-                "containerfile_strategy": "skip"
+                "include": true
             }),
             serde_json::json!({
                 "name": "polkitd",
                 "uid": 998,
-                "include": true,
-                "containerfile_strategy": "skip"
+                "include": true
             }),
         ],
         ..Default::default()
@@ -172,8 +170,7 @@ fn snapshot_with_blueprint_users() -> InspectionSnapshot {
         users: vec![serde_json::json!({
             "name": "admin",
             "uid": 1000,
-            "include": true,
-            "containerfile_strategy": "skip"
+            "include": true
         })],
         ..Default::default()
     });
@@ -365,7 +362,7 @@ fn containerfile_containers_no_compose_comments() {
 
 // ---------------------------------------------------------------------------
 // Test 7: containerfile_users_useradd_override
-// Users with useradd strategy produce RUN useradd commands.
+// Users delivered to the image produce RUN useradd commands.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -379,13 +376,13 @@ fn containerfile_users_useradd_override() {
     );
     assert!(
         output.contains("RUN useradd -M -u 1500 -g appuser appuser"),
-        "Containerfile must emit RUN useradd with uid/gid for useradd-strategy users"
+        "Containerfile must emit RUN useradd with uid/gid under Image delivery"
     );
 }
 
 // ---------------------------------------------------------------------------
 // Test 8: containerfile_users_sysusers_skip
-// Users with containerfile_strategy=skip produce no user section output.
+// Users delivered at provisioning produce no user section output.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -393,16 +390,16 @@ fn containerfile_users_sysusers_comment() {
     let snap = snapshot_with_sysusers();
     let output = containerfile::render_containerfile(&snap, None, None);
 
-    // Skip-strategy users produce no Users and Groups section
+    // Provisioning delivery produces no Users and Groups section
     assert!(
         !output.contains("Users and Groups"),
-        "Containerfile must NOT produce Users and Groups section for skip-strategy users"
+        "Containerfile must NOT produce Users and Groups section under provisioning"
     );
 }
 
 // ---------------------------------------------------------------------------
 // Test 9: containerfile_users_blueprint_skip
-// Users with containerfile_strategy=skip produce no user section output.
+// Users delivered at provisioning produce no user section output.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -410,10 +407,10 @@ fn containerfile_users_blueprint_fixme() {
     let snap = snapshot_with_blueprint_users();
     let output = containerfile::render_containerfile(&snap, None, None);
 
-    // Skip-strategy users produce no Users and Groups section
+    // Provisioning delivery produces no Users and Groups section
     assert!(
         !output.contains("Users and Groups"),
-        "Containerfile must NOT produce Users and Groups section for skip-strategy users"
+        "Containerfile must NOT produce Users and Groups section under provisioning"
     );
 }
 

@@ -84,6 +84,11 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let tmpfiles_missing_owners = missing_owners(&snap);
 
     // Users/groups from projected snapshot
+    let local_user_delivery = snap
+        .users_groups
+        .as_ref()
+        .map(|ug| ug.local_user_delivery)
+        .unwrap_or_default();
     let users_groups: Vec<UserGroupDecision> = snap
         .users_groups
         .map(|ug| ug.users)
@@ -113,6 +118,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
         repo_groups,
         version_changes,
         users_groups,
+        local_user_delivery,
         is_sensitive,
         baseline_summary,
         not_carried,

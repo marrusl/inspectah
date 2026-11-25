@@ -5,8 +5,9 @@
 //!
 //! `systemd-tmpfiles` skips a line whose user it cannot resolve and
 //! `systemd-tmpfiles-setup` counts that as success, so the directory is
-//! silently missing on a deployed host. Users default to Skip, so on the
-//! default path this is every local account a carried fragment names.
+//! silently missing on a deployed host. Local users are delivered at
+//! provisioning by default, so on the default path this is every local
+//! account a carried fragment names.
 
 use crate::sysctl_hosts::{SysctlHost, export_session, render_export, scan_with, session};
 use inspectah_collect::inspectors::config::ConfigInspector;
@@ -14,7 +15,7 @@ use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::users::UsersGroupsInspector;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::users::UserContainerfileStrategy;
+use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_refine::types::RefinementOp;
 
@@ -121,35 +122,31 @@ fn scan_quoted_backing_host() -> InspectionSnapshot {
     )
 }
 
-/// `snap` with `user` set to useradd on the scan path.
-fn with_useradd(mut snap: InspectionSnapshot, user: &str) -> InspectionSnapshot {
-    for row in &mut snap.users_groups.as_mut().expect("users").users {
-        if row["name"] == user {
-            row["containerfile_strategy"] = serde_json::json!("useradd");
-        }
-    }
+/// `snap` with local users delivered to the image on the scan path.
+fn with_image_delivery(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    snap.users_groups
+        .as_mut()
+        .expect("users")
+        .local_user_delivery = LocalUserDelivery::Image;
     snap
 }
 
-/// The scan export and the refine export of `snap`, each with `useradd`
-/// set on that path when it names a user.
-fn both_exports(
-    snap: &InspectionSnapshot,
-    useradd: Option<&str>,
-) -> [(&'static str, tempfile::TempDir); 2] {
-    let scan_snap = match useradd {
-        Some(user) => with_useradd(snap.clone(), user),
-        None => snap.clone(),
+/// The scan export and the refine export of `snap`, each with local users
+/// delivered to the image on that path when `image` is set.
+fn both_exports(snap: &InspectionSnapshot, image: bool) -> [(&'static str, tempfile::TempDir); 2] {
+    let scan_snap = if image {
+        with_image_delivery(snap.clone())
+    } else {
+        snap.clone()
     };
     let scan = render_export(&scan_snap);
     let mut refine_session = session(snap);
-    if let Some(user) = useradd {
+    if image {
         refine_session
-            .apply(RefinementOp::UserStrategy {
-                username: user.into(),
-                strategy: UserContainerfileStrategy::Useradd,
+            .apply(RefinementOp::SetLocalUserDelivery {
+                delivery: LocalUserDelivery::Image,
             })
-            .expect("the user can be set to useradd");
+            .expect("users can be delivered to the image");
     }
     let refine = export_session(&refine_session);
     [("scan export", scan), ("refine export", refine)]
@@ -292,7 +289,7 @@ fn a_quoted_line_is_named_with_the_owner_systemd_reads() {
             row("/var/lib/appone/x y", Some("appuser"), None),
         ]
     );
-    for (label, root) in both_exports(&snap, None) {
+    for (label, root) in both_exports(&snap, false) {
         let containerfile = read(root.path(), "Containerfile");
         assert_eq!(
             named_rows(&containerfile, "#   "),
@@ -323,7 +320,7 @@ fn a_quoted_line_is_named_with_the_owner_systemd_reads() {
 
 #[test]
 fn a_user_the_image_creates_is_not_named_on_either_export_path() {
-    for (label, root) in both_exports(&scanned_host(), Some("appuser")) {
+    for (label, root) in both_exports(&scanned_host(), true) {
         let containerfile = read(root.path(), "Containerfile");
         assert!(
             containerfile.contains("RUN useradd -M -u 1001 -g appgroup"),
@@ -337,16 +334,16 @@ fn a_user_the_image_creates_is_not_named_on_either_export_path() {
         assert!(!audit.contains(AUDIT_HEADING), "{label}:\n{audit}");
     }
     let html = read(
-        render_export(&with_useradd(scanned_host(), "appuser")).path(),
+        render_export(&with_image_delivery(scanned_host())).path(),
         "audit-report.html",
     );
     assert!(!html.contains(HTML_HEADING));
-    assert!(refine_rows(&with_useradd(scanned_host(), "appuser")).is_empty());
+    assert!(refine_rows(&with_image_delivery(scanned_host())).is_empty());
 }
 
 /// A quoted path holds whitespace, so splitting on whitespace alone reads
 /// the mode as the user and the user as the group. With `appuser`
-/// created and an unrelated host group also named `appuser` left on Skip,
+/// created and an unrelated host group also named `appuser` not created,
 /// that misreading would claim the line needs group `appuser`.
 #[test]
 fn a_quoted_path_never_names_a_misread_owner_on_either_export_path() {
@@ -356,7 +353,7 @@ fn a_quoted_path_never_names_a_misread_owner_on_either_export_path() {
          appuser:x:1001:1001::/home/appuser:/bin/bash\n",
         "root:x:0:\nappgroup:x:1001:\nappuser:x:1002:\n",
     );
-    for (label, root) in both_exports(&snap, Some("appuser")) {
+    for (label, root) in both_exports(&snap, true) {
         let containerfile = read(root.path(), "Containerfile");
         assert!(
             containerfile.contains("RUN useradd -M -u 1001 -g appgroup"),
@@ -372,7 +369,7 @@ fn a_quoted_path_never_names_a_misread_owner_on_either_export_path() {
 }
 
 /// `redis` in the target baseline creates the `redis` account in the
-/// image, so a host `redis` account on Skip is not missing there, even
+/// image, so a host `redis` account the image does not create is not missing there, even
 /// though the package is not in `packages_added`.
 #[test]
 fn an_account_a_base_image_package_creates_is_not_named_on_either_export_path() {
@@ -395,7 +392,7 @@ fn an_account_a_base_image_package_creates_is_not_named_on_either_export_path() 
     // Without the baseline the account is named, so the baseline is
     // what suppresses it.
     for (snap, named) in [(host(), true), (in_baseline, false)] {
-        for (label, root) in both_exports(&snap, None) {
+        for (label, root) in both_exports(&snap, false) {
             let containerfile = read(root.path(), "Containerfile");
             assert_eq!(
                 containerfile.contains(NOTICE_MARKER),
@@ -418,7 +415,7 @@ fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
          appuser:x:1001:1001::/home/appuser:/bin/bash\n",
         "root:x:0:\nappgroup:x:1001:\n",
     );
-    for (label, root) in both_exports(&snap, None) {
+    for (label, root) in both_exports(&snap, false) {
         let containerfile = read(root.path(), "Containerfile");
         assert_eq!(
             named_rows(&containerfile, "#   "),
@@ -443,7 +440,7 @@ fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
 }
 
 /// The notice changes what is named, never what is provisioned. A line
-/// quoting its path, whose accounts stay on Skip, is skipped by systemd
+/// quoting its path, whose accounts the image does not create, is skipped by systemd
 /// on the deployed host, so the export still provisions the directory
 /// itself with numeric ownership, and names the line too.
 #[test]
@@ -467,7 +464,7 @@ fn a_quoted_line_with_skipped_owners_keeps_the_directory_provisioned() {
             Some("appgroup")
         )]
     );
-    for (label, root) in both_exports(&snap, None) {
+    for (label, root) in both_exports(&snap, false) {
         let containerfile = read(root.path(), "Containerfile");
         assert_eq!(
             named_rows(&containerfile, "#   "),

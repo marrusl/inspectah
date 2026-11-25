@@ -1,4 +1,7 @@
 # === Users and Groups ===
+# Local user delivery is set to Image: every local user is created here too.
+# This is for testing, not recommended for production. The kickstart and
+# blueprint fragments create every local user at provisioning either way.
 # Users and groups are written to /etc/passwd and /etc/group at build time.
 # A host that changed either file locally keeps its own copy on update, so
 # a user, group or membership added or changed in a later image does not
@@ -7,7 +10,8 @@
 # still matches. A base image entry with the same name and gid is kept, and
 # copied from /usr/lib/group into /etc/group when useradd -G needs it there.
 # A group whose name or gid the image already uses differently stops the
-# build: set its users to Skip in refine, or renumber it on the host and re-scan.
+# build: deliver users at provisioning in refine, or renumber it on the host
+# and re-scan.
 RUN getent group appgrp | grep -q '^appgrp:[^:]*:1001:' || groupadd -g 1001 appgrp || \
     { echo 'group appgrp (gid 1001): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
 RUN grep -q '^wheel:[^:]*:10:' /etc/group || getent group wheel | grep '^wheel:[^:]*:10:' >> /etc/group || groupadd -g 10 wheel || \

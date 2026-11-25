@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Breaking: snapshot schema 32**: a snapshot from an earlier release no longer loads in `refine` or `aggregate`, because it records a Containerfile choice per user that this release replaces. Re-scan the host.
+- **Every local user is delivered by the kickstart and blueprint**: the per-user Containerfile strategy and the per-user include on a single host are gone. One switch on the users section, Provisioning by default, can also create every local user in the Containerfile, for testing; it warns that this is not for production.
+
 ### Fixed
 - **Choosing a variant in fleet refine changes the exported file**: for a configuration file, drop-in or quadlet whose content differs across hosts, picking another variant and including the path still exported the most common one, and refine showed the chosen variant as excluded. The export now carries the variant you pick. Picking another variant of a language environment no longer keeps the first one included, and leaves environments of other ecosystems in the same directory as they were.
 

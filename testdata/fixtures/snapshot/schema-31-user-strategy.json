@@ -1,0 +1,37 @@
+{
+  "schema_version": 31,
+  "users_groups": {
+    "users": [
+      {
+        "name": "alice",
+        "uid": 1001,
+        "gid": 1001,
+        "shell": "/bin/bash",
+        "home": "/home/alice",
+        "include": true,
+        "classification": "interactive",
+        "containerfile_strategy": "useradd",
+        "password_choice": "none",
+        "primary_group": "alice",
+        "group_gids": {"alice": 1001}
+      },
+      {
+        "name": "bob",
+        "uid": 1002,
+        "gid": 1002,
+        "shell": "/bin/bash",
+        "home": "/home/bob",
+        "include": false,
+        "classification": "interactive",
+        "containerfile_strategy": "skip",
+        "password_choice": "none",
+        "primary_group": "bob",
+        "group_gids": {"bob": 1002}
+      }
+    ],
+    "groups": [
+      {"name": "alice", "gid": 1001, "source": "custom", "include": true},
+      {"name": "bob", "gid": 1002, "source": "custom", "include": true}
+    ]
+  }
+}

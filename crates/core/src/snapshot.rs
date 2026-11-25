@@ -18,7 +18,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 31;
+pub const SCHEMA_VERSION: u32 = 32;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
@@ -145,7 +145,13 @@ impl InspectionSnapshot {
     /// `payload_hosts`. An older payload's config twins are live and its
     /// rejected keys unmarked, so rendering it would ship a repo file or
     /// key on either of two controls.
-    const MIN_SCHEMA: u32 = 31;
+    ///
+    /// Schema 32 replaces each user's `containerfile_strategy` with one
+    /// section switch, `users_groups.local_user_delivery`. An older
+    /// payload parses, its delivery defaulting to provisioning, so the
+    /// users its operator had the Containerfile create would silently
+    /// leave the image. Only a re-scan writes the switch.
+    const MIN_SCHEMA: u32 = 32;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -319,7 +325,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 32, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 33, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

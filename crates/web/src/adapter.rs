@@ -583,6 +583,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         sysctl: project_sysctl(&projected),
         tuned,
         users_groups_decisions: decisions.users_groups.clone(),
+        local_user_delivery: decisions.local_user_delivery,
         package_groups,
         package_provenances,
         not_carried_packages: decisions.not_carried.clone(),

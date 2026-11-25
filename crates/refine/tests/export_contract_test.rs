@@ -648,7 +648,6 @@ fn export_includes_user_artifacts() {
             "uid": 1001,
             "gid": 1001,
             "include": true,
-            "containerfile_strategy": "useradd",
             "password_choice": "preserve",
             "password_hash": "$6$rounds=5000$salt$hash",
             "home": "/home/webadmin",
@@ -670,11 +669,10 @@ fn export_includes_user_artifacts() {
 
     let mut session = RefineSession::new(snap);
 
-    // Apply a user strategy op to exercise the pipeline
+    // Apply the delivery switch to exercise the pipeline
     session
-        .apply(RefinementOp::UserStrategy {
-            username: "webadmin".into(),
-            strategy: inspectah_core::types::users::UserContainerfileStrategy::Useradd,
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: inspectah_core::types::users::LocalUserDelivery::Image,
         })
         .unwrap();
 

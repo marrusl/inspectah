@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 31;
+pub const SCHEMA_VERSION: u32 = 32;
 
 // ...
 
-const MIN_SCHEMA: u32 = 31;
+const MIN_SCHEMA: u32 = 32;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 31). Only `schema_version == 31` loads; any other value is
+(both 32). Only `schema_version == 32` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Seven bumps, two different arguments, all landing on "reject":
+Nine bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -130,6 +130,17 @@ Seven bumps, two different arguments, all landing on "reject":
   `UnmanagedFile::payload_redaction` rides it too: a snapshot without it
   came from a bundler that copied unmanaged text raw, and its tarball's
   `unmanaged/` holds the credentials it does not mark.
+- 31 -> 32 replaced each user's `containerfile_strategy` with one section
+  switch, `UserGroupSection::local_user_delivery` (`provisioning`, the
+  default, or `image`). A schema-31 payload parses: the users are JSON
+  objects, so the old key rides along unread, and the switch defaults to
+  `provisioning`. The users its operator set to `useradd` would then leave
+  the Containerfile with nothing to say so. **Semantic staleness**, and
+  the old choice cannot be mapped: it was per user, the switch is not. The
+  refusal tests (`schema_31_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-31-user-strategy.json`; the core test
+  also loads it at the current version, where it parses, so the version
+  gate is what refuses it.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

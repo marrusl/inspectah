@@ -11,6 +11,11 @@
 {% endif %}
 
 {% if users_count > 0 %}
+{% if local_user_delivery == "image" %}
+<p class="local-user-delivery">Local user delivery: Image. The kickstart and blueprint fragments create every local user, and the Containerfile creates them too: for testing, not recommended for production.</p>
+{% else %}
+<p class="local-user-delivery">Local user delivery: Provisioning. The kickstart and blueprint fragments create every local user; the Containerfile creates none.</p>
+{% endif %}
 <table class="report-table" data-filterable="users-groups">
   <thead>
     <tr>

@@ -164,7 +164,10 @@ pub fn router(state: Arc<AppState>, served_origin: &str) -> Router {
         .route("/api/ops", get(handlers::get_ops))
         .route("/api/changes", get(handlers::get_changes))
         .route("/api/tarball", post(handlers::export_tarball))
-        .route("/api/user-strategy", post(handlers::user_strategy))
+        .route(
+            "/api/local-user-delivery",
+            post(handlers::set_local_user_delivery),
+        )
         .route("/api/user-password", post(handlers::user_password))
         .route("/api/user-preview", get(handlers::user_preview))
         .route("/api/set-package-pin", post(handlers::set_package_pin))

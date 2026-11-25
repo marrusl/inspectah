@@ -1,5 +1,18 @@
 # Groups on a bootc base live in two files
 
+## The users block runs only under `Image`
+
+Every local user always goes into the kickstart and blueprint fragments.
+The Containerfile users block (`ContainerfileUserPlan`) is built only when
+the section switch `UserGroupSection::local_user_delivery` is `Image`, and
+then for every delivered user, not a chosen few; under `Provisioning`, the
+default, the plan is empty, so `creates_user` and `guaranteed_gid` answer
+nothing and a tmpfiles.d line names no local account. On a single host the
+per-user `include` is not read anywhere (`included_users`); a fleet
+aggregate (`aggregate_meta` set) still honours it. A preserved password hash
+under `Image` goes into an image layer, and the audit report says so once
+(`writes_preserved_hash`). Ask the plan, never a per-user field.
+
 Anything that renders account commands for a RHEL bootc image (the
 Containerfile's users block in `crates/pipeline/src/render/users.rs`, and
 whatever renderer comes next) needs two facts about the base and one rule

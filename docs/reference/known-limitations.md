@@ -20,8 +20,8 @@ either file locally, for example with `useradd` on the running system, keeps
 its own copy on update. `bootc container lint` warns about this as its
 `sysusers` lint.
 
-**Who is affected.** Hosts built from an export that carries a user
-(Containerfile strategy `useradd`) and whose `/etc/passwd` or `/etc/group`
+**Who is affected.** Hosts built from an export that carries users
+(local user delivery set to Image in refine) and whose `/etc/passwd` or `/etc/group`
 was changed after deployment. On such a host, the `tmpfiles.d` line that
 creates a user's home is skipped, with one journal line, only when the user
 or group it names is missing from the host's files.

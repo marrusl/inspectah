@@ -13,7 +13,7 @@ use inspectah_core::types::machine_state::{
 };
 use inspectah_core::types::sysctl::SysctlDir;
 use inspectah_core::types::units::UnitName;
-use inspectah_core::types::users::UserGroupDecision;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_refine::baseline_summary::BaselineSummary;
@@ -689,6 +689,9 @@ pub struct ViewResponse {
     pub sysctl: SysctlViewDto,
     pub tuned: Vec<TunedDecisionDto>,
     pub users_groups_decisions: Vec<UserGroupDecision>,
+    /// The users section's delivery switch. Always present;
+    /// `provisioning` when the snapshot has no users section.
+    pub local_user_delivery: LocalUserDelivery,
     pub package_groups: Vec<GroupInfo>,
     /// Per-package provenance keyed by `"name.arch"` for packages that appear
     /// in the individual zone due to group rendering decisions.

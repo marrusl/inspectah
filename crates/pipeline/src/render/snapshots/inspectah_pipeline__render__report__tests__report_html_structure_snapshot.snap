@@ -578,6 +578,9 @@ expression: stable
 
 
 
+
+<p class="local-user-delivery">Local user delivery: Provisioning. The kickstart and blueprint fragments create every local user; the Containerfile creates none.</p>
+
 <table class="report-table" data-filterable="users-groups">
   <thead>
     <tr>

@@ -7492,7 +7492,7 @@ RUN dnf install -y \
 
     #[test]
     fn tmpfiles_conf_materialized_user() {
-        use inspectah_core::types::users::UserGroupSection;
+        use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
@@ -7507,12 +7507,12 @@ RUN dnf install -y \
             ..Default::default()
         });
         snap.users_groups = Some(UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
             users: vec![serde_json::json!({
                 "name": "myapp",
                 "uid": 1001,
                 "gid": 1001,
                 "include": true,
-                "containerfile_strategy": "useradd",
                 "primary_group": "myapp",
                 "group_gids": {"myapp": 1001}
             })],
@@ -7932,18 +7932,18 @@ RUN dnf install -y \
                 group_name: Some(group.into()),
             };
 
-        use inspectah_core::types::users::UserGroupSection;
+        use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 
         let mut snap = InspectionSnapshot::new();
         // `appone` reaches case 2 of `resolve_tmpfiles_ownership`, which
         // is the only path on which the group field is read at all.
         snap.users_groups = Some(UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
             users: vec![serde_json::json!({
                 "name": "appone",
                 "uid": 1001,
                 "gid": 1001,
                 "include": true,
-                "containerfile_strategy": "useradd",
                 "primary_group": "appone",
                 "group_gids": {"appone": 1001}
             })],

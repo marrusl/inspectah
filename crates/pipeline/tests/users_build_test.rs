@@ -51,6 +51,7 @@ use std::process::{Command, Output};
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
+use inspectah_core::types::users::LocalUserDelivery;
 
 use crate::users_render_test::{collect_storage, collect_users, spec_host, useradd, with_var_lib};
 
@@ -249,11 +250,9 @@ fn stopped_at(build: Build, group: &str, gid: u32) {
 /// line for each such group, and tmpfiles makes its home `drwx------`
 /// owned by it and its primary group.
 fn assert_users_in(image: &Image, snap: &InspectionSnapshot) {
-    let users = &snap.users_groups.as_ref().expect("users").users;
-    let useradd: Vec<&serde_json::Value> = users
-        .iter()
-        .filter(|u| u["containerfile_strategy"] == "useradd")
-        .collect();
+    let section = snap.users_groups.as_ref().expect("users");
+    assert_eq!(section.local_user_delivery, LocalUserDelivery::Image);
+    let useradd: Vec<&serde_json::Value> = section.users.iter().collect();
     assert!(!useradd.is_empty(), "the case creates no user");
 
     let mut script = format!("systemd-tmpfiles --create {USERS_CONF} || exit 90\n");

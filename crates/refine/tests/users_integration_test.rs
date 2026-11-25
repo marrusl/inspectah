@@ -9,7 +9,7 @@ use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_core::types::users::{UserContainerfileStrategy, UserGroupSection};
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{RefinementOp, UserPasswordOp};
 
@@ -64,7 +64,6 @@ fn snapshot_with_alice() -> InspectionSnapshot {
                 "uid": 1001,
                 "gid": 1001,
                 "include": true,
-                "containerfile_strategy": "skip",
                 "password_choice": "preserve",
                 "password_hash": "$6$rounds=5000$saltsalt$hashhashhashhash",
                 "home": "/home/alice",
@@ -103,16 +102,15 @@ fn full_pipeline_users_groups_materialization() {
     let snap = snapshot_with_alice();
     let mut session = RefineSession::new(snap);
 
-    // 2. Apply UserStrategy::Useradd for alice
+    // 2. Deliver local users to the image too
     session
-        .apply(RefinementOp::UserStrategy {
-            username: "alice".into(),
-            strategy: UserContainerfileStrategy::Useradd,
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
         })
         .unwrap();
 
     // 3. Verify is_sensitive returns true (password hash with preserve choice)
-    //    After applying useradd strategy, the password_choice stays "preserve"
+    //    After setting Image delivery, the password_choice stays "preserve"
     //    and password_hash is non-empty — but is_sensitive checks for
     //    password_choice == "new". So set a new password to trigger sensitivity.
     session
@@ -197,22 +195,61 @@ fn full_pipeline_users_groups_materialization() {
         "KS must render groups before users (group at {group_pos}, user at {user_pos})"
     );
 
-    // 8. Verify re-import preserves projected containerfile_strategy
+    // 8. Verify re-import preserves the projected delivery switch
     let session2 = inspectah_refine::tarball::from_tarball(&tarball_path).unwrap();
     let projected = session2.snapshot_projected();
-    let user = projected
-        .users_groups
-        .as_ref()
-        .expect("re-imported snapshot must have users_groups")
-        .users
-        .iter()
-        .find(|u| u.get("name").and_then(|v| v.as_str()) == Some("alice"))
-        .expect("re-imported snapshot must contain alice");
-
     assert_eq!(
-        user.get("containerfile_strategy").and_then(|v| v.as_str()),
-        Some("useradd"),
-        "re-imported snapshot must preserve containerfile_strategy=useradd"
+        projected
+            .users_groups
+            .as_ref()
+            .expect("re-imported snapshot must have users_groups")
+            .local_user_delivery,
+        LocalUserDelivery::Image,
+        "re-imported snapshot must preserve local_user_delivery=image"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 1b: The delivery switch round-trips through export and undo
+// ---------------------------------------------------------------------------
+
+/// The Containerfile of the session's export.
+fn exported_containerfile(session: &RefineSession) -> String {
+    let tempdir = tempfile::tempdir().unwrap();
+    let tarball_path = tempdir.path().join("output.tar.gz");
+    session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&tarball_path)
+        .unwrap();
+    read_tarball_file(&tarball_path, "output/Containerfile")
+}
+
+#[test]
+fn set_local_user_delivery_round_trips() {
+    let mut session = RefineSession::new(snapshot_with_alice());
+    assert!(
+        !exported_containerfile(&session).contains("# === Users and Groups ==="),
+        "provisioning: no users block"
+    );
+
+    session
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        })
+        .unwrap();
+    let containerfile = exported_containerfile(&session);
+    assert!(
+        containerfile.contains("# === Users and Groups ===")
+            && containerfile.contains("RUN useradd -M -u 1001 -g alice -G docker"),
+        "image: the users block creates alice, got:\n{containerfile}"
+    );
+
+    session.undo().unwrap();
+    let containerfile = exported_containerfile(&session);
+    assert!(
+        !containerfile.contains("# === Users and Groups ==="),
+        "after undo: no users block, got:\n{containerfile}"
     );
 }
 
@@ -222,14 +259,13 @@ fn full_pipeline_users_groups_materialization() {
 
 #[test]
 fn preview_export_parity_for_user_artifacts() {
-    // 1. Create snapshot and apply useradd
+    // 1. Create snapshot and deliver users to the image
     let snap = snapshot_with_alice();
     let mut session = RefineSession::new(snap);
 
     session
-        .apply(RefinementOp::UserStrategy {
-            username: "alice".into(),
-            strategy: UserContainerfileStrategy::Useradd,
+        .apply(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
         })
         .unwrap();
 
@@ -291,7 +327,6 @@ fn collector_shaped_snapshot_preserves_trust_cues() {
             "has_subuid": true,
             "ssh_key_count": 1,
             "supplementary_groups": ["wheel", "docker"],
-            "containerfile_strategy": "skip",
             "password_choice": "none"
         })],
         groups: vec![serde_json::json!({"name": "alice", "gid": 1000, "source": "custom"})],
@@ -314,7 +349,6 @@ fn collector_shaped_snapshot_preserves_trust_cues() {
     assert_eq!(user["has_subuid"], true);
     assert_eq!(user["ssh_key_count"], 1);
     assert_eq!(user["password_status"], "password_set");
-    assert_eq!(user["containerfile_strategy"], "skip");
     assert_eq!(user["password_choice"], "none");
     let groups = user["supplementary_groups"].as_array().unwrap();
     assert!(groups.iter().any(|g| g == "wheel"));

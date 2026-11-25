@@ -12,7 +12,7 @@ image-mode migration. The structure has 32 top-level fields, listed in the
 tables below. A snapshot loads only in the inspectah release that wrote it:
 see [Loading and schema version](#loading-and-schema-version).
 
-**Schema version:** 31
+**Schema version:** 32
 {: .label .label-blue }
 
 **Source:** `crates/core/src/snapshot.rs`
@@ -40,7 +40,7 @@ see [Loading and schema version](#loading-and-schema-version).
 
 | Field | Type | Description |
 |:------|:-----|:------------|
-| `schema_version` | `u32` | Schema version number, currently **31**. Checked on load: any other value is rejected. |
+| `schema_version` | `u32` | Schema version number, currently **32**. Checked on load: any other value is rejected. |
 | `meta` | `Map<String, Value>` | Free-form metadata written by `scan`: `hostname`, `hostname_source`, `timestamp` (RFC 3339), and `inspectah_version`. `hostname` is the static name from `/etc/hostname`, or when that is empty the transient name from `/proc/sys/kernel/hostname`, and is omitted when neither names the host. `hostname_source` is the file that supplied it, or `none` when no name was found. |
 | `os_release` | `OsRelease?` | Parsed `/etc/os-release` fields (name, version, version ID, ID, ID-like, pretty name, variant ID). |
 | `system_type` | `SystemType` | Detected system kind, serialized as `package-mode`, `rpm-ostree`, or `bootc`. Default: `unknown`. |
@@ -63,7 +63,7 @@ All are `Option` types: absent when the inspector did not run or was not applica
 | `unmanaged_files` | `UnmanagedFileSection?` | `scan` | Files under `/opt`, `/srv`, and `/usr/local` that no RPM owns, with size, type, and provenance signals. `withheld`: files there that are a link to a machine-state file, never bundled. Present only when the scan ran with `--include-unmanaged`; omitted from the JSON otherwise. |
 | `kernel_boot` | `KernelBootSection?` | `KernelbootInspector` | Kernel command line, GRUB defaults, the sysctl section (`sysctl`: the files on the sysctl search path and the running value of each key they name, recorded for explanation only), loaded kernel modules (`lsmod`), active tuned profile, locale, timezone, alternatives. Loaded modules carry their own dispositions and the sysctl section carries none; module-loading configuration and sysctl files are in `config`. `sysctl` is absent when its collection failed and on an aggregate. |
 | `selinux` | `SelinuxSection?` | `SelinuxInspector` | SELinux mode, custom modules, modules disabled with `semodule -d`, booleans set persistently (and, in a fleet aggregate, the booleans hosts set differently), fcontext rules and where they were read from, port labels, FIPS mode. PAM files, audit rules, and custom tuned profiles are not here: they are `config` entries. |
-| `users_groups` | `UserGroupSection?` | `UsersGroupsInspector` | Non-system users/groups, shadow entries, sudoers rules, SSH key references, subuid/subgid mappings. |
+| `users_groups` | `UserGroupSection?` | `UsersGroupsInspector` | Non-system users/groups, shadow entries, sudoers rules, SSH key references, subuid/subgid mappings, and `local_user_delivery` (`provisioning` or `image`). |
 | `subscription` | `SubscriptionSection?` | `SubscriptionInspector` | RHEL subscription material: entitlement cert/key pairs, CA certs, rhsm.conf, redhat.repo. Includes cert expiry dates, bundle completeness, and org metadata. Only populated when `--preserve subscription` is used. |
 
 ## Quality and trust fields
@@ -122,16 +122,16 @@ Snapshots serialize to JSON via `serde`. Key behaviors:
 
 ## Loading and schema version
 
-`SCHEMA_VERSION` and `MIN_SCHEMA` in `crates/core/src/snapshot.rs` are both 31. The loading contract is an exact match, not a rolling window: a snapshot whose `schema_version` is anything other than 31 does not load, whether it is older or newer. There is no migration. A schema bump renames or retypes fields, and some of the data a new field holds is observed on the host at scan time, so it cannot be derived from an older snapshot afterward. Schema 30 replaces `selinux.boolean_overrides` with the booleans set persistently on the host (`setsebool -P`), each `{"name", "value"}`, read from the policy store. It adds `selinux.disabled_modules`, each `{"name", "origin"}` with origin `local` or `packaged`, and `selinux.boolean_conflicts`, each `{"name", "on_hosts", "off_hosts"}`, which only a fleet aggregate fills. Older snapshots listed the booleans whose running value differed from the stored one: runtime-only changes, with every persistent change missing. Schema 31 adds the machine-state class: `config.withheld` and `unmanaged_files.withheld` list the files that belong to one machine and whose contents the snapshot does not hold, a config entry may have the disposition `{"kind": "machine_state", "member", "include"}`, and a sysctl file's body may be `withheld`. A schema-30 snapshot carried such files as ordinary configuration, or dropped them without a trace.
+`SCHEMA_VERSION` and `MIN_SCHEMA` in `crates/core/src/snapshot.rs` are both 32. The loading contract is an exact match, not a rolling window: a snapshot whose `schema_version` is anything other than 32 does not load, whether it is older or newer. There is no migration. A schema bump renames or retypes fields, and some of the data a new field holds is observed on the host at scan time, so it cannot be derived from an older snapshot afterward. Schema 30 replaces `selinux.boolean_overrides` with the booleans set persistently on the host (`setsebool -P`), each `{"name", "value"}`, read from the policy store. It adds `selinux.disabled_modules`, each `{"name", "origin"}` with origin `local` or `packaged`, and `selinux.boolean_conflicts`, each `{"name", "on_hosts", "off_hosts"}`, which only a fleet aggregate fills. Older snapshots listed the booleans whose running value differed from the stored one: runtime-only changes, with every persistent change missing. Schema 31 adds the machine-state class: `config.withheld` and `unmanaged_files.withheld` list the files that belong to one machine and whose contents the snapshot does not hold, a config entry may have the disposition `{"kind": "machine_state", "member", "include"}`, and a sysctl file's body may be `withheld`. A schema-30 snapshot carried such files as ordinary configuration, or dropped them without a trace. Schema 32 replaces each user's `containerfile_strategy` with one switch on the users section, `users_groups.local_user_delivery`, `provisioning` or `image`. A schema-31 snapshot would load with every user at provisioning, so the users it had the Containerfile create would leave the image without a word.
 
 In practice:
 
 - A tarball from a different inspectah release does not load in `refine` or `aggregate` when the two releases use different schema versions, which is the usual case between releases. Re-scan the host with the release you are running.
-- `refine` stops with an error. For a tarball whose snapshot is schema 30, the output is:
+- `refine` stops with an error. For a tarball whose snapshot is schema 31, the output is:
 
   ```text
   Loading snapshot...
-  error: snapshot load error: unsupported schema version: 30 (accepted: 31)
+  error: snapshot load error: unsupported schema version: 31 (accepted: 32)
   ```
 
 - `aggregate` prints a warning for each tarball it cannot load and skips it, then refuses to merge fewer than two snapshots.

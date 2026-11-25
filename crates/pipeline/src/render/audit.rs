@@ -11,7 +11,7 @@ use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, SysctlSetting,
     UnknownInput, VendorReplacement,
 };
-use inspectah_core::types::users::UserGroupDecision;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 
 use super::baseline_fmt;
 use super::md_literal::{md_code, md_code_cell};
@@ -29,6 +29,7 @@ use super::sysctl_report::{
     VENDOR_CARRIED_LINE, VENDOR_LABEL, VENDOR_NO_CONFIG_ENTRY_LINE, VENDOR_NOT_CARRIED_LINE,
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, VendorLine, fill, line_link_target, sysctl_report,
 };
+use super::users::{ContainerfileUserPlan, PRESERVED_HASH_NOTICE};
 use crate::section_group::SectionGroup;
 
 /// Advisory entry for the Advisories section within a group.
@@ -1193,6 +1194,24 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
                 ));
             }
             lines.push(String::new());
+            lines.push(match ug.local_user_delivery {
+                LocalUserDelivery::Provisioning => {
+                    "Local user delivery: Provisioning. The kickstart and blueprint \
+                     fragments create every local user; the Containerfile creates none."
+                        .into()
+                }
+                LocalUserDelivery::Image => {
+                    "Local user delivery: Image. The kickstart and blueprint fragments \
+                     create every local user, and the Containerfile creates them too: \
+                     for testing, not recommended for production."
+                        .into()
+                }
+            });
+            lines.push(String::new());
+        }
+        if ContainerfileUserPlan::from_snapshot(snap).writes_preserved_hash() {
+            lines.push(format!("**Warning:** {PRESERVED_HASH_NOTICE}"));
+            lines.push(String::new());
         }
     }
 }
@@ -2023,7 +2042,6 @@ mod tests {
                 "home": "/home/alice",
                 "disposition": {"kind": "actionable", "include": true},
                 "classification": "interactive",
-                "containerfile_strategy": "useradd",
                 "password_choice": "preserve",
                 "has_sudo": true,
                 "ssh_key_count": 2
@@ -2059,7 +2077,6 @@ mod tests {
                 "home": "/home/bob",
                 "disposition": {"kind": "actionable", "include": true},
                 "classification": "interactive",
-                "containerfile_strategy": "useradd",
                 "password_choice": "preserve",
                 "password_hash": "$6$rounds=656000$secret$hash",
                 "ssh_keys": ["ssh-ed25519 AAAA_SECRET_KEY_CONTENT"]
@@ -2079,6 +2096,39 @@ mod tests {
             !md.contains("AAAA_SECRET_KEY_CONTENT"),
             "ssh_keys content must NOT appear in audit"
         );
+    }
+
+    /// The users section states the delivery switch under both values.
+    #[test]
+    fn test_audit_users_groups_states_the_delivery() {
+        use inspectah_core::types::users::UserGroupSection;
+
+        for (delivery, expected) in [
+            (
+                LocalUserDelivery::Provisioning,
+                "Local user delivery: Provisioning.",
+            ),
+            (LocalUserDelivery::Image, "Local user delivery: Image."),
+        ] {
+            let mut snap = InspectionSnapshot::new();
+            snap.users_groups = Some(UserGroupSection {
+                local_user_delivery: delivery,
+                users: vec![serde_json::json!({
+                    "name": "alice", "uid": 1000, "gid": 1000,
+                    "shell": "/bin/bash", "home": "/home/alice",
+                    "classification": "interactive",
+                    "password_choice": "none"
+                })],
+                ..Default::default()
+            });
+            let md = render_audit(&snap);
+            assert!(md.contains(expected), "{delivery:?}: {md}");
+            assert_eq!(
+                md.contains("not recommended for production"),
+                delivery == LocalUserDelivery::Image,
+                "{md}"
+            );
+        }
     }
 
     #[test]
@@ -2105,7 +2155,6 @@ mod tests {
                 "home": "/dev/null",
                 "disposition": {"kind": "actionable", "include": false},
                 "classification": "system",
-                "containerfile_strategy": "skip",
                 "password_choice": "none"
             })],
             ..Default::default()

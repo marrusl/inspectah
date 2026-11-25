@@ -2,6 +2,7 @@
 //! Containerfile fragments from the enriched users/groups data.
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::users::LocalUserDelivery;
 use std::collections::{HashMap, HashSet};
 
 use super::comment::LINE_TERMINATORS;
@@ -63,16 +64,26 @@ fn custom_groups(snap: &InspectionSnapshot) -> Vec<&serde_json::Value> {
         .collect()
 }
 
-/// Return users that are included (include != false).
+/// The users the export delivers. On a single host that is every local
+/// user: the per-user `include` is read only in a fleet aggregate, which
+/// keeps it until the fleet users model is decided.
 fn included_users(snap: &InspectionSnapshot) -> Vec<&serde_json::Value> {
     let ug = match &snap.users_groups {
         Some(u) => u,
         None => return Vec::new(),
     };
+    let fleet = snap.aggregate_meta.is_some();
     ug.users
         .iter()
-        .filter(|u| u.get("include").and_then(|v| v.as_bool()).unwrap_or(true))
+        .filter(|u| !fleet || u.get("include").and_then(|v| v.as_bool()).unwrap_or(true))
         .collect()
+}
+
+/// The section's delivery switch; `Provisioning` when there is no section.
+fn local_user_delivery(snap: &InspectionSnapshot) -> LocalUserDelivery {
+    snap.users_groups
+        .as_ref()
+        .map_or(LocalUserDelivery::Provisioning, |ug| ug.local_user_delivery)
 }
 
 /// Why `useradd` cannot be emitted for `u`, or `None` when every field
@@ -379,15 +390,30 @@ const USERS_TMPFILES_CONF: &str = "/usr/lib/tmpfiles.d/inspectah-users.conf";
 const HOME_MODE: &str = "0700";
 
 /// The lines above the group lines, emitted once when there is one.
-const GROUP_COMMENT: [&str; 5] = [
+const GROUP_COMMENT: [&str; 6] = [
     "# Each group keeps the host's gid, so ownership the export writes by number",
     "# still matches. A base image entry with the same name and gid is kept, and",
     "# copied from /usr/lib/group into /etc/group when useradd -G needs it there.",
     "# A group whose name or gid the image already uses differently stops the",
-    "# build: set its users to Skip in refine, or renumber it on the host and re-scan.",
+    "# build: deliver users at provisioning in refine, or renumber it on the host",
+    "# and re-scan.",
 ];
 
-/// The first lines of the block: what happens to these accounts on a host
+/// The block's first lines: why the image creates these users at all.
+const DELIVERY_COMMENT: [&str; 3] = [
+    "# Local user delivery is set to Image: every local user is created here too.",
+    "# This is for testing, not recommended for production. The kickstart and",
+    "# blueprint fragments create every local user at provisioning either way.",
+];
+
+/// The audit report's notice when a preserved password hash goes into the
+/// image: said once, whichever users it is for.
+pub(crate) const PRESERVED_HASH_NOTICE: &str = "Local user delivery is set to Image, so each \
+     password hash kept with Preserve is written into an image layer, where anyone \
+     who can pull the image can read it. Deliver users at provisioning to keep \
+     hashes out of the image.";
+
+/// The next lines of the block: what happens to these accounts on a host
 /// that changed `/etc/passwd` or `/etc/group` locally.
 const UPDATE_COMMENT: [&str; 4] = [
     "# Users and groups are written to /etc/passwd and /etc/group at build time.",
@@ -472,6 +498,8 @@ struct PlannedUser {
     /// The scan kept this user's keys (`ssh_keys`), so the kickstart
     /// fragment has `sshkey` lines for them.
     keys_kept: bool,
+    /// The password choice is `preserve`: the host's own hash.
+    preserved: bool,
 }
 
 /// A user the block cannot create, and why.
@@ -483,8 +511,9 @@ struct RefusedUser {
 }
 
 impl ContainerfileUserPlan {
-    /// Build the plan from the users with `containerfile_strategy ==
-    /// "useradd"` and `include != false`, in snapshot order.
+    /// Build the plan from every delivered user, in snapshot order, when
+    /// the section's delivery is `Image`; under `Provisioning` the plan
+    /// is empty and the Containerfile creates no user.
     pub(crate) fn from_snapshot(snap: &InspectionSnapshot) -> Self {
         let mut accepted: Vec<PlannedUser> = Vec::new();
         let mut refused: Vec<RefusedUser> = Vec::new();
@@ -493,10 +522,11 @@ impl ContainerfileUserPlan {
         let mut accepted_gids: HashMap<String, u32> = HashMap::new();
         let mut var_rules: Option<HashSet<String>> = None;
 
-        for u in included_users(snap) {
-            if str_field(u, "containerfile_strategy") != "useradd" {
-                continue;
-            }
+        let users = match local_user_delivery(snap) {
+            LocalUserDelivery::Image => included_users(snap),
+            LocalUserDelivery::Provisioning => Vec::new(),
+        };
+        for u in users {
             let name = str_field(u, "name");
             if name.is_empty() {
                 continue;
@@ -565,12 +595,21 @@ impl ContainerfileUserPlan {
             .map(|g| g.gid)
     }
 
+    /// Whether the Containerfile writes a hash the password choice
+    /// `preserve` kept: the audit report's notice.
+    pub(crate) fn writes_preserved_hash(&self) -> bool {
+        self.accepted
+            .iter()
+            .any(|u| u.preserved && matches!(u.password, PlannedPassword::Hash(_)))
+    }
+
     /// The section's body, without its header.
     fn body(&self) -> Vec<String> {
         let mut body: Vec<String> = Vec::new();
         if self.accepted.is_empty() && self.refused.is_empty() {
             return body;
         }
+        body.extend(DELIVERY_COMMENT.iter().map(|l| l.to_string()));
         body.extend(UPDATE_COMMENT.iter().map(|l| l.to_string()));
 
         // Group lines.
@@ -800,6 +839,7 @@ fn plan_user(
         password,
         ssh_key_count: u.get("ssh_key_count").and_then(|v| v.as_u64()).unwrap_or(0),
         keys_kept: !ssh_keys(u).is_empty(),
+        preserved: str_field(u, "password_choice") == "preserve",
     };
     Ok(user)
 }
@@ -897,9 +937,10 @@ fn useradd_line(user: &PlannedUser) -> String {
     cmd
 }
 
-/// Render Containerfile directives for users where `containerfile_strategy == "useradd"`.
+/// Render the Containerfile users block: empty unless the section's
+/// delivery is `Image`.
 ///
-/// Order: the update comment, group lines, `useradd` lines (each refused
+/// Order: the delivery and update comments, group lines, `useradd` lines (each refused
 /// user's FIXME in its place), `chpasswd`, the home file, the keys
 /// comment. Nothing is written under `/home` or `/var` at build time.
 pub fn render_containerfile_users(snap: &InspectionSnapshot) -> Vec<String> {
@@ -917,13 +958,15 @@ mod tests {
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::types::users::UserGroupSection;
 
-    /// Build a test snapshot with the given users and groups.
+    /// Build a test snapshot with the given users and groups, delivered
+    /// to the image too.
     fn snap_with(
         users: Vec<serde_json::Value>,
         groups: Vec<serde_json::Value>,
     ) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
         snap.users_groups = Some(UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
             users,
             groups,
             ..Default::default()
@@ -939,7 +982,6 @@ mod tests {
             "home": "/home/alice",
             "shell": "/bin/bash",
             "include": true,
-            "containerfile_strategy": "useradd",
             "supplementary_groups": ["wheel", "docker"],
             "primary_group": "alice",
             "group_gids": {"alice": 1001, "wheel": 10, "docker": 1010},
@@ -1048,7 +1090,6 @@ mod tests {
             "uid": 1002,
             "gid": 1002,
             "include": true,
-            "containerfile_strategy": "useradd",
             "ssh_keys": ["ssh-rsa KEY1 bob@a", "ssh-rsa KEY2 bob@b", "ssh-ed25519 KEY3 bob@c"]
         });
         let snap = snap_with(vec![user], vec![]);
@@ -1112,10 +1153,10 @@ mod tests {
     fn containerfile_useradd_creates_no_home_in_the_image() {
         let mut snap = InspectionSnapshot::new();
         snap.users_groups = Some(UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
             users: vec![serde_json::json!({
                 "name": "bob", "uid": 1001, "gid": 1001,
                 "shell": "/bin/bash", "home": "/home/bob",
-                "containerfile_strategy": "useradd",
                 "supplementary_groups": [],
                 "primary_group": "bob",
                 "group_gids": {"bob": 1001}
@@ -1138,17 +1179,17 @@ mod tests {
     }
 
     #[test]
-    fn containerfile_skip_users_produces_empty() {
-        let user = serde_json::json!({
-            "name": "sysuser",
-            "uid": 999,
-            "gid": 999,
-            "include": true,
-            "containerfile_strategy": "skip"
-        });
-        let snap = snap_with(vec![user], vec![]);
+    fn containerfile_provisioning_produces_empty() {
+        let mut snap = snap_with(vec![test_user()], vec![test_group()]);
+        snap.users_groups
+            .as_mut()
+            .expect("users")
+            .local_user_delivery = LocalUserDelivery::Provisioning;
         let lines = render_containerfile_users(&snap);
-        assert!(lines.is_empty(), "skip strategy should produce no output");
+        assert!(lines.is_empty(), "provisioning should produce no output");
+        let plan = ContainerfileUserPlan::from_snapshot(&snap);
+        assert!(!plan.creates_user("alice"));
+        assert_eq!(plan.guaranteed_gid("alice"), None);
     }
 
     #[test]
@@ -1158,15 +1199,17 @@ mod tests {
         assert!(lines.is_empty());
     }
 
+    /// Under `Image` every local user is created, `include: false` or
+    /// not, so each one's group is emitted.
     #[test]
-    fn containerfile_only_emits_groups_for_useradd_users() {
+    fn containerfile_image_emits_groups_for_every_user() {
         let mut snap = InspectionSnapshot::new();
         snap.users_groups = Some(UserGroupSection {
+            local_user_delivery: LocalUserDelivery::Image,
             users: vec![
                 serde_json::json!({
                     "name": "alice", "uid": 1000, "gid": 1000,
                     "shell": "/bin/bash", "home": "/home/alice",
-                    "containerfile_strategy": "useradd",
                     "supplementary_groups": ["wheel"],
                     "primary_group": "alice",
                     "group_gids": {"alice": 1000, "wheel": 10}
@@ -1174,7 +1217,7 @@ mod tests {
                 serde_json::json!({
                     "name": "bob", "uid": 1001, "gid": 1001,
                     "shell": "/bin/bash", "home": "/home/bob",
-                    "containerfile_strategy": "skip",
+                    "include": false,
                     "supplementary_groups": [],
                     "primary_group": "bob",
                     "group_gids": {"bob": 1001}
@@ -1193,9 +1236,10 @@ mod tests {
             "alice's group needed for useradd: {output}"
         );
         assert!(
-            !output.contains("groupadd -g 1001 bob"),
-            "bob's group should NOT be emitted (skip strategy): {output}"
+            output.contains("groupadd -g 1001 bob"),
+            "bob's group needed for useradd: {output}"
         );
+        assert!(output.contains("RUN useradd -M -u 1001 -g bob"), "{output}");
     }
 
     /// Rows: (host home, whether the `/var` fragment has a rule for it,

@@ -5,7 +5,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::repo::RepoId;
-use inspectah_core::types::users::UserContainerfileStrategy;
+use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::export_warning::{ExportWarning, ExportWarningKind};
 use inspectah_refine::repo_index::{DISTRO_REPOS, RepoIndex};
 use inspectah_refine::session::RefineSession;
@@ -146,10 +146,10 @@ pub struct TarballRequest {
 
 // -- User endpoint request bodies -----------------------------------------
 
+/// `{"delivery": "provisioning" | "image"}`: the users section's switch.
 #[derive(Deserialize)]
-pub struct UserStrategyRequest {
-    pub username: String,
-    pub strategy: String,
+pub struct LocalUserDeliveryRequest {
+    pub delivery: LocalUserDelivery,
 }
 
 #[derive(Deserialize)]
@@ -497,27 +497,17 @@ pub async fn export_tarball(
 
 // -- User decision endpoints -----------------------------------------------
 
-pub async fn user_strategy(
+pub async fn set_local_user_delivery(
     State(state): State<Arc<AppState>>,
     body: axum::body::Bytes,
 ) -> Result<impl IntoResponse, AppError> {
-    let req: UserStrategyRequest = serde_json::from_slice(&body).map_err(|e| {
+    let req: LocalUserDeliveryRequest = serde_json::from_slice(&body).map_err(|e| {
         AppError(inspectah_refine::types::RefineError::BadRequest(format!(
-            "invalid user strategy request: {e}"
+            "invalid local user delivery request: {e}"
         )))
     })?;
-    let strategy = match req.strategy.as_str() {
-        "skip" => UserContainerfileStrategy::Skip,
-        "useradd" => UserContainerfileStrategy::Useradd,
-        other => {
-            return Err(AppError(inspectah_refine::types::RefineError::BadRequest(
-                format!("unknown strategy: {other} (expected \"skip\" or \"useradd\")"),
-            )));
-        }
-    };
-    let op = RefinementOp::UserStrategy {
-        username: req.username,
-        strategy,
+    let op = RefinementOp::SetLocalUserDelivery {
+        delivery: req.delivery,
     };
     let mut session = state.session.lock().unwrap();
     session.apply(op).map_err(AppError)?;

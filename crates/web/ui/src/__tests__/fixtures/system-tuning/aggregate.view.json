@@ -86,6 +86,7 @@
   "generated_timers": [],
   "generation": 0,
   "has_unmanaged_scan": false,
+  "local_user_delivery": "provisioning",
   "machine_state": [
     {
       "content_captured": false,

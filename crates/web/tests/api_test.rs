@@ -6504,3 +6504,44 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
          {REPO_PARSES_PER_OP_BUDGET}"
     );
 }
+
+/// The users section's delivery switch: the view carries it, the route
+/// sets it and undo restores it; a value other than `provisioning` or
+/// `image` is a bad request.
+#[tokio::test]
+async fn local_user_delivery_route_sets_the_section_switch() {
+    let mut snap = InspectionSnapshot::new();
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![serde_json::json!({"name": "admin", "uid": 1000})],
+        ..Default::default()
+    });
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    }));
+
+    let (status, view) = get_json(&app, "/api/view").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["local_user_delivery"], "provisioning");
+
+    let (status, view) = post_json(
+        &app,
+        "/api/local-user-delivery",
+        serde_json::json!({"delivery": "image"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert_eq!(view["local_user_delivery"], "image");
+
+    let (status, body) = post_json(
+        &app,
+        "/api/local-user-delivery",
+        serde_json::json!({"delivery": "useradd"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, _) = post_json(&app, "/api/undo", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = get_json(&app, "/api/view").await;
+    assert_eq!(view["local_user_delivery"], "provisioning");
+}

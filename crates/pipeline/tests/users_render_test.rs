@@ -30,7 +30,7 @@ use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::storage::StorageSection;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_core::types::users::UserGroupSection;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_pipeline::render::users;
 
 /// Build a test snapshot with the given users and groups.
@@ -52,7 +52,6 @@ fn test_user() -> serde_json::Value {
         "home": "/home/alice",
         "shell": "/bin/bash",
         "include": true,
-        "containerfile_strategy": "useradd",
         "supplementary_groups": ["wheel", "docker"],
         "password_hash": "$6$rounds=65536$salt$hash",
         "ssh_keys": ["ssh-rsa AAAA... alice@host"]
@@ -137,7 +136,6 @@ fn toml_multi_key_uses_first_with_comment() {
         "uid": 1002,
         "gid": 1002,
         "include": true,
-        "containerfile_strategy": "useradd",
         "ssh_keys": ["ssh-rsa KEY1 bob@a", "ssh-rsa KEY2 bob@b", "ssh-ed25519 KEY3 bob@c"]
     });
     let snap = snap_with(vec![user], vec![]);
@@ -256,15 +254,15 @@ pub(crate) fn spec_host() -> MockExecutor {
         )
 }
 
-/// A snapshot of `users`, with the named users set to useradd, as the
-/// refine decision does; every other user stays Skip.
+/// A snapshot of the named users of `users`, delivered to the image as
+/// the refine switch does. `Image` creates every local user, so a case
+/// that wants some of the host's users keeps only those.
 pub(crate) fn useradd(users: UserGroupSection, names: &[&str]) -> InspectionSnapshot {
     let mut users = users;
-    for user in &mut users.users {
-        if names.iter().any(|n| user["name"] == *n) {
-            user["containerfile_strategy"] = serde_json::json!("useradd");
-        }
-    }
+    users
+        .users
+        .retain(|user| names.iter().any(|n| user["name"] == *n));
+    users.local_user_delivery = LocalUserDelivery::Image;
     let mut snap = InspectionSnapshot::new();
     snap.users_groups = Some(users);
     snap
@@ -1049,4 +1047,127 @@ fn f1_fleet_merge_keeps_every_hosts_groups() {
         out.contains("RUN useradd -M -u 1001 -g alice -G docker,wheel"),
         "{out}"
     );
+}
+
+/// The hash T36's host keeps for alice in `/etc/shadow`.
+const ALICE_HASH: &str = "$6$alicesalt$AliceHashForTheImageLayer";
+
+/// The audit report's notice that a preserved hash goes into an image
+/// layer, matched by this fragment.
+const HASH_NOTICE: &str = "written into an image layer";
+
+/// T36 (§ 0): the kickstart and blueprint hold every local user under
+/// both delivery values, and a single host ignores a user's
+/// `include: false`; the Containerfile users block exists only under
+/// `Image`, with its warning; `Image` with a `preserve` password adds the
+/// audit report's hash notice once. In a fleet aggregate `include: false`
+/// still drops the user from all three.
+///
+/// Rows: (delivery, aggregate, alice's password choice).
+#[test]
+fn t36_local_user_delivery() {
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+
+    let exec = spec_host().with_file(
+        "/etc/shadow",
+        &format!("alice:{ALICE_HASH}:19000:0:99999:7:::\n"),
+    );
+    let collected = collect_users_with(
+        &exec,
+        UserGroupOptions {
+            preserve_password_hashes: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        collected.local_user_delivery,
+        LocalUserDelivery::Provisioning,
+        "the scan writes provisioning"
+    );
+
+    let rows = [
+        (LocalUserDelivery::Provisioning, false, "preserve"),
+        (LocalUserDelivery::Image, false, "preserve"),
+        (LocalUserDelivery::Image, false, "none"),
+        (LocalUserDelivery::Provisioning, true, "preserve"),
+        (LocalUserDelivery::Image, true, "preserve"),
+    ];
+    for (delivery, aggregate, choice) in rows {
+        let case = format!("{delivery:?}, aggregate {aggregate}, {choice}");
+        let mut users = collected.clone();
+        users
+            .users
+            .retain(|u| u["name"] == "alice" || u["name"] == "carol");
+        for user in &mut users.users {
+            if user["name"] == "carol" {
+                user["include"] = serde_json::json!(false);
+            } else {
+                user["password_choice"] = serde_json::json!(choice);
+            }
+        }
+        users.local_user_delivery = delivery;
+        let mut snap = InspectionSnapshot::new();
+        snap.users_groups = Some(users);
+        if aggregate {
+            snap.aggregate_meta = Some(AggregateSnapshotMeta {
+                label: "fleet".into(),
+                host_count: 2,
+                hostnames: vec!["host0".into(), "host1".into()],
+                merged_at: "2026-11-25T00:00:00Z".into(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+            });
+        }
+
+        let ks = users::render_kickstart(&snap);
+        let toml = users::render_blueprint_toml(&snap);
+        assert!(ks.contains("user --name=alice"), "{case}: {ks}");
+        assert!(toml.contains("name = \"alice\""), "{case}: {toml}");
+        assert_eq!(
+            ks.contains("user --name=carol"),
+            !aggregate,
+            "{case}: carol in the kickstart: {ks}"
+        );
+        assert_eq!(
+            toml.contains("name = \"carol\""),
+            !aggregate,
+            "{case}: carol in the blueprint: {toml}"
+        );
+
+        let image = delivery == LocalUserDelivery::Image;
+        let block = section(&snap);
+        assert_eq!(!block.is_empty(), image, "{case}: {block}");
+        assert_eq!(
+            block.contains("not recommended for production"),
+            image,
+            "{case}: {block}"
+        );
+        assert_eq!(
+            block.contains("RUN useradd -M -u 1001 -g appgrp"),
+            image,
+            "{case}: {block}"
+        );
+        assert_eq!(
+            block.contains("RUN useradd -M -u 1002 -g users"),
+            image && !aggregate,
+            "{case}: {block}"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+            .expect("render");
+        let containerfile =
+            std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");
+        assert_eq!(
+            containerfile.contains("# === Users and Groups ==="),
+            image,
+            "{case}: {containerfile}"
+        );
+        let audit = std::fs::read_to_string(dir.path().join("audit-report.md")).expect("read");
+        assert_eq!(
+            audit.matches(HASH_NOTICE).count(),
+            usize::from(image && choice == "preserve"),
+            "{case}: {audit}"
+        );
+    }
 }

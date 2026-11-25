@@ -2451,9 +2451,11 @@ impl RefineSession {
                     }
                 }
             }
-            RefinementOp::UserStrategy { username, .. } => {
-                if !self.user_exists(username) {
-                    return Err(RefineError::UnknownTarget(username.clone()));
+            RefinementOp::SetLocalUserDelivery { .. } => {
+                if self.original.users_groups.is_none() {
+                    return Err(RefineError::UnknownTarget(
+                        "the snapshot has no users section".into(),
+                    ));
                 }
             }
             RefinementOp::UserPassword(pw_op) => {
@@ -2753,7 +2755,7 @@ impl RefineSession {
                 _ => false,
             },
             // User ops are never noop — always replay to ensure correctness
-            RefinementOp::UserStrategy { .. } | RefinementOp::UserPassword(_) => false,
+            RefinementOp::SetLocalUserDelivery { .. } | RefinementOp::UserPassword(_) => false,
             // Aggregate ops are never noop — projection-derived state makes idempotency detection fragile
             RefinementOp::SelectVariant { .. }
             | RefinementOp::EditVariant { .. }
@@ -3203,18 +3205,9 @@ impl RefineSession {
                             _ => {}
                         }
                     }
-                    RefinementOp::UserStrategy { username, strategy } => {
-                        if let Some(ref mut ug) = snap.users_groups
-                            && let Some(user) = ug
-                                .users
-                                .iter_mut()
-                                .find(|u| u.get("name").and_then(|v| v.as_str()) == Some(username))
-                            && let Some(m) = user.as_object_mut()
-                        {
-                            m.insert(
-                                "containerfile_strategy".to_string(),
-                                serde_json::to_value(strategy).unwrap(),
-                            );
+                    RefinementOp::SetLocalUserDelivery { delivery } => {
+                        if let Some(ref mut ug) = snap.users_groups {
+                            ug.local_user_delivery = *delivery;
                         }
                     }
                     RefinementOp::UserPassword(pw_op) => {
@@ -5686,7 +5679,6 @@ mod tests {
                     "uid": 1001,
                     "gid": 1001,
                     "include": true,
-                    "containerfile_strategy": "skip",
                     "password_choice": "none",
                     "password_hash": "$6$original_hash",
                     "home": "/home/alice",
@@ -5699,32 +5691,46 @@ mod tests {
     }
 
     #[test]
-    fn user_strategy_op_projects_useradd() {
+    fn set_local_user_delivery_op_projects_the_section_switch() {
+        use inspectah_core::types::users::LocalUserDelivery;
+
         let snap = test_snapshot_with_user();
         let mut session = RefineSession::new(snap);
+        let delivery = |session: &RefineSession| {
+            session
+                .snapshot_projected()
+                .users_groups
+                .expect("users")
+                .local_user_delivery
+        };
+        assert_eq!(delivery(&session), LocalUserDelivery::Provisioning);
 
         session
-            .apply(RefinementOp::UserStrategy {
-                username: "alice".into(),
-                strategy: inspectah_core::types::users::UserContainerfileStrategy::Useradd,
+            .apply(RefinementOp::SetLocalUserDelivery {
+                delivery: LocalUserDelivery::Image,
             })
             .unwrap();
-
-        let projected = session.snapshot_projected();
-        let user = projected
-            .users_groups
-            .as_ref()
-            .unwrap()
-            .users
-            .iter()
-            .find(|u| u.get("name").and_then(|v| v.as_str()) == Some("alice"))
-            .unwrap();
-
+        assert_eq!(delivery(&session), LocalUserDelivery::Image);
         assert_eq!(
-            user.get("containerfile_strategy").and_then(|v| v.as_str()),
-            Some("useradd"),
-            "UserStrategy op must set containerfile_strategy to useradd"
+            session.decisions().local_user_delivery,
+            LocalUserDelivery::Image
         );
+
+        session.undo().unwrap();
+        assert_eq!(delivery(&session), LocalUserDelivery::Provisioning);
+    }
+
+    #[test]
+    fn set_local_user_delivery_without_a_users_section_is_refused() {
+        let mut snap = test_snapshot_with_user();
+        snap.users_groups = None;
+        let mut session = RefineSession::new(snap);
+        let err = session
+            .apply(RefinementOp::SetLocalUserDelivery {
+                delivery: inspectah_core::types::users::LocalUserDelivery::Image,
+            })
+            .unwrap_err();
+        assert!(matches!(err, RefineError::UnknownTarget(_)), "{err:?}");
     }
 
     #[test]

@@ -16,7 +16,7 @@ use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, UnknownInput,
     VendorReplacement,
 };
-use inspectah_core::types::users::UserGroupDecision;
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use minijinja::{Environment, Value, context};
 
 use super::advisory::{advisory_type_str, config_advisories};
@@ -1077,6 +1077,10 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         })
         .unwrap_or_default();
     let users_count = users_list.len();
+    let local_user_delivery = match snap.users_groups.as_ref().map(|ug| ug.local_user_delivery) {
+        Some(LocalUserDelivery::Image) => "image",
+        _ => "provisioning",
+    };
     let users_state = section_state(InspectorId::UsersGroups, &snap.completeness);
     let users_state_str = match users_state {
         SectionState::Normal => "normal",
@@ -1347,6 +1351,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         has_users,
         users_list => users_list_val,
         users_count,
+        local_user_delivery,
         users_state => users_state_str,
         // Warnings (always rendered)
         warnings_list => warnings_list_val,
@@ -3226,7 +3231,6 @@ mod tests {
                 "home": "/home/alice",
                 "disposition": {"kind": "actionable", "include": true},
                 "classification": "interactive",
-                "containerfile_strategy": "useradd",
                 "password_choice": "preserve",
                 "has_sudo": true,
                 "ssh_key_count": 2,
@@ -3249,7 +3253,6 @@ mod tests {
                 "home": "/home/alice",
                 "disposition": {"kind": "actionable", "include": true},
                 "classification": "interactive",
-                "containerfile_strategy": "useradd",
                 "password_choice": "preserve",
                 "password_hash": "$6$secret_hash_value",
                 "ssh_keys": ["ssh-ed25519 AAAA_secret_key_content"]
@@ -3344,7 +3347,6 @@ mod tests {
                     "shell": "/bin/bash", "home": "/home/included",
                     "disposition": {"kind": "actionable", "include": true},
                     "classification": "interactive",
-                    "containerfile_strategy": "useradd",
                     "password_choice": "none"
                 }),
                 serde_json::json!({
@@ -3353,7 +3355,6 @@ mod tests {
                     "shell": "/sbin/nologin", "home": "/home/excluded",
                     "disposition": {"kind": "actionable", "include": false},
                     "classification": "system",
-                    "containerfile_strategy": "skip",
                     "password_choice": "none"
                 }),
             ],
@@ -3365,6 +3366,20 @@ mod tests {
             !html.contains("excluded_user"),
             "excluded user must not appear in rendered HTML"
         );
+    }
+
+    #[test]
+    fn test_report_users_states_the_delivery() {
+        let mut snap = users_snapshot();
+        let html = render_report(&snap, &RenderContext { target: None });
+        assert!(
+            html.contains("Local user delivery: Provisioning."),
+            "{html}"
+        );
+        snap.users_groups.as_mut().unwrap().local_user_delivery = LocalUserDelivery::Image;
+        let html = render_report(&snap, &RenderContext { target: None });
+        assert!(html.contains("Local user delivery: Image."), "{html}");
+        assert!(html.contains("not recommended for production"), "{html}");
     }
 
     #[test]
@@ -3670,7 +3685,6 @@ mod tests {
                 "home": "/home/testuser",
                 "disposition": {"kind": "actionable", "include": true},
                 "classification": "interactive",
-                "containerfile_strategy": "useradd",
                 "password_choice": "preserve"
             })],
             ..Default::default()

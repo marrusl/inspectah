@@ -5,8 +5,8 @@
 //!   - Valid login shell → `interactive`
 //!   - No valid login shell → `non-interactive`
 //!
-//! Each user gets default `containerfile_strategy: "skip"` and
-//! `password_choice: "none"` — downstream UI/renderers override these.
+//! Each user gets the default `password_choice: "none"`, and the section
+//! `local_user_delivery: provisioning`; refine overrides these.
 
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
@@ -154,9 +154,7 @@ impl Inspector for UsersGroupsInspector {
                     "classification".to_string(),
                     serde_json::Value::String(classification),
                 );
-                // Set default containerfile_strategy and password_choice.
-                map.entry("containerfile_strategy")
-                    .or_insert_with(|| serde_json::Value::String("skip".to_string()));
+                // Set the default password_choice.
                 map.entry("password_choice")
                     .or_insert_with(|| serde_json::Value::String("none".to_string()));
             }
@@ -1032,7 +1030,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
         };
         if let SectionData::UsersGroups(section) = &output.section {
             assert_eq!(section.users[0]["classification"], "interactive");
-            assert_eq!(section.users[0]["containerfile_strategy"], "skip");
+            assert!(section.users[0].get("containerfile_strategy").is_none());
             assert_eq!(section.users[0]["password_choice"], "none");
         } else {
             panic!("expected UsersGroups section");
@@ -1063,7 +1061,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
         };
         if let SectionData::UsersGroups(section) = &output.section {
             assert_eq!(section.users[0]["classification"], "non-interactive");
-            assert_eq!(section.users[0]["containerfile_strategy"], "skip");
+            assert!(section.users[0].get("containerfile_strategy").is_none());
             assert_eq!(section.users[0]["password_choice"], "none");
         } else {
             panic!("expected UsersGroups section");

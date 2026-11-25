@@ -357,12 +357,12 @@ mod tests {
                 "home": "/home/admin",
                 "include": true,
                 "classification": "interactive",
-                "containerfile_strategy": "useradd",
                 "password_choice": "none",
                 "password_hash": "$6$secret$hash",
                 "ssh_keys": ["ssh-rsa AAAA..."],
                 "ssh_key_count": 1
             })],
+            local_user_delivery: Default::default(),
             groups: vec![],
             sudoers_rules: vec![],
             ssh_authorized_keys_refs: vec![],
