@@ -1309,6 +1309,7 @@
       "unit": "wg-quick@wg0.service"
     }
   ],
+  "local_user_delivery": "provisioning",
   "users_groups_decisions": [],
   "version_changes": []
 }

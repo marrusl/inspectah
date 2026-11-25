@@ -157,6 +157,7 @@ describe("App router", () => {
       sysctl: { state: "unavailable", reason: "not collected" },
       tuned: [],
       users_groups_decisions: [],
+      local_user_delivery: "provisioning",
       session_is_sensitive: false,
     });
 

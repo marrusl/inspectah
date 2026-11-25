@@ -57,7 +57,6 @@ function serve() {
         home: "/home/alice",
         include: true,
         classification: "interactive",
-        containerfile_strategy: "skip",
         password_choice: "new",
       },
     ],
@@ -138,7 +137,7 @@ describe("user failures across a reset", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByRole("checkbox", { name: "Include alice" }),
+        screen.getByRole("radio", { name: "No password" }),
       ).toBeEnabled(),
     );
     expect(screen.queryByText(PASSWORD_FAILURE)).toBeNull();

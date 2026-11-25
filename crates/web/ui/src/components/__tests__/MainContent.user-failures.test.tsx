@@ -23,7 +23,7 @@ import * as crypt from "../../utils/crypt";
 vi.mock("../../api/client", () => ({
   applyOp: vi.fn(),
   ungroupGroup: vi.fn(),
-  setUserStrategy: vi.fn(),
+  setLocalUserDelivery: vi.fn(),
   setUserPassword: vi.fn(),
 }));
 
@@ -39,7 +39,6 @@ const ALICE: UserDecision = {
   home: "/home/alice",
   include: true,
   classification: "interactive",
-  containerfile_strategy: "skip",
   password_choice: "new",
 };
 
@@ -89,9 +88,6 @@ function hold(mock: {
   };
 }
 
-const includeAlice = () =>
-  screen.getByRole("checkbox", { name: "Include alice" });
-
 /** Opens alice's card and password options if they are closed. */
 function openPasswordForm() {
   const expand = screen.queryByRole("button", { name: "Expand alice details" });
@@ -101,6 +97,15 @@ function openPasswordForm() {
       screen.getAllByRole("button", { name: /Password options/ })[0],
     );
   }
+}
+
+/**
+ * Alice's "No password" option, with her password form opened first. It is
+ * disabled while a request on alice is in flight.
+ */
+function aliceNoPassword() {
+  openPasswordForm();
+  return screen.getByRole("radio", { name: "No password" });
 }
 
 /** Fills in and submits a new password for alice. */
@@ -160,7 +165,7 @@ describe("user failures end with the user record", () => {
     await act(async () => held.fail());
 
     expect(screen.queryByText(PASSWORD_FAILURE)).toBeNull();
-    await waitFor(() => expect(includeAlice()).toBeEnabled());
+    await waitFor(() => expect(aliceNoPassword()).toBeEnabled());
   });
 
   it("does not show an old failure on a user that left the view and came back", async () => {
@@ -234,7 +239,7 @@ describe("user failures across Undo and Redo", () => {
     await act(async () => held.fail());
 
     expect(screen.queryByText(PASSWORD_FAILURE)).toBeNull();
-    await waitFor(() => expect(includeAlice()).toBeEnabled());
+    await waitFor(() => expect(aliceNoPassword()).toBeEnabled());
 
     await submitNewPassword();
     await act(async () => held.fail());
@@ -294,19 +299,11 @@ describe.each([
 });
 
 /**
- * A failed strategy change or a failed "No password" or "Keep existing"
- * choice used to reach only `onMutationError`, which logs. The card shows
- * it where it is visible with the card closed, since none of these come
- * from the new-password form.
+ * A failed "No password" or "Keep existing" choice used to reach only
+ * `onMutationError`, which logs. The card shows it where it is visible
+ * with the card closed, since it does not come from the new-password form.
  */
 describe.each([
-  {
-    action: "strategy change",
-    mock: () => vi.mocked(client.setUserStrategy),
-    prepare: () => {},
-    trigger: () => includeAlice().click(),
-    message: "Failed to change the Containerfile strategy. Please try again.",
-  },
   {
     action: "password option",
     mock: () => vi.mocked(client.setUserPassword),
@@ -333,14 +330,14 @@ describe.each([
 
       expect(screen.getByText(message)).toBeVisible();
       expect(props.onMutationError).toHaveBeenCalledTimes(1);
-      await waitFor(() => expect(includeAlice()).toBeEnabled());
+      await waitFor(() => expect(aliceNoPassword()).toBeEnabled());
 
       prepare();
       await act(async () => trigger());
       expect(screen.queryByText(message)).toBeNull();
       await act(async () => held.succeed());
 
-      await waitFor(() => expect(includeAlice()).toBeEnabled());
+      await waitFor(() => expect(aliceNoPassword()).toBeEnabled());
       expect(screen.queryByText(message)).toBeNull();
       expect(mock()).toHaveBeenCalledTimes(2);
     },
@@ -440,20 +437,70 @@ describe("user failures are announced", () => {
     expect(region).toHaveTextContent("");
   });
 
-  it("announces a strategy failure in the card's live region", async () => {
-    const message =
-      "Failed to change the Containerfile strategy. Please try again.";
-    const held = hold(vi.mocked(client.setUserStrategy));
+  it("announces a password-option failure in the card's live region", async () => {
+    const message = "Failed to change the password option. Please try again.";
+    const held = hold(vi.mocked(client.setUserPassword));
     render(<MainContent {...baseProps()} />);
     const region = screen.getByTestId("user-failure-alice");
     expect(region).toHaveAttribute("aria-live", "polite");
     expect(region).toHaveTextContent("");
 
-    await act(async () => includeAlice().click());
+    const noPassword = aliceNoPassword();
+    await act(async () => noPassword.click());
     await act(async () => held.fail());
 
     const text = screen.getByText(message);
     expect(region).toContainElement(text);
     expect(announcers(text)).toEqual([region]);
+  });
+});
+
+/**
+ * The delivery switch's failure is kept by MainContent with its guard, so
+ * it survives a section switch, is announced from the switch's live
+ * region, and a reset or an Undo or Redo ends it.
+ */
+describe("a failed local user delivery change", () => {
+  const MESSAGE = "Failed to change local user delivery. Please try again.";
+  const image = () => screen.getByRole("radio", { name: /^Image/ });
+
+  it("shows under the switch after a section switch, and a retry clears it", async () => {
+    const held = hold(vi.mocked(client.setLocalUserDelivery));
+    const props = baseProps();
+    const { rerender } = render(<MainContent {...props} />);
+    const region = screen.getByTestId("local-user-delivery-failure");
+    expect(region).toHaveAttribute("aria-live", "polite");
+
+    await act(async () => image().click());
+    rerender(<MainContent {...props} activeSection="packages" />);
+    await act(async () => held.fail());
+    rerender(<MainContent {...props} />);
+
+    expect(screen.getByTestId("local-user-delivery-failure")).toHaveTextContent(
+      MESSAGE,
+    );
+    expect(props.onMutationError).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(image()).toBeEnabled());
+
+    await act(async () => image().click());
+    expect(screen.queryByText(MESSAGE)).toBeNull();
+    await act(async () => held.succeed());
+    await waitFor(() => expect(image()).toBeEnabled());
+    expect(screen.queryByText(MESSAGE)).toBeNull();
+  });
+
+  it.each([
+    { by: "a reset", change: { resetCounter: 1 } },
+    { by: "an Undo or Redo", change: { historyChange: { users: [] } } },
+  ])("is ended by $by", async ({ change }) => {
+    const held = hold(vi.mocked(client.setLocalUserDelivery));
+    const props = baseProps();
+    const { rerender } = render(<MainContent {...props} />);
+    await act(async () => image().click());
+    await act(async () => held.fail());
+    expect(screen.getByText(MESSAGE)).toBeVisible();
+
+    rerender(<MainContent {...props} {...change} />);
+    expect(screen.queryByText(MESSAGE)).toBeNull();
   });
 });

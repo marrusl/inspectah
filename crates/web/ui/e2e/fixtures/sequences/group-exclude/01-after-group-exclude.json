@@ -283,6 +283,7 @@
     "vendor_replacements": []
   },
   "tuned": [],
+  "local_user_delivery": "provisioning",
   "users_groups_decisions": [],
   "package_groups": [
     {

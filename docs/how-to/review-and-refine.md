@@ -506,15 +506,21 @@ row.
 
 ## Manage users and groups
 
-User accounts discovered on the host have additional options beyond
-include/exclude:
+Every local user discovered on the host goes into the Kickstart and
+Blueprint TOML artifacts. The section has one switch for all of them:
 
-- **Containerfile strategy**: Choose how each user is handled: Skip, or
-  create the user with `useradd`. The image gets the account and no home
+- **Local user delivery**: Provisioning, the default, leaves account
+  creation to the Kickstart or blueprint at install time. Image also creates
+  every local user in the Containerfile, for testing; it is not recommended
+  for production, and a hash kept with "Keep existing password" is then
+  written into an image layer. The image gets each account and no home
   content: the home directory is created at first boot, and the user's SSH
   keys are not part of the image. Provision them at install time, for
   example with the `sshkey` lines in the Kickstart artifact, cloud-init or
   a systemd credential. The Containerfile names the key file the host had.
+
+Each user card also has:
+
 - **Password**: Choose "No password", "Keep existing password" (offered
   only when the scan preserved the user's hash), or "Set new password",
   which you type and confirm in the browser.

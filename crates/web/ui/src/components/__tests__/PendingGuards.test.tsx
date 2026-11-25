@@ -19,6 +19,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MainContent } from "../MainContent";
 import type { MainContentProps } from "../MainContent";
@@ -43,7 +44,7 @@ import * as crypt from "../../utils/crypt";
 vi.mock("../../api/client", () => ({
   applyOp: vi.fn(),
   ungroupGroup: vi.fn(),
-  setUserStrategy: vi.fn(),
+  setLocalUserDelivery: vi.fn(),
   setUserPassword: vi.fn(),
 }));
 
@@ -179,7 +180,6 @@ const USER: UserDecision = {
   home: "/home/alice",
   include: true,
   classification: "interactive",
-  containerfile_strategy: "skip",
   password_choice: "new",
 };
 
@@ -297,7 +297,11 @@ function renderMachineState(onMutationError: (err: Error) => void) {
 
 interface GuardCase {
   name: string;
-  request: "applyOp" | "ungroupGroup" | "setUserStrategy" | "setUserPassword";
+  request:
+    | "applyOp"
+    | "ungroupGroup"
+    | "setLocalUserDelivery"
+    | "setUserPassword";
   renderWith: (onMutationError: (err: Error) => void) => void;
   control: () => HTMLElement;
   /** What the operator does, when it is not a click on the control. */
@@ -394,10 +398,10 @@ const CASES: GuardCase[] = [
       screen.getByRole("button", { name: "Include /etc/hostname" }),
   },
   {
-    name: "user include checkbox",
-    request: "setUserStrategy",
+    name: "local user delivery switch",
+    request: "setLocalUserDelivery",
     renderWith: renderUsers,
-    control: () => screen.getByRole("checkbox", { name: "Include alice" }),
+    control: () => screen.getByRole("radio", { name: /^Image/ }),
   },
   {
     name: "user set password button",
@@ -523,7 +527,7 @@ describe("pending guard: user set password", () => {
     // Still hashing: nothing sent, and the user's other control is held too.
     expect(mock).not.toHaveBeenCalled();
     expect(
-      screen.getByRole("checkbox", { name: "Include alice" }),
+      screen.getByRole("radio", { name: "No password" }),
     ).toBeDisabled();
 
     await act(async () => finishHash("$6$salt$hash"));
@@ -531,7 +535,7 @@ describe("pending guard: user set password", () => {
     expect(mock).toHaveBeenCalledTimes(1);
     expect(mock).toHaveBeenCalledWith("alice", "new", "$6$salt$hash");
     expect(
-      screen.getByRole("checkbox", { name: "Include alice" }),
+      screen.getByRole("radio", { name: "No password" }),
     ).toBeDisabled();
   });
 });
@@ -621,13 +625,12 @@ const LIFETIME_CASES: LifetimeCase[] = [
       screen.getByRole("checkbox", { name: `Toggle ${DROPIN.path}` }).click(),
   },
   {
-    name: "user include checkbox",
+    name: "local user delivery switch",
     section: "users_groups",
     view: { users_groups_decisions: [USER] },
-    hold: () => heldClientRequest("setUserStrategy"),
-    control: () => screen.getByRole("checkbox", { name: "Include alice" }),
-    trigger: () =>
-      screen.getByRole("checkbox", { name: "Include alice" }).click(),
+    hold: () => heldClientRequest("setLocalUserDelivery"),
+    control: () => screen.getByRole("radio", { name: /^Image/ }),
+    trigger: () => screen.getByRole("radio", { name: /^Image/ }).click(),
   },
   {
     name: "language package pin",
@@ -705,14 +708,21 @@ const BOB: UserDecision = {
  */
 describe("pending guard: users are held one at a time", () => {
   it("holds alice while bob stays usable and sends his own request", async () => {
-    const { mock } = holdRequests("setUserStrategy");
+    const { mock } = holdRequests("setUserPassword");
     renderSection(
       "users_groups",
       { users_groups_decisions: [USER, BOB] },
       vi.fn(),
     );
-    const alice = screen.getByRole("checkbox", { name: "Include alice" });
-    const bob = screen.getByRole("checkbox", { name: "Include bob" });
+    /** The user's "No password" option, with the card's form opened. */
+    const noPassword = (name: string) => {
+      const card = within(screen.getByTestId(`user-card-${name}`));
+      fireEvent.click(card.getByRole("button", { name: `Expand ${name} details` }));
+      fireEvent.click(card.getByRole("button", { name: /Password options/ }));
+      return card.getByRole("radio", { name: "No password" });
+    };
+    const alice = noPassword("alice");
+    const bob = noPassword("bob");
 
     await act(async () => alice.click());
     expect(alice).toBeDisabled();
@@ -720,8 +730,8 @@ describe("pending guard: users are held one at a time", () => {
 
     await act(async () => bob.click());
     expect(mock).toHaveBeenCalledTimes(2);
-    expect(mock).toHaveBeenNthCalledWith(1, "alice", expect.anything());
-    expect(mock).toHaveBeenNthCalledWith(2, "bob", expect.anything());
+    expect(mock).toHaveBeenNthCalledWith(1, "alice", "none", undefined);
+    expect(mock).toHaveBeenNthCalledWith(2, "bob", "none", undefined);
     expect(alice).toBeDisabled();
     expect(bob).toBeDisabled();
   });
@@ -765,7 +775,7 @@ describe.each([
     expect(onMutationError).not.toHaveBeenCalled();
     expect(setPassword).toBeEnabled();
     expect(
-      screen.getByRole("checkbox", { name: "Include alice" }),
+      screen.getByRole("radio", { name: "No password" }),
     ).toBeEnabled();
 
     vi.mocked(crypt.sha512Crypt).mockResolvedValue("$6$salt$hash");
@@ -842,7 +852,7 @@ describe.each([
     expect(onMutationError).toHaveBeenCalledTimes(reportedAsRequest ? 1 : 0);
     await waitFor(() =>
       expect(
-        screen.getByRole("checkbox", { name: "Include alice" }),
+        screen.getByRole("radio", { name: "No password" }),
       ).toBeEnabled(),
     );
 

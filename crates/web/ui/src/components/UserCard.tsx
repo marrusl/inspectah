@@ -11,14 +11,13 @@ export interface UserFailure {
    * new-password form and opens it; the others show on the card itself,
    * where they are visible with the card closed.
    */
-  action: "strategy" | "password-option" | "new-password";
+  action: "password-option" | "new-password";
   message: string;
 }
 
 export interface UserCardProps {
   user: UserDecision;
   isPending: boolean;
-  onStrategyChange: (username: string, strategy: "skip" | "useradd") => void;
   /**
    * Sends the password choice; for "new", `hashPassword` produces the hash.
    * Returns `undefined` when the request was dropped because one for this
@@ -53,7 +52,6 @@ function redactHash(hash: string): string {
 export function UserCard({
   user,
   isPending,
-  onStrategyChange,
   onPasswordChange,
   failure,
   onClearFailure,
@@ -121,13 +119,6 @@ export function UserCard({
 
   // "Preserve" is only available when the user has an existing password hash.
   const canPreserve = Boolean(user.password_hash);
-
-  const handleStrategyChange = useCallback(
-    (strategy: "skip" | "useradd") => {
-      onStrategyChange(user.name, strategy);
-    },
-    [user.name, onStrategyChange],
-  );
 
   const handlePasswordChoice = useCallback(
     (choice: "none" | "preserve" | "new") => {
@@ -204,18 +195,6 @@ export function UserCard({
           flexWrap: "wrap",
         }}
       >
-        <input
-          type="checkbox"
-          checked={user.containerfile_strategy === "useradd"}
-          onChange={() =>
-            handleStrategyChange(
-              user.containerfile_strategy === "useradd" ? "skip" : "useradd",
-            )
-          }
-          disabled={isPending}
-          aria-label={`Include ${user.name}`}
-          style={{ flexShrink: 0 }}
-        />
         <strong>{user.name}</strong>
         <span
           style={{
@@ -290,7 +269,7 @@ export function UserCard({
             marginTop: "var(--pf-t--global--spacer--xs)",
           }}
         >
-          Non-interactive account &mdash; review recommended before including
+          Non-interactive account: review recommended
         </div>
       )}
 
@@ -330,59 +309,6 @@ export function UserCard({
             borderTop: "1px solid var(--pf-t--global--border--color--default)",
           }}
         >
-          {/* Strategy radio */}
-          <fieldset
-            style={{ border: "none", padding: 0, margin: 0 }}
-            disabled={isPending}
-          >
-            <legend
-              style={{
-                fontWeight: 600,
-                fontSize: "var(--pf-t--global--font--size--sm)",
-                marginBottom: "var(--pf-t--global--spacer--xs)",
-              }}
-            >
-              Containerfile strategy
-            </legend>
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                marginRight: "var(--pf-t--global--spacer--md)",
-                cursor: "pointer",
-              }}
-            >
-              <input
-                type="radio"
-                name={`strategy-${user.name}`}
-                value="skip"
-                checked={user.containerfile_strategy === "skip"}
-                onChange={() => handleStrategyChange("skip")}
-                disabled={isPending}
-              />
-              Skip
-            </label>
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                cursor: "pointer",
-              }}
-            >
-              <input
-                type="radio"
-                name={`strategy-${user.name}`}
-                value="useradd"
-                checked={user.containerfile_strategy === "useradd"}
-                onChange={() => handleStrategyChange("useradd")}
-                disabled={isPending}
-              />
-              useradd
-            </label>
-          </fieldset>
-
           {/* Password section */}
           <div style={{ marginTop: "var(--pf-t--global--spacer--sm)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>

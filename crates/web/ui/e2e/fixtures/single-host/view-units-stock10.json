@@ -746,6 +746,7 @@
   "undetermined_installs": [],
   "unit_dropins": [],
   "unit_states": [],
+  "local_user_delivery": "provisioning",
   "users_groups_decisions": [],
   "version_changes": []
 }

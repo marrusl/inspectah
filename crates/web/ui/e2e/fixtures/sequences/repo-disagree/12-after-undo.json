@@ -154,6 +154,7 @@
     "vendor_replacements": []
   },
   "tuned": [],
+  "local_user_delivery": "provisioning",
   "users_groups_decisions": [],
   "can_undo": false,
   "can_redo": true,

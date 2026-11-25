@@ -1103,6 +1103,12 @@ export interface ViewResponse extends RefinedView {
   sysctl: SysctlViewDto;
   tuned: TunedDecisionDto[];
   users_groups_decisions: UserDecision[];
+  /**
+   * The users section's delivery switch: the kickstart and blueprint
+   * always create every local user; `image` also creates them in the
+   * Containerfile, for testing.
+   */
+  local_user_delivery: LocalUserDelivery;
   package_groups: GroupInfo[];
   package_provenances?: Record<string, PackageProvenance>;
   session_is_sensitive: boolean;
@@ -1181,6 +1187,9 @@ export interface NotCarriedRow {
 
 // --- User decision types (inspectah-core/src/types/users.rs) ---
 
+/** Where the export creates the host's local users (spec § 0). */
+export type LocalUserDelivery = "provisioning" | "image";
+
 /** User decision JSON shape from projected snapshot. */
 export interface UserDecision {
   name: string;
@@ -1190,7 +1199,6 @@ export interface UserDecision {
   home: string;
   include: boolean;
   classification: "interactive" | "non-interactive";
-  containerfile_strategy: "skip" | "useradd";
   password_choice: "none" | "preserve" | "new";
   password_hash?: string;
   /** Enrichment: whether sudoers rules grant this user sudo access. */

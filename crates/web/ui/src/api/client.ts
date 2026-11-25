@@ -9,6 +9,7 @@ import type {
   ViewDirective,
   UserPreviewResponse,
   SectionGroupMeta,
+  LocalUserDelivery,
 } from "./types";
 import { ApiError } from "./types";
 import { parseExportWarnings } from "./exportWarnings";
@@ -177,11 +178,10 @@ export async function exportTarball(
 
 // --- User decision endpoints ---
 
-export function setUserStrategy(
-  username: string,
-  strategy: "skip" | "useradd",
+export function setLocalUserDelivery(
+  delivery: LocalUserDelivery,
 ): Promise<ViewResponse> {
-  return postJson("/api/user-strategy", { username, strategy });
+  return postJson("/api/local-user-delivery", { delivery });
 }
 
 export function setUserPassword(

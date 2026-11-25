@@ -26,6 +26,10 @@ expression: value
       "category": "wrapper",
       "schema": "AggregateDiffResponse"
     },
+    "post-responses/local-user-delivery/success.json": {
+      "category": "wrapper",
+      "schema": "ViewResponse"
+    },
     "post-responses/op/success.json": {
       "category": "wrapper",
       "schema": "ViewResponse"
@@ -55,10 +59,6 @@ expression: value
       "category": "wrapper",
       "schema": "ViewResponse"
     },
-    "post-responses/user-strategy/success.json": {
-      "category": "wrapper",
-      "schema": "ViewResponse"
-    },
     "post-responses/viewed/success.json": {
       "category": "excluded"
     },
@@ -71,6 +71,10 @@ expression: value
       "schema": "ViewResponse"
     },
     "sequences/exclude-undo-redo/03-after-redo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/local-user-delivery/01-after-image.json": {
       "category": "body",
       "schema": "ViewResponse"
     },

@@ -78,6 +78,7 @@ const MOCK_VIEW = {
   sysctl: { state: "unavailable", reason: "not collected" },
   tuned: [],
   users_groups_decisions: [],
+  local_user_delivery: "provisioning",
   package_groups: [],
   session_is_sensitive: false,
 };

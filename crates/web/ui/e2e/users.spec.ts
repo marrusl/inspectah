@@ -1,16 +1,33 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import {
   applyMockApi,
   clearMocks,
-  mockPostResponse,
+  mockSequence,
 } from "./helpers/mock-api";
 import { sidebarLink } from "./helpers/assertions";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const FIXTURES_DIR = path.join(__dirname, "fixtures");
+
+/**
+ * The POST to /api/local-user-delivery, and the view refetch that follows
+ * it, answer with the view at Image.
+ */
+async function mockImageDelivery(page: Page) {
+  await mockSequence(
+    page,
+    "/api/view",
+    [
+      "single-host/view.json",
+      "sequences/local-user-delivery/01-after-image.json",
+    ],
+    { triggerOn: "/api/local-user-delivery" },
+  );
+}
 
 test.describe("Users & Groups", () => {
   test.beforeEach(async ({ page }) => {
@@ -44,74 +61,71 @@ test.describe("Users & Groups", () => {
     await expect(testUserCard.getByText("UID 1000")).toBeVisible();
   });
 
-  // ── 2. Include toggle changes user strategy ──────────────────────
-  test("include toggle — POSTs to /api/user-strategy", async ({ page }) => {
-    await mockPostResponse(
-      page,
-      "/api/user-strategy",
-      "post-responses/user-strategy/success.json",
+  // ── 2. The delivery switch POSTs the section value ──────────────
+  test("local user delivery switch — POSTs to /api/local-user-delivery", async ({
+    page,
+  }) => {
+    await mockImageDelivery(page);
+
+    const provisioning = page.getByRole("radio", { name: /^Provisioning/ });
+    const image = page.getByRole("radio", { name: /^Image/ });
+    await expect(provisioning).toBeChecked();
+    await expect(image).not.toBeChecked();
+    const warning = page.getByText(
+      "Local users in the image are not recommended for production.",
     );
+    await expect(warning).toHaveCount(0);
 
-    const card = page.locator('[data-testid="user-card-testuser"]');
-    await expect(card).toBeVisible();
-
-    // The checkbox reflects the current strategy (useradd = checked).
-    // The fixture has containerfile_strategy: "useradd", so the checkbox
-    // starts checked.  Clicking it should POST strategy: "skip".
-    const toggle = card.locator(
-      'input[type="checkbox"][aria-label="Include testuser"]',
-    );
-    await expect(toggle).toBeVisible();
-    await expect(toggle).toBeChecked();
-
-    // Intercept the POST to verify it fires
     const [request] = await Promise.all([
       page.waitForRequest(
         (req) =>
-          req.url().includes("/api/user-strategy") &&
+          req.url().includes("/api/local-user-delivery") &&
           req.method() === "POST",
       ),
-      toggle.click({ force: true }),
+      image.click(),
     ]);
+    expect(request.postDataJSON()).toEqual({ delivery: "image" });
 
-    const body = request.postDataJSON();
-    expect(body.username).toBe("testuser");
-    expect(body.strategy).toBe("skip");
+    // The refetched view has the switch at Image.
+    await expect(image).toBeChecked();
+    await expect(warning).toBeVisible();
   });
 
-  // ── 3. Expand button reveals strategy ────────────────────────────
-  test("expand button reveals containerfile strategy", async ({ page }) => {
+  // ── 2b. The switch and its warnings pass axe ────────────────────
+  test("local user delivery switch has no axe violations under Image", async ({
+    page,
+  }) => {
+    await mockImageDelivery(page);
+    await page.getByRole("radio", { name: /^Image/ }).click();
+    await expect(
+      page.getByText(
+        "Local users in the image are not recommended for production.",
+      ),
+    ).toBeVisible();
+    // Let the alert's entry transition finish: mid-fade text reads as low
+    // contrast.
+    await page.waitForTimeout(500);
+    const results = await new AxeBuilder({ page })
+      .include('[role="radiogroup"]')
+      .analyze();
+    expect(results.violations).toEqual([]);
+  });
+
+  // ── 3. A user card has no per-user include or strategy ───────────
+  test("expanded user card has no include or containerfile strategy", async ({
+    page,
+  }) => {
     const card = page.locator('[data-testid="user-card-testuser"]');
     await expect(card).toBeVisible();
+    await expect(card.locator('input[type="checkbox"]')).toHaveCount(0);
 
-    // Strategy fieldset should not be visible before expanding
-    await expect(
-      card.getByText("Containerfile strategy"),
-    ).not.toBeVisible();
+    await card
+      .locator('button[aria-label="Expand testuser details"]')
+      .click();
 
-    // Click expand button
-    const expandBtn = card.locator(
-      'button[aria-label="Expand testuser details"]',
-    );
-    await expect(expandBtn).toBeVisible();
-    await expandBtn.click();
-
-    // Strategy fieldset is now visible
-    await expect(card.getByText("Containerfile strategy")).toBeVisible();
-
-    // Verify radio buttons are present
-    const skipRadio = card.locator('input[name="strategy-testuser"][value="skip"]');
-    const useraddRadio = card.locator(
-      'input[name="strategy-testuser"][value="useradd"]',
-    );
-    await expect(skipRadio).toBeAttached();
-    await expect(useraddRadio).toBeAttached();
-
-    // "useradd" should be selected (from fixture)
-    await expect(useraddRadio).toBeChecked();
-
-    // "Password options" section should also be present
     await expect(card.getByText("Password options")).toBeVisible();
+    await expect(card.getByText("Containerfile strategy")).toHaveCount(0);
+    await expect(card.locator('input[name="strategy-testuser"]')).toHaveCount(0);
   });
 
   // ── 4. Preview artifacts shows tabs ──────────────────────────────

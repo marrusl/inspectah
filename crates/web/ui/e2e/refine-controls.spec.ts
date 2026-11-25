@@ -31,6 +31,7 @@ function viewFixture() {
     config_files: [],
     unit_states: [],
     users_groups_decisions: [],
+    local_user_delivery: "provisioning",
     quadlets: [
       {
         path: "/etc/containers/systemd/myapp.container",

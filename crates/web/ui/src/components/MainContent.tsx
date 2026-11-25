@@ -479,6 +479,18 @@ export function MainContent({
       new Set((viewData.users_groups_decisions ?? []).map((u) => u.name)),
     );
   }, [viewData, retainUserFailures]);
+  // The users section's delivery switch: its own guard, one key, and its
+  // failure kept here for the same reason as the users'. A reset or any
+  // Undo or Redo can change the switch, so either ends the failure.
+  const deliveryGuard = usePendingGuard();
+  const deliveryFailures = useItemFailures<string>();
+  const { clearAll: clearDeliveryFailures } = deliveryFailures;
+  useEffect(() => {
+    clearDeliveryFailures();
+  }, [resetCounter, clearDeliveryFailures]);
+  useEffect(() => {
+    if (historyChange) clearDeliveryFailures();
+  }, [historyChange, clearDeliveryFailures]);
   // Failed generated-timer toggles, by generated name, kept here with
   // `scheduledGuard` so a failure that settles after a section switch is
   // still on the row when the operator returns. A reset ends every one, a
@@ -1033,11 +1045,14 @@ export function MainContent({
     return (
       <UsersGroupsSection
         users={userDecisions}
+        localUserDelivery={viewData?.local_user_delivery ?? "provisioning"}
         sessionIsSensitive={viewData?.session_is_sensitive ?? false}
         onViewUpdate={onViewUpdate}
         onMutationError={onMutationError}
         pendingGuard={usersGuard}
         userFailures={userFailures}
+        deliveryGuard={deliveryGuard}
+        deliveryFailures={deliveryFailures}
       />
     );
   }

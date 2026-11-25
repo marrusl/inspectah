@@ -127,6 +127,14 @@ fn fixture_sequence_units_exclude_tmp_mount_01() {
 }
 
 #[test]
+fn fixture_sequence_local_user_delivery_after_image() {
+    snapshot_fixture(
+        "seq_local_user_delivery_after_image",
+        "sequences/local-user-delivery/01-after-image.json",
+    );
+}
+
+#[test]
 fn fixture_sequence_after_undo() {
     snapshot_fixture(
         "seq_after_undo",
@@ -232,10 +240,10 @@ fn fixture_post_user_password_invalid() {
 }
 
 #[test]
-fn fixture_post_user_strategy_success() {
+fn fixture_post_local_user_delivery_success() {
     snapshot_post_fixture(
-        "post_user_strategy_success",
-        "post-responses/user-strategy/success.json",
+        "post_local_user_delivery_success",
+        "post-responses/local-user-delivery/success.json",
     );
 }
 

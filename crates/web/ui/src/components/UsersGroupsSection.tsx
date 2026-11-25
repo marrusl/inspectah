@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback } from "react";
 import {
   PageSection,
   Content,
@@ -6,9 +6,17 @@ import {
   EmptyStateBody,
   Button,
   Alert,
+  FormGroup,
+  HelperText,
+  HelperTextItem,
+  Radio,
 } from "@patternfly/react-core";
-import type { UserDecision, ViewResponse } from "../api/types";
-import { setUserStrategy, setUserPassword } from "../api/client";
+import type {
+  LocalUserDelivery,
+  UserDecision,
+  ViewResponse,
+} from "../api/types";
+import { setLocalUserDelivery, setUserPassword } from "../api/client";
 import type { PendingGuard } from "../hooks/usePendingGuard";
 import type { ItemFailures } from "../hooks/useItemFailures";
 import { UserCard } from "./UserCard";
@@ -17,13 +25,14 @@ import { UserArtifactPreview } from "./UserArtifactPreview";
 
 export interface UsersGroupsSectionProps {
   users: UserDecision[];
+  /** The section's delivery switch, from the view. */
+  localUserDelivery: LocalUserDelivery;
   sessionIsSensitive: boolean;
   onViewUpdate: (view: ViewResponse) => void;
   onMutationError: (err: Error) => void;
   /**
-   * Requests in flight, by username: the strategy and the password both
-   * change the one user record, so a user's card is held while either is.
-   * The owner must outlive this section, which unmounts on a section switch.
+   * Requests in flight, by username: a user's password requests. The owner
+   * must outlive this section, which unmounts on a section switch.
    */
   pendingGuard: PendingGuard;
   /**
@@ -32,12 +41,20 @@ export interface UsersGroupsSectionProps {
    * again, and ended by the owner when the user record is replaced.
    */
   userFailures: ItemFailures<UserFailure>;
+  /**
+   * The delivery switch's request in flight, under one key. Owned with
+   * `pendingGuard`, for the same reason.
+   */
+  deliveryGuard: PendingGuard;
+  /** The delivery switch's failed request, under the same key. */
+  deliveryFailures: ItemFailures<string>;
 }
 
-const STRATEGY_FAILURE: UserFailure = {
-  action: "strategy",
-  message: "Failed to change the Containerfile strategy. Please try again.",
-};
+/** The one key of the delivery switch's guard and failure. */
+const DELIVERY_KEY = "local-user-delivery";
+
+const DELIVERY_FAILURE =
+  "Failed to change local user delivery. Please try again.";
 const PASSWORD_OPTION_FAILURE: UserFailure = {
   action: "password-option",
   message: "Failed to change the password option. Please try again.",
@@ -52,29 +69,36 @@ const toError = (err: unknown) =>
 
 export function UsersGroupsSection({
   users,
+  localUserDelivery,
   sessionIsSensitive,
   onViewUpdate,
   onMutationError,
   pendingGuard,
   userFailures,
+  deliveryGuard,
+  deliveryFailures,
 }: UsersGroupsSectionProps) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const { pendingKeys, runGuarded } = pendingGuard;
   const { failures, begin: beginAttempt, clear: clearFailure } = userFailures;
+  const { pendingKeys: deliveryPending, runGuarded: runDelivery } =
+    deliveryGuard;
+  const { failures: deliveryFailure, begin: beginDeliveryAttempt } =
+    deliveryFailures;
 
-  const handleStrategyChange = useCallback(
-    (username: string, strategy: "skip" | "useradd") => {
-      runGuarded(username, () => {
-        const recordFailure = beginAttempt(username);
-        return setUserStrategy(username, strategy)
+  const handleDeliveryChange = useCallback(
+    (delivery: LocalUserDelivery) => {
+      runDelivery(DELIVERY_KEY, () => {
+        const recordFailure = beginDeliveryAttempt(DELIVERY_KEY);
+        return setLocalUserDelivery(delivery)
           .then(onViewUpdate)
           .catch((err: unknown) => {
-            recordFailure(STRATEGY_FAILURE);
+            recordFailure(DELIVERY_FAILURE);
             onMutationError(toError(err));
           });
       });
     },
-    [runGuarded, onViewUpdate, onMutationError, beginAttempt],
+    [runDelivery, beginDeliveryAttempt, onViewUpdate, onMutationError],
   );
 
   /**
@@ -121,16 +145,13 @@ export function UsersGroupsSection({
     [runGuarded, onViewUpdate, onMutationError, beginAttempt],
   );
 
-  // Summarize which users are included via useradd. The full set of
-  // groupadd/useradd commands (including supplementary groups) is visible
-  // in the artifact preview — don't try to replicate renderer logic here.
-  const useraddSummary = useMemo(() => {
-    const included = users.filter(
-      (u) => u.containerfile_strategy === "useradd",
-    );
-    if (included.length === 0) return null;
-    return included.map((u) => u.name);
-  }, [users]);
+  const image = localUserDelivery === "image";
+  // Under Image, a hash kept with "Keep existing password" goes into an
+  // image layer (spec § 0). Said once, whichever users it is for.
+  const preservedHashInImage =
+    image && users.some((u) => u.password_choice === "preserve");
+  const deliveryIsPending = deliveryPending.has(DELIVERY_KEY);
+  const shownDeliveryFailure = deliveryFailure.get(DELIVERY_KEY);
 
   if (users.length === 0) {
     return (
@@ -195,25 +216,67 @@ export function UsersGroupsSection({
         </Button>
       </div>
 
-      <div
-        style={{
-          fontSize: "var(--pf-t--global--font--size--sm)",
-          opacity: 0.6,
-          marginBottom: "var(--pf-t--global--spacer--md)",
-          fontStyle: "italic",
-        }}
+      <FormGroup
+        role="radiogroup"
+        fieldId="local-user-delivery"
+        label="Local user delivery"
+        style={{ marginBottom: "var(--pf-t--global--spacer--md)" }}
       >
-        {useraddSummary && useraddSummary.length > 0
-          ? `Users added via useradd: ${useraddSummary.join(", ")}`
-          : "No users added to Containerfile"}
-      </div>
+        <Radio
+          id="local-user-delivery-provisioning"
+          name="local-user-delivery"
+          label="Provisioning"
+          description="The kickstart and blueprint create every local user. The Containerfile creates none."
+          isChecked={!image}
+          isDisabled={deliveryIsPending}
+          onChange={() => handleDeliveryChange("provisioning")}
+        />
+        <Radio
+          id="local-user-delivery-image"
+          name="local-user-delivery"
+          label="Image"
+          description="The Containerfile also creates every local user, for testing. Not recommended for production."
+          isChecked={image}
+          isDisabled={deliveryIsPending}
+          onChange={() => handleDeliveryChange("image")}
+        />
+        {image && (
+          <Alert
+            variant="warning"
+            isInline
+            title="Local users in the image are not recommended for production."
+            style={{ marginTop: "var(--pf-t--global--spacer--sm)" }}
+          >
+            Use Image delivery for testing. Production hosts get their local
+            users from the kickstart or blueprint.
+          </Alert>
+        )}
+        {preservedHashInImage && (
+          <Alert
+            variant="warning"
+            isInline
+            title="A kept password hash is written into an image layer."
+            style={{ marginTop: "var(--pf-t--global--spacer--sm)" }}
+          >
+            Anyone who can pull the image can read each hash kept with Keep
+            existing password. Choose Provisioning to keep hashes out of the
+            image.
+          </Alert>
+        )}
+        <HelperText isLiveRegion data-testid="local-user-delivery-failure">
+          {shownDeliveryFailure && (
+            <HelperTextItem variant="error">
+              {shownDeliveryFailure}
+            </HelperTextItem>
+          )}
+        </HelperText>
+      </FormGroup>
 
       {users.map((user) => (
         <UserCard
           key={user.name}
           user={user}
           isPending={pendingKeys.has(user.name)}
-          onStrategyChange={handleStrategyChange}
           onPasswordChange={handlePasswordChange}
           failure={failures.get(user.name)}
           onClearFailure={() => clearFailure(user.name)}

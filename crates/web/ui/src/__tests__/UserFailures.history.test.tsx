@@ -49,7 +49,6 @@ const ALICE = {
   home: "/home/alice",
   include: true,
   classification: "interactive",
-  containerfile_strategy: "skip",
   password_choice: "new",
 };
 const BOB = { ...ALICE, name: "bob", uid: 1001, gid: 1001, home: "/home/bob" };
@@ -154,7 +153,7 @@ describe("user failures across Undo", () => {
   });
 
   it("keeps the failure of a user the Undo did not change", async () => {
-    serve([ALICE, { ...BOB, containerfile_strategy: "useradd" }]);
+    serve([ALICE, { ...BOB, password_choice: "none" }]);
     await failPasswordThenUndo();
     expect(screen.getByText(PASSWORD_FAILURE)).toBeVisible();
   });

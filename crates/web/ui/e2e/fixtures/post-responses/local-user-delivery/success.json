@@ -356,6 +356,7 @@
     "vendor_replacements": []
   },
   "tuned": [],
+  "local_user_delivery": "image",
   "users_groups_decisions": [
     {
       "name": "testuser",
@@ -365,7 +366,6 @@
       "home": "/home/testuser",
       "include": true,
       "classification": "interactive",
-      "containerfile_strategy": "useradd",
       "password_choice": "none",
       "has_sudo": true,
       "has_subuid": false,

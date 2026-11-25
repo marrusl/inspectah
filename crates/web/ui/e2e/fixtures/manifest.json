@@ -20,7 +20,7 @@
     "post-responses/redo/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/tarball/stale.json": { "category": "error-envelope" },
     "post-responses/tarball/sensitive-required.json": { "category": "wrapper", "schema": "TarballSensitivity" },
-    "post-responses/user-strategy/success.json": { "category": "wrapper", "schema": "ViewResponse" },
+    "post-responses/local-user-delivery/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/user-password/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/user-password/invalid.json": { "category": "error-envelope" },
     "post-responses/viewed/success.json": { "category": "excluded" },
@@ -29,6 +29,7 @@
     "sequences/exclude-undo-redo/02-after-undo.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/exclude-undo-redo/03-after-redo.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/units-exclude-tmp-mount/01-after-exclude.json": { "category": "body", "schema": "ViewResponse" },
+    "sequences/local-user-delivery/01-after-image.json": { "category": "body", "schema": "ViewResponse" },
     "errors/server-500.json": { "category": "error-envelope" },
     "errors/malformed.txt": { "category": "excluded" }
   }

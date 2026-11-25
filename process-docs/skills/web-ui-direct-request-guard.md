@@ -7,7 +7,7 @@ description: A refine UI control that sends its request directly instead of thro
 
 App's `useMutation` queues ops and exposes `isPending`. Several controls do
 not use it: they call a mutating function from `crates/web/ui/src/api/client.ts`
-themselves (`applyOp`, `ungroupGroup`, `setUserStrategy`, `setUserPassword`,
+themselves (`applyOp`, `ungroupGroup`, `setLocalUserDelivery`, `setUserPassword`,
 or, through App's handlers, `setPackagePin`, `setBulkPackagePin`,
 `batchToggleGroup`, `resetDefaults`). Nothing stops those controls from
 firing again while the first request is in flight, and each accepted
@@ -120,8 +120,7 @@ runGuarded(key, () =>
   inserted with its content is not reliably announced, and a new-password
   failure that lands after the operator closed the form opens the form
   with the message already in it. The user card has one live region that
-  stays mounted with the card: it shows strategy and password-option
-  failures, and carries a visually hidden copy of the password form's
+  stays mounted with the card: it shows password-option failures, and carries a visually hidden copy of the password form's
   message (`inspectah-sr-only`, prefixed with the user name) while the
   form is open. The form's own copy is plain error helper text, not live.
 - **Closing what shows a failure acknowledges it.** A failure that opens
@@ -155,7 +154,8 @@ runGuarded(key, () =>
 | Service row | `ServiceSection` | `MainContent` | `["service", unit]` |
 | Service drop-in row | `ServiceSection` | `MainContent` | `["dropin", path]` |
 | Generated timer row | `ContextItem` (Scheduled Tasks) | `MainContent` | `["generated-timer", name]` |
-| User include, strategy, password | `UsersGroupsSection` | `MainContent` | username |
+| User password | `UsersGroupsSection` | `MainContent` | username |
+| Local user delivery switch | `UsersGroupsSection` | `MainContent` | `local-user-delivery` (its own guard and failure) |
 | Language package pin | `LanguagePackageList` | `MainContent` | `["pin", ecosystem, env_path, package]` |
 | Bulk pin | `LanguagePackageList` | `MainContent` | `["bulk-pin", ecosystem, env_path]` |
 | Batch toggle | `Sidebar` | App | group or section slug |
@@ -169,8 +169,10 @@ when the viewport narrows. `StatsBar` is rendered unconditionally by
 `AppShell`, so it keeps its own reset guard. If any of these owners ever
 gets a `key` or a conditional mount, move its guards up.
 
-The user's strategy and password share one key because both change the one
-user record. A batch toggle or bulk pin does not block the per-item toggles
+The delivery switch has its own guard instance with one key, not a key in
+the users guard: it changes the section, not a user record, and a failure
+kept by username would be dropped by `retain` on the next view. A reset or
+any Undo or Redo ends its failure. A batch toggle or bulk pin does not block the per-item toggles
 it covers, and the per-item toggles do not block it: each request sends
 explicit values, so they cannot double-apply.
 
