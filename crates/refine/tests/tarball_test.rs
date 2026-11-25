@@ -309,6 +309,25 @@ fn schema_31_refused() {
     }
 }
 
+/// A schema-32 snapshot has no ownership section: every host-byte write
+/// in an export from it would render as `Unknown`. Refine refuses to open
+/// it.
+#[test]
+fn schema_32_refused() {
+    let dir = tempdir().unwrap();
+    let snap_json = include_str!("../../../testdata/fixtures/snapshot/schema-32-no-ownership.json");
+    let tarball = write_flat_tarball(dir.path(), snap_json);
+
+    match inspectah_refine::tarball::from_tarball(&tarball) {
+        Err(RefineError::SnapshotLoad(msg)) => assert!(
+            msg.contains("unsupported schema version: 32"),
+            "expected the schema refusal, got: {msg}"
+        ),
+        Err(other) => panic!("expected SnapshotLoad, got: {other:?}"),
+        Ok(_) => panic!("a schema-32 snapshot must not open in refine"),
+    }
+}
+
 /// A schema-27 snapshot holds services only, under `services`: every
 /// socket and timer state the host had is absent from it with nothing to
 /// say so. Refine refuses to open it. The same section under `units` at

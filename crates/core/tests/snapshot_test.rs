@@ -880,15 +880,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 32 and the key sets of the package
+/// The snapshot format guard: schema 33 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_32_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 32);
+fn schema_33_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 33);
 
     let package = PackageEntry {
         locked: true,

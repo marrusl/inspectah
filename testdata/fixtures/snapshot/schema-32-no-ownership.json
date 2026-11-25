@@ -1,0 +1,22 @@
+{
+  "schema_version": 32,
+  "unmanaged_files": {
+    "items": [
+      {
+        "path": "/opt/tools/report.sh",
+        "size": 120,
+        "file_type": "script",
+        "provenance": {
+          "file_type": "script",
+          "uid": 985,
+          "gid": 985,
+          "permissions": "0750"
+        },
+        "disposition": {"kind": "actionable", "include": true},
+        "aggregate": null
+      }
+    ],
+    "total_size": 120,
+    "total_count": 1
+  }
+}

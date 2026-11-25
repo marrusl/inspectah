@@ -6,6 +6,7 @@ use crate::types::kernelboot::KernelBootSection;
 use crate::types::network::NetworkSection;
 use crate::types::nonrpm::{NonRpmSoftwareSection, UnmanagedFileSection};
 use crate::types::os::{OsRelease, SystemType};
+use crate::types::ownership::OwnershipSection;
 use crate::types::preflight::PreflightResult;
 use crate::types::redaction::{RedactionFinding, RedactionHint, RedactionState};
 use crate::types::rpm::RpmSection;
@@ -18,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 32;
+pub const SCHEMA_VERSION: u32 = 33;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
@@ -41,6 +42,11 @@ pub struct InspectionSnapshot {
     pub kernel_boot: Option<KernelBootSection>,
     pub selinux: Option<SelinuxSection>,
     pub users_groups: Option<UserGroupSection>,
+    /// Owner, group and mode of every host path the export can carry,
+    /// and the accounts they name. `None` makes every host-byte write
+    /// `Unknown` at render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<OwnershipSection>,
     #[serde(default)]
     pub preflight: PreflightResult,
     #[serde(default)]
@@ -151,7 +157,13 @@ impl InspectionSnapshot {
     /// payload parses, its delivery defaulting to provisioning, so the
     /// users its operator had the Containerfile create would silently
     /// leave the image. Only a re-scan writes the switch.
-    const MIN_SCHEMA: u32 = 32;
+    ///
+    /// Schema 33 adds the `ownership` section: the owner, group and mode
+    /// of every host path the export can carry, and the accounts they
+    /// name. An older payload parses with the section absent, and every
+    /// host-byte write would then render as `Unknown`, falling back to
+    /// root ownership and a narrow mode. Only a re-scan records it.
+    const MIN_SCHEMA: u32 = 33;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -325,7 +337,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 33, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 34, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

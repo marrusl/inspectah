@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **Breaking: snapshot schema 32**: a snapshot from an earlier release no longer loads in `refine` or `aggregate`, because it records a Containerfile choice per user that this release replaces. Re-scan the host.
+- **Breaking: snapshot schema 33**: a snapshot from an earlier release no longer loads in `refine` or `aggregate`, because it records a Containerfile choice per user that this release replaces and no owner, group or mode for the files it carries. Re-scan the host.
 - **Every local user is delivered by the kickstart and blueprint**: the per-user Containerfile strategy and the per-user include on a single host are gone. One switch on the users section, Provisioning by default, can also create every local user in the Containerfile, for testing; it warns that this is not for production. With that switch on, the blueprint leaves out the gid of each user the image already has, which bootc-image-builder cannot apply.
 
 ### Fixed

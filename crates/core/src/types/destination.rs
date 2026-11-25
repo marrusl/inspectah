@@ -2,6 +2,8 @@
 //! one shares. Moved here from the pipeline's config tree so the repo
 //! ownership pass in core and the stager compare paths the same way.
 
+use serde::{Deserialize, Serialize};
+
 /// Characters that some reader of a rendered file treats as ending a line:
 /// the Unicode mandatory line breaks (UAX #14 classes BK, CR, LF and NL).
 pub const LINE_TERMINATORS: &[char] = &[
@@ -41,7 +43,12 @@ const MAX_PATH_COMPONENT_LEN: usize = 255;
 /// one pass). The reading is lexical: the staging directory is created
 /// empty by the export and only the stager writes into it, so no symlink
 /// sits on a path.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// On the wire it is the normal form as a plain string, and loading runs
+/// [`Destination::new`], so the ownership section's `paths` keys are
+/// normal and a key that breaks a rule is a load error.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Destination(String);
 
 impl Destination {
@@ -91,6 +98,20 @@ impl Destination {
     pub fn parent(&self) -> Option<Destination> {
         let (dir, _) = self.0.rsplit_once('/')?;
         (!dir.is_empty()).then(|| Destination(dir.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Destination {
+    type Error = PathError;
+
+    fn try_from(path: String) -> Result<Self, Self::Error> {
+        Self::new(&path)
+    }
+}
+
+impl From<Destination> for String {
+    fn from(destination: Destination) -> Self {
+        destination.0
     }
 }
 

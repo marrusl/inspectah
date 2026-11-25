@@ -13,5 +13,6 @@ mod aggregate_merge_test;
 mod aggregate_orchestrator_test;
 mod aggregate_validate_test;
 mod aggregate_zone_test;
+mod ownership_serde_test;
 mod snapshot_test;
 mod subscription_integration_test;

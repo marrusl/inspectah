@@ -1,0 +1,326 @@
+//! Wire format of the ownership section (spec § 3.3): what loads, what
+//! is refused at load, and that every variant survives a round trip.
+//! These are hand-built values; the collector-produced round trips come
+//! with the scan.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION, SnapshotError};
+use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::ownership::{
+    AccountRef, AccountSource, ClampReason, Detection, DetectionGap, GroupLookup, HostGroup,
+    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
+    SysusersFile, SysusersFileName, SysusersId, UserLookup,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+/// § 3.3's example section, verbatim.
+const SPEC_EXAMPLE: &str = r#"{
+  "paths": {
+    "/etc/named.conf": { "kind": "file", "host": { "state": "recorded",
+      "owner": { "kind": "named", "name": "root", "id": 0 },
+      "group": { "kind": "named", "name": "named", "id": 25 }, "mode": "0640" } },
+    "/etc/foo.conf": { "kind": "file", "host": { "state": "recorded",
+      "owner": { "kind": "named", "name": "root", "id": 0 },
+      "group": { "kind": "named", "name": "root", "id": 0 }, "mode": "0666" },
+      "clamp": { "mode": "0664", "reason": "world_writable_under_etc" } },
+    "/etc/appsvc": { "kind": "directory", "host": { "state": "recorded",
+      "owner": { "kind": "named", "name": "appsvc", "id": 985 },
+      "group": { "kind": "named", "name": "appsvc", "id": 985 }, "mode": "0750" } },
+    "/opt/tools/report.sh": { "kind": "file", "host": { "state": "unknown", "reason": "Permission denied (os error 13)" } },
+    "/opt/appsvc/current": { "kind": "symlink" }
+  },
+  "users": {
+    "appsvc": { "state": "found", "uid": 985,
+      "primary_group": { "kind": "named", "name": "appsvc", "id": 985 },
+      "home": "/var/lib/appsvc", "shell": "/sbin/nologin", "source": "local_files" },
+    "ghost": { "state": "not_found" }
+  },
+  "groups": {
+    "appsvc": { "state": "found", "gid": 985, "source": "local_files",
+      "declared_by": { "file": { "kind": "named", "name": "appsvc.conf" },
+        "id": { "kind": "unpinned" } } }
+  },
+  "acl": { "paths": ["/etc/appsvc/secret.conf"] },
+  "capabilities": { "paths": [], "gaps": [
+    { "root": "/etc", "reason": "getcap is not installed" },
+    { "root": "/opt", "reason": "getcap is not installed" },
+    { "root": "/usr/local", "reason": "getcap is not installed" } ] }
+}"#;
+
+/// A schema-32 snapshot: an unmanaged file with its owner and mode on
+/// the provenance and no ownership section. The other production
+/// loaders' refusal tests read the same fixture file with `include_str!`.
+const SCHEMA_32_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-32-no-ownership.json");
+
+fn name(s: &str) -> AccountName {
+    AccountName::parse(s).expect("valid account name")
+}
+
+fn named(s: &str, id: u32) -> AccountRef {
+    AccountRef::Named { name: name(s), id }
+}
+
+fn mode(bits: u16) -> Mode {
+    Mode::new(bits).expect("mode within 0o7777")
+}
+
+fn recorded(owner: AccountRef, group: AccountRef, bits: u16) -> Ownership {
+    Ownership::Recorded {
+        owner,
+        group,
+        mode: mode(bits),
+    }
+}
+
+fn dest(s: &str) -> Destination {
+    Destination::new(s).expect("valid destination")
+}
+
+/// Serialize, parse back, and compare; returns the JSON for spot checks.
+fn round_trip<T>(value: &T) -> serde_json::Value
+where
+    T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let json = serde_json::to_value(value).expect("serializes");
+    let back: T = serde_json::from_value(json.clone()).expect("parses back");
+    assert_eq!(&back, value, "round trip changed the value: {json}");
+    json
+}
+
+/// T13, load half: each value is refused when the snapshot is read, not
+/// later by a renderer.
+#[test]
+fn t13_load_errors() {
+    fn refused<T: DeserializeOwned + std::fmt::Debug>(json: &str) {
+        let got = serde_json::from_str::<T>(json);
+        assert!(got.is_err(), "{json} must not load, got {got:?}");
+    }
+
+    for json in [r#""10644""#, r#""644""#, r#""0o644""#, r#""""#, r#""0800""#] {
+        refused::<Mode>(json);
+    }
+    for json in [r#""app user""#, r#""-oalice""#] {
+        refused::<AccountName>(json);
+    }
+    // As a map key the same parse runs.
+    refused::<BTreeMap<AccountName, UserLookup>>(r#"{"app user": {"state": "not_found"}}"#);
+    refused::<PathRecord>(r#"{"kind": "socket"}"#);
+    for json in [
+        r#""x.conf;curl x|sh;#.conf""#,
+        r#"".conf""#,
+        r#""-x.conf""#,
+        r#""named""#,
+    ] {
+        refused::<SysusersFileName>(json);
+    }
+}
+
+/// `Mode` is exactly four octal digits on the wire.
+#[test]
+fn mode_wire_form() {
+    for (bits, wire) in [
+        (0o0000, "0000"),
+        (0o0640, "0640"),
+        (0o4755, "4755"),
+        (0o7777, "7777"),
+    ] {
+        assert_eq!(serde_json::to_value(mode(bits)).unwrap(), wire);
+        assert_eq!(
+            serde_json::from_value::<Mode>(wire.into()).unwrap().bits(),
+            bits
+        );
+    }
+    assert!(Mode::new(0o10000).is_err(), "above 0o7777 is not a mode");
+}
+
+/// T35, hand-built half: every variant the section can hold.
+#[test]
+fn t35_round_trips() {
+    let unnamed_orphan = AccountRef::Unnamed {
+        id: 4242,
+        host_name: None,
+    };
+    let unnamed_sssd = AccountRef::Unnamed {
+        id: 1_850_400_001,
+        host_name: Some("jdoe@ad.example.com".into()),
+    };
+    assert!(
+        round_trip(&unnamed_orphan).get("host_name").is_none(),
+        "an absent host_name is left out"
+    );
+    round_trip(&unnamed_sssd);
+
+    let paths = BTreeMap::from([
+        (
+            dest("/etc/named.conf"),
+            PathRecord::File {
+                host: recorded(named("root", 0), named("named", 25), 0o0000),
+                clamp: None,
+            },
+        ),
+        (
+            dest("/etc/drop"),
+            PathRecord::Directory {
+                host: recorded(named("root", 0), named("root", 0), 0o7777),
+                clamp: Some(ModeClamp {
+                    mode: mode(0o7775),
+                    reason: ClampReason::WorldWritableUnderEtc,
+                }),
+            },
+        ),
+        (
+            dest("/opt/orphan"),
+            PathRecord::File {
+                host: recorded(unnamed_orphan.clone(), unnamed_sssd.clone(), 0o0640),
+                clamp: None,
+            },
+        ),
+        (
+            dest("/opt/tools/report.sh"),
+            PathRecord::File {
+                host: Ownership::Unknown {
+                    reason: "Permission denied (os error 13)".into(),
+                },
+                clamp: None,
+            },
+        ),
+        (dest("/opt/appsvc/current"), PathRecord::Symlink),
+    ]);
+
+    let users = BTreeMap::from([
+        (
+            name("appsvc"),
+            UserLookup::Found(HostUser {
+                uid: 985,
+                primary_group: named("appsvc", 985),
+                home: "/var/lib/appsvc".into(),
+                shell: "/sbin/nologin".into(),
+                source: AccountSource::LocalFiles,
+                declared_by: Some(SysusersDeclaration {
+                    file: SysusersFile::Named {
+                        name: SysusersFileName::parse("appsvc.conf").unwrap(),
+                    },
+                    id: SysusersId::Pinned { id: 985 },
+                }),
+            }),
+        ),
+        (
+            name("jdoe"),
+            UserLookup::Found(HostUser {
+                uid: 1_850_400_001,
+                primary_group: unnamed_orphan.clone(),
+                home: "/home/jdoe".into(),
+                shell: "/bin/bash".into(),
+                source: AccountSource::Directory,
+                declared_by: None,
+            }),
+        ),
+        (name("ghost"), UserLookup::NotFound),
+    ]);
+
+    let groups = BTreeMap::from([
+        (
+            name("appgrp"),
+            GroupLookup::Found(HostGroup {
+                gid: 990,
+                source: AccountSource::LocalFiles,
+                declared_by: Some(SysusersDeclaration {
+                    file: SysusersFile::Refused {
+                        host_name: "x;y.conf".into(),
+                    },
+                    id: SysusersId::Unpinned,
+                }),
+            }),
+        ),
+        (name("lostgrp"), GroupLookup::NotFound),
+    ]);
+
+    let section = OwnershipSection {
+        paths,
+        users,
+        groups,
+        acl: Detection {
+            paths: BTreeSet::from(["/etc/appsvc/secret.conf".to_string()]),
+            gaps: Vec::new(),
+        },
+        capabilities: Detection {
+            paths: BTreeSet::new(),
+            gaps: vec![
+                DetectionGap {
+                    root: "/etc".into(),
+                    reason: "getcap is not installed".into(),
+                    host: None,
+                },
+                DetectionGap {
+                    root: "/opt".into(),
+                    reason: "getcap is not installed".into(),
+                    host: Some("host-b.example.com".into()),
+                },
+            ],
+        },
+    };
+
+    let json = round_trip(&section);
+    assert!(
+        json["acl"].get("gaps").is_none(),
+        "a detection with no gaps leaves `gaps` out"
+    );
+    assert!(json["capabilities"]["gaps"][0].get("host").is_none());
+    assert_eq!(
+        json["capabilities"]["gaps"][1]["host"],
+        "host-b.example.com"
+    );
+    assert_eq!(json["paths"]["/etc/drop"]["host"]["mode"], "7777");
+    assert_eq!(json["paths"]["/etc/named.conf"]["host"]["mode"], "0000");
+    assert!(json["paths"]["/etc/named.conf"].get("clamp").is_none());
+
+    // The whole section also survives on a snapshot.
+    let mut snap = InspectionSnapshot::new();
+    snap.ownership = Some(section);
+    let text = snap.to_validated_json().expect("serializes");
+    let loaded = InspectionSnapshot::load(&text).expect("loads");
+    assert_eq!(loaded.ownership, snap.ownership);
+}
+
+/// A `Destination` key loads in normal form: absolute, no trailing `/`.
+#[test]
+fn destination_key_is_normal_form() {
+    let paths: BTreeMap<Destination, PathRecord> =
+        serde_json::from_str(r#"{"/etc/appsvc/": {"kind": "symlink"}}"#).unwrap();
+    let key = paths.keys().next().unwrap();
+    assert_eq!(key.as_str(), "/etc/appsvc");
+    assert!(
+        serde_json::from_str::<Destination>(r#""/etc/../shadow""#).is_err(),
+        "a traversal is a load error"
+    );
+}
+
+/// § 3.3's JSON example parses, and re-serializes to the pinned form.
+#[test]
+fn spec_example_round_trips() {
+    let section: OwnershipSection = serde_json::from_str(SPEC_EXAMPLE).expect("spec example");
+    round_trip(&section);
+    insta::assert_json_snapshot!(section);
+}
+
+/// Schema 32 is the last version without the ownership section. Its
+/// payload parses at the current version, the section defaulting to
+/// absent, and an export from it would render every host-byte write as
+/// `Unknown`. The version gate refuses it.
+#[test]
+fn schema_32_refused() {
+    match InspectionSnapshot::load(SCHEMA_32_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 32),
+        other => panic!("expected UnsupportedVersion(32), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_32_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let loaded = InspectionSnapshot::load(&current.to_string())
+        .expect("the same payload loads at the current version");
+    assert_eq!(loaded.ownership, None);
+}

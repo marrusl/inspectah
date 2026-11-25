@@ -62,7 +62,9 @@ Each module defines the data model for a snapshot section:
   - `resolve.rs`: precedence resolution the way systemd-sysctl applies it (`SysctlSection::effective()` gives `Resolved` or `Unknown`), vendor replacements and carriage read from the config entries
 - `aggregate.rs` — Aggregate-specific types (consensus items, variants)
 - `repo.rs`: repository definitions, `parse_repo_sections`, the one `.repo` reader (`RepoSectionDef`, `GpgKeyRef`), `SectionId` (a header's exact spelling, the identity of a repo decision) beside the case-folding `RepoId`, `effective_definition` and `toggleable`
-- `destination.rs`: `Destination`, a normalized image path, and `PathError`, moved from the pipeline's config tree so core's repo ownership pass and the stager compare paths one way
+- `destination.rs`: `Destination`, a normalized image path, and `PathError`, moved from the pipeline's config tree so core's repo ownership pass and the stager compare paths one way; it serializes as its string and loading runs `Destination::new`, so it can key a snapshot map
+- `ownership.rs`: the snapshot field `ownership` (`OwnershipSection`): a `PathRecord` per image path (`File`, `Directory` with the host's `Ownership` and an optional `ModeClamp`, or `Symlink`); `Ownership` is `Recorded` (owner and group as `AccountRef`, `Named` or `Unnamed`, and a `Mode`) or `Unknown`, never a root sentinel; `Mode` is four octal digits on the wire and loads only `[0-7]{4}`; the users and groups the paths name (`UserLookup`, `GroupLookup`, `SysusersDeclaration` with `SysusersFileName`, parsed at load); ACL and file capability `Detection`s with their gaps
+- `account_name.rs`: `ExportToken` and `AccountName`, moved from the pipeline's `render/safety.rs`, which re-exports both, so the snapshot loads an account name with the parse the renderer runs; `AccountName` serializes as its string through `try_from`/`into`, `ExportToken` has no serde
 - `subscription.rs` — RHSM entitlement types
 - `system.rs`, `os.rs` — System metadata
 - `finding.rs` — `FindingKind` enum (Actionable/Advisory/Inventory), `ShadowType`, `AdvisoryType`

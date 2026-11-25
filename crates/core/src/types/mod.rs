@@ -1,3 +1,4 @@
+pub mod account_name;
 pub mod aggregate;
 pub mod completeness;
 pub mod config;
@@ -11,6 +12,7 @@ pub mod machine_state;
 pub mod network;
 pub mod nonrpm;
 pub mod os;
+pub mod ownership;
 pub mod preflight;
 pub mod progress;
 pub mod redaction;

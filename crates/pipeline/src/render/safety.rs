@@ -275,84 +275,11 @@ impl ExportPath {
     }
 }
 
-/// Longest non-path field the export will write into a build
-/// instruction. A mode is four bytes and Linux caps an account name at
-/// 32, so this is generous by two orders of magnitude and exists only to
-/// bound the string.
-pub const MAX_EXPORT_TOKEN_LEN: usize = 256;
-
-/// A byte allowed in a non-path field: `[A-Za-z0-9._-]`.
-///
-/// The POSIX portable filename set, which is what an account name and a
-/// mode are both drawn from. It excludes whitespace, which separates
-/// fields on a tmpfiles.d line, and the newline, which separates
-/// records; `#`, which starts a tmpfiles.d comment, and `%`, which
-/// starts a specifier; `\`, which tmpfiles.d consumes as C-style
-/// escaping; and every shell metacharacter, because these fields also
-/// reach Containerfile comments that a newline could promote to an
-/// instruction.
-fn is_allowed_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')
-}
-
-/// Why a field failed [`ExportToken::parse`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum TokenError {
-    #[error("exported field is empty")]
-    Empty,
-    #[error("exported field exceeds the maximum exported field length")]
-    TooLong,
-    #[error("exported field has a disallowed byte at position {at}")]
-    BadByte { at: usize },
-}
-
-/// A non-path field the export may write into a generated build
-/// instruction: a mode, an account name, a group name.
-///
-/// The sibling of [`ExportPath`], and it exists for the same reason one
-/// step on. Proving the path of
-/// `d {path} {mode} {owner} {group} -` left four fields on that line
-/// unproved, and `VarDirectory`'s `mode`, `owner_name` and `group_name`
-/// are unrestricted `Option<String>` that snapshot loading does not
-/// check. The strongest of the three is not even a crafted-tarball
-/// vector: `discover_var_directories` parses `stat -c "%04a %u %g %U %G"`
-/// with `splitn(5, ' ')`, so the last field took the whole remainder of
-/// the output, newlines included.
-///
-/// Accepts `value` when, and only when: it is not empty; every byte
-/// passes [`is_allowed_token_byte`]; and it is no more than
-/// [`MAX_EXPORT_TOKEN_LEN`] bytes.
-///
-/// What a refusal costs differs by field, and the caller decides. An
-/// account name degrades to the numeric id the renderer already holds,
-/// which provisions the same ownership. A mode has no safe stand-in that
-/// is still the host's mode, so a refused mode refuses the whole line
-/// rather than quietly substituting a default.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExportToken(String);
-
-impl ExportToken {
-    /// Validate `value` against the allowlist above and keep it.
-    pub fn parse(value: &str) -> Result<Self, TokenError> {
-        if value.is_empty() {
-            return Err(TokenError::Empty);
-        }
-        if value.len() > MAX_EXPORT_TOKEN_LEN {
-            return Err(TokenError::TooLong);
-        }
-        for (i, b) in value.bytes().enumerate() {
-            if !is_allowed_token_byte(b) {
-                return Err(TokenError::BadByte { at: i });
-            }
-        }
-        Ok(Self(value.to_string()))
-    }
-
-    /// The validated field.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+/// The non-path field and account name types live in core, so the
+/// snapshot loads them with the same parse the renderer runs.
+pub use inspectah_core::types::account_name::{
+    AccountName, AccountNameError, ExportToken, MAX_EXPORT_TOKEN_LEN, TokenError,
+};
 
 /// Why a value failed [`BareWord::parse_name`] or [`BareWord::parse_url`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -471,52 +398,6 @@ pub fn double_quoted_word_refusal(value: &str) -> Option<&'static str> {
 impl std::fmt::Display for BareWord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
-    }
-}
-
-/// Why a name failed [`AccountName::parse`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum AccountNameError {
-    #[error(transparent)]
-    Token(#[from] TokenError),
-    #[error("account name starts with `-`")]
-    LeadingDash,
-    #[error("account name is `.` or `..`")]
-    Dots,
-    #[error("account name is all digits")]
-    Numeric,
-}
-
-/// A user or group name the export may write into a generated build
-/// instruction (`useradd`, `groupadd`, `chpasswd`, `install -o`).
-///
-/// [`ExportToken`]'s byte set, which is shadow-utils' portable name set,
-/// with the refusals shadow-utils makes on top of it: a leading `-`;
-/// `.` and `..`; and an all-digit name. A trailing `$` (Samba machine
-/// accounts) is refused too, because it is not in the token set: such a
-/// user gets a FIXME rather than a command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AccountName(ExportToken);
-
-impl AccountName {
-    /// Validate `value` as an account or group name and keep it.
-    pub fn parse(value: &str) -> Result<Self, AccountNameError> {
-        let token = ExportToken::parse(value)?;
-        if value.starts_with('-') {
-            return Err(AccountNameError::LeadingDash);
-        }
-        if value == "." || value == ".." {
-            return Err(AccountNameError::Dots);
-        }
-        if value.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(AccountNameError::Numeric);
-        }
-        Ok(Self(token))
-    }
-
-    /// The validated name.
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
     }
 }
 

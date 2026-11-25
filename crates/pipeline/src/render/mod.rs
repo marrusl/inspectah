@@ -323,6 +323,7 @@ mod tests {
         use inspectah_core::types::nonrpm::{
             LanguagePackage, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
         };
+        use inspectah_core::types::ownership::OwnershipSection;
         use inspectah_core::types::rpm::{RepoFile, RpmSection};
         use inspectah_core::types::scheduled::ScheduledTaskSection;
         use inspectah_core::types::scheduled::{AtJob, GeneratedTimerUnit, SystemdTimer};
@@ -638,6 +639,15 @@ mod tests {
             subgid_entries: _,  // name and id ranges
         } = UserGroupSection::default();
 
+        // `ownership`: no file content is read into it.
+        let OwnershipSection {
+            paths: _,        // image paths, account names and ids, modes, a stat error
+            users: _,        // account names and ids, home, shell, source
+            groups: _,       // account names and ids, source, a sysusers.d file name
+            acl: _,          // image paths and tool errors
+            capabilities: _, // image paths and tool errors
+        } = OwnershipSection::default();
+
         // `selinux`.
         let SelinuxSection {
             mode: _,              // exempt: enforcing, permissive or disabled
@@ -738,6 +748,7 @@ mod tests {
                 kernel_boot: _,           // classified above
                 selinux: _,               // classified above
                 users_groups: _,          // classified above
+                ownership: _,             // classified above
                 preflight: _,             // checks and their results
                 warnings: _,              // diagnostics, named from the raw value at collection
                 redactions: _,            // findings: path, pattern and placeholder

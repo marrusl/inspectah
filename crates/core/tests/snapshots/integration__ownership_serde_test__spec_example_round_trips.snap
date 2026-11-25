@@ -1,0 +1,128 @@
+---
+source: crates/core/tests/ownership_serde_test.rs
+expression: section
+---
+{
+  "paths": {
+    "/etc/appsvc": {
+      "kind": "directory",
+      "host": {
+        "state": "recorded",
+        "owner": {
+          "kind": "named",
+          "name": "appsvc",
+          "id": 985
+        },
+        "group": {
+          "kind": "named",
+          "name": "appsvc",
+          "id": 985
+        },
+        "mode": "0750"
+      }
+    },
+    "/etc/foo.conf": {
+      "kind": "file",
+      "host": {
+        "state": "recorded",
+        "owner": {
+          "kind": "named",
+          "name": "root",
+          "id": 0
+        },
+        "group": {
+          "kind": "named",
+          "name": "root",
+          "id": 0
+        },
+        "mode": "0666"
+      },
+      "clamp": {
+        "mode": "0664",
+        "reason": "world_writable_under_etc"
+      }
+    },
+    "/etc/named.conf": {
+      "kind": "file",
+      "host": {
+        "state": "recorded",
+        "owner": {
+          "kind": "named",
+          "name": "root",
+          "id": 0
+        },
+        "group": {
+          "kind": "named",
+          "name": "named",
+          "id": 25
+        },
+        "mode": "0640"
+      }
+    },
+    "/opt/appsvc/current": {
+      "kind": "symlink"
+    },
+    "/opt/tools/report.sh": {
+      "kind": "file",
+      "host": {
+        "state": "unknown",
+        "reason": "Permission denied (os error 13)"
+      }
+    }
+  },
+  "users": {
+    "appsvc": {
+      "state": "found",
+      "uid": 985,
+      "primary_group": {
+        "kind": "named",
+        "name": "appsvc",
+        "id": 985
+      },
+      "home": "/var/lib/appsvc",
+      "shell": "/sbin/nologin",
+      "source": "local_files"
+    },
+    "ghost": {
+      "state": "not_found"
+    }
+  },
+  "groups": {
+    "appsvc": {
+      "state": "found",
+      "gid": 985,
+      "source": "local_files",
+      "declared_by": {
+        "file": {
+          "kind": "named",
+          "name": "appsvc.conf"
+        },
+        "id": {
+          "kind": "unpinned"
+        }
+      }
+    }
+  },
+  "acl": {
+    "paths": [
+      "/etc/appsvc/secret.conf"
+    ]
+  },
+  "capabilities": {
+    "paths": [],
+    "gaps": [
+      {
+        "root": "/etc",
+        "reason": "getcap is not installed"
+      },
+      {
+        "root": "/opt",
+        "reason": "getcap is not installed"
+      },
+      {
+        "root": "/usr/local",
+        "reason": "getcap is not installed"
+      }
+    ]
+  }
+}
