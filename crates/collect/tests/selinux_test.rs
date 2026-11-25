@@ -143,6 +143,7 @@ fn test_selinux_inspector_happy_path() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = SelinuxInspector::new()
@@ -226,6 +227,7 @@ fn test_selinux_inspector_disabled() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     // When semanage fails, it falls back to sysfs booleans.
@@ -286,6 +288,7 @@ fn test_selinux_inspector_degraded_no_semanage() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = SelinuxInspector::new().inspect(&ctx, &NullProgress);
@@ -318,6 +321,7 @@ fn test_selinux_inspector_json_roundtrip() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = SelinuxInspector::new()
@@ -545,6 +549,7 @@ fn policy_store_forms_and_order() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = SelinuxInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -605,6 +610,7 @@ fn policy_store_forms_and_order() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output2 = SelinuxInspector::new()
         .inspect(&ctx2, &NullProgress)
@@ -652,6 +658,7 @@ fn policy_store_forms_and_order() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output3 = SelinuxInspector::new()
         .inspect(&ctx3, &NullProgress)
@@ -710,6 +717,7 @@ fn policy_store_forms_and_order() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output4 = SelinuxInspector::new()
         .inspect(&ctx4, &NullProgress)

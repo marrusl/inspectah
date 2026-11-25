@@ -160,6 +160,7 @@ fn an_unreadable_carriable_member_is_withheld() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let section = match ConfigInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { partial, reason }) => {
@@ -212,6 +213,7 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = ConfigInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -272,7 +274,12 @@ fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
         .with_command("rpm -qf /opt/app/k", not_owned)
         .with_command("file -b /opt/app/app.conf", ok("ASCII text\n"));
     let gate = ScreenedExecutor::new(&exec);
-    let section = scan_unmanaged_files(&gate, &[], &[]);
+    let section = scan_unmanaged_files(
+        &gate,
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &[],
+        &[],
+    );
 
     let items: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
     assert_eq!(items, vec!["/opt/app/app.conf"]);

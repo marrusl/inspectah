@@ -64,6 +64,7 @@ fn happy_path() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()
@@ -123,6 +124,7 @@ fn credential_detection() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()
@@ -173,6 +175,7 @@ fn findmnt_failure_returns_degraded() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = StorageInspector::new().inspect(&ctx, &NullProgress);
@@ -219,6 +222,7 @@ fn malformed_findmnt_json() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = StorageInspector::new().inspect(&ctx, &NullProgress);
@@ -254,6 +258,7 @@ fn fstab_unreadable_returns_failed() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = StorageInspector::new().inspect(&ctx, &NullProgress);
@@ -291,6 +296,7 @@ fn lvm_not_available() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()
@@ -330,6 +336,7 @@ fn empty_fstab() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()
@@ -378,6 +385,7 @@ fn unbacked_directories_reach_the_advisory_and_backed_ones_do_not() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()
@@ -429,6 +437,7 @@ fn storage_snapshot() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()

@@ -16,6 +16,7 @@ use super::{CaptureFailure, read_config_content};
 use inspectah_core::machine_state::{
     RuleTarget, Screened, ScreenedExecutor, classify_path, normal_path,
 };
+use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::machine_state::{MachineStateMember, WithheldConfigEntry};
@@ -52,6 +53,9 @@ impl<'a> Candidate<'a> {
 /// Owns the Configuration section while the inspector runs.
 pub(super) struct ConfigCollector<'e> {
     exec: &'e ScreenedExecutor<'e>,
+    /// Where every entry's host ownership is recorded, whatever its
+    /// disposition. A withheld row is not recorded: it never ships.
+    ownership: &'e OwnershipRecorder,
     section: ConfigSection,
     /// Normalized paths in `files` or `withheld`.
     seen: HashSet<String>,
@@ -59,9 +63,10 @@ pub(super) struct ConfigCollector<'e> {
 }
 
 impl<'e> ConfigCollector<'e> {
-    pub fn new(exec: &'e ScreenedExecutor<'e>) -> Self {
+    pub fn new(exec: &'e ScreenedExecutor<'e>, ownership: &'e OwnershipRecorder) -> Self {
         Self {
             exec,
+            ownership,
             section: ConfigSection::default(),
             seen: HashSet::new(),
             degraded: Vec::new(),
@@ -214,6 +219,7 @@ impl<'e> ConfigCollector<'e> {
         disposition: FindingKind,
     ) -> &mut ConfigFileEntry {
         self.seen.insert(key(c.path));
+        self.ownership.record_content(self.exec, c.path, c.read);
         self.section.files.push(ConfigFileEntry {
             path: c.path.to_string(),
             kind: c.kind,

@@ -184,6 +184,7 @@ fn run(inspector: &dyn Inspector, exec: &MockExecutor) -> InspectorOutput {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     match inspector.inspect(&ctx, &NullProgress) {
         Ok(output) => output,

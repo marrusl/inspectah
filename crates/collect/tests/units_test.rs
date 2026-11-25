@@ -139,6 +139,7 @@ fn happy_path_state_changes() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -281,6 +282,7 @@ fn inventory_has_one_entry_per_unit_with_state_and_preset() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -364,6 +366,7 @@ fn inventory_records_masked_units() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -429,6 +432,7 @@ fn preset_first_match_wins() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -478,6 +482,7 @@ fn preset_glob_matching() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -508,6 +513,7 @@ fn dropin_files_collected() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -537,6 +543,7 @@ fn systemctl_missing_returns_degraded() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UnitsInspector::new().inspect(&ctx, &NullProgress);
@@ -587,6 +594,7 @@ fn unreadable_preset_returns_degraded_not_ok() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UnitsInspector::new().inspect(&ctx, &NullProgress);
@@ -645,6 +653,7 @@ fn empty_system_returns_empty_section() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -694,6 +703,7 @@ fn dropin_with_secret_produces_redaction_hint() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -721,6 +731,7 @@ fn services_snapshot() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -744,6 +755,7 @@ fn preset_matched_entries_capture_matches() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -852,6 +864,7 @@ fn no_preset_matched_entries_without_preset_rules() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -911,6 +924,7 @@ fn test_intent_gate_warns_runtime_linked_bad_and_unknown_states() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -974,6 +988,7 @@ fn test_clean_default_snapshot_produces_zero_state_changes() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -1034,6 +1049,7 @@ fn test_owning_package_batch_query_populates_state_changes() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -1108,6 +1124,7 @@ fn test_owning_package_batch_failure_falls_back_to_individual_queries() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -1135,6 +1152,7 @@ fn scan(exec: &MockExecutor) -> (UnitSection, Vec<String>) {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = UnitsInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -1536,6 +1554,7 @@ fn unreadable_unit_file_degrades_the_inspector() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, partial }) => {
@@ -1621,6 +1640,7 @@ fn scan_warnings(exec: &MockExecutor) -> Vec<Warning> {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     UnitsInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -2101,6 +2121,7 @@ fn an_unreadable_enabled_storage_unit_is_listed_once() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, .. }) => {
@@ -2601,6 +2622,7 @@ fn config_entries(exec: &MockExecutor) -> Vec<ConfigFileEntry> {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let section = match ConfigInspector::new().inspect(&ctx, &NullProgress) {
         Ok(output) => output.section,
@@ -3076,6 +3098,7 @@ fn config_entries_not_degraded(exec: &MockExecutor) -> Vec<ConfigFileEntry> {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = ConfigInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -3198,6 +3221,7 @@ fn vendor_read_error_under_an_etc_link_does_not_degrade() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, .. }) => {
@@ -3519,6 +3543,7 @@ fn unreadable_mount_unit_file_degrades_naming_it() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, .. }) => {
@@ -4020,6 +4045,7 @@ fn degraded(exec: &MockExecutor) -> (UnitSection, String) {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Err(InspectorError::Degraded { reason, partial }) => {
@@ -6280,6 +6306,7 @@ fn scan_maybe_degraded(exec: &MockExecutor) -> (UnitSection, Vec<String>, Option
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let (output, reason) = match UnitsInspector::new().inspect(&ctx, &NullProgress) {
         Ok(output) => (output, None),

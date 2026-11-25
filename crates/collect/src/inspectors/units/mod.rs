@@ -2051,6 +2051,10 @@ impl Inspector for UnitsInspector {
         // 5. Drop-ins and full shadows of every kind: one owner per path
         //    under /etc/systemd/system (§ 7.7 of the units spec).
         let (drop_ins, redaction_hints, dropin_read_failures) = collect_drop_ins(exec);
+        for drop_in in &drop_ins {
+            ctx.ownership
+                .record_content(exec, &drop_in.path, &drop_in.path);
+        }
 
         // 6. The default target (§ 7.6 of the units spec).
         let default_target = default_target(exec, &mut warnings);
@@ -3262,6 +3266,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3314,6 +3319,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3351,6 +3357,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3402,6 +3409,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3452,6 +3460,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3478,6 +3487,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3578,6 +3588,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = UnitsInspector::new()
@@ -3630,6 +3641,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3689,6 +3701,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3762,6 +3775,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3820,6 +3834,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3874,6 +3889,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3927,6 +3943,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -3971,6 +3988,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4009,6 +4027,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -4117,6 +4136,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4166,6 +4186,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4253,6 +4274,7 @@ mod tests {
                 rpm_state: None,
                 baseline_data: None,
                 accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             };
 
             let output = UnitsInspector::new()
@@ -4323,6 +4345,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress).unwrap();
@@ -4409,6 +4432,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

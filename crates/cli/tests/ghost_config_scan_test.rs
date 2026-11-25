@@ -561,6 +561,7 @@ impl inspectah_core::traits::inspector::Inspector for OstreeConfig {
                 rpm_state: ctx.rpm_state,
                 baseline_data: ctx.baseline_data,
                 accounts: ctx.accounts,
+                ownership: ctx.ownership,
             },
             progress,
         )

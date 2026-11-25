@@ -1,4 +1,5 @@
 use inspectah_core::machine_state::{Screened, ScreenedExecutor};
+use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
@@ -2152,8 +2153,12 @@ fn is_rpm_owned_path(exec: &dyn Executor, path: &str) -> bool {
 /// withheld member's file, a keytab, and a file holding a PEM private-key
 /// block anywhere in its bytes are recorded in `withheld`, never in `items`, so no Containerfile names a
 /// payload the export does not carry and no bundle copies a credential.
+///
+/// Every item, and every directory the walk enters, is recorded in
+/// `ownership` with `lstat`; a withheld entry is not, since it never ships.
 pub fn scan_unmanaged_files(
     exec: &ScreenedExecutor<'_>,
+    ownership: &OwnershipRecorder,
     language_env_paths: &[String],
     exclude_paths: &[String],
 ) -> UnmanagedFileSection {
@@ -2169,6 +2174,7 @@ pub fn scan_unmanaged_files(
     for root in UNMANAGED_SCAN_ROOTS {
         walk_for_unmanaged(
             exec,
+            ownership,
             root,
             language_env_paths,
             exclude_paths,
@@ -2223,6 +2229,7 @@ fn path_is_within(path: &str, prefix: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 fn walk_for_unmanaged(
     exec: &ScreenedExecutor<'_>,
+    ownership: &OwnershipRecorder,
     dir: &str,
     language_env_paths: &[String],
     exclude_paths: &[String],
@@ -2278,6 +2285,7 @@ fn walk_for_unmanaged(
             let writable_mount = is_on_writable_mount(&child, mounts);
             let service_working_dir = is_under_service_workdir(&child, service_workdirs);
 
+            ownership.record_unmanaged(exec, &child);
             *total_size += size;
             items.push(UnmanagedFile {
                 path: child,
@@ -2317,8 +2325,10 @@ fn walk_for_unmanaged(
             {
                 continue;
             }
+            ownership.record_unmanaged_directory(exec, &child);
             walk_for_unmanaged(
                 exec,
+                ownership,
                 &child,
                 language_env_paths,
                 exclude_paths,
@@ -2393,6 +2403,7 @@ fn walk_for_unmanaged(
             }
         };
 
+        ownership.record_unmanaged(exec, &child);
         *total_size += size;
         items.push(UnmanagedFile {
             path: child,
@@ -3288,6 +3299,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3329,6 +3341,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -3506,6 +3519,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let _result = inspector.inspect(&ctx, &progress);
@@ -3580,6 +3594,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let _result = inspector.inspect(&ctx, &progress);
@@ -3678,6 +3693,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

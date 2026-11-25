@@ -110,6 +110,7 @@ fn test_network_inspector_happy_path() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = NetworkInspector::new().inspect(&ctx, &NullProgress);
@@ -212,6 +213,7 @@ fn test_network_inspector_nm_not_found() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = NetworkInspector::new()
@@ -266,6 +268,7 @@ fn test_network_inspector_degraded_permissions() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = NetworkInspector::new().inspect(&ctx, &NullProgress);
@@ -297,6 +300,7 @@ fn test_network_inspector_json_roundtrip() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = NetworkInspector::new().inspect(&ctx, &NullProgress);

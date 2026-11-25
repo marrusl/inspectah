@@ -1020,6 +1020,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let inspector = UsersGroupsInspector::new();
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1052,6 +1053,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let inspector = UsersGroupsInspector::new();
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1092,6 +1094,7 @@ high:x:65534:65534:High:/home/high:/bin/bash
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1236,6 +1239,7 @@ charlie:$5$salt$sha256hash:19700:0:99999:7:::
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1264,6 +1268,7 @@ charlie:$5$salt$sha256hash:19700:0:99999:7:::
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1567,6 +1572,7 @@ nobody:x:65534:
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -1591,6 +1597,7 @@ nobody:x:65534:
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 
@@ -2026,6 +2033,7 @@ devs:x:1002:alice,bob
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
 

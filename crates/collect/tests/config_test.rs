@@ -206,6 +206,7 @@ fn test_config_inspector_happy_path() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -319,6 +320,7 @@ fn test_config_inspector_excludes_selinux_fcontext_store_file() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -371,6 +373,7 @@ fn a_content_changed_rpm_config_is_included_at_collect() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -420,6 +423,7 @@ fn an_edited_anacrontab_is_carried() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -476,6 +480,7 @@ fn rpm_backup_copies_are_not_unowned_config() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -532,6 +537,7 @@ fn a_config_whose_content_was_not_captured_is_an_advisory() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let section = match ConfigInspector::new().inspect(&ctx, &NullProgress) {
@@ -629,6 +635,7 @@ fn a_modernization_match_keeps_the_capture_failure() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -689,6 +696,7 @@ fn test_config_inspector_no_etc() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -719,6 +727,7 @@ fn test_config_inspector_degraded_permissions() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = ConfigInspector::new().inspect(&ctx, &NullProgress);
@@ -753,6 +762,7 @@ fn test_config_inspector_json_roundtrip() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -820,6 +830,7 @@ fn pam_audit_and_tuned_are_config_entries() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -918,6 +929,7 @@ fn an_authselect_symlink_is_not_a_local_pam_file() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -997,6 +1009,7 @@ fn kernel_module_and_initramfs_directories_are_config_entries() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -1145,6 +1158,7 @@ fn an_rpm_owned_link_re_pointed_to_dev_null_is_a_modified_config() {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = ConfigInspector::new()
@@ -1233,6 +1247,7 @@ fn a_zero_length_unit_file_under_etc_systemd_system_is_no_config_entry() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = ConfigInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -1370,6 +1385,7 @@ fn a_ghost_config_on_the_host_is_collected_and_host_identity_is_not() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -1450,6 +1466,7 @@ fn a_failed_ghost_query_degrades_the_section() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     match ConfigInspector::new().inspect(&ctx, &NullProgress) {
@@ -1515,6 +1532,7 @@ myapp g '/etc/myapp/real.conf'
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -1553,6 +1571,7 @@ fn a_ghost_path_with_a_newline_is_a_warning_and_its_prefix_is_not_read() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -1589,6 +1608,7 @@ fn unreadable_ghost_query_output_degrades_the_section() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     match ConfigInspector::new().inspect(&ctx, &NullProgress) {
@@ -1636,6 +1656,7 @@ fn a_ghost_file_rpm_reports_for_metadata_only_is_still_collected() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -1700,6 +1721,7 @@ cockpit-ws g '/etc/cockpit/disallowed-users'
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()
@@ -1748,6 +1770,7 @@ fn the_unowned_walk_never_opens_a_special_file() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ConfigInspector::new()

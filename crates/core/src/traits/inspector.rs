@@ -1,5 +1,6 @@
 use crate::accounts::HostAccounts;
 use crate::baseline::BaselineData;
+use crate::ownership_recorder::OwnershipRecorder;
 use crate::traits::progress::ProgressSink;
 use crate::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use crate::types::redaction::RedactionHint;
@@ -33,6 +34,11 @@ pub struct InspectionContext<'a> {
     /// The scan's account index, built once before the first inspector
     /// runs: names for the owner and group ids a path records.
     pub accounts: &'a HostAccounts<'a>,
+    /// The scan's ownership recorder: every inspector that records a host
+    /// file for staging records the path here, read the way the stager
+    /// will write it. The pipeline walks the ancestors and moves the
+    /// result into the snapshot once every inspector has run.
+    pub ownership: &'a OwnershipRecorder,
 }
 
 /// Read-only RPM state provided to non-RPM inspectors during two-phase collection.

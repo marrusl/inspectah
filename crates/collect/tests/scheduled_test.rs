@@ -92,6 +92,7 @@ fn test_scheduled_inspector_happy_path() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ScheduledTasksInspector::new()
@@ -183,6 +184,7 @@ fn test_scheduled_inspector_cron_not_found() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ScheduledTasksInspector::new()
@@ -217,6 +219,7 @@ fn test_scheduled_inspector_degraded_permissions() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = ScheduledTasksInspector::new().inspect(&ctx, &NullProgress);
@@ -268,6 +271,7 @@ fn test_reboot_entry_no_fake_timer() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ScheduledTasksInspector::new()
@@ -338,6 +342,7 @@ fn test_scheduled_inspector_json_roundtrip() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = ScheduledTasksInspector::new()
@@ -376,6 +381,7 @@ fn a_collected_timer_is_a_description_only() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = ScheduledTasksInspector::new()
         .inspect(&ctx, &NullProgress)
@@ -452,6 +458,7 @@ fn a_linked_instance_of_a_vendor_template_timer_is_described() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let output = ScheduledTasksInspector::new()
         .inspect(&ctx, &NullProgress)

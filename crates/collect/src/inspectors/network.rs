@@ -61,6 +61,11 @@ impl Inspector for NetworkInspector {
 
         collect_nm_connections(exec, &mut section, &mut degraded_reasons);
         collect_firewall_zones(exec, &mut section, &mut warnings, &mut degraded_reasons);
+        // A zone's path is stored relative to `/`; it was read absolute.
+        for zone in &section.firewall_zones {
+            let read = format!("/{}", zone.path.trim_start_matches('/'));
+            ctx.ownership.record_content(exec, &zone.path, &read);
+        }
         collect_firewall_direct_rules(exec, &mut section);
         section.resolv_provenance = detect_resolv_provenance(exec);
         collect_hosts_additions(exec, &mut section, &mut degraded_reasons);

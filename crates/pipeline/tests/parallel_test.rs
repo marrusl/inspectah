@@ -272,6 +272,7 @@ fn rpm_state_flows_to_dependent_inspectors() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     // A dependent inspector can access rpm_state through the context
@@ -584,6 +585,7 @@ fn three_wave_model_enriched_context_api_path() {
         rpm_state: Some(&extracted_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     assert!(enriched_ctx.rpm_state.is_some());
     assert!(

@@ -1669,6 +1669,7 @@ com.visualstudio.code\tflathub\tstable
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

@@ -185,6 +185,7 @@ fn test_services_inspector_correctness() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = UnitsInspector::new()
@@ -237,6 +238,7 @@ fn test_storage_inspector_vs_golden() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = StorageInspector::new()
@@ -293,6 +295,7 @@ fn test_kernelboot_inspector_correctness() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()

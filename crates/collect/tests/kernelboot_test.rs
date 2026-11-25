@@ -117,6 +117,7 @@ fn happy_path() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -195,6 +196,7 @@ fn lsmod_failure_returns_degraded() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = KernelbootInspector::new().inspect(&ctx, &NullProgress);
@@ -252,6 +254,7 @@ fn tuned_not_installed() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -303,6 +306,7 @@ fn cmdline_with_password() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -352,6 +356,7 @@ fn empty_system() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -403,6 +408,7 @@ fn kernelboot_snapshot() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -459,6 +465,7 @@ fn tuned_detected_profile_auto_includes() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -510,6 +517,7 @@ fn tuned_no_profile_does_not_include() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = KernelbootInspector::new()
@@ -559,6 +567,7 @@ fn inspect(exec: &MockExecutor) -> Result<InspectorOutput, InspectorError> {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     KernelbootInspector::new().inspect(&ctx, &NullProgress)
 }

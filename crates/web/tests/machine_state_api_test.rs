@@ -176,6 +176,7 @@ async fn a_withheld_unmanaged_include_is_refused_over_http() {
     let mut snap = scan_exec(&exec, inspectors());
     snap.unmanaged_files = Some(inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
         &ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     ));

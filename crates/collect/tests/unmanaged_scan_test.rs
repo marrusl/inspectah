@@ -135,6 +135,7 @@ fn scan_unmanaged_catalogs_elf_binaries() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -185,6 +186,7 @@ fn scan_unmanaged_excludes_rpm_owned_paths() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -229,6 +231,7 @@ fn scan_unmanaged_excludes_tier1_language_paths() {
     let language_env_paths = vec!["/opt/myapp/venv".to_string()];
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &language_env_paths,
         &[],
     );
@@ -267,6 +270,7 @@ fn scan_unmanaged_applies_exclude_paths() {
     let exclude = vec!["/opt/datadog".to_string()];
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &exclude,
     );
@@ -337,6 +341,7 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
         let language_envs: Vec<String> = language_envs.iter().map(|s| s.to_string()).collect();
         let result = scan_unmanaged_files(
             &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             &language_envs,
             &exclude,
         );
@@ -352,6 +357,7 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
     // regular-file branch, or the cases above would not cover it.
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -379,6 +385,7 @@ fn scan_unmanaged_does_not_scan_var() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -407,6 +414,7 @@ fn scan_unmanaged_classifies_scripts() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -437,6 +445,7 @@ fn scan_unmanaged_computes_mutability_signal() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -465,6 +474,7 @@ fn scan_unmanaged_computes_writable_mount_signal() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );
@@ -501,6 +511,7 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
 
     let result = scan_unmanaged_files(
         &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     );

@@ -19,6 +19,7 @@ mod executor_boundary_test;
 mod kernelboot_test;
 mod network_test;
 mod nonrpm_test;
+mod ownership_recorder_test;
 mod parity_test;
 mod repoless_rpm_test;
 mod rpm_equivalence;

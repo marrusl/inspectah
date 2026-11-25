@@ -110,6 +110,9 @@ pub struct MockExecutor {
     /// Paths whose `read_link` fails with a specific error kind, other
     /// than the `InvalidInput` (`EINVAL`) a path that is not a link gives.
     link_errors: HashMap<String, io::ErrorKind>,
+    /// Paths whose `file_metadata` and `symlink_metadata` fail with a
+    /// specific error kind while reads and listings of them succeed.
+    metadata_errors: HashMap<String, io::ErrorKind>,
     /// Prefix-based command matching. After exact-match lookup fails,
     /// `run()` checks if the full command string starts with any
     /// registered prefix.
@@ -140,6 +143,7 @@ impl MockExecutor {
             file_errors: HashMap::new(),
             dir_iteration_errors: HashMap::new(),
             link_errors: HashMap::new(),
+            metadata_errors: HashMap::new(),
             prefix_commands: HashMap::new(),
             command_log: Mutex::new(Vec::new()),
         }
@@ -178,7 +182,8 @@ impl MockExecutor {
     }
 
     /// Set the type and permission bits `file_metadata` reports for a
-    /// registered file (`0o100600` for a regular `rw-------` file).
+    /// registered file (`0o100600` for a regular `rw-------` file) or
+    /// directory (`0o040750` for an `rwxr-x---` one).
     pub fn with_file_mode(mut self, path: &str, mode: u32) -> Self {
         self.modes.insert(path.to_string(), mode);
         self
@@ -397,6 +402,15 @@ impl MockExecutor {
         self
     }
 
+    /// Register a path whose `file_metadata` and `symlink_metadata` fail
+    /// with `error_kind`, as a `stat` that fails on a file or directory
+    /// that can still be read or listed. Matched on the path itself, after
+    /// the links above it are resolved.
+    pub fn with_metadata_error(mut self, path: &str, error_kind: io::ErrorKind) -> Self {
+        self.metadata_errors.insert(path.to_string(), error_kind);
+        self
+    }
+
     /// Register a prefix→result mapping. In `run()`, after checking
     /// exact match, any command whose full string starts with this
     /// prefix will return the given result.
@@ -598,6 +612,9 @@ impl Executor for MockExecutor {
         }
         let physical = self.resolve(path, true)?;
         let key = physical.to_str().unwrap_or("").to_string();
+        if let Some(&error_kind) = self.metadata_errors.get(&key) {
+            return Err(io::Error::new(error_kind, path.display().to_string()));
+        }
         if let Some(&error_kind) = self.file_errors.get(&key)
             && error_kind != io::ErrorKind::PermissionDenied
         {
@@ -611,7 +628,8 @@ impl Executor for MockExecutor {
             let mode = self.modes.get(&canonical).copied();
             (mode.unwrap_or(DEFAULT_FILE_MODE), 0)
         } else if self.dirs.contains_key(&canonical) {
-            (DIRECTORY_MODE, 0)
+            let mode = self.modes.get(&canonical).copied();
+            (mode.unwrap_or(DIRECTORY_MODE), 0)
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -650,6 +668,9 @@ impl Executor for MockExecutor {
         }
         let physical = self.resolve(path, false)?;
         let key = physical.to_str().unwrap_or("");
+        if let Some(&error_kind) = self.metadata_errors.get(key) {
+            return Err(io::Error::new(error_kind, path.display().to_string()));
+        }
         let Some(target) = self.links.get(key) else {
             return self.file_metadata(&physical);
         };

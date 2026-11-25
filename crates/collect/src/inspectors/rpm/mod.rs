@@ -584,6 +584,10 @@ impl Inspector for RpmInspector {
             ..Default::default()
         };
 
+        for file in section.repo_files.iter().chain(&section.gpg_keys) {
+            ctx.ownership.record_content(exec, &file.path, &file.path);
+        }
+
         let output = InspectorOutput {
             section: SectionData::Rpm(section),
             warnings,
@@ -1747,6 +1751,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         if let SectionData::Rpm(rpm) = &output.section {
@@ -1823,6 +1828,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         if let SectionData::Rpm(rpm) = &output.section {
@@ -1859,6 +1865,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let result = RpmInspector::new().inspect(&ctx, &NullProgress);
         assert!(matches!(result, Err(InspectorError::Failed { .. })));
@@ -1974,6 +1981,7 @@ mod tests {
             rpm_state: None,
             baseline_data: Some(&baseline_data),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
 
@@ -2179,6 +2187,7 @@ mod tests {
             executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
             baseline_data: Some(&baseline_data),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             rpm_state: None,
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2466,6 +2475,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2539,6 +2549,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2592,6 +2603,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2852,6 +2864,7 @@ mod tests {
             rpm_state: None,
             baseline_data: Some(&baseline_data),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -2939,6 +2952,7 @@ mod tests {
             rpm_state: None,
             baseline_data: Some(&baseline_data),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -3104,6 +3118,7 @@ mod tests {
             rpm_state: None,
             baseline_data: Some(&baseline_data),
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -3241,6 +3256,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let progress = VecProgress::new();
         RpmInspector::new().inspect(&ctx, &progress).unwrap();
@@ -3334,6 +3350,7 @@ mod tests {
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let progress = VecProgress::new();
@@ -4798,6 +4815,7 @@ Group: Development Tools
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
@@ -4886,6 +4904,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$releasever_major
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         let SectionData::Rpm(rpm) = &output.section else {
@@ -5137,6 +5156,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             rpm_state: None,
             baseline_data: baseline,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         let SectionData::Rpm(rpm) = output.section else {
@@ -5487,6 +5507,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
                 rpm_state: None,
                 baseline_data: None,
                 accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
             };
             let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
             let failed: Vec<&Warning> = output
@@ -5536,6 +5557,7 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
         let SectionData::Rpm(rpm) = &output.section else {

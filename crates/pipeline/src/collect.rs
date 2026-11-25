@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use inspectah_core::accounts::HostAccounts;
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::machine_state::ScreenedExecutor;
+use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::pipeline::{Collected, Pipeline};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::executor::Executor;
@@ -13,6 +15,7 @@ use inspectah_core::types::completeness::{Completeness, InspectorId, SectionData
 use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::os::SystemType;
+use inspectah_core::types::ownership::OwnershipSection;
 use inspectah_core::types::progress::{InspectorOutcome, ProgressEvent};
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
@@ -96,6 +99,9 @@ pub fn collect(
     // One account index for the whole scan, read before any inspector
     // so every wave shares its enumeration and its lookup cache.
     let accounts = inspectah_collect::accounts::index_host_accounts(executor);
+    // One ownership recorder for the whole scan, filled by every inspector
+    // that records a host file for staging.
+    let ownership = OwnershipRecorder::new();
 
     // Wave 1 base context — no rpm_state available yet.
     let base_ctx = InspectionContext {
@@ -104,6 +110,7 @@ pub fn collect(
         rpm_state: None,
         baseline_data: baseline,
         accounts: &accounts,
+        ownership: &ownership,
     };
 
     // Wave 1: parallel execution via std::thread::scope.
@@ -157,6 +164,7 @@ pub fn collect(
             rpm_state: wave2_rpm_state,
             baseline_data: baseline,
             accounts: &accounts,
+            ownership: &ownership,
         };
 
         // Wave 2 does not mutate rpm_state — it only reads it.
@@ -201,16 +209,17 @@ pub fn collect(
         // The CLI layer emits Interrupted for inspectors not in the snapshot.
     }
 
+    // Every inspector has recorded its paths: walk their ancestors, name
+    // the owners, and move the section into the snapshot. Before the
+    // account warnings, since naming an owner can run a lookup.
+    snapshot.ownership = Some(OwnershipSection {
+        paths: ownership.finish(executor, &accounts),
+        ..Default::default()
+    });
+
     // A failed NSS lookup leaves an owner unnamed; say why, so it is
     // not read as an orphan id.
-    snapshot
-        .warnings
-        .extend(accounts.failures().iter().map(|failure| Warning {
-            inspector: ACCOUNTS_WARNING_SOURCE.into(),
-            message: failure.to_string(),
-            severity: Some(WarningSeverity::Warning),
-            ..Default::default()
-        }));
+    warn_account_failures(&mut snapshot, &accounts);
 
     // Set completeness based on inspector outcomes
     snapshot.completeness = if failed.is_empty() && degraded.is_empty() {
@@ -261,6 +270,46 @@ pub fn collect(
     Pipeline {
         state: Collected { snapshot },
     }
+}
+
+/// Add a warning for each failed account lookup `accounts` holds that the
+/// snapshot does not already warn about.
+fn warn_account_failures(snapshot: &mut InspectionSnapshot, accounts: &HostAccounts<'_>) {
+    for failure in accounts.failures() {
+        let message = failure.to_string();
+        let warned = snapshot
+            .warnings
+            .iter()
+            .any(|w| w.inspector == ACCOUNTS_WARNING_SOURCE && w.message == message);
+        if !warned {
+            snapshot.warnings.push(Warning {
+                inspector: ACCOUNTS_WARNING_SOURCE.into(),
+                message,
+                severity: Some(WarningSeverity::Warning),
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// Record the host ownership of what the unmanaged scan found, which runs
+/// after [`collect`] and records into `ownership`: walk those paths'
+/// ancestors, name their owners from a fresh account index, and add the
+/// result to the snapshot's ownership section. A path the collection
+/// already recorded keeps that record, since a content recording outranks
+/// an unmanaged one (spec § 4.1).
+pub fn record_unmanaged_ownership(
+    snapshot: &mut InspectionSnapshot,
+    executor: &dyn Executor,
+    ownership: OwnershipRecorder,
+) {
+    let accounts = inspectah_collect::accounts::index_host_accounts(executor);
+    let paths = ownership.finish(executor, &accounts);
+    let section = snapshot.ownership.get_or_insert_with(Default::default);
+    for (path, record) in paths {
+        section.paths.entry(path).or_insert(record);
+    }
+    warn_account_failures(snapshot, &accounts);
 }
 
 /// The static hostname, set by `hostnamectl set-hostname` or the installer.
@@ -1377,6 +1426,137 @@ mod tests {
             warnings[0].message
         );
         assert_eq!(warnings[0].severity, Some(WarningSeverity::Warning));
+    }
+
+    /// Records one content path through the context's recorder.
+    struct OwnershipProbe {
+        id: InspectorId,
+        path: &'static str,
+    }
+    impl Inspector for OwnershipProbe {
+        fn id(&self) -> InspectorId {
+            self.id
+        }
+        fn applicable_to(&self) -> &[SourceSystemKind] {
+            &[SourceSystemKind::PackageBased]
+        }
+        fn inspect(
+            &self,
+            ctx: &InspectionContext<'_>,
+            _progress: &dyn ProgressSink,
+        ) -> Result<InspectorOutput, InspectorError> {
+            ctx.ownership
+                .record_content(ctx.executor, self.path, self.path);
+            Err(InspectorError::Skipped {
+                reason: "probe".into(),
+            })
+        }
+    }
+
+    fn ownership_paths(snapshot: &InspectionSnapshot) -> Vec<&str> {
+        snapshot
+            .ownership
+            .as_ref()
+            .expect("the scan records an ownership section")
+            .paths
+            .keys()
+            .map(Destination::as_str)
+            .collect()
+    }
+
+    #[test]
+    fn test_collect_moves_both_waves_ownership_into_the_snapshot() {
+        let exec = MockExecutor::new()
+            .with_dir("/etc/app", vec!["a.conf"])
+            .with_file_mode("/etc/app", 0o040_750)
+            .with_file("/etc/app/a.conf", "a\n")
+            .with_dir("/etc/b", vec!["b.conf"])
+            .with_file("/etc/b/b.conf", "b\n");
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        // Subscription runs in wave 1, Units in wave 2.
+        let inspectors: Vec<Box<dyn Inspector>> = vec![
+            Box::new(OwnershipProbe {
+                id: InspectorId::Subscription,
+                path: "/etc/app/a.conf",
+            }),
+            Box::new(OwnershipProbe {
+                id: InspectorId::Units,
+                path: "/etc/b/b.conf",
+            }),
+        ];
+        let snapshot = collect(
+            &source,
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectors,
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+        )
+        .state
+        .snapshot;
+
+        // The `0750` ancestor is recorded; the `0755 root:root` one is not.
+        assert_eq!(
+            ownership_paths(&snapshot),
+            vec!["/etc/app", "/etc/app/a.conf", "/etc/b/b.conf"]
+        );
+    }
+
+    #[test]
+    fn test_unmanaged_ownership_joins_the_section_without_replacing_a_record() {
+        use inspectah_core::types::ownership::{Ownership, PathRecord};
+        let failed = ExecResult {
+            stderr: "nss backend offline".into(),
+            exit_code: 1,
+            ..Default::default()
+        };
+        let exec = MockExecutor::new()
+            .with_command("getent passwd", failed.clone())
+            .with_command("getent group", failed)
+            .with_dir("/opt/app", vec!["run", "data"])
+            .with_link("/opt/app/run", "/usr/bin/true")
+            .with_file("/opt/app/data", "d\n");
+        let existing = PathRecord::File {
+            host: Ownership::Unknown {
+                reason: "recorded by the collection".into(),
+            },
+            clamp: None,
+        };
+        let mut snapshot = InspectionSnapshot::new();
+        let mut section = OwnershipSection::default();
+        section.paths.insert(
+            Destination::new("/opt/app/run").expect("valid"),
+            existing.clone(),
+        );
+        snapshot.ownership = Some(section);
+        let index = inspectah_collect::accounts::index_host_accounts(&exec);
+        warn_account_failures(&mut snapshot, &index);
+
+        let ownership = OwnershipRecorder::new();
+        ownership.record_unmanaged(&exec, "/opt/app/run");
+        ownership.record_unmanaged(&exec, "/opt/app/data");
+        record_unmanaged_ownership(&mut snapshot, &exec, ownership);
+
+        assert_eq!(
+            ownership_paths(&snapshot),
+            vec!["/opt/app/data", "/opt/app/run"]
+        );
+        let paths = &snapshot.ownership.as_ref().expect("section").paths;
+        assert_eq!(
+            paths[&Destination::new("/opt/app/run").expect("valid")],
+            existing,
+            "the collection's record stands"
+        );
+        // The fresh index fails the same enumeration again; it is
+        // warned once.
+        let enumeration = snapshot
+            .warnings
+            .iter()
+            .filter(|w| w.message.starts_with("`getent passwd` failed"))
+            .count();
+        assert_eq!(enumeration, 1, "{:?}", snapshot.warnings);
     }
 
     // --- Redaction hints wiring tests ---

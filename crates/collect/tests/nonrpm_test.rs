@@ -156,6 +156,7 @@ fn test_nonrpm_inspector_happy_path() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = NonRpmInspector::new()
@@ -221,6 +222,7 @@ fn test_nonrpm_inspector_empty_system() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = NonRpmInspector::new()
@@ -265,6 +267,7 @@ fn test_nonrpm_inspector_degraded_no_readelf() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = NonRpmInspector::new().inspect(&ctx, &NullProgress);
@@ -327,6 +330,7 @@ fn test_nonrpm_inspector_json_roundtrip() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = NonRpmInspector::new()
@@ -366,6 +370,7 @@ fn test_nonrpm_uses_rpm_state_for_pip_filtering() {
         rpm_state: Some(&rpm_state_a),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output_a = NonRpmInspector::new()
@@ -389,6 +394,7 @@ fn test_nonrpm_uses_rpm_state_for_pip_filtering() {
         rpm_state: Some(&rpm_state_b),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output_b = NonRpmInspector::new()
@@ -470,6 +476,7 @@ fn test_nonrpm_pip_filtering_excludes_rpm_owned() {
         rpm_state: Some(&rpm_state),
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let output = NonRpmInspector::new()

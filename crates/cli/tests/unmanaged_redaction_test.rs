@@ -95,6 +95,7 @@ fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> Inspe
     let gate = inspectah_core::machine_state::ScreenedExecutor::new(exec);
     snap.unmanaged_files = Some(inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
         &gate,
+        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         &[],
         &[],
     ));

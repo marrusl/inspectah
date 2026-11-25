@@ -896,6 +896,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -926,6 +927,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -955,6 +957,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -978,6 +981,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1020,6 +1024,7 @@ mod tests {
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = match SelinuxInspector::new().inspect(&ctx, &NullProgress) {
             Ok(output) => output,
@@ -1629,6 +1634,7 @@ virt_use_nfs                   (on   ,  off)  Allow virt to use nfs\n"),
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         match SelinuxInspector::new().inspect(&ctx, &NullProgress) {
             Err(InspectorError::Degraded { partial, reason }) => {
@@ -1694,6 +1700,7 @@ SELinux fcontext                                   type               Context\n\
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1767,6 +1774,7 @@ redis_port_t                    tcp      6380\n";
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1798,6 +1806,7 @@ redis_port_t                    tcp      6380\n";
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1821,6 +1830,7 @@ redis_port_t                    tcp      6380\n";
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);
@@ -1848,6 +1858,7 @@ redis_port_t                    tcp      6380\n";
             rpm_state: None,
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
 
         let result = inspector.inspect(&ctx, &NullProgress);

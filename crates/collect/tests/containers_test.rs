@@ -135,6 +135,7 @@ fn test_containers_inspector_happy_path() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);
@@ -227,6 +228,7 @@ fn test_containers_inspector_empty_system() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);
@@ -301,6 +303,7 @@ fn test_containers_inspector_degraded_podman() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);
@@ -334,6 +337,7 @@ fn test_containers_inspector_json_roundtrip() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = ContainersInspector::new().inspect(&ctx, &NullProgress);

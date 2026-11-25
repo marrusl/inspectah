@@ -33,6 +33,7 @@ use inspectah_collect::inspectors::users::{
     NON_SYSTEM_UID_MAX, NON_SYSTEM_UID_MIN, UserGroupOptions, UsersGroupsInspector,
 };
 use inspectah_core::baseline::{TargetImageIdentity, UblueMetadata};
+use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::Inspector;
 use inspectah_core::traits::progress::ProgressSink;
@@ -41,7 +42,7 @@ use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_pipeline::collect::collect;
+use inspectah_pipeline::collect::{collect, record_unmanaged_ownership};
 use inspectah_pipeline::orchestrate::finish_scan;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmanaged_link_targets};
 use inspectah_pipeline::render;
@@ -817,11 +818,14 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             })
             .unwrap_or_default();
 
+        let ownership = OwnershipRecorder::new();
         snapshot.unmanaged_files = Some(scan_unmanaged_files(
             &executor,
+            &ownership,
             &language_env_paths,
             &args.exclude_path,
         ));
+        record_unmanaged_ownership(&mut snapshot, &executor, ownership);
         // The walk runs after `redact()`, so its link targets are
         // screened here, before any JSON is written.
         redact_unmanaged_link_targets(&mut snapshot);
@@ -2215,6 +2219,7 @@ VARIANT_ID="workstation"
             rpm_state: Some(&rpm_state),
             baseline_data: None,
             accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
         };
         let output = NonRpmInspector::with_roots(roots)
             .inspect(&ctx, &NullProgress)

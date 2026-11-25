@@ -61,6 +61,7 @@ fn scanned_users() -> InspectionSnapshot {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let inspector = UsersGroupsInspector::with_options(UserGroupOptions {
         preserve_password_hashes: true,

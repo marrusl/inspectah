@@ -91,6 +91,7 @@ fn test_users_inspector_happy_path() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -170,6 +171,7 @@ fn test_users_inspector_shadow_strips_hashes() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -217,6 +219,7 @@ fn test_users_inspector_gshadow_strips_passwords() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -258,6 +261,7 @@ fn test_users_inspector_classification() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -349,6 +353,7 @@ fn test_users_inspector_groups_no_strategy() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -381,6 +386,7 @@ fn test_users_inspector_degraded_shadow() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -419,6 +425,7 @@ fn test_users_inspector_json_roundtrip() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
 
     let result = UsersGroupsInspector::new().inspect(&ctx, &NullProgress);
@@ -466,6 +473,7 @@ fn test_users_inspector_records_group_identities() {
         rpm_state: None,
         baseline_data: None,
         accounts: &inspectah_core::accounts::HostAccounts::empty(),
+        ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
     };
     let (section, _) = extract_section(UsersGroupsInspector::new().inspect(&ctx, &NullProgress));
 
