@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::progress::receipt::{ScanEndState, ScanFinalize, VersionChangeSummary};
 use crate::progress::{TerminalProgress, detect_mode, use_color};
+use inspectah_collect::accounts::index_host_accounts;
 use inspectah_collect::executor::real::RealExecutor;
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::containers::ContainersInspector;
@@ -42,7 +43,7 @@ use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_pipeline::collect::{collect, record_unmanaged_ownership};
+use inspectah_pipeline::collect::{collect_shared, finish_ownership};
 use inspectah_pipeline::orchestrate::finish_scan;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmanaged_link_targets};
 use inspectah_pipeline::render;
@@ -697,13 +698,20 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     })
     .expect("failed to install SIGINT handler");
 
-    let collected = collect(
+    // One account index and one ownership recorder for the whole scan:
+    // the inspectors and the unmanaged walk below record into the same
+    // recorder, finished once after both.
+    let accounts = index_host_accounts(&executor);
+    let ownership = OwnershipRecorder::new();
+    let collected = collect_shared(
         &source,
         &executor,
         &inspectors,
         baseline_data.as_ref(),
         &progress,
         &cancelled,
+        &accounts,
+        &ownership,
     );
 
     // SIGINT: stop the spinner, reconcile unfinished inspectors, finalize.
@@ -818,18 +826,20 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
             })
             .unwrap_or_default();
 
-        let ownership = OwnershipRecorder::new();
         snapshot.unmanaged_files = Some(scan_unmanaged_files(
             &executor,
             &ownership,
             &language_env_paths,
             &args.exclude_path,
         ));
-        record_unmanaged_ownership(&mut snapshot, &executor, ownership);
         // The walk runs after `redact()`, so its link targets are
         // screened here, before any JSON is written.
         redact_unmanaged_link_targets(&mut snapshot);
     }
+
+    // Every path is recorded: walk the ancestors once, with the index the
+    // inspectors used, and move the section into the snapshot.
+    finish_ownership(&mut snapshot, &executor, &accounts, ownership);
 
     // The scan's last snapshot changes (`finish_scan`): the repo-less
     // cache annotation, the package defaults that read it, and the repo

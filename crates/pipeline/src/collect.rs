@@ -33,7 +33,10 @@ const ACCOUNTS_WARNING_SOURCE: &str = "accounts";
 /// Panics inside any inspector are contained — the panicking inspector is
 /// recorded as Failed without tearing down other threads.
 ///
-/// Returns a `Pipeline<Collected>` containing the populated snapshot.
+/// Returns a `Pipeline<Collected>` containing the populated snapshot,
+/// with its ownership section finished ([`finish_ownership`]). A caller
+/// that records more paths after the inspectors, as the scan command's
+/// unmanaged walk does, uses [`collect_shared`] instead.
 pub fn collect(
     source: &SourceSystem,
     executor: &ScreenedExecutor<'_>,
@@ -41,6 +44,31 @@ pub fn collect(
     baseline: Option<&BaselineData>,
     progress: &dyn ProgressSink,
     cancelled: &AtomicBool,
+) -> Pipeline<Collected> {
+    let accounts = inspectah_collect::accounts::index_host_accounts(executor);
+    let ownership = OwnershipRecorder::new();
+    let mut pipeline = collect_shared(
+        source, executor, inspectors, baseline, progress, cancelled, &accounts, &ownership,
+    );
+    finish_ownership(&mut pipeline.state.snapshot, executor, &accounts, ownership);
+    pipeline
+}
+
+/// [`collect`] with the scan's account index and ownership recorder
+/// supplied by the caller, who keeps both for the rest of the scan: every
+/// later recording goes into the same recorder, and the caller runs
+/// [`finish_ownership`] once, after the last one, with the same index.
+/// The snapshot this returns has no ownership section yet.
+#[allow(clippy::too_many_arguments)]
+pub fn collect_shared(
+    source: &SourceSystem,
+    executor: &ScreenedExecutor<'_>,
+    inspectors: &[Box<dyn Inspector>],
+    baseline: Option<&BaselineData>,
+    progress: &dyn ProgressSink,
+    cancelled: &AtomicBool,
+    accounts: &HostAccounts<'_>,
+    ownership: &OwnershipRecorder,
 ) -> Pipeline<Collected> {
     let mut snapshot = InspectionSnapshot::new();
     let mut failed: Vec<InspectorId> = Vec::new();
@@ -96,21 +124,14 @@ pub fn collect(
         }
     }
 
-    // One account index for the whole scan, read before any inspector
-    // so every wave shares its enumeration and its lookup cache.
-    let accounts = inspectah_collect::accounts::index_host_accounts(executor);
-    // One ownership recorder for the whole scan, filled by every inspector
-    // that records a host file for staging.
-    let ownership = OwnershipRecorder::new();
-
     // Wave 1 base context — no rpm_state available yet.
     let base_ctx = InspectionContext {
         source_system: source,
         executor,
         rpm_state: None,
         baseline_data: baseline,
-        accounts: &accounts,
-        ownership: &ownership,
+        accounts,
+        ownership,
     };
 
     // Wave 1: parallel execution via std::thread::scope.
@@ -163,8 +184,8 @@ pub fn collect(
             executor,
             rpm_state: wave2_rpm_state,
             baseline_data: baseline,
-            accounts: &accounts,
-            ownership: &ownership,
+            accounts,
+            ownership,
         };
 
         // Wave 2 does not mutate rpm_state — it only reads it.
@@ -209,17 +230,10 @@ pub fn collect(
         // The CLI layer emits Interrupted for inspectors not in the snapshot.
     }
 
-    // Every inspector has recorded its paths: walk their ancestors, name
-    // the owners, and move the section into the snapshot. Before the
-    // account warnings, since naming an owner can run a lookup.
-    snapshot.ownership = Some(OwnershipSection {
-        paths: ownership.finish(executor, &accounts),
-        ..Default::default()
-    });
-
     // A failed NSS lookup leaves an owner unnamed; say why, so it is
-    // not read as an orphan id.
-    warn_account_failures(&mut snapshot, &accounts);
+    // not read as an orphan id. `finish_ownership` adds any lookup that
+    // fails later.
+    warn_account_failures(&mut snapshot, accounts);
 
     // Set completeness based on inspector outcomes
     snapshot.completeness = if failed.is_empty() && degraded.is_empty() {
@@ -292,24 +306,23 @@ fn warn_account_failures(snapshot: &mut InspectionSnapshot, accounts: &HostAccou
     }
 }
 
-/// Record the host ownership of what the unmanaged scan found, which runs
-/// after [`collect`] and records into `ownership`: walk those paths'
-/// ancestors, name their owners from a fresh account index, and add the
-/// result to the snapshot's ownership section. A path the collection
-/// already recorded keeps that record, since a content recording outranks
-/// an unmanaged one (spec § 4.1).
-pub fn record_unmanaged_ownership(
+/// Finish the scan's ownership recordings and move them into the
+/// snapshot: run once per scan, after every recording (the inspectors'
+/// and the unmanaged walk's), with the index the inspectors used. The
+/// recorder walks all ancestors in one pass, so the content rule wins
+/// over the unmanaged rule whichever collection ran first. Then warns
+/// about any account lookup that failed since the inspectors ran.
+pub fn finish_ownership(
     snapshot: &mut InspectionSnapshot,
     executor: &dyn Executor,
+    accounts: &HostAccounts<'_>,
     ownership: OwnershipRecorder,
 ) {
-    let accounts = inspectah_collect::accounts::index_host_accounts(executor);
-    let paths = ownership.finish(executor, &accounts);
-    let section = snapshot.ownership.get_or_insert_with(Default::default);
-    for (path, record) in paths {
-        section.paths.entry(path).or_insert(record);
-    }
-    warn_account_failures(snapshot, &accounts);
+    snapshot.ownership = Some(OwnershipSection {
+        paths: ownership.finish(executor, accounts),
+        ..Default::default()
+    });
+    warn_account_failures(snapshot, accounts);
 }
 
 /// The static hostname, set by `hostnamectl set-hostname` or the installer.
@@ -1504,59 +1517,164 @@ mod tests {
         );
     }
 
+    /// The scan's lifecycle: the inspectors and a later unmanaged walk
+    /// record into one recorder, named from one account index, finished
+    /// once. The content rule's visit of a `0755 root:root` directory
+    /// through a link outranks the walk's later recording of that link.
     #[test]
-    fn test_unmanaged_ownership_joins_the_section_without_replacing_a_record() {
-        use inspectah_core::types::ownership::{Ownership, PathRecord};
-        let failed = ExecResult {
-            stderr: "nss backend offline".into(),
-            exit_code: 1,
-            ..Default::default()
-        };
+    fn test_one_recorder_and_index_span_the_inspectors_and_the_unmanaged_walk() {
         let exec = MockExecutor::new()
-            .with_command("getent passwd", failed.clone())
-            .with_command("getent group", failed)
-            .with_dir("/opt/app", vec!["run", "data"])
-            .with_link("/opt/app/run", "/usr/bin/true")
-            .with_file("/opt/app/data", "d\n");
-        let existing = PathRecord::File {
-            host: Ownership::Unknown {
-                reason: "recorded by the collection".into(),
-            },
-            clamp: None,
+            .with_command(
+                "getent passwd",
+                ExecResult {
+                    stdout: "appsvc:x:1001:1001::/opt/app:/sbin/nologin\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            .with_dir("/opt", vec!["keys", "app"])
+            .with_link("/opt/keys", "/srv/keys")
+            .with_dir("/srv/keys", vec!["k.gpg"])
+            .with_file("/srv/keys/k.gpg", "key\n")
+            .with_dir("/opt/app", vec!["run"])
+            .with_file("/opt/app/run", "#!/bin/sh\n")
+            .with_owner("/opt/app/run", 1001, 1001)
+            .with_command("test -L /opt/keys", ExecResult::default());
+        let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
         };
-        let mut snapshot = InspectionSnapshot::new();
-        let mut section = OwnershipSection::default();
-        section.paths.insert(
-            Destination::new("/opt/app/run").expect("valid"),
-            existing.clone(),
-        );
-        snapshot.ownership = Some(section);
-        let index = inspectah_collect::accounts::index_host_accounts(&exec);
-        warn_account_failures(&mut snapshot, &index);
-
+        let inspectors: Vec<Box<dyn Inspector>> = vec![Box::new(OwnershipProbe {
+            id: InspectorId::Rpm,
+            path: "/opt/keys/k.gpg",
+        })];
+        let accounts = inspectah_collect::accounts::index_host_accounts(&screened);
         let ownership = OwnershipRecorder::new();
-        ownership.record_unmanaged(&exec, "/opt/app/run");
-        ownership.record_unmanaged(&exec, "/opt/app/data");
-        record_unmanaged_ownership(&mut snapshot, &exec, ownership);
 
+        let mut snapshot = collect_shared(
+            &source,
+            &screened,
+            &inspectors,
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+            &accounts,
+            &ownership,
+        )
+        .state
+        .snapshot;
+        assert!(snapshot.ownership.is_none(), "finished only once, later");
+        inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
+            &screened,
+            &ownership,
+            &[],
+            &[],
+        );
+        finish_ownership(&mut snapshot, &screened, &accounts, ownership);
+
+        // `/opt/keys` is a link on the host, which the walk records, but
+        // the stager writes a plain directory above the key.
         assert_eq!(
             ownership_paths(&snapshot),
-            vec!["/opt/app/data", "/opt/app/run"]
+            vec!["/opt/app/run", "/opt/keys/k.gpg"]
         );
         let paths = &snapshot.ownership.as_ref().expect("section").paths;
-        assert_eq!(
-            paths[&Destination::new("/opt/app/run").expect("valid")],
-            existing,
-            "the collection's record stands"
+        let inspectah_core::types::ownership::PathRecord::File {
+            host: inspectah_core::types::ownership::Ownership::Recorded { owner, .. },
+            ..
+        } = &paths[&Destination::new("/opt/app/run").expect("valid")]
+        else {
+            panic!("the unmanaged file is recorded: {paths:?}");
+        };
+        assert!(
+            matches!(
+                owner,
+                inspectah_core::types::ownership::AccountRef::Named { id: 1001, .. }
+            ),
+            "{owner:?}"
         );
-        // The fresh index fails the same enumeration again; it is
-        // warned once.
-        let enumeration = snapshot
-            .warnings
-            .iter()
-            .filter(|w| w.message.starts_with("`getent passwd` failed"))
-            .count();
-        assert_eq!(enumeration, 1, "{:?}", snapshot.warnings);
+        let log = exec.command_log();
+        assert_eq!(
+            log.iter().filter(|c| *c == "getent passwd").count(),
+            1,
+            "one account index per scan"
+        );
+    }
+
+    /// T23 through the real inspectors and cross-inspector finalization:
+    /// a config entry the units section shadows and one a repository
+    /// shadows are inventory, and both keep their `0640` records.
+    #[test]
+    fn test_shadowed_config_entries_keep_their_ownership() {
+        use inspectah_collect::inspectors::units::UnitsInspector;
+        use inspectah_core::types::config::ConfigShadow;
+        use inspectah_core::types::ownership::{Mode, Ownership, PathRecord};
+        const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/override.conf";
+        const REPO: &str = "/etc/yum.repos.d/custom.repo";
+        let ok = |stdout: &str| ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        };
+        let exec = build_test_mock()
+            .with_command(
+                "systemctl list-unit-files --no-pager",
+                ok("UNIT FILE STATE PRESET\nhttpd.service disabled disabled\n\n1 unit files listed.\n"),
+            )
+            .with_file("/usr/lib/systemd/system/httpd.service", "[Unit]\n")
+            .with_dir("/usr/lib/systemd/system-preset", vec!["90-default.preset"])
+            .with_file("/usr/lib/systemd/system-preset/90-default.preset", "disable *\n")
+            .with_dir("/etc", vec!["systemd", "yum.repos.d"])
+            .with_dir("/etc/systemd", vec!["system"])
+            .with_dir("/etc/systemd/system", vec!["httpd.service.d"])
+            .with_dir("/etc/systemd/system/httpd.service.d", vec!["override.conf"])
+            .with_file(DROP_IN, "[Service]\nLimitNOFILE=65535\n")
+            .with_file_mode(DROP_IN, 0o100_640)
+            .with_dir("/etc/yum.repos.d", vec!["custom.repo"])
+            .with_file(REPO, "[custom]\nname=Custom\nbaseurl=https://repo.example.com/\n")
+            .with_file_mode(REPO, 0o100_640);
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let inspectors: Vec<Box<dyn Inspector>> = vec![
+            Box::new(RpmInspector::new()),
+            Box::new(UnitsInspector::new()),
+            Box::new(ConfigInspector::new()),
+        ];
+        let snapshot = collect(
+            &source,
+            &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            &inspectors,
+            None,
+            &NullProgress,
+            &AtomicBool::new(false),
+        )
+        .state
+        .snapshot;
+
+        let config = snapshot.config.as_ref().expect("a config section");
+        let shadow_of = |path: &str| {
+            config
+                .files
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap_or_else(|| panic!("{path} is a config entry: {:?}", config.files))
+                .shadowed_by
+                .clone()
+        };
+        assert_eq!(shadow_of(DROP_IN), Some(ConfigShadow::Units));
+        assert_eq!(shadow_of(REPO), Some(ConfigShadow::Repositories));
+        let paths = &snapshot.ownership.as_ref().expect("section").paths;
+        for path in [DROP_IN, REPO] {
+            let PathRecord::File {
+                host: Ownership::Recorded { mode, .. },
+                clamp: None,
+            } = &paths[&Destination::new(path).expect("valid")]
+            else {
+                panic!("{path}: {paths:?}");
+            };
+            assert_eq!(*mode, Mode::new(0o640).expect("in range"), "{path}");
+        }
     }
 
     // --- Redaction hints wiring tests ---

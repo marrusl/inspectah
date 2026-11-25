@@ -376,12 +376,14 @@ fn firewall_zones_are_recorded() {
     );
 }
 
-/// A drop-in a config entry shadows and a config entry a repository
-/// shadows are recorded once each, whichever collector got there first.
+/// The units inspector alone records each drop-in, so no other
+/// collector's recording of the same path can mask a units regression.
+/// That shadowed entries keep their records through cross-inspector
+/// finalization is pinned in the pipeline's collect tests.
 #[test]
-fn t23_shadowed_records() {
+fn t23_units_drop_ins_are_recorded() {
     const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/override.conf";
-    let exec = repo_host(host(), "custom.repo")
+    let exec = host()
         .with_command(
             "systemctl list-unit-files --no-pager",
             ok("UNIT FILE STATE PRESET\nhttpd.service disabled disabled\n\n1 unit files listed.\n"),
@@ -395,8 +397,6 @@ fn t23_shadowed_records() {
             "/usr/lib/systemd/system-preset/90-default.preset",
             "disable *\n",
         )
-        .with_dir_entry("/etc", "systemd")
-        .with_dir("/etc/systemd", vec!["system"])
         .with_dir("/etc/systemd/system", vec!["httpd.service.d"])
         .with_dir("/etc/systemd/system/httpd.service.d", vec!["override.conf"])
         .with_file(DROP_IN, "[Service]\nLimitNOFILE=65535\n")
@@ -404,23 +404,76 @@ fn t23_shadowed_records() {
 
     let paths = record(
         &exec,
-        &[
-            &RpmInspector::new(),
-            &UnitsInspector::new(),
-            &ConfigInspector::new(),
-        ],
+        &[&UnitsInspector::new()],
         &RpmState::default(),
         false,
     );
 
-    for path in [DROP_IN, "/etc/yum.repos.d/custom.repo"] {
+    assert_eq!(
+        get(&paths, DROP_IN),
+        &PathRecord::File {
+            host: root_owned(0o640),
+            clamp: None
+        }
+    );
+}
+
+/// A directory the unmanaged walk enters as a scan root, here `/srv`,
+/// is recorded when it departs from `0755 root:root`; `/opt`, a carried
+/// root, is not.
+#[test]
+fn entered_srv_root_is_recorded() {
+    let exec = host()
+        .with_dir("/srv", vec!["data"])
+        .with_file_mode("/srv", dir(0o700))
+        .with_owner("/srv", APPSVC_ID, APPSVC_ID)
+        .with_file("/srv/data", "d\n")
+        .with_dir("/opt", vec!["tool"])
+        .with_file_mode("/opt", dir(0o700))
+        .with_file("/opt/tool", "t\n");
+
+    let paths = record(&exec, &[], &RpmState::default(), true);
+
+    let keys: Vec<&str> = paths.keys().map(Destination::as_str).collect();
+    assert_eq!(keys, vec!["/opt/tool", "/srv", "/srv/data"]);
+    let appsvc = named("appsvc", APPSVC_ID);
+    assert_eq!(
+        get(&paths, "/srv"),
+        &PathRecord::Directory {
+            host: recorded(appsvc.clone(), appsvc, 0o700),
+            clamp: None
+        }
+    );
+}
+
+/// A content file read through a directory link that resolves to a
+/// `0755 root:root` directory leaves no record at the link's path, and
+/// an unmanaged recording of the link itself does not bring one back:
+/// the stager writes a plain directory there. In either recording order.
+#[test]
+fn content_visit_without_a_record_outranks_an_unmanaged_link() {
+    let exec = host()
+        .with_dir("/opt", vec!["keys"])
+        .with_link("/opt/keys", "/srv/keys")
+        .with_dir("/srv/keys", vec!["k.gpg"])
+        .with_file("/srv/keys/k.gpg", "key\n");
+    let accounts = index_host_accounts(&exec);
+
+    for content_first in [true, false] {
+        let ownership = OwnershipRecorder::new();
+        if content_first {
+            ownership.record_content(&exec, "/opt/keys/k.gpg", "/opt/keys/k.gpg");
+            ownership.record_unmanaged(&exec, "/opt/keys");
+        } else {
+            ownership.record_unmanaged(&exec, "/opt/keys");
+            ownership.record_content(&exec, "/opt/keys/k.gpg", "/opt/keys/k.gpg");
+        }
+        let paths = ownership.finish(&exec, &accounts);
+        let keys: Vec<&str> = paths.keys().map(Destination::as_str).collect();
         assert_eq!(
-            get(&paths, path),
-            &PathRecord::File {
-                host: root_owned(0o640),
-                clamp: None
-            },
-            "{path}"
+            keys,
+            vec!["/opt/keys/k.gpg"],
+            "content first: {content_first}"
         );
     }
 }

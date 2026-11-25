@@ -2244,6 +2244,10 @@ fn walk_for_unmanaged(
         Ok(e) => e,
         Err(_) => return,
     };
+    // Entered: a scan root such as `/srv` as well as each subdirectory.
+    // The carried roots `/opt` and `/usr/local` are the base image's and
+    // are never recorded.
+    ownership.record_unmanaged_directory(exec, dir);
 
     for entry in &entries {
         let child = format!("{}/{}", dir, entry);
@@ -2325,7 +2329,6 @@ fn walk_for_unmanaged(
             {
                 continue;
             }
-            ownership.record_unmanaged_directory(exec, &child);
             walk_for_unmanaged(
                 exec,
                 ownership,
