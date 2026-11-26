@@ -17,14 +17,16 @@ The plan covers exactly what the render carries:
 - every included, not withheld unmanaged item outside `/srv` that is not
   a symlink (a `/srv` finding belongs to the `/var` strategy);
 - every `Directory` record above one of those, and no other directory;
-- the accounts the carried tmpfiles.d fragments name, read from
-  `ownership.tmpfiles_accounts`, which the scan fills per fragment
-  whatever its disposition. The render never reads fragment content:
-  the snapshot holds no unmanaged content and a refine session imported
-  from a bare snapshot has no payloads, so reading it would break
-  export parity. A fragment counts only when the include set holds it,
-  or it is an included unmanaged link whose target the include set
-  holds;
+- the accounts the carried tmpfiles.d fragments name, line by line. A
+  fragment the render writes (a staged `/etc` config fragment, refine
+  edits included, or the staged target of an unmanaged link) is parsed
+  from that content with `TmpfilesLine::from_content`. Only a carried
+  fragment whose content the snapshot lacks, an unmanaged one, reads
+  the scan's recorded lines in `ownership.tmpfiles_accounts`: the render
+  never reads payloads, because a refine session imported from a bare
+  snapshot has none and the two export paths must plan alike. A
+  fragment counts only when the include set holds it, or it is an
+  included unmanaged link whose target the include set holds;
 - the `/var` directories whose effective backing is `Provision`, as
   `var_lines`.
 

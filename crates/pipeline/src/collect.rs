@@ -22,11 +22,11 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
 use inspectah_core::types::os::SystemType;
 use inspectah_core::types::ownership::{
-    AccountRef, HostUser, Ownership, OwnershipSection, PathRecord, TmpfilesAccounts, UserLookup,
+    AccountRef, HostUser, Ownership, OwnershipSection, PathRecord, TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::progress::{InspectorOutcome, ProgressEvent};
 use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_LOCAL_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
+    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
@@ -379,13 +379,19 @@ fn fill_ownership_accounts(
     // Step 2: the accounts carried tmpfiles.d lines name, kept per
     // fragment too, so the renderer takes only the fragments it carries.
     let unread = carried_tmpfiles_fragments(snapshot, executor, |fragment, content| {
-        let accounts = tmpfiles_accounts(content);
-        named.users.extend(accounts.users.iter().cloned());
-        named.groups.extend(accounts.groups.iter().cloned());
-        if let Ok(dest) = Destination::new(fragment) {
-            let entry = section.tmpfiles_accounts.entry(dest).or_default();
-            entry.users.extend(accounts.users);
-            entry.groups.extend(accounts.groups);
+        let lines = TmpfilesLine::from_content(content);
+        for line in &lines {
+            named.users.extend(line.user.clone());
+            named.groups.extend(line.group.clone());
+        }
+        if let Ok(dest) = Destination::new(fragment)
+            && !lines.is_empty()
+        {
+            section
+                .tmpfiles_accounts
+                .entry(dest)
+                .or_default()
+                .extend(lines);
         }
     });
 
@@ -442,20 +448,6 @@ impl NamedAccounts {
             self.groups.insert(name.clone());
         }
     }
-}
-
-/// The user and group fields of each line of a tmpfiles.d fragment.
-/// A field `AccountName` refuses (`-`, a numeric id, a `%` specifier, a
-/// name the export may not write) is not recorded: a number needs no
-/// account, and the tmpfiles notice names the rest.
-fn tmpfiles_accounts(content: &str) -> TmpfilesAccounts {
-    let mut accounts = TmpfilesAccounts::default();
-    for entry in content.lines().filter_map(TmpfilesEntry::parse) {
-        let parse = |field: Option<String>| field.and_then(|f| AccountName::parse(&f).ok());
-        accounts.users.extend(parse(entry.user));
-        accounts.groups.extend(parse(entry.group));
-    }
-    accounts
 }
 
 /// Pass `visit` the image path and content of every carried tmpfiles.d
@@ -3313,29 +3305,35 @@ d /run/refused 0750 machine$ - -
         }
     }
 
-    /// The per-fragment accounts as `(fragment, users, groups)`.
-    fn fragment_accounts(section: &OwnershipSection) -> Vec<(String, Vec<String>, Vec<String>)> {
-        let strings =
-            |names: &BTreeSet<AccountName>| names.iter().map(|n| n.as_str().to_string()).collect();
+    /// One recorded line as `(path, user, group)`.
+    type Line = (String, Option<String>, Option<String>);
+
+    /// The recorded lines, by fragment.
+    fn fragment_accounts(section: &OwnershipSection) -> Vec<(String, Vec<Line>)> {
+        let name = |n: &Option<AccountName>| n.as_ref().map(|n| n.as_str().to_string());
         section
             .tmpfiles_accounts
             .iter()
-            .map(|(fragment, a)| {
-                (
-                    fragment.as_str().to_string(),
-                    strings(&a.users),
-                    strings(&a.groups),
-                )
+            .map(|(fragment, lines)| {
+                let lines = lines
+                    .iter()
+                    .map(|l| (l.path.clone(), name(&l.user), name(&l.group)))
+                    .collect();
+                (fragment.as_str().to_string(), lines)
             })
             .collect()
     }
 
-    /// `FRAGMENT`'s accounts recorded at `fragment`.
-    fn appsvc_fragment(fragment: &str) -> (String, Vec<String>, Vec<String>) {
+    /// `FRAGMENT`'s recorded lines at `fragment`: only the line that
+    /// names an account the export may write.
+    fn appsvc_fragment(fragment: &str) -> (String, Vec<Line>) {
         (
             fragment.to_string(),
-            vec!["appsvc".into()],
-            vec!["appgrp".into()],
+            vec![(
+                "/run/appsvc".into(),
+                Some("appsvc".into()),
+                Some("appgrp".into()),
+            )],
         )
     }
 

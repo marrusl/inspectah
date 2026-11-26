@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::account_name::{AccountName, ExportToken, TokenError};
 use super::destination::Destination;
+use super::storage::TmpfilesEntry;
 
 /// Owner, group and permission bits of a path, as the host had them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,12 +158,12 @@ pub struct OwnershipSection {
     /// the primary group of every recorded user.
     #[serde(default)]
     pub groups: BTreeMap<AccountName, GroupLookup>,
-    /// The accounts each carried tmpfiles.d fragment's lines name, keyed
-    /// by the fragment's image path, whatever its disposition: the
-    /// renderer takes a fragment's accounts only when the render carries
-    /// it, and an unmanaged fragment's content is not in the snapshot.
+    /// The lines of each carried tmpfiles.d fragment that name an
+    /// account, keyed by the fragment's image path, whatever its
+    /// disposition. The renderer reads them only for a carried fragment
+    /// whose content the snapshot lacks: an unmanaged one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub tmpfiles_accounts: BTreeMap<Destination, TmpfilesAccounts>,
+    pub tmpfiles_accounts: BTreeMap<Destination, Vec<TmpfilesLine>>,
     /// Paths with a POSIX ACL beyond the mode bits.
     pub acl: Detection,
     /// Paths with a file capability.
@@ -181,15 +182,38 @@ impl OwnershipSection {
     }
 }
 
-/// The account names one tmpfiles.d fragment's user and group fields
-/// hold. A field `AccountName` refuses (`-`, a number, a `%` specifier)
-/// is not recorded: a number needs no account.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TmpfilesAccounts {
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub users: BTreeSet<AccountName>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub groups: BTreeSet<AccountName>,
+/// One tmpfiles.d line that names an account: the path it acts on and
+/// the account names in its user and group fields. A field
+/// `AccountName` refuses (`-`, a number, a `%` specifier) is `None`: a
+/// number needs no account. A line with neither is not recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TmpfilesLine {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<AccountName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<AccountName>,
+}
+
+impl TmpfilesLine {
+    /// Every line of a fragment's `content` that names an account, in
+    /// file order, read through the one tmpfiles.d line parser. The scan
+    /// records these, and the renderer reads staged content the same way.
+    pub fn from_content(content: &str) -> Vec<Self> {
+        let name = |field: Option<String>| field.and_then(|f| AccountName::parse(&f).ok());
+        content
+            .lines()
+            .filter_map(TmpfilesEntry::parse)
+            .filter_map(|entry| {
+                let line = Self {
+                    user: name(entry.user),
+                    group: name(entry.group),
+                    path: entry.path,
+                };
+                (line.user.is_some() || line.group.is_some()).then_some(line)
+            })
+            .collect()
+    }
 }
 
 /// What the host had at one image path.

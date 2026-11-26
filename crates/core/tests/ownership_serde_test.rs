@@ -11,7 +11,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{
     AccountRef, AccountSource, ClampReason, Detection, DetectionGap, GroupLookup, HostGroup,
     HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, STAT_NO_NAME,
-    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId, TmpfilesAccounts, UserLookup,
+    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -242,17 +242,26 @@ fn t35_round_trips() {
     let tmpfiles_accounts = BTreeMap::from([
         (
             dest("/usr/local/lib/tmpfiles.d/appsvc.conf"),
-            TmpfilesAccounts {
-                users: BTreeSet::from([name("appsvc")]),
-                groups: BTreeSet::from([name("appgrp"), name("appsvc")]),
-            },
+            vec![
+                TmpfilesLine {
+                    path: "/run/appsvc".into(),
+                    user: Some(name("appsvc")),
+                    group: Some(name("appgrp")),
+                },
+                TmpfilesLine {
+                    path: "/var/log/appsvc".into(),
+                    user: Some(name("appsvc")),
+                    group: Some(name("appsvc")),
+                },
+            ],
         ),
         (
             dest("/etc/tmpfiles.d/groups-only.conf"),
-            TmpfilesAccounts {
-                users: BTreeSet::new(),
-                groups: BTreeSet::from([name("appgrp")]),
-            },
+            vec![TmpfilesLine {
+                path: "/run/shared".into(),
+                user: None,
+                group: Some(name("appgrp")),
+            }],
         ),
     ]);
 
@@ -297,14 +306,14 @@ fn t35_round_trips() {
     assert!(json["paths"]["/etc/named.conf"].get("clamp").is_none());
     let fragments = &json["tmpfiles_accounts"];
     assert_eq!(
-        fragments["/usr/local/lib/tmpfiles.d/appsvc.conf"]["groups"],
-        serde_json::json!(["appgrp", "appsvc"])
+        fragments["/usr/local/lib/tmpfiles.d/appsvc.conf"][1],
+        serde_json::json!({"path": "/var/log/appsvc", "user": "appsvc", "group": "appsvc"})
     );
     assert!(
-        fragments["/etc/tmpfiles.d/groups-only.conf"]
-            .get("users")
+        fragments["/etc/tmpfiles.d/groups-only.conf"][0]
+            .get("user")
             .is_none(),
-        "an empty name set is left out"
+        "an absent user field is left out"
     );
 
     // The whole section also survives on a snapshot.
@@ -315,9 +324,10 @@ fn t35_round_trips() {
     assert_eq!(loaded.ownership, snap.ownership);
 }
 
-/// The per-fragment tmpfiles accounts are optional on the wire: a
-/// section without them loads empty and writes none back, and a name the
-/// token set refuses is a load error.
+/// The per-fragment tmpfiles lines are optional on the wire: a section
+/// without them loads empty and writes none back, and a name the token
+/// set refuses is a load error. The scan's parse records only the lines
+/// that name an account.
 #[test]
 fn tmpfiles_accounts_wire_form() {
     let section: OwnershipSection =
@@ -325,8 +335,28 @@ fn tmpfiles_accounts_wire_form() {
     assert!(section.tmpfiles_accounts.is_empty());
     assert!(round_trip(&section).get("tmpfiles_accounts").is_none());
     assert!(
-        serde_json::from_str::<TmpfilesAccounts>(r#"{"users": ["app user"]}"#).is_err(),
+        serde_json::from_str::<TmpfilesLine>(r#"{"path": "/run/x", "user": "app user"}"#).is_err(),
         "an account name with a space is a load error"
+    );
+    let lines = TmpfilesLine::from_content(
+        "# comment\nd /run/a 0750 appsvc - -\nd /run/b 0750 1234 5678 -\nd /run/c 0750 - appgrp -\n",
+    );
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            (
+                l.path.as_str(),
+                l.user.as_ref().map(AccountName::as_str),
+                l.group.as_ref().map(AccountName::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            ("/run/a", Some("appsvc"), None),
+            ("/run/c", None, Some("appgrp"))
+        ]
     );
 }
 

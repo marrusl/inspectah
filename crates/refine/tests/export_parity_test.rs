@@ -441,7 +441,7 @@ fn bare_snapshot_session_plans_fragment_accounts() {
     use inspectah_core::types::destination::Destination;
     use inspectah_core::types::ownership::{
         AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
-        OwnershipSection, PathRecord, TmpfilesAccounts, UserLookup,
+        OwnershipSection, PathRecord, TmpfilesLine, UserLookup,
     };
     use inspectah_pipeline::render::ownership::{OwnershipPlan, SystemAccount};
 
@@ -487,10 +487,11 @@ fn bare_snapshot_session_plans_fragment_accounts() {
     );
     ownership.tmpfiles_accounts.insert(
         Destination::new(FRAGMENT).expect("path"),
-        TmpfilesAccounts {
-            users: [name("appsvc")].into(),
-            groups: [name("appgrp")].into(),
-        },
+        vec![TmpfilesLine {
+            path: "/run/appsvc".into(),
+            user: Some(name("appsvc")),
+            group: Some(name("appgrp")),
+        }],
     );
     let mut snap = InspectionSnapshot::new();
     snap.unmanaged_files = Some(UnmanagedFileSection {
