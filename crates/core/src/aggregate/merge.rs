@@ -2782,6 +2782,43 @@ pub fn merge_unmanaged_file_sections(
     })
 }
 
+use crate::types::ownership::{Detection, OwnershipSection};
+
+/// Merge the ownership sections' ACL and capability detections (spec § 6
+/// item 4): the union of every host's paths, and every host's gaps, each
+/// naming the host it came from. `hostnames[i]` names `sections[i]`, as
+/// `aggregate_meta` does. The `paths`, `users` and `groups` maps are the
+/// convergence spec's to merge and stay empty here. `None` when no host
+/// recorded ownership.
+pub fn merge_ownership_sections(
+    sections: &[Option<&OwnershipSection>],
+    hostnames: &[String],
+) -> Option<OwnershipSection> {
+    if sections.iter().all(Option::is_none) {
+        return None;
+    }
+    let merge = |detection: fn(&OwnershipSection) -> &Detection| {
+        let mut merged = Detection::default();
+        for (section, host) in sections.iter().zip(hostnames) {
+            let Some(found) = section.map(detection) else {
+                continue;
+            };
+            merged.paths.extend(found.paths.iter().cloned());
+            merged.gaps.extend(found.gaps.iter().map(|gap| {
+                let mut gap = gap.clone();
+                gap.host = Some(host.clone());
+                gap
+            }));
+        }
+        merged
+    };
+    Some(OwnershipSection {
+        acl: merge(|s| &s.acl),
+        capabilities: merge(|s| &s.capabilities),
+        ..Default::default()
+    })
+}
+
 /// Merge users/groups sections from multiple hosts.
 ///
 /// Users and groups are `Vec<serde_json::Value>` — deduplicated by the

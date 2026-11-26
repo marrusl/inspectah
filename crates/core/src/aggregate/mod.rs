@@ -11,9 +11,9 @@ use crate::types::redaction::RedactionState;
 
 use self::merge::{
     merge_config_sections, merge_container_sections, merge_kernelboot_sections,
-    merge_network_sections, merge_nonrpm_sections, merge_rpm_sections, merge_scheduled_sections,
-    merge_selinux_sections, merge_service_sections, merge_storage_sections,
-    merge_unmanaged_file_sections, merge_usersgroups_sections,
+    merge_network_sections, merge_nonrpm_sections, merge_ownership_sections, merge_rpm_sections,
+    merge_scheduled_sections, merge_selinux_sections, merge_service_sections,
+    merge_storage_sections, merge_unmanaged_file_sections, merge_usersgroups_sections,
 };
 use self::validate::{AggregateValidationError, AggregateWarning, HostIdentity, host_labels};
 
@@ -262,6 +262,11 @@ pub fn merge_snapshots(
     merged.kernel_boot = merge_kernelboot_sections(kernelboot_sections, total, &hostnames, &class);
     merged.selinux = merge_selinux_sections(selinux_sections, total, &hostnames, &class);
     merged.users_groups = merge_usersgroups_sections(usergroup_sections, total, &hostnames);
+    let ownership_sections: Vec<Option<_>> = sorted_snapshots
+        .iter()
+        .map(|s| s.ownership.as_ref())
+        .collect();
+    merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames);
 
     // Repo ownership does not survive the merge on its own: repo files and
     // keys pick their representatives independently, and the config merge
@@ -722,6 +727,76 @@ mod tests {
             ..Default::default()
         });
         s
+    }
+
+    /// T31, aggregate half: the merge takes the union of each host's
+    /// detected paths and every host's gaps, each gap naming its host as
+    /// `aggregate_meta` does. A host whose `getfacl` is absent keeps the
+    /// paths the other host found.
+    #[test]
+    fn t31_detection_merges_paths_and_names_each_gap_host() {
+        use crate::types::ownership::{Detection, DetectionGap, OwnershipSection};
+        let gap = |root: &str, host: Option<&str>| DetectionGap {
+            root: root.into(),
+            reason: "getfacl is not installed".into(),
+            host: host.map(str::to_string),
+        };
+        let mut found = valid_snap("web-01");
+        found.ownership = Some(OwnershipSection {
+            acl: Detection {
+                paths: ["/etc/app/shared.conf".to_string()].into(),
+                gaps: Vec::new(),
+            },
+            capabilities: Detection {
+                paths: ["/usr/local/bin/probe".to_string()].into(),
+                gaps: Vec::new(),
+            },
+            ..Default::default()
+        });
+        let mut degraded = valid_snap("web-02");
+        degraded.ownership = Some(OwnershipSection {
+            acl: Detection {
+                paths: Default::default(),
+                gaps: ["/etc", "/opt", "/usr/local"]
+                    .into_iter()
+                    .map(|root| gap(root, None))
+                    .collect(),
+            },
+            ..Default::default()
+        });
+
+        let (merged, _) =
+            merge_snapshots(vec![degraded, found], None, None).expect("merge should succeed");
+
+        let section = merged.ownership.expect("ownership section");
+        assert_eq!(
+            section.acl,
+            Detection {
+                paths: ["/etc/app/shared.conf".to_string()].into(),
+                gaps: vec![
+                    gap("/etc", Some("web-02")),
+                    gap("/opt", Some("web-02")),
+                    gap("/usr/local", Some("web-02")),
+                ],
+            }
+        );
+        assert_eq!(
+            section.capabilities.paths,
+            ["/usr/local/bin/probe".to_string()].into()
+        );
+        assert!(section.capabilities.gaps.is_empty());
+        // The paths, users and groups are the convergence spec's to merge.
+        assert!(section.paths.is_empty());
+        assert!(section.users.is_empty());
+        assert!(section.groups.is_empty());
+    }
+
+    /// No host recorded ownership: the aggregate has none either.
+    #[test]
+    fn detection_merge_without_ownership_is_none() {
+        let (merged, _) = merge_snapshots(vec![valid_snap("a"), valid_snap("b")], None, None)
+            .expect("merge should succeed");
+        assert_eq!(merged.ownership, None);
     }
 
     /// Unnamed snapshots aggregate under distinct labels that no real

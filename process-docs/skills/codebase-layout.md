@@ -118,6 +118,7 @@ only when the subscription is preserved), and the pipeline runs it through
 
 **Helper modules:** `crates/collect/src/`
 - `rpm_ownership.rs` — RPM file ownership queries for /var directory backing classification
+- `ownership_detect.rs`: `detect_acls` and `detect_capabilities` (spec § 4.6) fill `OwnershipSection.acl` and `capabilities` from `collect::finish_ownership`, so either scan entry point runs them once. One `getfacl -R --skip-base --absolute-names <root>` and one `getcap -r <root>` per carried root (`ownership_recorder::CARRIED_ROOTS`) that exists; only the paths are kept (getfacl's `# file:` lines, octal escapes undone; getcap's text before the capability), never ACL entries, which can name directory users. Exit 127 is a gap reading `<tool> is not installed`; any other failure keeps the paths it printed and is a gap for that root. The aggregate merge (`merge_ownership_sections`) unions the paths and concatenates the gaps with each gap's `host` set from the host label; it carries nothing else of the section
 
 **Executor abstraction:** `crates/collect/src/executor/` — `real.rs` (live system), `mock.rs` (test doubles)
 

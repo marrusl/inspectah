@@ -1,0 +1,27 @@
+# file: /etc/app
+# owner: root
+# group: root
+user::rwx
+user:jdoe:r-x
+group::r-x
+mask::r-x
+other::r-x
+
+# file: /etc/app/my\040file.conf
+# owner: root
+# group: root
+user::rw-
+user:jdoe:rw-
+group::r--
+mask::rw-
+other::r--
+
+# file: /etc/app/back\134slash
+# owner: root
+# group: root
+user::rw-
+group:ldapops:r--
+group::r--
+mask::r--
+other::---
+

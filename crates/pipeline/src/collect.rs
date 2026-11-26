@@ -326,7 +326,9 @@ fn warn_account_failures(snapshot: &mut InspectionSnapshot, accounts: &HostAccou
 /// over the unmanaged rule whichever collection ran first. Then fills
 /// the accounts the recorded paths and carried tmpfiles.d lines name
 /// ([`fill_ownership_accounts`]), and warns about any account lookup
-/// that failed since the inspectors ran, this pass's own included.
+/// that failed since the inspectors ran, this pass's own included. The
+/// ACL and capability detections (spec § 4.6) run here too, so each runs
+/// once per scan on either entry point.
 pub fn finish_ownership(
     snapshot: &mut InspectionSnapshot,
     executor: &dyn Executor,
@@ -335,6 +337,8 @@ pub fn finish_ownership(
 ) {
     let mut section = OwnershipSection {
         paths: ownership.finish(executor, accounts),
+        acl: inspectah_collect::ownership_detect::detect_acls(executor),
+        capabilities: inspectah_collect::ownership_detect::detect_capabilities(executor),
         ..Default::default()
     };
     let unread = fill_ownership_accounts(&mut section, snapshot, executor, accounts);
@@ -3640,5 +3644,42 @@ d /run/refused 0750 machine$ - -
             Some(&UserLookup::NotFound),
             "a failed lookup is a miss, with its warning"
         );
+    }
+
+    /// Spec § 4.6: finishing the section runs both detections, once per
+    /// carried root, on the scan's executor. A scan whose host lacks
+    /// `getfacl` records a gap per root and keeps the capabilities found.
+    #[test]
+    fn finishing_ownership_detects_acls_and_capabilities() {
+        let exec = MockExecutor::new()
+            .with_command("getent passwd", ok(""))
+            .with_command("getent group", ok(""))
+            .with_dir("/etc", vec![])
+            .with_dir("/usr/local", vec![])
+            .with_command("getcap -r /etc", ok(""))
+            .with_command(
+                "getcap -r /usr/local",
+                ok("/usr/local/bin/probe cap_net_raw=ep\n"),
+            );
+        let mut snapshot = InspectionSnapshot::new();
+        let accounts = inspectah_collect::accounts::index_host_accounts(&exec);
+
+        finish_ownership(&mut snapshot, &exec, &accounts, OwnershipRecorder::new());
+
+        let section = snapshot.ownership.as_ref().expect("section");
+        let roots: Vec<_> = section.acl.gaps.iter().map(|g| g.root.as_str()).collect();
+        assert_eq!(roots, ["/etc", "/usr/local"]);
+        assert!(section.acl.paths.is_empty());
+        assert_eq!(
+            section.capabilities.paths,
+            ["/usr/local/bin/probe".to_string()].into()
+        );
+        assert!(section.capabilities.gaps.is_empty());
+        let detections = exec
+            .command_log()
+            .into_iter()
+            .filter(|c| c.starts_with("getfacl ") || c.starts_with("getcap "))
+            .count();
+        assert_eq!(detections, 4, "one command per tool and existing root");
     }
 }

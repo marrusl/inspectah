@@ -44,7 +44,7 @@ use crate::types::ownership::{Mode, Ownership, PathRecord};
 /// The roots a carried path lands under. The roots themselves are the
 /// base image's and are never recorded; the ancestor walk stops below
 /// them.
-const CARRIED_ROOTS: [&str; 3] = ["/etc", "/opt", "/usr/local"];
+pub const CARRIED_ROOTS: [&str; 3] = ["/etc", "/opt", "/usr/local"];
 
 /// The permission bits of a directory the tarball already writes, and an
 /// unrecorded directory therefore has.
