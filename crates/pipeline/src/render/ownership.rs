@@ -617,6 +617,33 @@ impl OwnershipPlan {
                 _ => None,
             })
             .collect();
+        // A tmpfiles.d line naming a missing user and a missing group is
+        // two rows and one line, by its fragment and the path it acts on.
+        let tmpfiles_fallbacks: BTreeSet<(&str, &str)> = self
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                NoticeRow::TmpfilesFallback { file, path, .. } => {
+                    Some((file.as_str(), path.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        // A directory account a carried path and a tmpfiles.d line both
+        // name is one account, whichever rows name it.
+        let directory_accounts: BTreeSet<(Namespace, &str)> = self
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                NoticeRow::DirectoryAccount {
+                    namespace, name, ..
+                }
+                | NoticeRow::TmpfilesDirectoryAccount {
+                    namespace, name, ..
+                } => Some((*namespace, name.as_str())),
+                _ => None,
+            })
+            .collect();
         let special_carried = self
             .paths
             .iter()
@@ -630,7 +657,7 @@ impl OwnershipPlan {
                 "paths falling back to root for an owner or group",
             ),
             (
-                rows(|r| matches!(r, NoticeRow::TmpfilesFallback { .. })),
+                tmpfiles_fallbacks.len(),
                 "tmpfiles.d line naming an account that falls back to root",
                 "tmpfiles.d lines naming an account that falls back to root",
             ),
@@ -650,13 +677,7 @@ impl OwnershipPlan {
                 "accounts provisioning must create at the source host's ids",
             ),
             (
-                rows(|r| {
-                    matches!(
-                        r,
-                        NoticeRow::DirectoryAccount { .. }
-                            | NoticeRow::TmpfilesDirectoryAccount { .. }
-                    )
-                }),
+                directory_accounts.len(),
                 "directory account placed by number",
                 "directory accounts placed by number",
             ),
@@ -3048,7 +3069,9 @@ mod tests {
 
     /// The export notice counts each kind of fact once per path or row,
     /// in § 5.8's order, says nothing for a plan with nothing to report,
-    /// and counts a `/var` directory with two fallback subjects once.
+    /// and counts each entity once: a `/var` directory with two fallback
+    /// subjects, a tmpfiles.d line naming a missing user and group, and a
+    /// directory account a path and a line both name.
     #[test]
     fn export_notice_counts_the_plan() {
         assert_eq!(OwnershipPlan::default().export_notice(), None);
@@ -3065,6 +3088,14 @@ mod tests {
             mode: Mode::new(0o640).expect("mode"),
             special: SpecialBits::of(Mode::new(0).expect("mode")),
             notes,
+        };
+        const FRAGMENT: &str = "/etc/tmpfiles.d/app.conf";
+        let tmpfiles_fallback = |namespace, n: &str| NoticeRow::TmpfilesFallback {
+            file: Destination::new(FRAGMENT).expect("path"),
+            path: "/run/app".into(),
+            namespace,
+            name: name(n),
+            cause: FallbackCause::NotRecorded,
         };
         let var_fallback = |namespace| NoticeRow::VarFallback {
             path: "/var/lib/app".into(),
@@ -3093,6 +3124,21 @@ mod tests {
                     name: name("svc"),
                     why: Uncreatable::PrimaryGroupUnnamed,
                 },
+                // One line naming a missing user and a missing group.
+                tmpfiles_fallback(Namespace::User, "ghost"),
+                tmpfiles_fallback(Namespace::Group, "ghostgrp"),
+                // One directory account a path and a line both name.
+                NoticeRow::DirectoryAccount {
+                    namespace: Namespace::User,
+                    name: name("ldapsvc"),
+                    id: 50001,
+                },
+                NoticeRow::TmpfilesDirectoryAccount {
+                    file: Destination::new(FRAGMENT).expect("path"),
+                    path: "/run/ldapsvc".into(),
+                    namespace: Namespace::User,
+                    name: name("ldapsvc"),
+                },
             ],
             ..OwnershipPlan::default()
         };
@@ -3104,7 +3150,9 @@ mod tests {
         assert_eq!(
             notice.text(),
             "Carried file ownership: 2 paths falling back to root for an owner or group; \
+             1 tmpfiles.d line naming an account that falls back to root; \
              2 accounts created at the source host's ids; \
+             1 directory account placed by number; \
              1 system user the build cannot create; 1 world-writable path carried."
         );
     }

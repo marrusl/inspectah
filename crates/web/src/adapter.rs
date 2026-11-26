@@ -3341,4 +3341,134 @@ mod tests {
         assert_eq!(state_a(), (true, 2, 0, 0)); // enabled, M=2, N=0, K=0
         assert_eq!(state_b(), (false, 2, 2, 0)); // excluded history, M=2, N=2, K=0
     }
+
+    /// Spec § 7: every carried row kind serializes its host ownership
+    /// record at the web boundary, so a field dropped between the
+    /// projection and the view shows here.
+    #[test]
+    fn carried_rows_serialize_their_ownership_detail() {
+        use inspectah_core::types::account_name::AccountName;
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+        use inspectah_core::types::destination::Destination;
+        use inspectah_core::types::network::{FirewallZone, NetworkSection};
+        use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+        use inspectah_core::types::ownership::{AccountRef, Mode, OwnershipSection, PathRecord};
+        use inspectah_core::types::rpm::{RepoFile, RpmSection};
+        use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+
+        const CONFIG: (&str, u16) = ("/etc/app/app.conf", 0o600);
+        const REPO: (&str, u16) = ("/etc/yum.repos.d/site.repo", 0o640);
+        const ZONE: (&str, u16) = ("/etc/firewalld/zones/public.xml", 0o604);
+        const DROP_IN: (&str, u16) = ("/etc/systemd/system/sshd.service.d/override.conf", 0o620);
+        const UNMANAGED: (&str, u16) = ("/opt/app/app.ini", 0o440);
+
+        let root = || AccountRef::Named {
+            name: AccountName::parse("root").expect("valid name"),
+            id: 0,
+        };
+        let mut ownership = OwnershipSection::default();
+        for (path, mode) in [CONFIG, REPO, ZONE, DROP_IN, UNMANAGED] {
+            ownership.paths.insert(
+                Destination::new(path).expect("path"),
+                PathRecord::File {
+                    host: Ownership::Recorded {
+                        owner: root(),
+                        group: root(),
+                        mode: Mode::new(mode).expect("mode"),
+                    },
+                    clamp: None,
+                },
+            );
+        }
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: CONFIG.0.into(),
+                kind: ConfigFileKind::Unowned,
+                content: "x\n".into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.rpm = Some(RpmSection {
+            repo_files: vec![RepoFile {
+                path: REPO.0.into(),
+                content: "[site]\nbaseurl=https://repo.example.com/\nenabled=1\n".into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.network = Some(NetworkSection {
+            firewall_zones: vec![FirewallZone {
+                path: ZONE.0.into(),
+                name: "public".into(),
+                content: "<zone/>\n".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.units = Some(UnitSection {
+            drop_ins: vec![SystemdDropIn {
+                unit: "sshd.service".into(),
+                path: DROP_IN.0.into(),
+                content: "[Service]\nNice=5\n".into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: UNMANAGED.0.into(),
+                file_type: FileType::Config,
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.ownership = Some(ownership);
+        let session = RefineSession::new(snap);
+
+        let view = serde_json::to_value(build_web_view(&session)).expect("serialize");
+        let mode = |row: &serde_json::Value| row["ownership"]["host"]["mode"].clone();
+        let find = |list: &serde_json::Value, key: &str, path: &str| {
+            list.as_array()
+                .expect("a list")
+                .iter()
+                .find(|r| r.pointer(key) == Some(&serde_json::Value::from(path)))
+                .unwrap_or_else(|| panic!("a row at {path}"))
+                .clone()
+        };
+        let octal = |m: u16| format!("{m:04o}");
+        assert_eq!(
+            mode(&find(&view["config_files"], "/entry/path", CONFIG.0)),
+            octal(CONFIG.1)
+        );
+        assert_eq!(
+            mode(&find(&view["repo_owned"], "/destination", REPO.0)),
+            octal(REPO.1)
+        );
+        assert_eq!(
+            mode(&find(&view["unit_dropins"], "/path", DROP_IN.0)),
+            octal(DROP_IN.1)
+        );
+        assert_eq!(
+            mode(&view["unmanaged_files"][0]["items"][0]),
+            octal(UNMANAGED.1)
+        );
+
+        let sections =
+            serde_json::to_value(build_web_sections(&session.reference())).expect("serialize");
+        let zone = sections
+            .as_array()
+            .expect("sections")
+            .iter()
+            .flat_map(|s| s["subsections"].as_array().cloned().unwrap_or_default())
+            .flat_map(|sub| sub["items"].as_array().cloned().unwrap_or_default())
+            .find(|item| item["title"] == "public")
+            .expect("the firewall zone row");
+        assert_eq!(mode(&zone), octal(ZONE.1));
+    }
 }
