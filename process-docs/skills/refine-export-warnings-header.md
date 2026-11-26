@@ -111,8 +111,12 @@ stays open as "Downloaded, with warnings", with the accessible name
 "Export warnings" in place of "Export tarball", and one inline alert per entry:
 `failure` as `warning` (the export itself succeeded; the dialog keeps
 `danger` for "Export failed"), `notice` as `info`. The text is the alert
-title as a React text node. Alerts are not individually dismissable;
-closing the dialog dismisses them.
+title as a React text node, rendered as an `h2` under the dialog's `h1`
+(PatternFly's default `h4` fails axe's heading order). Alerts are not
+individually dismissable; closing the dialog dismisses them. The
+ownership notice's after-deployment entry is long enough to make the
+list scroll, so the modal body is a focusable region named "Export
+warnings list" (axe's scrollable-region rule).
 
 ### The pre-download notice and the dedupe
 

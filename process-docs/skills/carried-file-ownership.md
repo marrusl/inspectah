@@ -185,6 +185,19 @@ is absent when the scan recorded nothing there. It is the host's record,
 not the plan's result: the image's owner, group and mode come from the
 plan and can differ (a fallback, a clamp).
 
+The UI shows it through one component, `HostOwnership`
+(`crates/web/ui/src/components/HostOwnership.tsx`), labelled "On the
+source host:" so nobody reads it as the image's result; a clamp is its
+own line, "In the image: mode narrowed from 0666 to 0664", and a row
+with no record says "ownership not recorded". Config rows carry the
+repository and GPG key files too (rows with `shadowed_by:
+"repositories"`), so `ConfigDetail` covers all three. A firewall zone
+is a `ContextItem`, a type every reference row shares, so its field is
+tri-state on the wire: absent on rows that are not carried files, `null`
+on a zone the scan has no record for, the record otherwise
+(`Option<Option<PathRecord>>` in `web_types.rs`). An absent field on any
+other row kind means "not recorded".
+
 ## Where the notice reads
 
 A path's own facts are its `notes` (fallback per subject, clamp,

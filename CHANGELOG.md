@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Refine shows each carried file's source-host ownership**: configuration, repository, GPG key, firewall zone, drop-in and unmanaged file rows show the owner, group and mode the scan recorded on the source host, read-only. A row says when the scan narrowed a world-writable mode for the image, and when it recorded no ownership.
+
 ### Changed
 - **Breaking: snapshot schema 33**: a snapshot from an earlier release no longer loads in `refine` or `aggregate`, because it records a Containerfile choice per user that this release replaces and no owner, group or mode for the files it carries. Re-scan the host. The owner, group and mode of unmanaged files and `/var` directories move to the new `ownership` section: `unmanaged_files.items[].provenance` no longer has `uid`, `gid` or `permissions`, and `storage.var_directories[]` no longer has `mode`, `owner_name`, `group_name`, `owner_uid` or `owner_gid`.
 - **Every local user is delivered by the kickstart and blueprint**: the per-user Containerfile strategy and the per-user include on a single host are gone. One switch on the users section, Provisioning by default, can also create every local user in the Containerfile, for testing; it warns that this is not for production. With that switch on, the blueprint leaves out the gid of each user the image already has, which bootc-image-builder cannot apply.

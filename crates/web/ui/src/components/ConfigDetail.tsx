@@ -9,6 +9,7 @@ import {
 } from "@patternfly/react-core";
 import type { RefinedConfig, AttentionTag } from "../api/types";
 import { attentionLabelColor, formatReasonText } from "./attentionUtils";
+import { HostOwnership } from "./HostOwnership";
 
 export interface ConfigDetailProps {
   config: RefinedConfig;
@@ -55,6 +56,15 @@ export function ConfigDetail({ config }: ConfigDetailProps) {
             </DescriptionListDescription>
           </DescriptionListGroup>
         )}
+        <DescriptionListGroup>
+          <DescriptionListTerm>Ownership</DescriptionListTerm>
+          <DescriptionListDescription>
+            <HostOwnership
+              record={config.ownership}
+              testId="host-ownership-config"
+            />
+          </DescriptionListDescription>
+        </DescriptionListGroup>
         {(config.attention ?? []).length > 0 && (
           <DescriptionListGroup>
             <DescriptionListTerm>Attention</DescriptionListTerm>

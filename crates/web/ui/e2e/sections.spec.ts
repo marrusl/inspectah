@@ -1,4 +1,5 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
 import { sidebarLink } from "./helpers/assertions";
 
@@ -80,5 +81,46 @@ test.describe("Context sections", () => {
     const panel = page.getByTestId("version-changes-panel");
     await panel.getByRole("button", { name: "Version Changes" }).click();
     await expect(panel.getByText("openssl")).toBeVisible();
+  });
+
+  // § 7 of the carried-file ownership spec: a carried row shows the scan's
+  // host record read-only. The preset view records /etc/chrony.conf with a
+  // clamp and has no record for /etc/sysconfig/network.
+  async function expandConfigRow(page: Page, path: string) {
+    await sidebarLink(
+      page.locator(".inspectah-layout__sidebar"),
+      "Configuration Files",
+    ).click();
+    // The preset's config rows sit in the collapsed Routine group.
+    await page.getByText(/Routine\s*\(\d+\)/).click();
+    const row = page.getByTestId(`decision-item-configs:${path}`);
+    await row.getByRole("button", { name: `Expand ${path}` }).click();
+    return row;
+  }
+
+  test("a config row shows its host ownership and clamp read-only", async ({
+    page,
+  }) => {
+    const row = await expandConfigRow(page, "/etc/chrony.conf");
+    const detail = row.getByTestId("host-ownership-config");
+    await expect(detail).toContainText(
+      "On the source host: owner root (0), group chrony (992), mode 0666",
+    );
+    await expect(detail).toContainText(
+      "In the image: mode narrowed from 0666 to 0664 (world-writable under /etc)",
+    );
+    await expect(detail.locator("input, button, select, textarea")).toHaveCount(0);
+
+    const results = await new AxeBuilder({ page })
+      .include('[data-testid="host-ownership-config"]')
+      .analyze();
+    expect(results.violations).toEqual([]);
+  });
+
+  test("a config row without a record says so", async ({ page }) => {
+    const row = await expandConfigRow(page, "/etc/sysconfig/network");
+    await expect(row.getByTestId("host-ownership-config")).toHaveText(
+      "On the source host: ownership not recorded",
+    );
   });
 });

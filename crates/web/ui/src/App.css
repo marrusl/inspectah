@@ -1633,7 +1633,8 @@ body,
   font-size: var(--pf-t--global--font--size--body--sm);
 }
 
-/* A withheld file's reason takes its own line under the row. */
+/* A withheld file's reason and its host ownership each take their own
+   line under the row. */
 .inspectah-unmanaged-row .inspectah-unit-note {
   flex-basis: 100%;
 }

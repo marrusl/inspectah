@@ -20,7 +20,6 @@
     "post-responses/redo/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/tarball/stale.json": { "category": "error-envelope" },
     "post-responses/tarball/sensitive-required.json": { "category": "wrapper", "schema": "TarballSensitivity" },
-    "post-responses/local-user-delivery/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/user-password/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/user-password/invalid.json": { "category": "error-envelope" },
     "post-responses/viewed/success.json": { "category": "excluded" },

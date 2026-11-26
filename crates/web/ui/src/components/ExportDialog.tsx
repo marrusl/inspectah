@@ -206,7 +206,9 @@ export function ExportDialog({
         aria-label="Export warnings"
       >
         <ModalHeader title="Downloaded, with warnings" />
-        <ModalBody>
+        {/* A long entry (the ownership notice's after-deployment text)
+            makes the list scroll, so it takes keyboard focus. */}
+        <ModalBody tabIndex={0} role="region" aria-label="Export warnings list">
           {downloadWarnings.map((w, i) => (
             // A failure is something asked for that is not in the export,
             // but the export itself succeeded, so `warning` rather than
@@ -216,6 +218,7 @@ export function ExportDialog({
               variant={w.kind === "failure" ? "warning" : "info"}
               isInline
               title={w.text}
+              component="h2"
               data-testid={`export-warning-${i}`}
               style={
                 i > 0

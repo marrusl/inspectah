@@ -73,6 +73,13 @@ with `UPDATE_SYSTEM_TUNING_FIXTURES=1 cargo test -p inspectah-web --test
 integration system_tuning_fixtures_test::` and read the diff. A key skipped when empty
 or absent (`default_target`, a unit row's `also`) needs neither.
 
+**A view fixture's Containerfile preview follows its
+`local_user_delivery`.** Under `provisioning` the kickstart and
+blueprint create local users, so the preview has no users block; only
+`sequences/local-user-delivery/01-after-image.json` (`image`) has the
+`groupadd` and `useradd` lines. A preview copied from one into the other
+makes the switch look like it changes nothing.
+
 **The compensating control named in `fixture_structure_test.rs`'s header
 is nominal.** That file says Rust-type compatibility is "proven by
 [the] real-server smoke tests" — `e2e/smoke-integration.spec.ts`. Those

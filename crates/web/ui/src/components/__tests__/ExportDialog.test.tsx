@@ -374,6 +374,29 @@ describe("ExportDialog", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    // The ownership notice's after-deployment entry is long enough to make
+    // the list scroll, so the list must take keyboard focus, and each
+    // entry's title sits one level under the dialog's own heading.
+    it("lists the warnings in a focusable region under the dialog heading", async () => {
+      const user = userEvent.setup();
+      mockTarball({
+        "x-export-warnings": JSON.stringify([
+          { kind: "notice", text: NOTICE },
+          { kind: "failure", text: FAILURE },
+        ]),
+      });
+      renderOpen();
+      await user.click(screen.getByRole("button", { name: "Export" }));
+      await screen.findByText("Downloaded, with warnings");
+
+      const list = screen.getByRole("region", { name: "Export warnings list" });
+      expect(list).toHaveAttribute("tabindex", "0");
+      expect(within(list).getByTestId("export-warning-0")).toBeInTheDocument();
+      const titles = within(list).getAllByRole("heading", { level: 2 });
+      expect(titles).toHaveLength(2);
+      expect(titles[0]).toHaveTextContent(NOTICE);
+    });
+
     it("names the dialog after its state", async () => {
       const user = userEvent.setup();
       mockTarball({

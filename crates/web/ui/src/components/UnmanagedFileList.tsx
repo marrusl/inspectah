@@ -6,6 +6,7 @@ import type {
   UnmanagedFileItem,
   ProvenanceSignals,
 } from "../api/types";
+import { HostOwnership } from "./HostOwnership";
 
 /** Debounce delay for rollup screen-reader announcement (ms). */
 const ROLLUP_ANNOUNCE_DELAY_MS = 500;
@@ -149,6 +150,11 @@ function FileRow({
           {item.withheld.text}
         </div>
       )}
+      <HostOwnership
+        record={item.ownership}
+        testId={`host-ownership-unmanaged-${item.path}`}
+        className="inspectah-decision-row__helper-text inspectah-unit-note"
+      />
     </div>
   );
 }

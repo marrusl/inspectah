@@ -136,6 +136,16 @@
         "triage": { "mode": "single_host", "baseline": "site" },
         "primary_reason": "config_modified",
         "annotations": []
+      },
+      "ownership": {
+        "kind": "file",
+        "host": {
+          "state": "recorded",
+          "owner": { "kind": "named", "name": "root", "id": 0 },
+          "group": { "kind": "named", "name": "chrony", "id": 992 },
+          "mode": "0666"
+        },
+        "clamp": { "mode": "0664", "reason": "world_writable_under_etc" }
       }
     },
     {
@@ -165,7 +175,7 @@
       }
     }
   ],
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Packages\nRUN dnf install -y \\\n    httpd-2.4.57-11.el9_4.1.x86_64 \\\n    openssl-1:3.0.7-28.el9_4.x86_64 \\\n    custom-agent-1.0.0-1.el9.x86_64 \\\n    && dnf clean all\n\n# Config files\nCOPY etc/sysconfig/network /etc/sysconfig/network\nCOPY etc/chrony.conf /etc/chrony.conf\n\n# Users\nRUN useradd -u 1000 -g 1000 -s /bin/bash -d /home/testuser testuser\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Packages\nRUN dnf install -y \\\n    httpd-2.4.57-11.el9_4.1.x86_64 \\\n    openssl-1:3.0.7-28.el9_4.x86_64 \\\n    custom-agent-1.0.0-1.el9.x86_64 \\\n    && dnf clean all\n\n# Config files\nCOPY etc/sysconfig/network /etc/sysconfig/network\nCOPY etc/chrony.conf /etc/chrony.conf\n",
   "stats": {
     "sections": [
       { "kind": "package", "total": 5, "included": 4, "excluded": 1 },

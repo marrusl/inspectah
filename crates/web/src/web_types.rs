@@ -151,9 +151,10 @@ pub struct ContextItem {
     pub generated_timer: Option<String>,
     /// On a firewall zone row only: the scan's host ownership record at
     /// the zone's path (owner, group, mode and the clamp), read-only.
-    /// Absent on every other row and when the scan recorded none.
+    /// `Some(None)` serializes as `null`, so a zone row the scan recorded
+    /// nothing for still says so; `None` (every other row) omits the key.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ownership: Option<PathRecord>,
+    pub ownership: Option<Option<PathRecord>>,
 }
 
 /// The unit a scheduled timer row describes, so the row can link to the

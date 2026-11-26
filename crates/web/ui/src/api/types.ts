@@ -339,7 +339,39 @@ export interface RefinedConfig {
    * (spec § 11.1). Only `/api/view` sets it.
    */
   withheld?: WithheldView;
+  /** The scan's host record at the row's path; absent when none. */
+  ownership?: PathRecord;
 }
+
+// --- Carried-file ownership (crates/core/src/types/ownership.rs) ---
+//
+// What the scan recorded on the source host at a carried row's path,
+// read-only: no op writes it, and it is not what the image will have.
+
+/** Rust: AccountRef, tagged on `kind`. */
+export type AccountRef =
+  | { kind: "named"; name: string; id: number }
+  | { kind: "unnamed"; id: number; host_name?: string };
+
+/** Rust: Ownership, tagged on `state`. `mode` is four octal digits. */
+export type Ownership =
+  | { state: "recorded"; owner: AccountRef; group: AccountRef; mode: string }
+  | { state: "unknown"; reason: string };
+
+/** Rust: ClampReason. */
+export type ClampReason = "world_writable_under_etc";
+
+/** Rust: ModeClamp. The image gets `mode`; the host record keeps its own. */
+export interface ModeClamp {
+  mode: string;
+  reason: ClampReason;
+}
+
+/** Rust: PathRecord, tagged on `kind`. */
+export type PathRecord =
+  | { kind: "file"; host: Ownership; clamp?: ModeClamp }
+  | { kind: "directory"; host: Ownership; clamp?: ModeClamp }
+  | { kind: "symlink" };
 
 export interface BaselineSummary {
   image_ref: string;
@@ -479,6 +511,11 @@ export interface ContextItem {
    * view's `generated_timers` and `declined_generated` are keyed by.
    */
   generated_timer?: string;
+  /**
+   * On a firewall zone row only: the scan's host record at the zone's
+   * path, or `null` when the scan recorded none. Absent on every other row.
+   */
+  ownership?: PathRecord | null;
 }
 
 export interface ContextSubsection {
@@ -612,6 +649,8 @@ export interface RepoOwnedEntry {
   /** Sorted by section id; empty only for `no_owner`. */
   owners: RepoOwner[];
   export: RepoOwnedExport;
+  /** The scan's host record at `destination`; absent when none. */
+  ownership?: PathRecord;
 }
 
 export interface AggregateHealthInfo {
@@ -847,6 +886,8 @@ export interface DropInDecisionDto {
    * relative spelling included.
    */
   config_paths: string[];
+  /** The scan's host record at the row's path; absent when none. */
+  ownership?: PathRecord;
 }
 
 // --- Sysctl panel types (crates/web/src/web_types.rs) ---
@@ -1426,6 +1467,8 @@ export interface UnmanagedFileItem {
    * `withheld` says it. `text` is shown as given.
    */
   withheld?: WithheldView;
+  /** The scan's host record at the row's path; absent when none. */
+  ownership?: PathRecord;
 }
 
 /** Directory group for unmanaged files. */

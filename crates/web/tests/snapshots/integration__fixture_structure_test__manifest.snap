@@ -26,10 +26,6 @@ expression: value
       "category": "wrapper",
       "schema": "AggregateDiffResponse"
     },
-    "post-responses/local-user-delivery/success.json": {
-      "category": "wrapper",
-      "schema": "ViewResponse"
-    },
     "post-responses/op/success.json": {
       "category": "wrapper",
       "schema": "ViewResponse"

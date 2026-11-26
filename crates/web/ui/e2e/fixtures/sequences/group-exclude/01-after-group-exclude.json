@@ -148,6 +148,16 @@
         "triage": { "mode": "single_host", "baseline": "site" },
         "primary_reason": "config_modified",
         "annotations": []
+      },
+      "ownership": {
+        "kind": "file",
+        "host": {
+          "state": "recorded",
+          "owner": { "kind": "named", "name": "root", "id": 0 },
+          "group": { "kind": "named", "name": "chrony", "id": 992 },
+          "mode": "0666"
+        },
+        "clamp": { "mode": "0664", "reason": "world_writable_under_etc" }
       }
     },
     {

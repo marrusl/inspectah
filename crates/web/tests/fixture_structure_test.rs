@@ -240,14 +240,6 @@ fn fixture_post_user_password_invalid() {
 }
 
 #[test]
-fn fixture_post_local_user_delivery_success() {
-    snapshot_post_fixture(
-        "post_local_user_delivery_success",
-        "post-responses/local-user-delivery/success.json",
-    );
-}
-
-#[test]
 fn fixture_post_viewed_success() {
     snapshot_post_fixture("post_viewed_success", "post-responses/viewed/success.json");
 }

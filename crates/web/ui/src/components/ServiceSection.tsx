@@ -34,6 +34,7 @@ import {
 } from "./unitOutcome";
 import { UnitGroup } from "./UnitGroup";
 import { UnitOutcomeFilter } from "./UnitOutcomeFilter";
+import { HostOwnership } from "./HostOwnership";
 
 export interface ServiceSectionProps {
   services: ServiceDecisionDto[];
@@ -420,6 +421,11 @@ function DropInRow({
           text={di.withheld.text}
         />
       )}
+      <HostOwnership
+        record={di.ownership}
+        testId={`host-ownership-dropin-${di.path}`}
+        className="inspectah-decision-row__helper-text inspectah-unit-note"
+      />
     </div>
   );
 }

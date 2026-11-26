@@ -1416,7 +1416,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
                 zone.ports.join(" "),
                 zone.rich_rules.join(" ")
             ),
-            ownership: zone.ownership.clone(),
+            ownership: Some(zone.ownership.clone()),
             ..Default::default()
         });
     }
@@ -2838,6 +2838,13 @@ mod tests {
         assert_eq!(section.subsections[1].id, "firewall");
         assert_eq!(section.subsections[1].items.len(), 2);
         assert!(section.subsections[1].items[0].detail.is_some());
+        // A zone row the scan recorded nothing for sends `null`, so the UI
+        // can say "ownership not recorded"; a direct rule is not a carried
+        // file and sends no key.
+        let zone = serde_json::to_value(&section.subsections[1].items[0]).expect("zone json");
+        assert_eq!(zone.get("ownership"), Some(&serde_json::Value::Null));
+        let rule = serde_json::to_value(&section.subsections[1].items[1]).expect("rule json");
+        assert_eq!(rule.get("ownership"), None);
 
         assert_eq!(section.subsections[2].id, "routes_rules");
         assert_eq!(section.subsections[2].display_name, "Routes & Rules");

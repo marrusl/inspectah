@@ -5,6 +5,7 @@ import type {
   ContextItem as ContextItemType,
   DeclinedView,
 } from "../api/types";
+import { HostOwnership } from "./HostOwnership";
 
 /** The include control a row offers, when it is a decision. */
 export interface ContextRowControl {
@@ -128,6 +129,14 @@ export function ContextItem({
             <HelperTextItem variant="error">{control.failure}</HelperTextItem>
           )}
         </HelperText>
+      )}
+      {/* A firewall zone row's host ownership; `undefined` on other rows. */}
+      {item.ownership !== undefined && (
+        <HostOwnership
+          record={item.ownership}
+          testId={`host-ownership-context-${item.id}`}
+          className="inspectah-decision-row__helper-text inspectah-unit-note"
+        />
       )}
       {control?.blockedReason && (
         <div
