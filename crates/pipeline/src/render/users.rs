@@ -189,6 +189,9 @@ pub(crate) enum Provisioned<'a> {
 pub(crate) struct ProvisioningDelivery<'a> {
     users: BTreeMap<AccountName, Delivery>,
     groups: BTreeMap<AccountName, Delivery>,
+    /// Each listed user's primary group name and the gid both lines
+    /// write for it.
+    primary: BTreeMap<AccountName, (Option<AccountName>, Option<u32>)>,
     /// What both renderers write, in order.
     walk: Vec<Provisioned<'a>>,
     /// The section lists a delivered user or a custom group. Both
@@ -229,6 +232,7 @@ impl<'a> ProvisioningDelivery<'a> {
 
         let mut users = BTreeMap::new();
         let mut groups = BTreeMap::new();
+        let mut primary = BTreeMap::new();
         if let Some(ug) = &snap.users_groups {
             for g in &ug.groups {
                 if str_field(g, "source") != "custom" {
@@ -266,14 +270,17 @@ impl<'a> ProvisioningDelivery<'a> {
                         uid => Delivery::AtId(uid),
                     }
                 };
+                // The gid both lines write: the kickstart whenever one is
+                // recorded, the blueprint unless the users block creates
+                // the user.
+                let gid = uid_field(u, "gid");
+                let written_gid = (gid > 0 && !in_image.creates_user(name.as_str())).then_some(gid);
+                let primary_name = AccountName::parse(str_field(u, "primary_group")).ok();
                 // The user's own same-named primary group, which the
                 // user line's `--gid` creates with it.
-                if str_field(u, "primary_group") == name.as_str() {
-                    let gid = uid_field(u, "gid");
+                if primary_name.as_ref() == Some(&name) {
                     let own = match delivery {
-                        Delivery::AtId(_) if gid > 0 && !in_image.creates_user(name.as_str()) => {
-                            Delivery::AtId(gid)
-                        }
+                        Delivery::AtId(_) if written_gid.is_some() => Delivery::AtId(gid),
                         Delivery::AtId(_) => Delivery::NotDelivered(DeliveryGap::NoFixedId),
                         gap => gap,
                     };
@@ -283,12 +290,14 @@ impl<'a> ProvisioningDelivery<'a> {
                         *entry = own;
                     }
                 }
+                primary.insert(name.clone(), (primary_name, written_gid));
                 users.insert(name, delivery);
             }
         }
         Self {
             users,
             groups,
+            primary,
             walk,
             listed,
         }
@@ -298,6 +307,13 @@ impl<'a> ProvisioningDelivery<'a> {
     /// when the users section does not list it.
     pub(crate) fn user(&self, name: &AccountName) -> Option<Delivery> {
         self.users.get(name).copied()
+    }
+
+    /// The listed user `name`'s primary group, and the gid both lines
+    /// write for it: `None` for a name the host has no valid name for,
+    /// and for a gid neither line writes.
+    pub(crate) fn primary_group(&self, name: &AccountName) -> (Option<AccountName>, Option<u32>) {
+        self.primary.get(name).cloned().unwrap_or((None, None))
     }
 
     /// What provisioning makes of the local group `name`, a custom group

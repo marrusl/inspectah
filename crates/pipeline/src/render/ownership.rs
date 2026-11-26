@@ -333,13 +333,21 @@ pub struct VarLine {
 /// A notice row that is not one planned path's note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoticeRow {
-    /// A provisioned local account a carried path or line names by
-    /// number: the required-accounts list.
-    ProvisioningAccount {
-        namespace: Namespace,
+    /// A provisioned local user a carried path or line names by number:
+    /// the required-accounts list, with the primary group the user's
+    /// kickstart and blueprint lines give it, whatever group the carried
+    /// file names.
+    ProvisioningUser {
         name: AccountName,
-        id: u32,
+        uid: u32,
+        /// The user's primary group as the host recorded it; `None` when
+        /// the users section has no valid name for it.
+        primary_group: Option<AccountName>,
+        /// The gid both lines write; `None` when they write none.
+        gid: Option<u32>,
     },
+    /// A provisioned local group a carried path or line names by number.
+    ProvisioningGroup { name: AccountName, gid: u32 },
     /// A directory account placed by number, served by the directory.
     DirectoryAccount {
         namespace: Namespace,
@@ -824,11 +832,22 @@ impl<'a> Resolver<'a> {
         let why = match delivery {
             Some(Delivery::AtId(at)) if id.is_none_or(|id| id == at) => {
                 self.guard(namespace, at, name, NumericVia::Provisioning);
-                self.row(NoticeRow::ProvisioningAccount {
-                    namespace,
-                    name: name.clone(),
-                    id: at,
-                });
+                let row = match namespace {
+                    Namespace::User => {
+                        let (primary_group, gid) = self.delivery.primary_group(name);
+                        NoticeRow::ProvisioningUser {
+                            name: name.clone(),
+                            uid: at,
+                            primary_group,
+                            gid,
+                        }
+                    }
+                    Namespace::Group => NoticeRow::ProvisioningGroup {
+                        name: name.clone(),
+                        gid: at,
+                    },
+                };
+                self.row(row);
                 return Subject::ByNumber {
                     id: at,
                     name: name.clone(),
@@ -1118,10 +1137,14 @@ fn image_bits(
                 });
                 SpecialBits::default()
             } else {
-                let via = owner.numeric_via().or_else(|| group.numeric_via());
-                if let Some(via) = via {
-                    notes.push(PathNote::NumericSpecial { via });
-                }
+                // One warning per distinct placement: a provisioned owner
+                // and a directory group each depend on something else.
+                let mut vias: Vec<NumericVia> = [owner.numeric_via(), group.numeric_via()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                vias.dedup();
+                notes.extend(vias.into_iter().map(|via| PathNote::NumericSpecial { via }));
                 privileged
             }
         }
@@ -1722,13 +1745,16 @@ mod tests {
             "{:?}",
             provisioning.rows
         );
-        for namespace in [Namespace::User, Namespace::Group] {
-            assert!(provisioning.rows.contains(&NoticeRow::ProvisioningAccount {
-                namespace,
-                name: name("appuser"),
-                id: 1001,
-            }));
-        }
+        assert!(provisioning.rows.contains(&NoticeRow::ProvisioningUser {
+            name: name("appuser"),
+            uid: 1001,
+            primary_group: Some(name("appuser")),
+            gid: Some(1001),
+        }));
+        assert!(provisioning.rows.contains(&NoticeRow::ProvisioningGroup {
+            name: name("appuser"),
+            gid: 1001,
+        }));
 
         let image = host().delivery(LocalUserDelivery::Image).plan();
         assert!(image.create.is_empty());
@@ -1781,6 +1807,101 @@ mod tests {
         assert_eq!(path.owner, Subject::ByName(name("appuser")));
         assert_eq!(path.group, Subject::ByName(name("appuser")));
         assert!(plan.guards.is_empty());
+    }
+
+    /// § 8: a provisioned user's required-account row carries its uid,
+    /// primary group and gid whatever group the carried file names, and
+    /// guards stay with the path's numeric subjects.
+    #[test]
+    fn required_account_keeps_primary_gid() {
+        let mut appuser = local("appuser", 1001, 2000);
+        appuser["primary_group"] = json!("appstaff");
+        appuser["group_gids"] = json!({"appstaff": 2000});
+        let host = |group: AccountRef| {
+            Host::new()
+                .local_user(appuser.clone())
+                .system_group("named", 25)
+                .unmanaged(
+                    "/opt/tools/report.sh",
+                    recorded(named("appuser", 1001), group, 0o750),
+                )
+        };
+        for (what, group, subject) in [
+            ("root group", root(), Subject::Root),
+            (
+                "system group",
+                named("named", 25),
+                Subject::ByName(name("named")),
+            ),
+        ] {
+            let plan = host(group).plan();
+            let path = planned(&plan, "/opt/tools/report.sh");
+            assert_eq!(
+                path.owner,
+                by_number(1001, "appuser", NumericVia::Provisioning),
+                "{what}"
+            );
+            assert_eq!(path.group, subject, "{what}");
+            assert!(
+                plan.rows.contains(&NoticeRow::ProvisioningUser {
+                    name: name("appuser"),
+                    uid: 1001,
+                    primary_group: Some(name("appstaff")),
+                    gid: Some(2000),
+                }),
+                "{what}: {:?}",
+                plan.rows
+            );
+            assert!(
+                !plan
+                    .rows
+                    .iter()
+                    .any(|r| matches!(r, NoticeRow::ProvisioningGroup { .. })),
+                "{what}: {:?}",
+                plan.rows
+            );
+            assert_eq!(
+                plan.guards,
+                vec![NumericGuard {
+                    namespace: Namespace::User,
+                    id: 1001,
+                    name: name("appuser"),
+                    via: NumericVia::Provisioning,
+                }],
+                "{what}"
+            );
+        }
+    }
+
+    /// § 5.5: a kept setuid and setgid file with a provisioned owner and a
+    /// directory group carries both warnings.
+    #[test]
+    fn mixed_numeric_special_notes() {
+        let plan = Host::new()
+            .local_user(local("appuser", 1001, 1001))
+            .host_group("dirgrp", 1_234_000, AccountSource::Directory)
+            .unmanaged(
+                "/opt/tools/helper",
+                recorded(named("appuser", 1001), named("dirgrp", 1_234_000), 0o6750),
+            )
+            .plan();
+        let path = planned(&plan, "/opt/tools/helper");
+        assert_eq!(
+            path.owner,
+            by_number(1001, "appuser", NumericVia::Provisioning)
+        );
+        assert_eq!(
+            path.group,
+            by_number(1_234_000, "dirgrp", NumericVia::Directory)
+        );
+        assert_eq!(path.image_mode(), mode(0o6750));
+        for via in [NumericVia::Provisioning, NumericVia::Directory] {
+            assert!(
+                has_note(path, &PathNote::NumericSpecial { via }),
+                "{via:?}: {:?}",
+                path.notes
+            );
+        }
     }
 
     /// T26 (plan half): a directory account is placed by number, never

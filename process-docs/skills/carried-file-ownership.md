@@ -81,8 +81,9 @@ ownership block restores after `chown`, which clears setuid and setgid.
 
 - File setuid or setgid carries only when neither subject falls back and
   the image mode is neither group- nor world-writable. `Root` counts. A
-  kept bit on a `ByNumber` subject adds a `NumericSpecial` note (the
-  stern warning, by `via`).
+  kept bit adds one `NumericSpecial` note (the stern warning) per
+  distinct `via` among its `ByNumber` subjects, so a provisioned owner
+  with a directory group gets both.
 - Sticky on a regular file is dropped with no note: it does nothing on
   Linux.
 - Directory setgid carries unless the group falls back; sticky always
@@ -93,7 +94,8 @@ ownership block restores after `chown`, which clears setuid and setgid.
 
 A path's own facts are its `notes` (fallback per subject, clamp,
 world-writable carried, dropped bits, numeric warning). Account-level
-facts are `rows` (provisioned and directory accounts, not delivered,
+facts are `rows` (provisioned users with their primary group and gid,
+provisioned groups, directory accounts, not delivered,
 uncreatable, refused sysusers file names, tmpfiles fallbacks and
 directory accounts, `/var` fallbacks, refused paths). The accounts
 block, guards and overrides are their own lists; the notice reads all
