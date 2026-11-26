@@ -256,3 +256,55 @@ picks it up through the same module.
 - An aggregate's merged `ownership.paths` is empty until the convergence
   spec merges it, so an aggregate exercises only detections and delivery,
   never a recorded path's cause.
+
+## Measured on real hosts
+
+Measured 2026-11-26 on RHEL 9.8 and RHEL 10.2 (aarch64), building on
+`rhel-bootc:9.8` and `:10.2` as root with podman 5.8.2. The fixture
+that plants each case is `testdata/real-host/ownership/apply.sh`.
+
+- **Scan with `--include-unmanaged`.** Without it the scan has no
+  unmanaged section, so nothing under `/opt` or `/usr/local` reaches
+  the plan, and an export built from it shows none of the setuid,
+  fallback or link cases.
+- **Pick fixture ids below 978.** The bases' `/usr/lib/passwd` and
+  `/usr/lib/group` use ids from 978 to 999 for their own accounts: gid
+  985 is `systemd-coredump` on 9.8 and `yggdrasil` on 10.2, uid 985 is
+  `systemd-oom` on 10.2, and 990 is `systemd-resolve` (uid) and
+  `systemd-network` (gid) on both. A package-mode host allocates the
+  same range downward from 999 to other accounts (its
+  `systemd-coredump` is 999 on 9.8 and 993 on 10.2), so a host system
+  account there that the base does not hold under the same name stops
+  the accounts block, as designed. The spec's example ids 985 and 990
+  stop the build on both bases.
+- **A name the base holds is reused at the base's id.** The accounts
+  block's `getent` guard skips it and `chown` by name resolves to the
+  base's number, with no mirror line and no stop.
+- **`COPY` resets an existing directory's mode.** `COPY config/etc/ /etc/`
+  turns the base's `/etc/sudoers.d` from `0750` into the context's
+  `0755`, so the ownership block's directory `chmod` is what keeps it
+  `0750`.
+- **GNU `chmod` keeps a directory's setgid under four digits.** On a
+  `2770` directory, `chmod 0700` gives `2700` and `chmod 00700` gives
+  `700`, with coreutils 8.32 (9.8) and 9.5 (10.2).
+- **`chown` by root clears setuid.** `chmod 4750` then `chown` leaves
+  `750`; `chown` then `chmod 4750` leaves `4750`.
+- **`COPY --chown=root:cdrom` fails** on both bases, where `cdrom` is
+  only in `/usr/lib/group`: `looking up UID/GID for "root:cdrom":
+  determining run gid: group: unknown group error looking up group
+  "cdrom"`. `RUN chown root:cdrom` gives `0:11`.
+- **getfacl is not installed on a stock RHEL 10.2 host** (no `acl`
+  package), so every scan there records a `getfacl is not installed`
+  gap for each root. RHEL 9.8 ships acl 2.4.0. With one ACL and one
+  capability planted, `getfacl -R --skip-base --absolute-names` prints
+  `# file: /etc/<name>` and `getcap -r` (libcap 2.48 and 2.69) prints
+  `<path> cap_net_raw=ep`, and the snapshot's `acl` and `capabilities`
+  name exactly those paths with no gap.
+- **`Unknown` ownership is not reachable as root on these hosts.** Only
+  a FUSE mount without `allow_other` made `stat` fail for root. Under
+  `/etc` it degrades the config section and the directory is neither
+  carried nor recorded; `getfacl` exits 1 there and the scan records a
+  gap for `/etc`. Under `/opt` the scan stops in the unmanaged bundler's
+  credential check (`could not be checked for credentials before
+  copying it (permission denied); re-run the scan`) before any export
+  is written.

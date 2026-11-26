@@ -2350,6 +2350,35 @@ What a later run needs to know:
   Remove the files by literal path: the agent harness refuses an `rm`
   whose target is a shell variable.
 
+### Measured, 2026-11-26: carried-file ownership builds
+
+Task 20 of the carried-file ownership plan, at `7aee19ca`, on `rhel9` and
+`rhel10`, each reverted before every case group. The facts the export
+relies on are in
+[carried-file-ownership](carried-file-ownership.md#measured-on-real-hosts);
+what a later run needs to know:
+
+- **The drift is `testdata/real-host/ownership/apply.sh`**, one group per
+  scan, run as root from a directory holding it and the two fixture RPMs.
+  driftify plants none of these cases. Build the RPMs from
+  `testdata/real-host/ownership/rpms/*.spec` with `rpmbuild -bb` in a
+  `ubi9` or `ubi10` container (`dnf install rpm-build` works there).
+  `apply.sh` copies each one it installs to `/var/cache/dnf/local/packages/`,
+  so the export installs it as a repo-less RPM.
+- **Scan with `--include-unmanaged`**, or no `/opt` case reaches the export.
+- **Switch users to `Image` through refine**:
+  `POST /api/local-user-delivery` with `{"delivery":"image"}`, then
+  `/api/tarball` with the current generation. The scan always writes
+  `provisioning`.
+- **A build meant to stop is cheap to examine afterwards.** Run the
+  stopped `RUN` body alone in a container of the base
+  (`sh /body.sh; echo rc=$?; getent ...`), or build a copy of the
+  Containerfile cut just before the stopping step and read that image.
+- **Timings:** scans took 19 s to 75 s, and the builds that ran to the
+  end 89 s to 237 s, with no drift run.
+- **The harness refuses `rm -rf`**, so move a used work directory aside
+  on the guest instead of deleting it before a second run.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a

@@ -87,7 +87,8 @@ never re-derive which accounts to create in the renderer.
 - **`/etc/sysusers.d` does not exist on the RHEL bases.** The RHEL 9 and
   RHEL 10 `systemd` packages own `/etc/tmpfiles.d` but not
   `/etc/sysusers.d` (checked on `ubi9` and `ubi10`, systemd 252 and 257,
-  2026-11-25), so the override `mkdir -p`s it before writing.
+  2026-11-25; `rhel-bootc:9.8` and `:10.2` lack it too, measured
+  2026-11-26), so the override `mkdir -p`s it before writing.
 - **POSIX awk only.** The prune and override programs run under the
   image's awk (gawk on RHEL) and are tested under whatever awk the test
   host has (BSD awk on macOS), with a stub `getent` first on `PATH`. Keep
@@ -98,8 +99,9 @@ never re-derive which accounts to create in the renderer.
 
 `COPY --chown=<name>` reads only the image's `/etc/passwd` and
 `/etc/group`, so it fails the build ("looking up UID/GID") for any account
-the base keeps in `/usr/lib/group` (image-mode review; the carried-file
-ownership spec's R9 checks it on both bases). Set ownership with `chown -h` by name
+the base keeps in `/usr/lib/group`: on both bases `COPY --chown=root:cdrom`
+stops with `looking up UID/GID for "root:cdrom"`, while `RUN chown
+root:cdrom` works (measured 2026-11-26, podman 5.8.2). Set ownership with `chown -h` by name
 in a `RUN` after the users block instead.
 
 ## `/home` is a symlink to a `/var/home` that does not exist at build time
