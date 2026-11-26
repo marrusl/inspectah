@@ -3239,6 +3239,13 @@ const OWNERSHIP_COMMENT: [&str; 3] = [
     "# every later image, and /opt and /usr/local are read-only.",
 ];
 
+/// The leading digit that makes a directory's `chmod` an exact
+/// assignment. GNU `chmod` keeps a directory's setuid and setgid under a
+/// four-digit numeric mode unless a fifth digit clears them, so `02775`
+/// sets and `00700` clears them where `0700` would leave a base
+/// directory's `2700` in place. `Mode` itself stays four digits.
+const DIRECTORY_MODE_PREFIX: &str = "0";
+
 /// The owner bit a rootless build needs to read a staged file. A planned
 /// file without it is staged with `u+r` and given its mode by `chmod`.
 const OWNER_READ: u16 = 0o400;
@@ -3361,7 +3368,15 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
             plan.paths
                 .iter()
                 .filter(|p| p.kind == kind && needs_chmod(p))
-                .map(|p| (p.image_mode(), p.path.as_str())),
+                .map(|p| {
+                    let mode = match kind {
+                        PlannedKind::Directory => {
+                            format!("{DIRECTORY_MODE_PREFIX}{}", p.image_mode())
+                        }
+                        PlannedKind::File => p.image_mode().to_string(),
+                    };
+                    (mode, p.path.as_str())
+                }),
         )
     };
     let chmods: Vec<_> = chmod_of(PlannedKind::Directory)
@@ -10146,7 +10161,7 @@ mod account_block_tests {
                 &run,
                 "chown -h appsvc:appsvc /etc/appsvc /etc/appsvc/secret.conf",
             );
-            let chmod = position(&run, "chmod 0750 /etc/appsvc");
+            let chmod = position(&run, "chmod 00750 /etc/appsvc");
             assert!(chown < chmod, "{}", run.join("\n"));
             // The directory is a chmod operand, so the link refusal names it.
             assert_eq!(
@@ -10364,7 +10379,7 @@ mod account_block_tests {
                 run.join("\n")
             );
             let chown = position(&run, "chown -h root:named /etc/named /etc/named/zones.conf");
-            let chmod = position(&run, "chmod 0750 /etc/named");
+            let chmod = position(&run, "chmod 00750 /etc/named");
             assert!(0 < chown && chown < chmod, "{}", run.join("\n"));
         }
 
@@ -10508,10 +10523,19 @@ mod account_block_tests {
                 "{joined}"
             );
             let chown = position(&run, "chown -h root:appgrp /opt/shared");
-            assert!(chown < position(&run, "chmod 2775 /opt/shared"), "{joined}");
-            assert!(chown < position(&run, "chmod 1777 /opt/drop"), "{joined}");
-            // The group falls back: setgid and the group bits go.
-            assert!(chown < position(&run, "chmod 0700 /opt/lost"), "{joined}");
+            assert!(
+                chown < position(&run, "chmod 02775 /opt/shared"),
+                "{joined}"
+            );
+            assert!(chown < position(&run, "chmod 01777 /opt/drop"), "{joined}");
+            // The group falls back: setgid and the group bits go, and the
+            // five-digit form clears a setgid the image directory has.
+            // That GNU chmod clears it is checked on a real host, not here.
+            assert!(chown < position(&run, "chmod 00700 /opt/lost"), "{joined}");
+            assert!(
+                !run.iter().any(|l| l.contains("chmod 0700 ")),
+                "a directory mode is five digits: {joined}"
+            );
             assert!(!joined.contains("2770"), "{joined}");
             // A root:root file needs no chown, and a fallback to root is
             // the same: neither gets a line.
@@ -10678,7 +10702,7 @@ mod account_block_tests {
                     " && chown -h svc:svc /etc/a /etc/a/f \\",
                     " && chown -h svc:grp /opt/h \\",
                     " && chown -h 1001:root /opt/n \\",
-                    " && chmod 0750 /etc/a /etc/b \\",
+                    " && chmod 00750 /etc/a /etc/b \\",
                     " && chmod 4750 /opt/h \\",
                     " && chmod 0040 /opt/n",
                 ]

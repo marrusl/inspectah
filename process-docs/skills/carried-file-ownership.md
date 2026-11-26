@@ -128,6 +128,10 @@ right after the users block, from the plan alone:
   directories at `0755`), and a file with a special bit or with no owner
   read bit (staged with `u+r` so a rootless build can read it). Other
   file modes come from the staged tree.
+- **A directory `chmod` is five digits** (`00700`, `02775`): GNU `chmod`
+  keeps a directory's setuid and setgid under a four-digit mode, so
+  `chmod 0700` on a base directory at `2770` leaves `2700`. Files stay
+  four digits; `Mode`'s serialization is unchanged.
 - **No `chown` when both subjects are `root` in the image**, `Root` or a
   fallback: the `COPY` already made them `root:root`.
 - A `RefusedPath` row is a `# FIXME:` through `sanitize_for_comment`;

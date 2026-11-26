@@ -772,11 +772,12 @@ RUN for p in /etc/appsvc /etc/sudoers.d /opt/appsvc/bin/helper; do \
  && chown -h appsvc:appsvc /etc/appsvc /etc/appsvc/secret.conf /opt/appsvc \
  && chown -h appsvc:appgrp /opt/appsvc/bin/helper \
  && chown -h 1001:1001 /opt/tools/report.sh \
- && chmod 0750 /etc/appsvc /etc/sudoers.d \
+ && chmod 00750 /etc/appsvc /etc/sudoers.d \
  && chmod 4750 /opt/appsvc/bin/helper
 ```
 
 - **Links are never acted through.** The plan has no symlink kind (§ 5.1), so no carried link is an operand. Every `chown` is `chown -h`, which acts on a link itself and is identical for files and directories, so a path that is a link in the image but was not on the host cannot redirect it. `chmod` has no `-h`, so the refusal stops the build instead. Paths are written without a trailing `/`, which would resolve a link.
+- **A directory's mode is written in five digits** (`00750`, `02775`, `01777`), a file's in four: GNU `chmod` keeps a directory's setuid and setgid under a four-digit numeric mode, so `chmod 0700` would leave a base directory at `2700`; the leading `0` clears them.
 - `chown` fails the build when a name does not resolve, which is rule 3's failure with no extra code: the message is `chown`'s own and names the account. No `chown` line exists for a path whose subjects are both `Root`.
 - Paths are `ExportPath`s; a path the token set refuses gets a `# FIXME:` line, through `sanitize_for_comment` (`render/language_packages.rs:168`) as the users block does, and a fallback row.
 
@@ -938,7 +939,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | # | Case | Expected |
 |---|---|---|
 | T1 | `/etc/named.conf 0640 root:named`, `bind` carried, `named` not in the base | group `named` at the host gid in the accounts block, before the packages block; `chown -h root:named`; staged `0640` |
-| T2 | `/etc/appsvc/secret.conf 0600 appsvc:appsvc` and `/etc/appsvc 0750`, `appsvc` a system account at 985 | accounts block lines at 985 before packages; directory `chown -h` and `chmod 0750` |
+| T2 | `/etc/appsvc/secret.conf 0600 appsvc:appsvc` and `/etc/appsvc 0750`, `appsvc` a system account at 985 | accounts block lines at 985 before packages; directory `chown -h` and `chmod 00750` |
 | T3 | Modified RPM config `sshd_config 0600 root:root` | staged and tar member `0600`; no `chown` line |
 | T4 | `stat` fails on a file and on a directory | `Unknown`; `root:root 0600` and `0700`; rows; never `0644` |
 | T5 | Orphan uid 4242 owner, group `appgrp` (system) | `chown -h root:appgrp`, special bits cleared, row |
@@ -959,7 +960,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | T18 | `/var/lib/app 0750 appsvc:appsvc` and a `/var` directory with `Unknown` ownership | `d /var/lib/app 0750 appsvc appsvc -`; `d <path> :0700 :root :root -` and a row; no `RUN mkdir` |
 | T19 | Audit report, HTML report, export warnings | each carries § 5.8's after-deployment text once, all four items |
 | T20 | Unmanaged symlinks owned by `appsvc` to `/etc/crontab`, to `../lib/x`, and to a missing target | `PathRecord::Symlink`; no plan entry; no `chown` or `chmod` names them |
-| T21 | A config file read through an `/etc` directory link whose target is `0750 root:named` | `PathRecord::Directory` at the link's path with the target's `0750 root:named`; `chown -h root:named` and `chmod 0750` on it; the link refusal names it, so an image holding a link there stops the build |
+| T21 | A config file read through an `/etc` directory link whose target is `0750 root:named` | `PathRecord::Directory` at the link's path with the target's `0750 root:named`; `chown -h root:named` and `chmod 00750` on it; the link refusal names it, so an image holding a link there stops the build |
 | T22 | An RPM-owned custom repository file `0640`, no config twin | recorded under its path; staged `0640` |
 | T23 | A shadowed drop-in, and a config entry shadowed by a repository, both `0640` | recorded; the staged write carries `0640` |
 | T24 | A root-owned tmpfiles fragment whose only reference to `appsvc:appgrp` is a line in its content | both in `users` and `groups`; the accounts block creates both |
@@ -970,7 +971,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | T29 | An excluded config file the base also ships; a recorded directory with nothing included beneath | no plan entry for either |
 | T30 | A file with host mode `0040` | staged `0440`; `chmod 0040` after the `chown` |
 | T31 | `getfacl` absent; `getcap` finding a path under `/etc` and failing on `/opt`; an aggregate of a host with ACL findings and a host where `getfacl` is absent | `acl` has three gaps and no paths; `capabilities` keeps the `/etc` path with one `/opt` gap; the aggregate keeps the first host's paths and the second host's gaps with `host` set; notice rows name both |
-| T32 | Directory `2775 root:appgrp`; directory `1777` under `/opt`; directory `2770` whose group falls back | `chmod 2775`; `chmod 1777`; setgid dropped with a row |
+| T32 | Directory `2775 root:appgrp`; directory `1777` under `/opt`; directory `2770` whose group falls back | `chmod 02775`; `chmod 01777`; setgid dropped with a row, the directory written `chmod 00700` |
 | T33 | Local `appuser` 1001, and a carried package that creates `appuser` at its own id | the guard's name check is rendered; R10 shows the build stops |
 | T34 | Accounts block with a group whose gid is taken | each account its own `if`; R10 shows no `useradd` ran |
 | T35 | Serde round-trips from collector-produced snapshots | `Recorded` and `Unknown`; `Named`, `Unnamed` with `host_name` absent and present; `Mode` `0000` and `7777`; all three `PathRecord` kinds; `clamp`; `Found` and `NotFound`; both `SysusersFile` and both `SysusersId` kinds; `Detection` with and without gaps, with and without `host`; map keys |
