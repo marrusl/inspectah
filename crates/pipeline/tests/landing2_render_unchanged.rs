@@ -4,10 +4,13 @@
 //! A collector-produced snapshot, built through the calls `scan.rs` makes,
 //! with unmanaged files owned by non-root accounts or carrying a special
 //! bit and `/var` directories with non-default ownership, renders the same
-//! Containerfile, `/var` tmpfiles.d fragment, tarball members and modes,
-//! audit report and HTML report as it did while the snapshot still recorded that ownership on
-//! `UnmanagedFile.provenance` and `VarDirectory` itself. The insta
+//! `/var` tmpfiles.d fragment, tarball members and modes, audit report and
+//! HTML report as it did while the snapshot still recorded that ownership
+//! on `UnmanagedFile.provenance` and `VarDirectory` itself. The insta
 //! snapshots were recorded from the tree before those fields were removed.
+//! The Containerfile snapshots have since moved on purpose: the render
+//! landing's accounts and sysusers blocks create the fixture's system
+//! account `svcsys`, and everything else in them is unchanged.
 //!
 //! The unmanaged payloads are bundled from a host root holding them with
 //! their host modes, as the scan's export path does, so the tarball's

@@ -724,6 +724,7 @@ The mirror is moved out of the directory first, so the glob lists only the other
       g1=$(getent group appsvc | cut -d: -f3); \
       [ -n "$u1" ] && [ -n "$u2" ] && [ -n "$g1" ] \
         || { echo "inspectah: appsvc.conf override: an account is missing from the image" >&2; exit 1; }; \
+      mkdir -p /etc/sysusers.d; \
       awk -v users="appsvc=$u1 appwork=$u2" -v groups="appsvc=$g1" ' \
         BEGIN { nu = split(users, a, " "); for (i = 1; i <= nu; i++) { split(a[i], kv, "="); u[kv[1]] = kv[2] }; \
                 ng = split(groups, b, " "); for (i = 1; i <= ng; i++) { split(b[i], kv, "="); g[kv[1]] = kv[2]; order[i] = kv[1] } } \
@@ -736,7 +737,7 @@ The mirror is moved out of the directory first, so the glob lists only the other
     fi
 ```
 
-File names are `SysusersFileName`s and account names `AccountName`s, so neither can leave its operand. A declaration whose file is `SysusersFile::Refused` gets no override and a row saying the id is not pinned on hosts that lack the account. Assigning `$3` rejoins the fields with single spaces; `systemd-sysusers` splits on whitespace and reads a quoted GECOS as one field, so only runs of spaces inside a quoted GECOS change, which is cosmetic.
+The `mkdir -p` is there because the RHEL 9 and RHEL 10 `systemd` packages do not ship `/etc/sysusers.d` (measured on `ubi9` and `ubi10` builds, systemd `v252` and `v257`; R12 confirms it on `rhel-bootc`). File names are `SysusersFileName`s and account names `AccountName`s, so neither can leave its operand. A declaration whose file is `SysusersFile::Refused` gets no override and a row saying the id is not pinned on hosts that lack the account. Assigning `$3` rejoins the fields with single spaces; `systemd-sysusers` splits on whitespace and reads a quoted GECOS as one field, so only runs of spaces inside a quoted GECOS change, which is cosmetic.
 
 **What the override is.** A same-named file in `/etc/sysusers.d` replaces the `/usr/lib/sysusers.d` one whole: `systemd-sysusers` lists `CONF_PATHS` in the order `/etc`, `/run`, `/usr/local/lib`, `/usr/lib` and skips any later file whose name it has seen ("Skipping overridden file" in `conf-files.c`), at systemd `v252` (RHEL 9) and `v257` (RHEL 10), and `sysusers.d(5)` says so at both (image-mode review; § 12 Q7). So the override is a whole-file replacement of the package's file, current as of the build. It is regenerated from the package's current file on every build, so a package update reaches it at the next build, and it lands in the image's `/etc` as a file the host has not modified, so it follows later images. On a host where someone edits it, it stops following the image (rule 9) and from then on masks every later change to the package's own file, not only the id: new accounts, memberships, a changed home. Each override is a notice row that says this. A host-side fix was rejected: editing `/etc` on hosts freezes those files against later images (rule 9). Decision 13.10.
 
