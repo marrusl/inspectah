@@ -78,9 +78,8 @@ RUN for p in /opt/app/helper; do \
  && chmod 4755 /opt/app/helper
 
 # === /var directory provisioning ===
-# /var directories with known ownership/mode provisioned via tmpfiles.d
+# /var directories provisioned via tmpfiles.d
 COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf
-RUN mkdir -p /var/lib/unread
 
 # === Validate bootc compatibility ===
 RUN bootc container lint

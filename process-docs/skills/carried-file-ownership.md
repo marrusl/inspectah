@@ -137,6 +137,34 @@ right after the users block, from the plan alone:
 - A `RefusedPath` row is a `# FIXME:` through `sanitize_for_comment`;
   no command names the path.
 
+## `/var` lines
+
+`/var` ownership reaches a host only as `d` lines in
+`/usr/lib/tmpfiles.d/inspectah-var.conf`, never as image content: bootc
+unpacks `/var` content at install only, while a `d` line sets owner and
+mode on every boot. `var_conf` (`render/containerfile.rs`) writes one line
+per provisioned directory from the plan's `var_lines`, and nothing else:
+
+- **Sorted by path**, so a kept parent precedes its leaf
+  (`/var/lib/pgsql` before `/var/lib/pgsql/data`). The plan keeps scan
+  order; the renderer sorts.
+- **Fields from the subjects** (`Subject::tmpfiles_field`): names for
+  `Root`, `ByName` and `ByNumber { via: Provisioning }`, since
+  provisioning creates local accounts before first boot; the number for
+  `ByNumber { via: Directory }`, which tmpfiles may not resolve before the
+  directory service answers; `root` for a fallback. There is no numeric
+  fallback.
+- **Create-only for `Unknown`.** A directory whose `stat` failed gets
+  `d <path> :0700 :root :root -`: the `:` prefix (systemd `v252`) applies
+  each field only when the line creates the directory, so a fresh install
+  gets `0700 root:root` and an existing directory keeps its owner. It is
+  never a `RUN mkdir`, and its fallback is a `VarFallback` row.
+- **`Unresolved` stays out of the plan.** The export does not provision
+  such a directory, so the plan creates no account for it; its commented
+  `#d` line takes fields from `resolve_tmpfiles_ownership`, which names an
+  account only when the users block or a carried package's scriptlets
+  create it, and writes `root` otherwise.
+
 ## Where the notice reads
 
 A path's own facts are its `notes` (fallback per subject, clamp,

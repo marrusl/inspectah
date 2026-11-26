@@ -2,12 +2,9 @@
 source: crates/pipeline/tests/landing2_render_unchanged.rs
 expression: text
 ---
-# account 'appsvc' not guaranteed in image
-d /var/lib/appsvc 0750 1001 1001 -
-# account 'appsvc' not guaranteed in image
-d /var/lib/shared/cache 0770 1001 1002 -
-# account 'svcsys' not guaranteed in image
-d /var/lib/svcsys 0700 985 985 -
+d /var/lib/appsvc 0750 appsvc appsvc -
+d /var/lib/orphan 0700 root root -
 d /var/lib/plain 0755 root root -
-# account 'UNKNOWN' not guaranteed in image
-d /var/lib/orphan 0700 5000 5000 -
+d /var/lib/shared/cache 0770 appsvc appgrp -
+d /var/lib/svcsys 0700 svcsys svcsys -
+d /var/lib/unread :0700 :root :root -

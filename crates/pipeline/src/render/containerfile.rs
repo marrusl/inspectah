@@ -39,7 +39,7 @@ use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
     Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, PlannedPath,
-    Subject, SystemAccount, SysusersOverride,
+    Subject, SystemAccount, SysusersOverride, VarLine,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -51,7 +51,7 @@ use super::unit_plan::{
     manual_follow_up_line, plan_units, systemctl_lines, unit_state_lines,
 };
 use super::users::ContainerfileUserPlan;
-use super::var_dirs::{EffectiveBacking, UnresolvedReason, effective_var_backing};
+use super::var_dirs::{EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing};
 
 /// Human-readable label for a `DegradationReason`.
 fn degradation_reason_label(reason: &DegradationReason) -> &'static str {
@@ -274,8 +274,8 @@ fn render_containerfile_inner(
     // 12. Secrets comments
     lines.extend(secrets_comment_lines(snap));
 
-    // 12b. /var directory provisioning (tmpfiles.d + mkdir fallback)
-    let tmpfiles_staged = render_tmpfiles_conf(snap).is_some();
+    // 12b. /var directory provisioning (tmpfiles.d)
+    let tmpfiles_staged = var_conf(snap, &ownership).is_some();
     lines.extend(var_dir_section_lines(snap, tmpfiles_staged));
 
     // 13. Epilogue
@@ -2558,49 +2558,51 @@ pub(crate) fn rpm_provided_accounts(
     (accounts, replicated)
 }
 
-/// Resolve ownership fields for a tmpfiles.d entry.
+/// Owner and group fields for the commented `#d` line of an `Unresolved`
+/// directory.
 ///
-/// Returns `(owner, group, comment)`. Comments go on a separate line above the
-/// entry; never inline per tmpfiles.d best practice.
+/// A provisioned directory's line takes its fields from the ownership
+/// plan (§ 5.6). An `Unresolved` one is not provisioned: the plan has no
+/// line for it and creates no account for it, because the base may create
+/// the directory and its owner itself. Its line is inert until the
+/// operator uncomments it, and names an account only when the image is
+/// sure to have it.
 ///
 /// Resolution order (first match wins):
 /// 1. Root (UID 0) -> `root root`
 /// 2. Account materialized via useradd -> name; its group by name only
 ///    when the users plan guarantees that group, else the numeric gid
-/// 3. Account created by a replicated RPM -> name + package comment
-///    (uses KNOWN_PACKAGE_ACCOUNTS mapping for package!=account cases,
-///    plus direct package-name==account-name match as fallback); its
-///    group by name only when it is the account's own same-named group
-///    or the users plan guarantees it, else the numeric gid
-/// 4. Name available but not guaranteed -> numeric UID:GID + warning comment
-/// 5. Name unavailable -> numeric UID:GID
+/// 3. Account created by a replicated RPM -> name (uses
+///    KNOWN_PACKAGE_ACCOUNTS mapping for package!=account cases, plus
+///    direct package-name==account-name match as fallback); its group by
+///    name only when it is the account's own same-named group or the
+///    users plan guarantees it, else the numeric gid
+/// 4. Anything else -> `root root`, the fallback
 fn resolve_tmpfiles_ownership(
     owner: &AccountRef,
     group: &AccountRef,
     users_plan: &ContainerfileUserPlan,
     rpm_accounts: &std::collections::HashMap<String, String>,
     replicated_rpms: &std::collections::HashSet<String>,
-) -> (ExportToken, ExportToken, String) {
+) -> (ExportToken, ExportToken) {
     let uid = owner.id();
     let gid = group.id();
+    let root = || {
+        (
+            known_token(DEFAULT_VAR_DIR_OWNER),
+            known_token(DEFAULT_VAR_DIR_OWNER),
+        )
+    };
 
     // Case 1: root
     if uid == 0 {
-        return (
-            known_token(DEFAULT_VAR_DIR_OWNER),
-            known_token(DEFAULT_VAR_DIR_OWNER),
-            String::new(),
-        );
+        return root();
     }
 
-    // The two names come off the scanned host and reach both a
-    // tmpfiles.d field and a comment, and nothing upstream checks
-    // either. A name the allowlist refuses is treated as a name the
-    // scan never captured, which routes it to the numeric fallback the
-    // later cases already use: the same ownership, written the way this
-    // function already writes it when `stat` reported no name. An id the
-    // host has no name for reads as `stat` printed it, `UNKNOWN`, so the
-    // comment names it as it always did.
+    // The two names come off the scanned host and reach a tmpfiles.d
+    // field, and nothing upstream checks either. A name the allowlist
+    // refuses is treated as a name the scan never captured, which routes
+    // it to the fallback.
     let owner_name = proved_account_name(Some(owner.stat_name()));
     let group_name = proved_account_name(Some(group.stat_name()));
 
@@ -2623,7 +2625,7 @@ fn resolve_tmpfiles_ownership(
         } else {
             numeric_token(gid)
         };
-        return (known_token(owner_name), group, String::new());
+        return (known_token(owner_name), group);
     }
 
     // Case 3: RPM-provided user (package scriptlets create the account)
@@ -2641,7 +2643,7 @@ fn resolve_tmpfiles_ownership(
                 }
             });
 
-        if let Some(pkg) = providing_package {
+        if providing_package.is_some() {
             // The package proves the account and the group it creates with
             // it, the account's own name; both are written by name and get
             // the ids the image's package gives them. Any other group the
@@ -2653,25 +2655,12 @@ fn resolve_tmpfiles_ownership(
             } else {
                 numeric_token(gid)
             };
-            return (
-                known_token(owner_name),
-                group,
-                format!("created by package: {pkg}"),
-            );
+            return (known_token(owner_name), group);
         }
     }
 
-    // Case 4: name known but not guaranteed in the image
-    if !owner_name.is_empty() {
-        return (
-            numeric_token(uid),
-            numeric_token(gid),
-            format!("account '{owner_name}' not guaranteed in image"),
-        );
-    }
-
-    // Case 5: no name available
-    (numeric_token(uid), numeric_token(gid), String::new())
+    // Case 4: no account the image is sure to have, the fallback
+    root()
 }
 
 /// An account name the export may write, or `""` when the scan captured
@@ -2679,7 +2668,7 @@ fn resolve_tmpfiles_ownership(
 ///
 /// A refusal is deliberately indistinguishable from an absence here:
 /// both mean the renderer has no usable name and both route to the same
-/// numeric fallback, so neither needs a branch of its own.
+/// fallback, so neither needs a branch of its own.
 fn proved_account_name(name: Option<&str>) -> &str {
     match name {
         Some(name) if ExportToken::parse(name).is_ok() => name,
@@ -2718,30 +2707,43 @@ const DEFAULT_VAR_DIR_OWNER: &str = "root";
 /// `creator` is host-sourced in every case the caller can reach: a
 /// tmpfiles.d fragment path, a unit filename, or a package name, each an
 /// unrestricted `String` inside `VarDirBacking`. This comment goes into
-/// both `inspectah-var.conf` and the Containerfile, and on both surfaces
-/// a newline ends the comment and promotes the rest to a directive, so
-/// it is escaped rather than refused: a comment that only labels cannot
-/// execute once its newline is gone, and refusing would cost the
-/// operator the reason for a line they are being asked to act on.
+/// `inspectah-var.conf`, where a newline ends the comment and promotes
+/// the rest to a directive, so it is escaped rather than refused: a
+/// comment that only labels cannot execute once its newline is gone, and
+/// refusing would cost the operator the reason for a line they are being
+/// asked to act on.
 fn lost_creator_comment(path: &ExportPath, creator: &str) -> String {
     let path = path.as_str();
     let creator = super::language_packages::sanitize_for_comment(creator);
     format!("# {path}: created on the host by {creator}, which this export does not carry")
 }
 
-/// The `RUN` that makes a provisioned directory the scan captured no mode
-/// for.
+/// The tmpfiles.d prefix that makes a mode, user or group field apply
+/// only when the line creates the directory (systemd `v252`, § 12 Q6).
+const CREATE_ONLY: &str = ":";
+
+/// The active `d` line for a provisioned directory, from its plan line
+/// (§ 5.6).
 ///
-/// This is a shell-form `RUN`: `/bin/sh -c` runs it as root at image
-/// build time and nothing quotes the operand. It takes an [`ExportPath`]
-/// rather than a `&str` so a path that did not pass the allowlist cannot
-/// reach it, which is the same guarantee `StagedName` gives the repo-less
-/// `COPY`/`RUN` pair.
-fn mkdir_line(path: &ExportPath) -> String {
-    format!("RUN mkdir -p {}", path.as_str())
+/// Every field is a proved type: the path an [`ExportPath`], the mode a
+/// [`Mode`], and the owner and group a `root`, a validated account name
+/// or a number ([`Subject::tmpfiles_field`]). tmpfiles.d records are
+/// newline-separated and their fields whitespace-separated, so an
+/// unproved value in any field could end the record. A create-only line
+/// prefixes all three of mode, user and group.
+fn var_dir_line(path: &ExportPath, line: &VarLine) -> String {
+    let prefix = if line.create_only { CREATE_ONLY } else { "" };
+    format!(
+        "d {} {prefix}{} {prefix}{} {prefix}{} -",
+        path.as_str(),
+        line.mode,
+        line.owner.tmpfiles_field(),
+        line.group.tmpfiles_field()
+    )
 }
 
-/// The active tmpfiles.d `d` entry for a provisioned directory.
+/// The tmpfiles.d `d` entry an `Unresolved` directory's commented line
+/// carries.
 ///
 /// Every operand is a proved type for the same reason: tmpfiles.d
 /// records are newline-separated and their fields whitespace-separated,
@@ -2768,8 +2770,8 @@ fn tmpfiles_dir_line(
 const REFUSED_PATH_REASON: &str =
     "its path has characters this export will not write into a build instruction";
 
-/// The line a directory renders in place of its `RUN` or its `d` entry
-/// when one of its own fields is refused.
+/// The line a directory renders in place of its `d` entry when one of
+/// its own fields is refused.
 ///
 /// Rejection is rejection: there is no sanitized form of a path that
 /// names the directory the host had, and no stand-in for a mode that is
@@ -2808,7 +2810,7 @@ fn unresolved_fixme_lines(
 ) -> Vec<String> {
     let (mode, owner, group) = match &d.ownership {
         Ownership::Recorded { owner, group, mode } => {
-            let (owner, group, _) =
+            let (owner, group) =
                 resolve_tmpfiles_ownership(owner, group, users_plan, rpm_accounts, replicated_rpms);
             (mode_token(*mode), owner, group)
         }
@@ -2833,56 +2835,46 @@ fn unresolved_fixme_lines(
 /// Generate tmpfiles.d conf content for the /var directories this export
 /// has to provision or cannot resolve.
 ///
-/// `Provision` with mode data gets an active `d` line, preceded by the
-/// lost-creator comment when the verdict named a creator the export
-/// drops. `Unresolved` gets the two-line FIXME and no active line.
-/// `Carried` gets nothing: a creator the export carries already makes
-/// the directory, and a second `d` line would duplicate it.
+/// `Provision` gets an active `d` line from the ownership plan's
+/// `var_lines`, preceded by the lost-creator comment when the verdict
+/// named a creator the export drops; a directory whose ownership the scan
+/// could not read gets the plan's create-only line. `Unresolved` gets the
+/// two-line FIXME and no active line. `Carried` gets nothing: a creator
+/// the export carries already makes the directory, and a second `d` line
+/// would duplicate it.
 ///
-/// Returns `None` when no directory produces a line. `Provision`
-/// directories without mode data are skipped here and handled by
-/// `var_dir_section_lines()` as `RUN mkdir -p` fallback, so a single
-/// snapshot can produce BOTH a tmpfiles.d conf AND `RUN mkdir` lines.
+/// Returns `None` when no directory produces a line.
 pub(crate) fn render_tmpfiles_conf(snap: &InspectionSnapshot) -> Option<String> {
+    var_conf(snap, &OwnershipPlan::from_snapshot(snap))
+}
+
+/// [`render_tmpfiles_conf`] for a render that already holds its plan.
+fn var_conf(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
     let storage = snap.storage.as_ref()?;
     let users_plan = ContainerfileUserPlan::from_snapshot(snap);
     let (rpm_accounts, replicated_rpms) = collect_rpm_provided_accounts(snap);
+    let var_lines: std::collections::HashMap<&str, &VarLine> = plan
+        .var_lines
+        .iter()
+        .map(|line| (line.path.as_str(), line))
+        .collect();
     let mut lines = Vec::new();
 
-    for (d, outcome) in storage
-        .var_directories
-        .iter()
-        .zip(effective_var_backing(snap))
-    {
-        debug_assert_eq!(d.path, outcome.path);
+    for (d, outcome) in var_dirs_by_path(storage, snap) {
         match &outcome.outcome {
             EffectiveBacking::Carried => {}
             EffectiveBacking::Provision { lost } => {
-                // Per-directory: skip directories whose ownership the scan
-                // could not read. These get RUN mkdir fallback in
-                // var_dir_section_lines().
-                let Ownership::Recorded { owner, group, mode } = &d.ownership else {
-                    continue;
-                };
                 let Ok(path) = ExportPath::parse(&d.path) else {
                     lines.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
                     continue;
                 };
-                let mode = mode_token(*mode);
                 if let Some(creator) = lost {
                     lines.push(lost_creator_comment(&path, creator));
                 }
-                let (owner, group, comment) = resolve_tmpfiles_ownership(
-                    owner,
-                    group,
-                    &users_plan,
-                    &rpm_accounts,
-                    &replicated_rpms,
-                );
-                if !comment.is_empty() {
-                    lines.push(format!("# {comment}"));
-                }
-                lines.push(tmpfiles_dir_line(&path, &mode, &owner, &group));
+                let line = var_lines
+                    .get(d.path.as_str())
+                    .expect("the plan has a line for every provisioned directory");
+                lines.push(var_dir_line(&path, line));
             }
             EffectiveBacking::Unresolved { creator, reason } => {
                 let Ok(path) = ExportPath::parse(&d.path) else {
@@ -2909,6 +2901,25 @@ pub(crate) fn render_tmpfiles_conf(snap: &InspectionSnapshot) -> Option<String> 
     Some(super::comment::join_lines(&lines) + "\n")
 }
 
+/// Every `/var` directory with its verdict, sorted by path (§ 5.6), so a
+/// kept parent's line precedes its leaf's.
+fn var_dirs_by_path<'a>(
+    storage: &'a inspectah_core::types::storage::StorageSection,
+    snap: &InspectionSnapshot,
+) -> Vec<(
+    &'a inspectah_core::types::storage::VarDirectory,
+    VarDirOutcome,
+)> {
+    let mut dirs: Vec<_> = storage
+        .var_directories
+        .iter()
+        .zip(effective_var_backing(snap))
+        .inspect(|(d, outcome)| debug_assert_eq!(d.path, outcome.path))
+        .collect();
+    dirs.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
+    dirs
+}
+
 fn var_dir_section_lines(snap: &InspectionSnapshot, tmpfiles_staged: bool) -> Vec<String> {
     let storage = match &snap.storage {
         Some(s) => s,
@@ -2920,51 +2931,29 @@ fn var_dir_section_lines(snap: &InspectionSnapshot, tmpfiles_staged: bool) -> Ve
     let mut body = Vec::new();
 
     if tmpfiles_staged {
-        body.push("# /var directories with known ownership/mode provisioned via tmpfiles.d".into());
+        body.push("# /var directories provisioned via tmpfiles.d".into());
         body.push(
             "COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf"
                 .into(),
         );
     }
 
-    for (d, outcome) in storage
-        .var_directories
-        .iter()
-        .zip(effective_var_backing(snap))
-    {
-        debug_assert_eq!(d.path, outcome.path);
-        match &outcome.outcome {
-            EffectiveBacking::Carried => {}
-            // Fallback: RUN mkdir for provisioned dirs WITHOUT
-            // ownership/mode data. The rest are in the tmpfiles.d conf.
-            EffectiveBacking::Provision { lost }
-                if matches!(d.ownership, Ownership::Unknown { .. }) =>
-            {
-                let Ok(path) = ExportPath::parse(&d.path) else {
-                    body.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
-                    continue;
-                };
-                if let Some(creator) = lost {
-                    body.push(lost_creator_comment(&path, creator));
-                }
-                body.push(mkdir_line(&path));
-            }
-            EffectiveBacking::Provision { .. } => {}
-            EffectiveBacking::Unresolved { creator, reason } => {
-                let Ok(path) = ExportPath::parse(&d.path) else {
-                    body.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
-                    continue;
-                };
-                body.extend(unresolved_fixme_lines(
-                    d,
-                    &path,
-                    creator,
-                    *reason,
-                    &users_plan,
-                    &rpm_accounts,
-                    &replicated_rpms,
-                ));
-            }
+    for (d, outcome) in var_dirs_by_path(storage, snap) {
+        // A provisioned directory's line is in the tmpfiles.d conf.
+        if let EffectiveBacking::Unresolved { creator, reason } = &outcome.outcome {
+            let Ok(path) = ExportPath::parse(&d.path) else {
+                body.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
+                continue;
+            };
+            body.extend(unresolved_fixme_lines(
+                d,
+                &path,
+                creator,
+                *reason,
+                &users_plan,
+                &rpm_accounts,
+                &replicated_rpms,
+            ));
         }
     }
 
@@ -7914,14 +7903,17 @@ RUN dnf install -y \
         assert!(render_tmpfiles_conf(&snap).is_none());
     }
 
+    /// A directory whose ownership the scan could not read gets a
+    /// create-only line: an existing directory keeps its owner and mode.
     #[test]
-    fn tmpfiles_conf_none_when_no_mode_data() {
+    fn tmpfiles_conf_create_only_when_no_mode_data() {
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
             var_directories: vec![var_dir("/var/lib/myapp", VarDirBacking::Unbacked)],
             ..Default::default()
         });
-        assert!(render_tmpfiles_conf(&snap).is_none());
+        let content = render_tmpfiles_conf(&snap).expect("a create-only line");
+        assert_eq!(content, "d /var/lib/myapp :0700 :root :root -\n");
     }
 
     #[test]
@@ -7977,38 +7969,11 @@ RUN dnf install -y \
         assert!(!content.contains('#'));
     }
 
+    /// An account the ownership section does not record falls back to
+    /// `root`, with the group bits cleared, and the line carries no
+    /// comment: the fallback is a notice row.
     #[test]
-    fn tmpfiles_conf_rpm_provided_user() {
-        let mut snap = InspectionSnapshot::new();
-        snap.storage = Some(StorageSection {
-            var_directories: vec![var_dir_with_mode(
-                "/var/lib/nginx",
-                "0700",
-                996,
-                996,
-                Some("nginx"),
-                Some("nginx"),
-            )],
-            ..Default::default()
-        });
-        snap.rpm = Some(RpmSection {
-            packages_added: vec![PackageEntry {
-                name: "nginx".into(),
-                state: PackageState::Added,
-                disposition: FindingKind::included(),
-                source_repo: "appstream".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
-        assert!(content.contains("# created by package: nginx"));
-        assert!(content.contains("d /var/lib/nginx 0700 nginx nginx -"));
-    }
-
-    #[test]
-    fn tmpfiles_conf_unguaranteed_name_uses_numeric() {
+    fn tmpfiles_conf_unrecorded_account_falls_back() {
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
             var_directories: vec![var_dir_with_mode(
@@ -8021,23 +7986,14 @@ RUN dnf install -y \
             )],
             ..Default::default()
         });
-        // No RPMs replicated, no user materialization
         let content = render_tmpfiles_conf(&snap).expect("should produce content");
-        assert!(
-            content.contains("# account 'someapp' not guaranteed in image"),
-            "must have warning comment: {content}"
-        );
-        assert!(
-            content.contains("d /var/lib/someapp 0750 500 500 -"),
-            "must use numeric UID:GID: {content}"
-        );
+        assert_eq!(content, "d /var/lib/someapp 0700 root root -\n");
     }
 
+    /// A name the export will not write falls back like an unrecorded
+    /// one; nothing numeric reaches the line.
     #[test]
-    fn tmpfiles_conf_no_name_uses_numeric_no_comment() {
-        // A name the export will not write is no name: an id the host has
-        // no name for reads as `stat`'s `UNKNOWN` and is commented, as the
-        // landing2 render test shows.
+    fn tmpfiles_conf_refused_name_falls_back() {
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
             var_directories: vec![VarDirectory {
@@ -8049,8 +8005,7 @@ RUN dnf install -y \
         });
 
         let content = render_tmpfiles_conf(&snap).expect("should produce content");
-        assert_eq!(content, "d /var/lib/thing 0755 999 999 -\n");
-        assert!(!content.contains('#'), "no comment when no name available");
+        assert_eq!(content, "d /var/lib/thing 0705 root root -\n");
     }
 
     #[test]
@@ -8072,81 +8027,36 @@ RUN dnf install -y \
     }
 
     #[test]
-    fn tmpfiles_conf_comments_on_separate_lines() {
-        let mut snap = InspectionSnapshot::new();
-        snap.storage = Some(StorageSection {
-            var_directories: vec![var_dir_with_mode(
-                "/var/lib/orphan",
-                "0750",
-                1234,
-                1234,
-                Some("orphan"),
-                Some("orphan"),
-            )],
-            ..Default::default()
-        });
-
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
-        let lines: Vec<&str> = content.lines().collect();
-        assert_eq!(lines.len(), 2, "comment + entry = 2 lines");
-        assert!(
-            lines[0].starts_with('#'),
-            "first line must be a comment: {}",
-            lines[0]
-        );
-        assert!(
-            lines[1].starts_with("d "),
-            "second line must be the entry: {}",
-            lines[1]
-        );
-        // No inline comments
-        let entry_line = lines[1];
-        assert!(
-            !entry_line.contains('#'),
-            "no inline comments in tmpfiles.d entries"
-        );
-    }
-
-    #[test]
     fn tmpfiles_mixed_output_three_dirs() {
-        // Critical mixed-data test from the brief:
         // 3 unbacked dirs:
         //   1. full metadata (mode + owner) -> tmpfiles entry
-        //   2. mode but no owner name -> tmpfiles with numeric fallback
-        //   3. no mode at all -> RUN mkdir fallback
+        //   2. mode but no owner name -> tmpfiles entry, owner fallback
+        //   3. no mode at all -> create-only tmpfiles entry
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
             var_directories: vec![
                 // Dir 1: full metadata, root-owned
                 var_dir_with_mode("/var/lib/full", "0755", 0, 0, Some("root"), Some("root")),
-                // Dir 2: mode present, no owner name -> numeric
+                // Dir 2: mode present, no owner name -> fallback
                 VarDirectory {
                     path: "/var/lib/numeric".into(),
                     ownership: stat_ownership("0700", 500, 500, None, None),
                     backing: Some(VarDirBacking::Unbacked),
                 },
-                // Dir 3: no mode -> mkdir fallback
+                // Dir 3: no mode -> create-only
                 var_dir("/var/lib/nomode", VarDirBacking::Unbacked),
             ],
             ..Default::default()
         });
 
-        // Verify tmpfiles conf has entries for dir 1 and dir 2
         let content = render_tmpfiles_conf(&snap).expect("should produce content");
-        assert!(
-            content.contains("d /var/lib/full 0755 root root -"),
-            "dir 1 must be in tmpfiles"
-        );
-        assert!(
-            content.contains("d /var/lib/numeric 0700 500 500 -"),
-            "dir 2 must be in tmpfiles with numeric"
-        );
-        assert!(
-            !content.contains("/var/lib/nomode"),
-            "dir 3 must NOT be in tmpfiles"
+        assert_eq!(
+            content,
+            "d /var/lib/full 0755 root root -\n\
+             d /var/lib/nomode :0700 :root :root -\n\
+             d /var/lib/numeric 0700 root root -\n"
         );
 
-        // Verify the Containerfile renders 1 RUN mkdir for dir 3 and a COPY for tmpfiles
         let output = render_containerfile(&snap, None, None);
         assert!(
             output.contains(
@@ -8154,18 +8064,7 @@ RUN dnf install -y \
             ),
             "must have COPY for tmpfiles.d: {output}"
         );
-        assert!(
-            output.contains("RUN mkdir -p /var/lib/nomode"),
-            "dir 3 must get RUN mkdir fallback"
-        );
-        assert!(
-            !output.contains("RUN mkdir -p /var/lib/full"),
-            "dir 1 must NOT get RUN mkdir (handled by tmpfiles)"
-        );
-        assert!(
-            !output.contains("RUN mkdir -p /var/lib/numeric"),
-            "dir 2 must NOT get RUN mkdir (handled by tmpfiles)"
-        );
+        assert!(!output.contains("RUN mkdir"), "no RUN mkdir: {output}");
     }
 
     #[test]
@@ -8195,7 +8094,7 @@ RUN dnf install -y \
     }
 
     #[test]
-    fn var_dir_none_have_mode_no_tmpfiles() {
+    fn var_dir_none_have_mode_create_only_lines() {
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
             var_directories: vec![
@@ -8207,20 +8106,20 @@ RUN dnf install -y \
 
         let output = render_containerfile(&snap, None, None);
         assert!(
-            !output.contains("tmpfiles"),
-            "no tmpfiles references when no mode data"
+            output.contains("COPY config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+            "must emit COPY: {output}"
         );
-        assert!(output.contains("RUN mkdir -p /var/lib/a"));
-        assert!(output.contains("RUN mkdir -p /var/lib/b"));
+        assert!(!output.contains("RUN mkdir"), "no RUN mkdir: {output}");
+        assert_eq!(
+            render_tmpfiles_conf(&snap).expect("create-only lines"),
+            "d /var/lib/a :0700 :root :root -\nd /var/lib/b :0700 :root :root -\n"
+        );
     }
 
-    /// A `/var` path the export has to provision reaches two emissions
-    /// nothing validated: a shell-form `RUN mkdir -p` when the scan
-    /// captured no mode, and a tmpfiles.d `d` line when it did. The
-    /// first is the dangerous one -- `/bin/sh -c` reads `;` as a command
-    /// separator at image build time, as root -- and the second lets a
-    /// newline add a directive of its own. Neither emission may carry a
-    /// path the allowlist refuses.
+    /// A `/var` path the export has to provision reaches a tmpfiles.d
+    /// `d` line, whether or not the scan read its mode, where a newline
+    /// would add a directive of its own. No `RUN` names one, and no line
+    /// carries a path the allowlist refuses.
     #[test]
     fn var_dir_refused_path_reaches_neither_emission() {
         const SHELL_PATH: &str = "/var/lib/app;id";
@@ -8242,12 +8141,11 @@ RUN dnf install -y \
                 .any(|l| l.starts_with("RUN ") && l.contains("app;id")),
             "a path with a command separator must not reach a RUN: {output}"
         );
-        assert!(
-            output.contains("# FIXME: create /var/lib/app;id by hand"),
-            "the refusal must name the directory it skipped: {output}"
-        );
-
         let conf = render_tmpfiles_conf(&snap).expect("the refusal lines are content");
+        assert!(
+            conf.contains("# FIXME: create /var/lib/app;id by hand"),
+            "the refusal must name the directory it skipped: {conf}"
+        );
         assert!(
             !conf.lines().any(|l| l.starts_with("d /etc/shadow")),
             "a newline in a path must not add a directive: {conf}"
@@ -8356,11 +8254,8 @@ RUN dnf install -y \
     /// the whole active-line set of each artifact, because that is the
     /// only form that covers the field nobody listed.
     ///
-    /// The owner and the group need separate directories, which is the
-    /// correction to the first version of this test. Poisoning both at
-    /// once proves less than it looks: the refused owner falls through
-    /// to the numeric branch, which emits a numeric group too, and the
-    /// group's own check is never reached. `/var/lib/bad-group` keeps a
+    /// The owner and the group need separate directories, so that each
+    /// fallback is reached on its own. `/var/lib/bad-group` keeps a
     /// guaranteed owner so that the group is the only field in doubt.
     #[test]
     fn var_dir_hostile_fields_add_no_directive() {
@@ -8378,8 +8273,7 @@ RUN dnf install -y \
         use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 
         let mut snap = InspectionSnapshot::new();
-        // `appone` reaches case 2 of `resolve_tmpfiles_ownership`, which
-        // is the only path on which the group field is read at all.
+        // `appone` is in the users block, so it is written by name.
         snap.users_groups = Some(UserGroupSection {
             local_user_delivery: LocalUserDelivery::Image,
             users: vec![serde_json::json!({
@@ -8436,22 +8330,19 @@ RUN dnf install -y \
             ..Default::default()
         });
 
-        let conf = render_tmpfiles_conf(&snap).expect("four of the five produce lines");
+        let conf = render_tmpfiles_conf(&snap).expect("every directory produces a line");
         assert_eq!(
             active_lines(&conf),
             vec![
-                // The refused mode takes the whole line with it; a
-                // substituted default would be a guess the operator
-                // could not tell from a reading.
-                //
-                // A refused owner degrades both fields, because the
-                // numeric branch is what the renderer already uses when
-                // it has no name. A refused group degrades only itself,
-                // and that is the case the first version of this test
-                // could not reach.
-                "d /var/lib/bad-owner 0750 1001 1001 -",
-                "d /var/lib/bad-group 0751 appone 1001 -",
                 "d /var/lib/bad-creator 0700 root root -",
+                // A refused group falls back to `root` alone, with its
+                // bits cleared.
+                "d /var/lib/bad-group 0701 appone root -",
+                // A refused mode is no mode: the scan could not read the
+                // directory, so its line is create-only.
+                "d /var/lib/bad-mode :0700 :root :root -",
+                // A refused owner falls back to `root` alone.
+                "d /var/lib/bad-owner 0750 root appone -",
                 // The payload puts a `/` in the declaring path, so the
                 // parent is no longer a system unit directory and the
                 // declarer is not a unit the manager would load. The
@@ -8460,7 +8351,7 @@ RUN dnf install -y \
                 // record rather than from the creator.
                 "d /var/lib/bad-unit 0755 root root -",
             ],
-            "the conf executes exactly the four directives it intends: {conf}"
+            "the conf executes exactly the five directives it intends: {conf}"
         );
 
         let output = render_containerfile(&snap, None, None);
@@ -8548,10 +8439,12 @@ RUN dnf install -y \
         assert!(!content.contains("/var/cache"), "carried dir excluded");
     }
 
-    // --- tmpfiles ownership resolution tests ---
+    // --- Unresolved commented-line ownership tests ---
 
-    /// Helper: build a snapshot with specific packages and a var directory owned
-    /// by the given user, then render tmpfiles.d and return the output.
+    /// Helper: build a snapshot with specific packages and an `Unresolved`
+    /// var directory owned by the given user (its creator's package is
+    /// neither carried nor ruled out), then render tmpfiles.d and return
+    /// the output.
     fn tmpfiles_for_owner_and_packages(
         owner_name: &str,
         group_name: &str,
@@ -8576,14 +8469,19 @@ RUN dnf install -y \
             ..Default::default()
         });
         snap.storage = Some(StorageSection {
-            var_directories: vec![var_dir_with_mode(
-                "/var/lib/testdir",
-                "0755",
-                uid,
-                gid,
-                Some(owner_name),
-                Some(group_name),
-            )],
+            var_directories: vec![VarDirectory {
+                backing: Some(VarDirBacking::RpmOwned {
+                    package: "vendor-dirs".into(),
+                }),
+                ..var_dir_with_mode(
+                    "/var/lib/testdir",
+                    "0755",
+                    uid,
+                    gid,
+                    Some(owner_name),
+                    Some(group_name),
+                )
+            }],
             ..Default::default()
         });
         render_tmpfiles_conf(&snap)
@@ -8596,12 +8494,8 @@ RUN dnf install -y \
             tmpfiles_for_owner_and_packages("postgres", "postgres", 26, 26, &["postgresql-server"])
                 .expect("should produce tmpfiles content");
         assert!(
-            content.contains("postgres postgres"),
+            content.contains("#d /var/lib/testdir 0755 postgres postgres -"),
             "must use symbolic name 'postgres', got: {content}"
-        );
-        assert!(
-            content.contains("created by package: postgresql-server"),
-            "comment must name the providing package, got: {content}"
         );
     }
 
@@ -8611,12 +8505,8 @@ RUN dnf install -y \
         let content = tmpfiles_for_owner_and_packages("named", "named", 25, 25, &["bind"])
             .expect("should produce tmpfiles content");
         assert!(
-            content.contains("named named"),
+            content.contains("#d /var/lib/testdir 0755 named named -"),
             "must use symbolic name 'named', got: {content}"
-        );
-        assert!(
-            content.contains("created by package: bind"),
-            "comment must name the providing package, got: {content}"
         );
     }
 
@@ -8627,12 +8517,8 @@ RUN dnf install -y \
             tmpfiles_for_owner_and_packages("mysql", "mysql", 27, 27, &["mariadb-server"])
                 .expect("should produce tmpfiles content");
         assert!(
-            content.contains("mysql mysql"),
+            content.contains("#d /var/lib/testdir 0755 mysql mysql -"),
             "must use symbolic name 'mysql', got: {content}"
-        );
-        assert!(
-            content.contains("created by package: mariadb-server"),
-            "comment must name mariadb-server, got: {content}"
         );
     }
 
@@ -8642,27 +8528,19 @@ RUN dnf install -y \
         let content = tmpfiles_for_owner_and_packages("nginx", "nginx", 997, 995, &["nginx"])
             .expect("should produce tmpfiles content");
         assert!(
-            content.contains("nginx nginx"),
+            content.contains("#d /var/lib/testdir 0755 nginx nginx -"),
             "direct match must use symbolic name, got: {content}"
-        );
-        assert!(
-            content.contains("created by package: nginx"),
-            "comment must name the package, got: {content}"
         );
     }
 
     #[test]
-    fn tmpfiles_ownership_unknown_account_falls_through() {
-        // myapp is not in any mapping and not a package name — must use numeric UID:GID
+    fn tmpfiles_ownership_unknown_account_falls_back() {
+        // myapp is not in any mapping and not a package name: the fallback
         let content = tmpfiles_for_owner_and_packages("myapp", "myapp", 5000, 5000, &["httpd"])
             .expect("should produce tmpfiles content");
         assert!(
-            content.contains("5000 5000"),
-            "unknown account must fall through to numeric UID:GID, got: {content}"
-        );
-        assert!(
-            content.contains("not guaranteed"),
-            "must include warning comment, got: {content}"
+            content.contains("#d /var/lib/testdir 0755 root root -"),
+            "an account the image is not sure to have falls back to root, got: {content}"
         );
     }
 
@@ -8674,12 +8552,8 @@ RUN dnf install -y \
             tmpfiles_for_owner_and_packages("customd", "customd", 4999, 4999, &["custom-daemon"])
                 .expect("should produce tmpfiles content");
         assert!(
-            content.contains("4999 4999"),
-            "unmapped account must fall through to numeric, got: {content}"
-        );
-        assert!(
-            content.contains("not guaranteed"),
-            "must include warning comment, got: {content}"
+            content.contains("#d /var/lib/testdir 0755 root root -"),
+            "an unmapped account falls back to root, got: {content}"
         );
     }
 
@@ -10717,5 +10591,198 @@ mod account_block_tests {
                 .map(str::to_string)
                 .collect()
         }
+    }
+}
+
+/// § 5.6: `/var` directory lines in `inspectah-var.conf`, written from the
+/// ownership plan's `var_lines`.
+#[cfg(test)]
+mod var_line_tests {
+    use super::*;
+    use crate::render::ownership::{FallbackCause, Namespace, NoticeRow, OwnershipPlan};
+    use crate::render::safety::AccountName;
+    use inspectah_core::types::ownership::{
+        AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
+        OwnershipSection, UserLookup,
+    };
+    use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
+    use inspectah_core::types::users::UserGroupSection;
+
+    fn name(s: &str) -> AccountName {
+        AccountName::parse(s).expect("valid account name")
+    }
+
+    fn named(s: &str, id: u32) -> AccountRef {
+        AccountRef::Named { name: name(s), id }
+    }
+
+    fn recorded(owner: &str, id: u32, bits: u16) -> Ownership {
+        Ownership::Recorded {
+            owner: named(owner, id),
+            group: named(owner, id),
+            mode: Mode::new(bits).expect("valid mode"),
+        }
+    }
+
+    fn unknown() -> Ownership {
+        Ownership::Unknown {
+            reason: "stat failed".into(),
+        }
+    }
+
+    /// A host whose `/var` directories are all unbacked, so the export
+    /// provisions each one.
+    struct Host {
+        snap: InspectionSnapshot,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            let mut snap = InspectionSnapshot::new();
+            snap.ownership = Some(OwnershipSection::default());
+            snap.users_groups = Some(UserGroupSection::default());
+            snap.storage = Some(StorageSection::default());
+            Self { snap }
+        }
+
+        fn section(&mut self) -> &mut OwnershipSection {
+            self.snap.ownership.as_mut().expect("ownership section")
+        }
+
+        /// A user and its same-named primary group, from `source`.
+        fn account(mut self, user: &str, id: u32, source: AccountSource) -> Self {
+            self.section().users.insert(
+                name(user),
+                UserLookup::Found(HostUser {
+                    uid: id,
+                    primary_group: named(user, id),
+                    home: "/".into(),
+                    shell: "/sbin/nologin".into(),
+                    source,
+                    declared_by: None,
+                }),
+            );
+            self.section().groups.insert(
+                name(user),
+                GroupLookup::Found(HostGroup {
+                    gid: id,
+                    source,
+                    declared_by: None,
+                }),
+            );
+            self
+        }
+
+        /// A local user the users section lists, delivered by provisioning.
+        fn local_user(mut self, user: &str, id: u32) -> Self {
+            self.snap
+                .users_groups
+                .as_mut()
+                .expect("users section")
+                .users
+                .push(serde_json::json!({
+                    "name": user, "uid": id, "gid": id,
+                    "home": format!("/home/{user}"), "shell": "/bin/bash",
+                    "primary_group": user, "group_gids": {user: id},
+                    "supplementary_groups": []
+                }));
+            self.account(user, id, AccountSource::LocalFiles)
+        }
+
+        fn var(mut self, path: &str, ownership: Ownership) -> Self {
+            self.snap
+                .storage
+                .as_mut()
+                .expect("storage section")
+                .var_directories
+                .push(VarDirectory {
+                    path: path.into(),
+                    backing: Some(VarDirBacking::Unbacked),
+                    ownership,
+                });
+            self
+        }
+
+        fn conf(&self) -> String {
+            render_tmpfiles_conf(&self.snap).expect("the fragment has lines")
+        }
+
+        fn render(&self) -> String {
+            render_containerfile(&self.snap, None, None)
+        }
+
+        fn plan(&self) -> OwnershipPlan {
+            OwnershipPlan::from_snapshot(&self.snap)
+        }
+    }
+
+    /// T10 (render half): a kept parent's line comes before its leaf's,
+    /// whatever order the scan listed them in, across more than one base.
+    #[test]
+    fn t10_parent_line_first() {
+        let host = Host::new()
+            .account("postgres", 26, AccountSource::LocalFiles)
+            .account("appsvc", 985, AccountSource::LocalFiles)
+            .var("/var/lib/pgsql/data", recorded("postgres", 26, 0o700))
+            .var("/var/cache/app", recorded("appsvc", 985, 0o750))
+            .var("/var/lib/pgsql", recorded("postgres", 26, 0o700))
+            .var("/var/lib/app", recorded("appsvc", 985, 0o750));
+        assert_eq!(
+            host.conf(),
+            "d /var/cache/app 0750 appsvc appsvc -\n\
+             d /var/lib/app 0750 appsvc appsvc -\n\
+             d /var/lib/pgsql 0700 postgres postgres -\n\
+             d /var/lib/pgsql/data 0700 postgres postgres -\n"
+        );
+    }
+
+    /// T18: a recorded line names its accounts; an `Unknown` directory
+    /// gets a create-only line and a row, never a `RUN mkdir`.
+    #[test]
+    fn t18_lines() {
+        let host = Host::new()
+            .account("appsvc", 985, AccountSource::LocalFiles)
+            .var("/var/lib/unread", unknown())
+            .var("/var/lib/app", recorded("appsvc", 985, 0o750));
+        assert_eq!(
+            host.conf(),
+            "d /var/lib/app 0750 appsvc appsvc -\n\
+             d /var/lib/unread :0700 :root :root -\n"
+        );
+        let rows = host.plan().rows;
+        for namespace in [Namespace::User, Namespace::Group] {
+            assert!(
+                rows.contains(&NoticeRow::VarFallback {
+                    path: "/var/lib/unread".into(),
+                    namespace,
+                    cause: FallbackCause::StatFailed,
+                }),
+                "no {namespace:?} fallback row: {rows:?}"
+            );
+        }
+        let output = host.render();
+        assert!(!output.contains("RUN mkdir"), "{output}");
+        assert!(
+            output.contains(
+                "COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf"
+            ),
+            "{output}"
+        );
+    }
+
+    /// T26 (`/var` half): a directory account's line is numeric; a
+    /// provisioned local account's line names it.
+    #[test]
+    fn t26_directory_account_numeric() {
+        let host = Host::new()
+            .account("jdoe", 1_234_567, AccountSource::Directory)
+            .local_user("appuser", 1001)
+            .var("/var/lib/dirsvc", recorded("jdoe", 1_234_567, 0o750))
+            .var("/var/lib/appuser", recorded("appuser", 1001, 0o750));
+        assert_eq!(
+            host.conf(),
+            "d /var/lib/appuser 0750 appuser appuser -\n\
+             d /var/lib/dirsvc 0750 1234567 1234567 -\n"
+        );
     }
 }

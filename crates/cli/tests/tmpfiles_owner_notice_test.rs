@@ -449,7 +449,8 @@ fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
 /// The notice changes what is named, never what is provisioned. A line
 /// quoting its path, whose accounts the image does not create, is skipped by systemd
 /// on the deployed host, so the export still provisions the directory
-/// itself with numeric ownership, and names the line too.
+/// itself, and names the line too. Its `/var` line names the local
+/// accounts, which provisioning creates before first boot (spec § 5.6).
 #[test]
 fn a_quoted_line_with_skipped_owners_keeps_the_directory_provisioned() {
     let snap = scan_quoted_backing_host();
@@ -482,8 +483,8 @@ fn a_quoted_line_with_skipped_owners_keeps_the_directory_provisioned() {
         assert!(
             var_conf
                 .lines()
-                .any(|l| l == "d /var/lib/appone/cache 0750 1001 1001 -"),
-            "{label}: the directory is provisioned with numeric ownership:\n{var_conf}"
+                .any(|l| l == "d /var/lib/appone/cache 0750 appuser appgroup -"),
+            "{label}: the directory is provisioned with its accounts by name:\n{var_conf}"
         );
     }
 }

@@ -13,13 +13,16 @@
 
 use std::path::Path;
 
+use inspectah_collect::accounts::index_host_accounts;
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::storage::StorageInspector;
 use inspectah_collect::inspectors::users::{UserGroupOptions, UsersGroupsInspector};
 use inspectah_core::aggregate::merge::merge_usersgroups_sections;
+use inspectah_core::machine_state::ScreenedExecutor;
+use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::traits::executor::ExecResult;
+use inspectah_core::traits::executor::{ExecResult, Executor};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
@@ -31,6 +34,7 @@ use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::storage::StorageSection;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+use inspectah_pipeline::collect::finish_ownership;
 use inspectah_pipeline::render::users;
 
 /// Build a test snapshot with the given users and groups.
@@ -219,6 +223,15 @@ pub(crate) fn collect_storage(exec: &MockExecutor) -> StorageSection {
     }
 }
 
+/// Finish `snap`'s ownership section as the scan does, so the render
+/// resolves each `/var` directory's owner and group from the host's
+/// accounts.
+fn finish(snap: &mut InspectionSnapshot, exec: &MockExecutor) {
+    let screened = ScreenedExecutor::new(exec);
+    let accounts = index_host_accounts(&screened);
+    finish_ownership(snap, &screened, &accounts, OwnershipRecorder::new());
+}
+
 fn ok(stdout: &str) -> ExecResult {
     ExecResult {
         stdout: stdout.into(),
@@ -228,9 +241,15 @@ fn ok(stdout: &str) -> ExecResult {
 }
 
 /// A host whose `/var/lib` walk finds `dirs`, each `(path, stat output)`.
+/// `getent` lists the host's `/etc/passwd` and `/etc/group`, as the
+/// account index ([`finish`]) reads them.
 pub(crate) fn with_var_lib(exec: MockExecutor, dirs: &[(&str, &str)]) -> MockExecutor {
     let found: String = dirs.iter().map(|(p, _)| format!("{p}\n")).collect();
+    let read = |path: &str| exec.read_file(Path::new(path)).unwrap_or_default();
+    let (passwd, group) = (read("/etc/passwd"), read("/etc/group"));
     let mut exec = exec
+        .with_command("getent passwd", ok(&passwd))
+        .with_command("getent group", ok(&group))
         .with_file("/etc/fstab", "")
         .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
         .with_command(
@@ -504,15 +523,16 @@ fn u5_homes_across_the_whole_export() {
     assert!(!out.contains("Home directories are created"), "{out}");
 }
 
-/// U5b: the `/var` fragment names a materialized user's group only when a
-/// group line guarantees it. tmpfiles rejects a line whose group the image
-/// lacks, so a home owned by a group no accepted user is in keeps the
-/// host's gid. Rows: (`homeowners` member list, expected fragment line).
+/// U5b: the `/var` fragment names a local group either way: the users
+/// block creates it when an accepted user is in it, and provisioning
+/// creates it at its host gid before first boot otherwise, so tmpfiles
+/// resolves the name at boot (§ 5.6). Rows: (`homeowners` member list,
+/// expected fragment line).
 #[test]
-fn u5b_var_home_group_by_name_only_when_guaranteed() {
+fn u5b_var_home_group_by_name_when_delivered() {
     let rows = [
-        // Nobody accepted is in `homeowners`: no group line creates it.
-        ("", "d /var/lib/svc 0750 svc 45001 -"),
+        // Nobody accepted is in `homeowners`: provisioning creates it.
+        ("", "d /var/lib/svc 0750 svc homeowners -"),
         // `svc` is in it, so its group line guarantees the name and gid.
         ("svc", "d /var/lib/svc 0750 svc homeowners -"),
     ];
@@ -531,6 +551,7 @@ fn u5b_var_home_group_by_name_only_when_guaranteed() {
         );
         let mut snap = useradd(collect_users(&exec, false), &["svc"]);
         snap.storage = Some(collect_storage(&exec));
+        finish(&mut snap, &exec);
 
         let dir = tempfile::tempdir().expect("tempdir");
         inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
@@ -580,23 +601,21 @@ fn collect_rpm_with(name: &str, version_release: &str, file: &str) -> RpmSection
     }
 }
 
-/// U5c: a directory owned by an account a replicated package creates
-/// names its group only when the image is sure to have it: the account's
-/// own group, which the package creates with the account, or a group a
-/// group line guarantees with the host's gid. Any other group the host
-/// recorded is written as the host's gid, because tmpfiles rejects a line
-/// naming a group the image lacks. Rows: (`/var/lib/web` stat, accepted
+/// U5c: a directory owned by a system account names it: the accounts
+/// block creates the account at the host's id, whatever package is
+/// carried. Its group is named too, created by the accounts block, the
+/// users block or provisioning. Rows: (`/var/lib/web` stat, accepted
 /// useradd users, expected fragment line).
 #[test]
-fn u5c_package_account_group_by_name_only_when_established() {
+fn u5c_package_account_by_name_from_the_accounts_block() {
     let rows = [
-        // Only `apache` is created: `homeowners` is not.
+        // Provisioning creates `homeowners`.
         (
             "0750 48 45001 apache homeowners\n",
             &[][..],
-            "d /var/lib/web 0750 apache 45001 -",
+            "d /var/lib/web 0750 apache homeowners -",
         ),
-        // httpd creates `apache`'s own group with the account.
+        // The accounts block creates `apache` and its own group.
         (
             "0750 48 48 apache apache\n",
             &[][..],
@@ -625,6 +644,7 @@ fn u5c_package_account_group_by_name_only_when_established() {
         );
         let mut snap = useradd(collect_users(&exec, false), accepted);
         snap.storage = Some(collect_storage(&exec));
+        finish(&mut snap, &exec);
         snap.rpm = Some(collect_rpm_with_httpd());
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -639,20 +659,15 @@ fn u5c_package_account_group_by_name_only_when_established() {
             var_conf.lines().any(|l| l == expected),
             "{stat:?} {accepted:?}: {var_conf}"
         );
-        assert!(
-            var_conf.contains("# created by package: httpd"),
-            "{stat:?} {accepted:?}: {var_conf}"
-        );
     }
 }
 
 /// `nfs-utils` creates the legacy `nfsnobody` account only when uid 65534
-/// is free, and every bootc base already has `nobody` there, so carrying
-/// the package does not prove the account. A directory a legacy host left
-/// owned by `nfsnobody` is written by number, never by a name tmpfiles
-/// would reject.
+/// is free, so carrying the package proves nothing. The line names
+/// `nfsnobody` because the accounts block creates it at the host's id,
+/// and stops the build when the base already uses that id.
 #[test]
-fn nfsnobody_owned_dir_is_numeric_with_nfs_utils_carried() {
+fn nfsnobody_owned_dir_names_the_account_the_accounts_block_creates() {
     let exec = with_var_lib(
         MockExecutor::new()
             .with_file(
@@ -664,6 +679,7 @@ fn nfsnobody_owned_dir_is_numeric_with_nfs_utils_carried() {
     );
     let mut snap = useradd(collect_users(&exec, false), &[]);
     snap.storage = Some(collect_storage(&exec));
+    finish(&mut snap, &exec);
     snap.rpm = Some(collect_rpm_with(
         "nfs-utils",
         "2.5.4-27.el9",
@@ -678,32 +694,19 @@ fn nfsnobody_owned_dir_is_numeric_with_nfs_utils_carried() {
             .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
     )
     .expect("the /var fragment");
-    assert!(
-        var_conf
-            .lines()
-            .any(|l| l == "d /var/lib/exports 0755 65534 65534 -"),
-        "{var_conf}"
-    );
-    assert!(
-        !var_conf.contains("created by package: nfs-utils"),
-        "{var_conf}"
-    );
-    assert!(
-        !var_conf
-            .lines()
-            .any(|l| !l.starts_with('#') && l.contains("nfsnobody")),
+    assert_eq!(
+        active(&var_conf),
+        vec!["d /var/lib/exports 0755 nfsnobody nfsnobody -"],
         "{var_conf}"
     );
 }
 
-/// Carrying a package proves its account only when the package creates it
-/// on every install. `tomcat` skips its account when uid 53 is taken,
-/// `grafana`'s vendor RPM lets the name be configured, and no verified RPM
-/// backs `mongodb-server` or `prometheus`: their owners are written by
-/// number, including through the package-name==account-name match.
-/// `httpd` and `elasticsearch` create theirs unconditionally and keep them.
+/// A `/var` line names a system account whatever package is carried,
+/// whether or not the package proves the account (`tomcat` skips its
+/// account when uid 53 is taken, `grafana`'s vendor RPM lets the name be
+/// configured): the accounts block creates every one at the host's id.
 #[test]
-fn package_account_rows_name_only_proved_accounts() {
+fn package_account_rows_name_every_system_account() {
     // (package, version-release, owned file, account, uid, expected line)
     let rows = [
         (
@@ -712,7 +715,7 @@ fn package_account_rows_name_only_proved_accounts() {
             "/usr/libexec/tomcat/server",
             "tomcat",
             53,
-            "d /var/lib/svcdata 0750 53 53 -",
+            "d /var/lib/svcdata 0750 tomcat tomcat -",
         ),
         (
             "mongodb-server",
@@ -720,7 +723,7 @@ fn package_account_rows_name_only_proved_accounts() {
             "/usr/bin/mongod",
             "mongod",
             990,
-            "d /var/lib/svcdata 0750 990 990 -",
+            "d /var/lib/svcdata 0750 mongod mongod -",
         ),
         (
             "grafana",
@@ -728,7 +731,7 @@ fn package_account_rows_name_only_proved_accounts() {
             "/usr/sbin/grafana-server",
             "grafana",
             989,
-            "d /var/lib/svcdata 0750 989 989 -",
+            "d /var/lib/svcdata 0750 grafana grafana -",
         ),
         (
             "prometheus",
@@ -736,7 +739,7 @@ fn package_account_rows_name_only_proved_accounts() {
             "/usr/bin/prometheus",
             "prometheus",
             988,
-            "d /var/lib/svcdata 0750 988 988 -",
+            "d /var/lib/svcdata 0750 prometheus prometheus -",
         ),
         (
             "httpd",
@@ -771,6 +774,7 @@ fn package_account_rows_name_only_proved_accounts() {
         );
         let mut snap = useradd(collect_users(&exec, false), &[]);
         snap.storage = Some(collect_storage(&exec));
+        finish(&mut snap, &exec);
         snap.rpm = Some(collect_rpm_with(package, version_release, file));
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -860,8 +864,10 @@ fn files_containing(root: &Path, needle: &str) -> Vec<String> {
     out
 }
 
-/// U7: a refusal costs the whole user, and the `/var` fragment does not
-/// name the refused account. The refused `zed` and the accepted `carol`
+/// U7: a refusal costs the whole user in the image. The `/var` fragment
+/// still names `zed`, whom the kickstart and blueprint fragments create
+/// before first boot (§ 5.6), and its unnamed group falls back to
+/// `root`. The refused `zed` and the accepted `carol`
 /// both have a hash the scan kept: only `carol`'s reaches `chpasswd`.
 #[test]
 fn u7_refusals_and_the_plan() {
@@ -904,6 +910,7 @@ fn u7_refusals_and_the_plan() {
     }
     let mut snap = useradd(users.clone(), &["zed", "carol"]);
     snap.storage = Some(collect_storage(&exec));
+    finish(&mut snap, &exec);
 
     let out = section(&snap);
     assert!(
@@ -930,14 +937,10 @@ fn u7_refusals_and_the_plan() {
             .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
     )
     .expect("the /var fragment");
-    assert!(
-        var_conf
-            .contains("# account 'zed' not guaranteed in image\nd /var/lib/zed 0700 1009 1009 -"),
+    assert_eq!(
+        active(&var_conf),
+        vec!["d /var/lib/zed 0700 zed root -"],
         "{var_conf}"
-    );
-    assert!(
-        !active(&var_conf).iter().any(|l| l.contains(" zed ")),
-        "zed in an owner field: {var_conf}"
     );
 
     // Only the accepted user's hash reaches `chpasswd`, and the refused
@@ -1008,15 +1011,17 @@ fn u8_excluded_custom_group() {
     );
 }
 
-/// U9: a group the export writes by number elsewhere keeps that number.
+/// U9: an owner the host has no account for falls back to `root`, and
+/// the group the users block creates keeps its name.
 #[test]
-fn u9_numeric_ownership() {
+fn u9_unknown_owner_falls_back() {
     let exec = with_var_lib(
         spec_host(),
         &[("/var/lib/shared", "0770 500 1001 legacy appgrp\n")],
     );
     let mut snap = useradd(collect_users(&exec, false), &["alice"]);
     snap.storage = Some(collect_storage(&exec));
+    finish(&mut snap, &exec);
 
     let dir = tempfile::tempdir().expect("tempdir");
     inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
@@ -1029,7 +1034,7 @@ fn u9_numeric_ownership() {
     assert!(
         var_conf
             .lines()
-            .any(|l| l == "d /var/lib/shared 0770 500 1001 -"),
+            .any(|l| l == "d /var/lib/shared 0770 root appgrp -"),
         "{var_conf}"
     );
     let containerfile = std::fs::read_to_string(dir.path().join("Containerfile")).expect("read");

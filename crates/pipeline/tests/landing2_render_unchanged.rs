@@ -10,7 +10,12 @@
 //! snapshots were recorded from the tree before those fields were removed.
 //! The Containerfile snapshots have since moved on purpose: the render
 //! landing's accounts and sysusers blocks create the fixture's system
-//! account `svcsys`, and everything else in them is unchanged.
+//! account `svcsys`, and everything else in them is unchanged. The `/var`
+//! fragment snapshots and the Containerfiles' `/var` block have moved on
+//! purpose too: the fragment is sorted by path, takes its owner and group
+//! from the ownership plan (names, `root` for a fallback), and gives the
+//! directory the scan could not read a create-only line where the
+//! Containerfile had a `RUN mkdir`.
 //!
 //! The unmanaged payloads are bundled from a host root holding them with
 //! their host modes, as the scan's export path does, so the tarball's

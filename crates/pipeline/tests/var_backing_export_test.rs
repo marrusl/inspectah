@@ -112,7 +112,7 @@ fn package(name: &str, included: bool) -> PackageEntry {
 }
 
 /// A user the image creates (delivery `Image`), so tmpfiles ownership
-/// resolves to the symbolic name with no "not guaranteed in image" comment.
+/// resolves to the symbolic name.
 fn materialized_user(name: &str, uid: u32) -> UserGroupSection {
     UserGroupSection {
         local_user_delivery: LocalUserDelivery::Image,
