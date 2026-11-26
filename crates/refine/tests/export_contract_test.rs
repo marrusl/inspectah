@@ -1,3 +1,4 @@
+use inspectah_core::accounts::account_ref;
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
@@ -8,6 +9,7 @@ use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUn
 use inspectah_core::types::nonrpm::{
     FileType, NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
+use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
@@ -18,6 +20,15 @@ use inspectah_core::util::{
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinementOp, ViewDirective};
 use std::collections::{BTreeSet, HashMap};
+
+/// Recorded ownership, with `owner` as both owner and group.
+fn stat_ownership(mode: u16, uid: u32, owner: &str) -> Ownership {
+    Ownership::Recorded {
+        owner: account_ref(uid, Some(owner.into())),
+        group: account_ref(uid, Some(owner.into())),
+        mode: Mode::new(mode).expect("valid mode"),
+    }
+}
 
 /// Put a snapshot through the real redaction pass, the way `inspectah
 /// scan` does before a tarball is ever written.
@@ -200,6 +211,7 @@ fn every_copy_source_is_in_the_archive() {
     snap.storage = Some(StorageSection {
         var_directories: vec![VarDirectory {
             path: "/var/lib/appone".into(),
+            ownership: stat_ownership(0o750, 0, "root"),
             backing: Some(VarDirBacking::Tmpfiles {
                 conf: APPONE_CONF.into(),
                 line: "d /var/lib/appone 0750 root root -".into(),
@@ -207,7 +219,8 @@ fn every_copy_source_is_in_the_archive() {
             mode: Some("0750".into()),
             owner_name: Some("root".into()),
             group_name: Some("root".into()),
-            ..Default::default()
+            owner_uid: None,
+            owner_gid: None,
         }],
         ..Default::default()
     });

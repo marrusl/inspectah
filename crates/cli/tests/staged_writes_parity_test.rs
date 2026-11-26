@@ -329,11 +329,18 @@ fn var_snapshot(
     dir: &str,
     backing: inspectah_core::types::storage::VarDirBacking,
 ) -> InspectionSnapshot {
+    use inspectah_core::accounts::account_ref;
+    use inspectah_core::types::ownership::{Mode, Ownership};
     use inspectah_core::types::storage::{StorageSection, VarDirectory};
     let mut snap = units_snapshot(files, |_| {});
     snap.storage = Some(StorageSection {
         var_directories: vec![VarDirectory {
             path: dir.into(),
+            ownership: Ownership::Recorded {
+                owner: account_ref(0, Some("root".into())),
+                group: account_ref(0, Some("root".into())),
+                mode: Mode::new(0o755).expect("valid mode"),
+            },
             backing: Some(backing),
             mode: Some("0755".into()),
             owner_uid: Some(0),

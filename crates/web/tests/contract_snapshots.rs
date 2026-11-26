@@ -11,6 +11,7 @@ use inspectah_core::types::FindingKind;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
+use inspectah_core::accounts::account_ref;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::AdvisoryType;
 use inspectah_core::types::config::{
@@ -21,6 +22,7 @@ use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::network::{NMConnection, NetworkSection};
 use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection, PipPackage};
 use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::rpm::{
     InstalledGroup, PackageEntry, PackageState, RpmSection, VersionChange,
 };
@@ -36,6 +38,15 @@ use inspectah_web::web_types::ContextItem;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
+
+/// Recorded ownership, with `owner` as both owner and group.
+fn stat_ownership(mode: u16, uid: u32, owner: &str) -> Ownership {
+    Ownership::Recorded {
+        owner: account_ref(uid, Some(owner.into())),
+        group: account_ref(uid, Some(owner.into())),
+        mode: Mode::new(mode).expect("valid mode"),
+    }
+}
 
 /// A reference row with neither `decision` nor `advisory` serializes
 /// exactly as it did before those two fields existed (§ 3.8). The inline
@@ -532,6 +543,7 @@ fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row(
         snap.storage = Some(StorageSection {
             var_directories: vec![VarDirectory {
                 path: "/var/lib/appone/cache".into(),
+                ownership: stat_ownership(0o750, 1001, "appone"),
                 backing: Some(VarDirBacking::Tmpfiles {
                     conf: "/etc/tmpfiles.d/appone.conf".into(),
                     line: "d /var/lib/appone/cache 0750 appone appone -".into(),
@@ -539,7 +551,8 @@ fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row(
                 mode: Some("0750".into()),
                 owner_name: Some("appone".into()),
                 group_name: Some("appone".into()),
-                ..Default::default()
+                owner_uid: None,
+                owner_gid: None,
             }],
             ..Default::default()
         });
@@ -617,6 +630,7 @@ fn an_unresolved_var_dir_is_counted_as_unconfirmed_not_unbacked() {
     snap.storage = Some(StorageSection {
         var_directories: vec![VarDirectory {
             path: "/var/lib/vendor".into(),
+            ownership: stat_ownership(0o755, 0, "root"),
             backing: Some(VarDirBacking::Tmpfiles {
                 conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
                 line: "d /var/lib/vendor 0755 root root -".into(),
@@ -624,7 +638,8 @@ fn an_unresolved_var_dir_is_counted_as_unconfirmed_not_unbacked() {
             mode: Some("0755".into()),
             owner_name: Some("root".into()),
             group_name: Some("root".into()),
-            ..Default::default()
+            owner_uid: None,
+            owner_gid: None,
         }],
         ..Default::default()
     });
@@ -672,8 +687,15 @@ fn a_var_dir_with_no_recorded_ownership_says_so_rather_than_printing_a_dash() {
     snap.storage = Some(StorageSection {
         var_directories: vec![VarDirectory {
             path: "/var/lib/pgsql".into(),
+            ownership: Ownership::Unknown {
+                reason: "not read".into(),
+            },
             backing: Some(VarDirBacking::Unbacked),
-            ..Default::default()
+            mode: None,
+            owner_name: None,
+            group_name: None,
+            owner_uid: None,
+            owner_gid: None,
         }],
         ..Default::default()
     });
@@ -721,11 +743,13 @@ fn an_absent_var_backing_verdict_reads_as_unbacked() {
         snap.storage = Some(StorageSection {
             var_directories: vec![VarDirectory {
                 path: "/var/lib/pgsql".into(),
+                ownership: stat_ownership(0o700, 26, "postgres"),
                 backing,
                 mode: Some("0700".into()),
                 owner_name: Some("postgres".into()),
                 group_name: Some("postgres".into()),
-                ..Default::default()
+                owner_uid: None,
+                owner_gid: None,
             }],
             ..Default::default()
         });
@@ -771,14 +795,17 @@ fn the_summary_counts_provisioned_and_unconfirmed_apart() {
         var_directories: vec![
             VarDirectory {
                 path: "/var/lib/plain".into(),
+                ownership: stat_ownership(0o755, 0, "root"),
                 backing: Some(VarDirBacking::Unbacked),
                 mode: Some("0755".into()),
                 owner_name: Some("root".into()),
                 group_name: Some("root".into()),
-                ..Default::default()
+                owner_uid: None,
+                owner_gid: None,
             },
             VarDirectory {
                 path: "/var/lib/vendor".into(),
+                ownership: stat_ownership(0o755, 0, "root"),
                 backing: Some(VarDirBacking::Tmpfiles {
                     conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
                     line: "d /var/lib/vendor 0755 root root -".into(),
@@ -786,7 +813,8 @@ fn the_summary_counts_provisioned_and_unconfirmed_apart() {
                 mode: Some("0755".into()),
                 owner_name: Some("root".into()),
                 group_name: Some("root".into()),
-                ..Default::default()
+                owner_uid: None,
+                owner_gid: None,
             },
         ],
         ..Default::default()

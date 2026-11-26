@@ -1,5 +1,6 @@
 use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
+use super::ownership::Ownership;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -340,12 +341,15 @@ pub struct UnbackedVarAdvisory {
     pub paths: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VarDirectory {
     #[serde(default)]
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backing: Option<VarDirBacking>,
+    /// Owner, group and mode as the scan's `stat` read them; `Unknown`
+    /// when it could not.
+    pub ownership: Ownership,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -564,12 +568,20 @@ mod tests {
     }
 
     #[test]
-    fn var_directory_without_ownership_deserializes() {
-        let json = r#"{"path":"/var/lib/test"}"#;
+    fn var_directory_without_ids_or_names_deserializes() {
+        let json = r#"{"path":"/var/lib/test","ownership":{"state":"unknown","reason":"r"}}"#;
         let dir: VarDirectory = serde_json::from_str(json).unwrap();
         assert_eq!(dir.path, "/var/lib/test");
         assert!(dir.owner_uid.is_none());
         assert!(dir.mode.is_none());
+    }
+
+    /// `ownership` has no default: a snapshot that lacks it is from an
+    /// earlier schema and is re-scanned, not read as some owner.
+    #[test]
+    fn var_directory_without_ownership_is_a_load_error() {
+        let json = r#"{"path":"/var/lib/test"}"#;
+        assert!(serde_json::from_str::<VarDirectory>(json).is_err());
     }
 
     /// The tag and payload keys are the schema 25 wire contract, so they

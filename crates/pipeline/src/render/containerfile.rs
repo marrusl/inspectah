@@ -7395,13 +7395,43 @@ RUN dnf install -y \
 
     // --- tmpfiles.d /var directory provisioning tests ---
 
+    use inspectah_core::accounts::account_ref;
+    use inspectah_core::types::ownership::{Mode, Ownership};
     use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
+
+    /// The ownership the collector records for these `stat` fields; a
+    /// mode `stat` could not have printed is `Unknown`.
+    fn stat_ownership(
+        mode: &str,
+        uid: u32,
+        gid: u32,
+        owner: Option<&str>,
+        group: Option<&str>,
+    ) -> Ownership {
+        match Mode::try_from(mode.to_string()) {
+            Ok(mode) => Ownership::Recorded {
+                owner: account_ref(uid, owner.map(String::from)),
+                group: account_ref(gid, group.map(String::from)),
+                mode,
+            },
+            Err(err) => Ownership::Unknown {
+                reason: err.to_string(),
+            },
+        }
+    }
 
     fn var_dir(path: &str, backing: VarDirBacking) -> VarDirectory {
         VarDirectory {
             path: path.into(),
+            ownership: Ownership::Unknown {
+                reason: "not read".into(),
+            },
             backing: Some(backing),
-            ..Default::default()
+            mode: None,
+            owner_name: None,
+            group_name: None,
+            owner_uid: None,
+            owner_gid: None,
         }
     }
 
@@ -7415,6 +7445,7 @@ RUN dnf install -y \
     ) -> VarDirectory {
         VarDirectory {
             path: path.into(),
+            ownership: stat_ownership(mode, uid, gid, owner, group),
             backing: Some(VarDirBacking::Unbacked),
             mode: Some(mode.into()),
             owner_uid: Some(uid),
@@ -7587,6 +7618,7 @@ RUN dnf install -y \
         snap.storage = Some(StorageSection {
             var_directories: vec![VarDirectory {
                 path: "/var/lib/thing".into(),
+                ownership: stat_ownership("0755", 999, 999, None, None),
                 backing: Some(VarDirBacking::Unbacked),
                 mode: Some("0755".into()),
                 owner_uid: Some(999),
@@ -7671,6 +7703,7 @@ RUN dnf install -y \
                 // Dir 2: mode present, no owner name -> numeric
                 VarDirectory {
                     path: "/var/lib/numeric".into(),
+                    ownership: stat_ownership("0700", 500, 500, None, None),
                     backing: Some(VarDirBacking::Unbacked),
                     mode: Some("0700".into()),
                     owner_uid: Some(500),
@@ -7924,6 +7957,7 @@ RUN dnf install -y \
         let unbacked =
             |path: &str, mode: String, uid: u32, owner: &str, group: &str| VarDirectory {
                 path: path.into(),
+                ownership: stat_ownership(&mode, uid, uid, Some(owner), Some(group)),
                 backing: Some(VarDirBacking::Unbacked),
                 mode: Some(mode),
                 owner_uid: Some(uid),
@@ -7974,6 +8008,7 @@ RUN dnf install -y \
                 ),
                 VarDirectory {
                     path: "/var/lib/bad-creator".into(),
+                    ownership: stat_ownership("0700", 0, 0, Some("root"), Some("root")),
                     backing: Some(VarDirBacking::Tmpfiles {
                         conf: format!("/etc/tmpfiles.d/appone.conf{PAYLOAD}"),
                         line: "d /var/lib/bad-creator 0700 root root -".into(),
@@ -7986,6 +8021,7 @@ RUN dnf install -y \
                 },
                 VarDirectory {
                     path: "/var/lib/bad-unit".into(),
+                    ownership: stat_ownership("0755", 0, 0, Some("root"), Some("root")),
                     backing: Some(VarDirBacking::StateDirectory {
                         declared_by: vec![format!(
                             "/usr/lib/systemd/system/appone.service{PAYLOAD}"

@@ -105,6 +105,13 @@ fn scan_quoted_backing_host() -> InspectionSnapshot {
             "/var/lib/appone\n/var/lib/appone/cache\n",
             "",
         )
+        // A plain parent, which the image already reproduces.
+        .command(
+            "stat -c %04a %u %g %U %G /var/lib/appone",
+            0,
+            "0755 0 0 root root\n",
+            "",
+        )
         .command(
             "stat -c %04a %u %g %U %G /var/lib/appone/cache",
             0,

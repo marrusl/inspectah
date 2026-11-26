@@ -2262,6 +2262,8 @@ mod tests {
 
     // ── project_ref_storage tests ──────────────────────────────────
 
+    use inspectah_core::accounts::account_ref;
+    use inspectah_core::types::ownership::{Mode, Ownership};
     use inspectah_core::types::storage::{
         CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, VarDirectory,
     };
@@ -2408,11 +2410,17 @@ mod tests {
             storage: Some(StorageSection {
                 var_directories: vec![VarDirectory {
                     path: "/var/lib/pgsql".into(),
+                    ownership: Ownership::Recorded {
+                        owner: account_ref(26, Some("postgres".into())),
+                        group: account_ref(26, Some("postgres".into())),
+                        mode: Mode::new(0o700).expect("valid mode"),
+                    },
                     backing: None,
                     mode: Some("0700".into()),
                     owner_name: Some("postgres".into()),
                     group_name: Some("postgres".into()),
-                    ..Default::default()
+                    owner_uid: None,
+                    owner_gid: None,
                 }],
                 ..Default::default()
             }),
@@ -2492,8 +2500,15 @@ mod tests {
                 }],
                 var_directories: vec![VarDirectory {
                     path: "/var/log".into(),
+                    ownership: Ownership::Unknown {
+                        reason: "not read".into(),
+                    },
                     backing: None,
-                    ..Default::default()
+                    mode: None,
+                    owner_name: None,
+                    group_name: None,
+                    owner_uid: None,
+                    owner_gid: None,
                 }],
                 credential_refs: vec![CredentialRef {
                     credential_path: "/etc/cifs-creds".into(),

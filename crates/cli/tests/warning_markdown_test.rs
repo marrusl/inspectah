@@ -14,6 +14,7 @@ use inspectah_core::types::network::{
     FirewallDirectRule, NetworkSection, ProxyEntry, StaticRouteFile,
 };
 use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::rpm::{InstalledGroup, RpmSection};
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
@@ -360,7 +361,15 @@ fn audit_host_paths_render_literally() {
             storage(StorageSection {
                 var_directories: vec![VarDirectory {
                     path: host(),
-                    ..Default::default()
+                    ownership: Ownership::Unknown {
+                        reason: "not read".into(),
+                    },
+                    backing: None,
+                    mode: None,
+                    owner_name: None,
+                    group_name: None,
+                    owner_uid: None,
+                    owner_gid: None,
                 }],
                 ..Default::default()
             }),

@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use inspectah_core::accounts::account_ref;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
@@ -21,6 +22,7 @@ use inspectah_core::types::network::{NMConnection, NetworkSection, ProxyEntry, S
 use inspectah_core::types::nonrpm::{
     FileType, NonRpmItem, NonRpmSoftwareSection, UnmanagedFile, UnmanagedFileSection,
 };
+use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::redaction::{DetectionMethod, RedactionFinding, RedactionKind};
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::storage::{FstabEntry, StorageSection, VarDirBacking, VarDirectory};
@@ -30,6 +32,15 @@ use inspectah_pipeline::render::configtree::write_config_tree;
 use inspectah_pipeline::render::containerfile::render_containerfile;
 use inspectah_pipeline::render::kickstart::render_kickstart;
 use inspectah_pipeline::render::write_tmpfiles_conf;
+
+/// Recorded ownership, with `owner` as both owner and group.
+fn stat_ownership(mode: u16, uid: u32, owner: &str) -> Ownership {
+    Ownership::Recorded {
+        owner: account_ref(uid, Some(owner.into())),
+        group: account_ref(uid, Some(owner.into())),
+        mode: Mode::new(mode).expect("valid mode"),
+    }
+}
 
 /// What the hostile value tries to start a line with.
 const PAYLOAD: &str = "RUN echo pwned";
@@ -628,9 +639,13 @@ fn var_fragment(path: &str, backing: VarDirBacking) -> String {
     snap.storage = Some(StorageSection {
         var_directories: vec![VarDirectory {
             path: path.into(),
+            ownership: stat_ownership(0o750, 0, "root"),
             backing: Some(backing),
             mode: Some("0750".into()),
-            ..Default::default()
+            owner_name: None,
+            group_name: None,
+            owner_uid: None,
+            owner_gid: None,
         }],
         ..Default::default()
     });

@@ -395,8 +395,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// `Named` for a name the export may write, `Unnamed` otherwise, keeping
-/// a refused name for the notice.
-fn account_ref(id: u32, name: Option<String>) -> AccountRef {
+/// a refused name for the notice. `name` is `None` when the host has no
+/// name for `id`.
+pub fn account_ref(id: u32, name: Option<String>) -> AccountRef {
     match name {
         None => AccountRef::Unnamed {
             id,

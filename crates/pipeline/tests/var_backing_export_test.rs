@@ -5,6 +5,7 @@
 //! reaches the image. Every case asserts the `VarDirOutcome` the function
 //! returns *and* the rendered artifacts.
 
+use inspectah_core::accounts::account_ref;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::FindingKind;
@@ -12,6 +13,7 @@ use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection, ConfigShadow,
 };
 use inspectah_core::types::finding::ShadowType;
+use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::rpm::{
     FileOwnershipEntry, PackageEntry, PackageState, RepoFile, RpmSection,
 };
@@ -22,13 +24,29 @@ use inspectah_pipeline::render::var_dirs::{
     EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing,
 };
 
+/// Recorded ownership, with `owner` as both owner and group.
+fn stat_ownership(mode: &str, uid: u32, owner: &str) -> Ownership {
+    Ownership::Recorded {
+        owner: account_ref(uid, Some(owner.into())),
+        group: account_ref(uid, Some(owner.into())),
+        mode: Mode::try_from(mode.to_string()).expect("valid mode"),
+    }
+}
+
 // --- fixture helpers ---------------------------------------------------
 
 fn dir(path: &str, backing: VarDirBacking) -> VarDirectory {
     VarDirectory {
         path: path.into(),
+        ownership: Ownership::Unknown {
+            reason: "not read".into(),
+        },
         backing: Some(backing),
-        ..Default::default()
+        mode: None,
+        owner_name: None,
+        group_name: None,
+        owner_uid: None,
+        owner_gid: None,
     }
 }
 
@@ -41,6 +59,7 @@ fn dir_with_mode(
 ) -> VarDirectory {
     VarDirectory {
         path: path.into(),
+        ownership: stat_ownership(mode, uid, owner),
         backing: Some(backing),
         mode: Some(mode.into()),
         owner_uid: Some(uid),

@@ -1,4 +1,5 @@
 use crate::rpm_ownership::build_rpm_owned_set;
+use inspectah_core::accounts::account_ref;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -7,10 +8,11 @@ use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::finding::AdvisoryType;
+use inspectah_core::types::ownership::{AccountRef, Mode, Ownership};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::storage::{
     CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, UnbackedVarAdvisory,
-    VarDirBacking,
+    VarDirBacking, VarDirectory,
 };
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
 use serde::Deserialize;
@@ -177,16 +179,10 @@ impl Inspector for StorageInspector {
 /// Discover non-trivial /var directories for backing analysis.
 ///
 /// Scans /var/lib/, /var/log/, /var/cache/ up to depth 2 for non-empty
-/// subdirectories, then deduplicates by keeping only leaf directories
-/// (removing any path that is a prefix of a deeper discovered path).
-fn discover_var_directories(
-    exec: &dyn Executor,
-) -> (
-    Vec<inspectah_core::types::storage::VarDirectory>,
-    Vec<Warning>,
-) {
-    use inspectah_core::types::storage::VarDirectory;
-
+/// subdirectories, reads each one's ownership, then deduplicates: a
+/// path that is a prefix of a deeper discovered path is dropped only
+/// when it is `0755 root:root`.
+fn discover_var_directories(exec: &dyn Executor) -> (Vec<VarDirectory>, Vec<Warning>) {
     let mut paths = Vec::new();
 
     for base in &["/var/lib", "/var/log", "/var/cache"] {
@@ -217,60 +213,127 @@ fn discover_var_directories(
         }
     }
 
-    // Deduplicate: remove any path that is a proper prefix of another path.
-    // This keeps leaf directories (e.g., /var/lib/pgsql/data) and drops
-    // their parents (/var/lib/pgsql) when both are discovered.
-    let all_paths = paths.clone();
-    paths.retain(|p| {
-        let prefix = format!("{}/", p);
-        !all_paths.iter().any(|other| other.starts_with(&prefix))
-    });
-
     let mut warnings = Vec::new();
-    let dirs = paths
+    let mut dirs: Vec<VarDirectory> = paths
         .into_iter()
-        .map(|path| {
-            let mut var_dir = VarDirectory {
-                path: path.clone(),
-                ..Default::default()
-            };
-
-            // Capture ownership and mode via stat
-            let stat_result = exec.run("stat", &["-c", "%04a %u %g %U %G", &path]);
-            if stat_result.exit_code == 0 {
-                // `split_whitespace`, not `splitn(5, ' ')`: the latter
-                // handed the whole remainder of the output to the last
-                // field, so a `stat` that printed anything after the
-                // group name put it, newlines included, into
-                // `group_name`. A mode, two ids and two account names
-                // contain no whitespace on any system that can produce
-                // them, so exactly five whitespace-separated fields is
-                // what `stat` emits and anything else is not parseable.
-                let parts: Vec<&str> = stat_result.stdout.split_whitespace().collect();
-                if parts.len() == 5 {
-                    var_dir.mode = Some(parts[0].to_string());
-                    var_dir.owner_uid = parts[1].parse().ok();
-                    var_dir.owner_gid = parts[2].parse().ok();
-                    var_dir.owner_name = Some(parts[3].to_string());
-                    var_dir.group_name = Some(parts[4].to_string());
-                }
-            } else {
-                warnings.push(Warning {
-                    inspector: "storage".to_string(),
-                    message: format!(
-                        "Could not read ownership/mode for {}: \
-                         tmpfiles.d provisioning unavailable, falling back to mkdir",
-                        path
-                    ),
-                    severity: Some(WarningSeverity::Warning),
-                    extra: std::collections::HashMap::new(),
-                });
-            }
-
-            var_dir
-        })
+        .map(|path| stat_var_directory(exec, path, &mut warnings))
         .collect();
+
+    // Deduplicate: drop a path that is a proper prefix of another
+    // discovered path when the image already reproduces it, that is when
+    // it is `0755 root:root`. A parent that departs (`/var/lib/pgsql
+    // 0700 postgres:postgres` above its leaf `data`) or could not be read
+    // is kept as its own directory, so its ownership is not lost.
+    let all_paths: Vec<String> = dirs.iter().map(|d| d.path.clone()).collect();
+    dirs.retain(|d| {
+        let prefix = format!("{}/", d.path);
+        !(is_base_var_parent(&d.ownership)
+            && all_paths.iter().any(|other| other.starts_with(&prefix)))
+    });
     (dirs, warnings)
+}
+
+/// The mode of a `/var` parent the image already reproduces when it is
+/// also owned `root:root`.
+const BASE_VAR_PARENT_MODE: u16 = 0o755;
+
+/// The uid and gid of `root`.
+const ROOT_ID: u32 = 0;
+
+/// The name `stat` prints for `%U` or `%G` when the host has no name for
+/// the id.
+const STAT_NO_NAME: &str = "UNKNOWN";
+
+/// Whether `ownership` is `0755 root:root`, which a parent directory may
+/// be dropped for.
+fn is_base_var_parent(ownership: &Ownership) -> bool {
+    let is_root = |account: &AccountRef| match account {
+        AccountRef::Named { id, .. } | AccountRef::Unnamed { id, .. } => *id == ROOT_ID,
+    };
+    matches!(
+        ownership,
+        Ownership::Recorded { owner, group, mode }
+            if is_root(owner) && is_root(group) && mode.bits() == BASE_VAR_PARENT_MODE
+    )
+}
+
+/// One discovered `/var` directory with its owner, group and mode from
+/// `stat`. A failed `stat` is `Unknown` and pushes a warning.
+fn stat_var_directory(
+    exec: &dyn Executor,
+    path: String,
+    warnings: &mut Vec<Warning>,
+) -> VarDirectory {
+    let stat_result = exec.run("stat", &["-c", "%04a %u %g %U %G", &path]);
+    if stat_result.exit_code != 0 {
+        warnings.push(Warning {
+            inspector: "storage".to_string(),
+            message: format!(
+                "Could not read ownership/mode for {}: \
+                 tmpfiles.d provisioning unavailable, falling back to mkdir",
+                path
+            ),
+            severity: Some(WarningSeverity::Warning),
+            extra: std::collections::HashMap::new(),
+        });
+        let stderr = stat_result.stderr.trim();
+        let reason = if stderr.is_empty() {
+            format!("stat exited {}", stat_result.exit_code)
+        } else {
+            stderr.to_string()
+        };
+        return VarDirectory {
+            path,
+            backing: None,
+            ownership: Ownership::Unknown { reason },
+            mode: None,
+            owner_name: None,
+            group_name: None,
+            owner_uid: None,
+            owner_gid: None,
+        };
+    }
+
+    // `split_whitespace`, not `splitn(5, ' ')`: the latter handed the
+    // whole remainder of the output to the last field, so a `stat` that
+    // printed anything after the group name put it, newlines included,
+    // into `group_name`. A mode, two ids and two account names contain no
+    // whitespace on any system that can produce them, so exactly five
+    // whitespace-separated fields is what `stat` emits and anything else
+    // is not parseable.
+    let parts: Vec<&str> = stat_result.stdout.split_whitespace().collect();
+    let ownership = stat_ownership(&parts).unwrap_or_else(|| Ownership::Unknown {
+        reason: format!(
+            "stat printed {:?}, not a mode, two ids and two names",
+            stat_result.stdout.trim()
+        ),
+    });
+    let field = |i: usize| (parts.len() == 5).then(|| parts[i]);
+    VarDirectory {
+        path,
+        backing: None,
+        ownership,
+        mode: field(0).map(String::from),
+        owner_name: field(3).map(String::from),
+        group_name: field(4).map(String::from),
+        owner_uid: field(1).and_then(|id| id.parse().ok()),
+        owner_gid: field(2).and_then(|id| id.parse().ok()),
+    }
+}
+
+/// The ownership `stat -c '%04a %u %g %U %G'` printed, split into its
+/// fields, or `None` when they do not parse. The ids are the numbers
+/// `%u` and `%g` printed; a name `stat` printed as `UNKNOWN` is none.
+fn stat_ownership(parts: &[&str]) -> Option<Ownership> {
+    let [mode, uid, gid, user, group] = parts else {
+        return None;
+    };
+    let host_name = |name: &str| (name != STAT_NO_NAME).then(|| name.to_string());
+    Some(Ownership::Recorded {
+        owner: account_ref(uid.parse().ok()?, host_name(user)),
+        group: account_ref(gid.parse().ok()?, host_name(group)),
+        mode: Mode::try_from(mode.to_string()).ok()?,
+    })
 }
 
 /// Parse /etc/fstab content into FstabEntry list, credential refs, and redaction hints.
@@ -648,6 +711,7 @@ mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
     use inspectah_core::traits::executor::ExecResult;
+    use inspectah_core::types::account_name::AccountName;
 
     fn grep_success(stdout: &str) -> ExecResult {
         ExecResult {
@@ -1076,6 +1140,10 @@ mod tests {
                 },
             )
             .with_command(
+                "stat -c %04a %u %g %U %G /var/lib/pgsql",
+                grep_success("0755 0 0 root root\n"),
+            )
+            .with_command(
                 "find /var/log -mindepth 1 -maxdepth 2 -type d ! -empty",
                 ExecResult {
                     stdout: "/var/log/myapp\n".to_string(),
@@ -1097,7 +1165,7 @@ mod tests {
 
         assert!(
             !paths.contains(&"/var/lib/pgsql"),
-            "parent should be deduplicated when child exists"
+            "a 0755 root:root parent should be deduplicated when child exists"
         );
         assert!(
             paths.contains(&"/var/lib/pgsql/data"),
@@ -1159,6 +1227,10 @@ mod tests {
         assert_eq!(dir.owner_gid, Some(0));
         assert_eq!(dir.owner_name, Some("root".to_string()));
         assert_eq!(dir.group_name, Some("root".to_string()));
+        assert_eq!(
+            dir.ownership,
+            var_recorded(var_named("root", 0), var_named("root", 0), 0o755)
+        );
     }
 
     #[test]
@@ -1207,6 +1279,157 @@ mod tests {
         assert_eq!(dir.owner_gid, Some(26));
         assert_eq!(dir.owner_name, Some("postgres".to_string()));
         assert_eq!(dir.group_name, Some("postgres".to_string()));
+    }
+
+    /// A `find` and `stat` host for the `/var` tests: `lib`, `log` and
+    /// `cache` are each base's `find` output, and `stats` maps a path to
+    /// its `stat` answer. A path with no entry fails `stat`.
+    fn var_host(lib: &str, log: &str, cache: &str, stats: &[(&str, ExecResult)]) -> MockExecutor {
+        let mut exec = MockExecutor::new();
+        for (base, out) in [("/var/lib", lib), ("/var/log", log), ("/var/cache", cache)] {
+            exec = exec.with_command(
+                &format!("find {base} -mindepth 1 -maxdepth 2 -type d ! -empty"),
+                grep_success(out),
+            );
+        }
+        for (path, result) in stats {
+            exec = exec.with_command(&format!("stat -c %04a %u %g %U %G {path}"), result.clone());
+        }
+        exec
+    }
+
+    fn var_ownership<'a>(dirs: &'a [VarDirectory], path: &str) -> &'a Ownership {
+        &dirs
+            .iter()
+            .find(|d| d.path == path)
+            .unwrap_or_else(|| panic!("{path} is kept: {dirs:?}"))
+            .ownership
+    }
+
+    fn var_recorded(owner: AccountRef, group: AccountRef, mode: u16) -> Ownership {
+        Ownership::Recorded {
+            owner,
+            group,
+            mode: Mode::new(mode).expect("valid mode"),
+        }
+    }
+
+    fn var_named(name: &str, id: u32) -> AccountRef {
+        AccountRef::Named {
+            name: AccountName::parse(name).expect("valid name"),
+            id,
+        }
+    }
+
+    /// T10 (scan half): a parent whose ownership departs from
+    /// `0755 root:root` is kept beside its leaf; a `0755 root:root`
+    /// parent is dropped as before; `UNKNOWN` names and a name the
+    /// export may not write map to `Unnamed`; a failed `stat` maps to
+    /// `Unknown` and keeps its parent too.
+    #[test]
+    fn t10_parent_kept() {
+        let exec = var_host(
+            "/var/lib/pgsql\n/var/lib/pgsql/data\n/var/lib/rpm\n/var/lib/rpm/sub\n\
+             /var/lib/web\n/var/lib/web/html\n/var/lib/machine\n",
+            "/var/log/orphan\n",
+            "/var/cache/unread\n/var/cache/unread/sub\n",
+            &[
+                (
+                    "/var/lib/pgsql",
+                    grep_success("0700 26 26 postgres postgres\n"),
+                ),
+                (
+                    "/var/lib/pgsql/data",
+                    grep_success("0700 26 26 postgres postgres\n"),
+                ),
+                ("/var/lib/rpm", grep_success("0755 0 0 root root\n")),
+                ("/var/lib/rpm/sub", grep_success("0755 0 0 root root\n")),
+                ("/var/lib/web", grep_success("0755 0 48 root apache\n")),
+                (
+                    "/var/lib/web/html",
+                    grep_success("0755 48 48 apache apache\n"),
+                ),
+                (
+                    "/var/lib/machine",
+                    grep_success("0750 4400 4400 machine$ machine$\n"),
+                ),
+                (
+                    "/var/log/orphan",
+                    grep_success("0750 4321 4322 UNKNOWN UNKNOWN\n"),
+                ),
+                (
+                    "/var/cache/unread/sub",
+                    grep_success("0755 0 0 root root\n"),
+                ),
+            ],
+        );
+
+        let (dirs, warnings) = discover_var_directories(&exec);
+
+        let paths: Vec<&str> = dirs.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "/var/lib/pgsql",
+                "/var/lib/pgsql/data",
+                "/var/lib/rpm/sub",
+                "/var/lib/web",
+                "/var/lib/web/html",
+                "/var/lib/machine",
+                "/var/log/orphan",
+                "/var/cache/unread",
+                "/var/cache/unread/sub",
+            ],
+            "only the 0755 root:root parent /var/lib/rpm is dropped"
+        );
+        let postgres = var_recorded(var_named("postgres", 26), var_named("postgres", 26), 0o700);
+        assert_eq!(var_ownership(&dirs, "/var/lib/pgsql"), &postgres);
+        assert_eq!(var_ownership(&dirs, "/var/lib/pgsql/data"), &postgres);
+        assert_eq!(
+            var_ownership(&dirs, "/var/lib/web"),
+            &var_recorded(var_named("root", 0), var_named("apache", 48), 0o755),
+            "a root-owned parent whose group is not root departs"
+        );
+        assert_eq!(
+            var_ownership(&dirs, "/var/lib/machine"),
+            &var_recorded(
+                AccountRef::Unnamed {
+                    id: 4400,
+                    host_name: Some("machine$".into())
+                },
+                AccountRef::Unnamed {
+                    id: 4400,
+                    host_name: Some("machine$".into())
+                },
+                0o750
+            ),
+            "a name the export may not write keeps its host name for the notice"
+        );
+        assert_eq!(
+            var_ownership(&dirs, "/var/log/orphan"),
+            &var_recorded(
+                AccountRef::Unnamed {
+                    id: 4321,
+                    host_name: None
+                },
+                AccountRef::Unnamed {
+                    id: 4322,
+                    host_name: None
+                },
+                0o750
+            ),
+            "stat's UNKNOWN is an id with no name"
+        );
+        assert!(
+            matches!(
+                var_ownership(&dirs, "/var/cache/unread"),
+                Ownership::Unknown { reason } if !reason.is_empty()
+            ),
+            "a failed stat is Unknown: {:?}",
+            var_ownership(&dirs, "/var/cache/unread")
+        );
+        assert_eq!(warnings.len(), 1, "one warning, for the unread parent");
+        assert!(warnings[0].message.contains("/var/cache/unread"));
     }
 
     #[test]
@@ -1311,5 +1534,10 @@ mod tests {
         assert_eq!(dir.owner_gid, None);
         assert_eq!(dir.owner_name, None);
         assert_eq!(dir.group_name, None);
+        assert!(
+            matches!(&dir.ownership, Ownership::Unknown { reason } if reason.contains("No such file")),
+            "the failed stat's reason is kept: {:?}",
+            dir.ownership
+        );
     }
 }

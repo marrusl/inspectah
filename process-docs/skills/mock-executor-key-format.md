@@ -93,6 +93,15 @@ the two characters backslash and `n`). A mock registering an older
 format gets exit 127, and the only symptom is the warning "rpm file
 ownership query returned no data", so every path looks unowned.
 
+**9. A `/var` parent needs its own `stat`.** The storage inspector
+runs `stat -c %04a %u %g %U %G <path>` on every directory its `find`
+lists, parents included, and drops a parent only when that `stat` says
+`0755 root:root`. A fixture whose `find` output lists `/var/lib/app`
+and `/var/lib/app/cache` but registers `stat` only for the leaf gets
+exit 127 for the parent, which records it as `Ownership::Unknown` and
+keeps it, with a warning, as a directory the export provisions. Register
+`0755 0 0 root root` for a parent the test means to be plain.
+
 ### Debugging Failed Lookups
 
 Use `command_log()` to see every command the inspector actually invoked:

@@ -379,6 +379,50 @@ fn u4_nothing_under_home_or_var_at_build_time() {
     }
 }
 
+/// T10 (scan half, through today's renderer): a `/var` parent whose
+/// ownership departs from `0755 root:root` survives the scan and gets
+/// its own `d` line in the `/var` fragment, before its leaf's.
+#[test]
+fn t10_a_kept_var_parent_gets_its_own_line_before_its_leaf() {
+    let exec = with_var_lib(
+        MockExecutor::new()
+            .with_file(
+                "/etc/passwd",
+                "postgres:x:26:26::/var/lib/pgsql:/bin/bash\n",
+            )
+            .with_file("/etc/group", "postgres:x:26:\n"),
+        &[
+            ("/var/lib/pgsql", "0700 26 26 postgres postgres\n"),
+            ("/var/lib/pgsql/data", "0700 26 26 postgres postgres\n"),
+        ],
+    );
+    let mut snap = useradd(collect_users(&exec, false), &["postgres"]);
+    snap.storage = Some(collect_storage(&exec));
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
+        .expect("render");
+    let var_conf = std::fs::read_to_string(
+        dir.path()
+            .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),
+    )
+    .expect("the /var fragment");
+
+    let paths: Vec<&str> = var_conf
+        .lines()
+        .filter_map(|l| l.strip_prefix("d "))
+        .filter_map(|l| l.split(' ').next())
+        .collect();
+    assert_eq!(
+        paths,
+        vec!["/var/lib/pgsql", "/var/lib/pgsql/data"],
+        "{var_conf}"
+    );
+    for line in var_conf.lines().filter(|l| l.starts_with("d ")) {
+        assert!(line.contains(" 0700 "), "the recorded mode: {line}");
+    }
+}
+
 /// U5: every home gets exactly one of a users line, a `/var` fragment
 /// rule, or the "not created" comment, across the whole export.
 #[test]

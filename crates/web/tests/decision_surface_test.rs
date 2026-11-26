@@ -38,6 +38,7 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
+use inspectah_core::accounts::account_ref;
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
@@ -45,6 +46,7 @@ use inspectah_core::types::config::{
     ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
 };
 use inspectah_core::types::kernelboot::KernelBootSection;
+use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{
     InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection,
@@ -58,6 +60,15 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
+
+/// Recorded ownership, with `owner` as both owner and group.
+fn stat_ownership(mode: &str, uid: u32, owner: &str) -> Ownership {
+    Ownership::Recorded {
+        owner: account_ref(uid, Some(owner.into())),
+        group: account_ref(uid, Some(owner.into())),
+        mode: Mode::try_from(mode.to_string()).expect("valid mode"),
+    }
+}
 
 // -- Fixture inputs, named so each case says what reaches its surface --
 
@@ -404,6 +415,7 @@ fn kernel_and_storage_snapshot() -> InspectionSnapshot {
     snap.storage = Some(StorageSection {
         var_directories: vec![VarDirectory {
             path: APPONE_VAR_DIR.into(),
+            ownership: stat_ownership(APPONE_VAR_MODE, 0, "root"),
             backing: Some(VarDirBacking::Tmpfiles {
                 conf: APPONE_CONF.into(),
                 line: APPONE_D_LINE.into(),
@@ -411,7 +423,8 @@ fn kernel_and_storage_snapshot() -> InspectionSnapshot {
             mode: Some(APPONE_VAR_MODE.into()),
             owner_name: Some("root".into()),
             group_name: Some("root".into()),
-            ..Default::default()
+            owner_uid: None,
+            owner_gid: None,
         }],
         ..Default::default()
     });
