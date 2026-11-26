@@ -48,9 +48,16 @@ const HOST_BYTE_KINDS: [StagedFileKind; 5] = [
     StagedFileKind::DropIn,
 ];
 
-/// The tmpfiles.d directories a staged write can land in and systemd
-/// reads at boot.
-const CARRIED_TMPFILES_DIRS: [&str; 2] = [ETC_TMPFILES_PREFIX, USR_TMPFILES_PREFIX];
+/// The tmpfiles.d directories a carried file can land in and systemd
+/// reads at boot: the ones the config tree writes, and the one the
+/// unmanaged walk carries, as the scan's account pass reads them
+/// (spec § 4.4 step 2, § 5.7). Every renderer that asks whether a
+/// carried file is a fragment asks this list.
+pub(crate) const CARRIED_TMPFILES_DIRS: [&str; 3] = [
+    ETC_TMPFILES_PREFIX,
+    USR_TMPFILES_PREFIX,
+    USR_LOCAL_TMPFILES_PREFIX,
+];
 
 /// Permission bits: owner, group and other.
 const PERMISSION_BITS: u16 = 0o777;

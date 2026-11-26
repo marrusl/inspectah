@@ -1,7 +1,8 @@
 //! Containerfile renderer — produces a Containerfile from an InspectionSnapshot.
 //!
 //! Section order:
-//! 1. FROM + repos + GPG + modules + packages (dnf install -y)
+//! 1. FROM, system accounts, repos + GPG + modules + packages (dnf install
+//!    -y), then the accounts' sysusers.d declarations
 //! 2. Services (enable/disable)
 //! 3. Firewall zones
 //! 4. Scheduled tasks (timer COPYs)
@@ -36,6 +37,7 @@ use super::configtree::{
 };
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
+use super::ownership::{OwnershipPlan, SystemAccount, SysusersOverride};
 use super::repoless::PackageRoute;
 use super::safety::{
     BareWord, CopyToken, ExportPath, ExportToken, double_quoted_word_refusal, is_shell_operand,
@@ -163,13 +165,14 @@ fn render_containerfile_inner(
         lines.push(String::new());
     }
 
-    // 1. Packages section (FROM + repos + GPG + modules + groups + packages)
-    lines.extend(packages_section_lines(
-        snap,
-        base.as_deref(),
-        original_includes,
-        render_ctx,
-    ));
+    // 1. FROM, the system accounts carried files need, then the packages
+    //    (repos + GPG + modules + groups + packages) and the sysusers.d
+    //    declarations of those accounts (spec § 5.3).
+    let ownership = OwnershipPlan::from_snapshot(snap);
+    lines.extend(from_lines(base.as_deref()));
+    lines.extend(accounts_section_lines(&ownership));
+    lines.extend(packages_section_lines(snap, original_includes, render_ctx));
+    lines.extend(sysusers_section_lines(&ownership));
 
     // bootc label for ostree-desktops base images
     if matches!(snap.system_type, SystemType::RpmOstree | SystemType::Bootc)
@@ -567,28 +570,30 @@ fn demotion_fixme(pkg: &PackageEntry, loss: &super::repo_enabling::ServingLoss) 
     }
 }
 
+/// The `FROM` line, or why it is omitted, and the blank line after it.
+/// Split out of [`packages_section_lines`] so the accounts block can sit
+/// between `FROM` and the packages.
+fn from_lines(base: Option<&str>) -> Vec<String> {
+    let from = match base {
+        // The reference is a bare `FROM` argument, so it is proved.
+        Some(b) => match BareWord::parse_image_ref(b) {
+            Ok(image) => format!("FROM {image}"),
+            Err(e) => format!(
+                "# FIXME: target image {} refused ({e}); FROM line omitted. Use --base-image to specify.",
+                language_packages::sanitize_for_comment(b)
+            ),
+        },
+        None => "# FROM line omitted \u{2014} target image could not be determined. Use --base-image to specify.".to_string(),
+    };
+    vec![from, String::new()]
+}
+
 fn packages_section_lines(
     snap: &InspectionSnapshot,
-    base: Option<&str>,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
     render_ctx: Option<&RenderContext>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-
-    match base {
-        // The reference is a bare `FROM` argument, so it is proved.
-        Some(b) => match BareWord::parse_image_ref(b) {
-            Ok(image) => lines.push(format!("FROM {image}")),
-            Err(e) => {
-                lines.push(format!(
-                    "# FIXME: target image {} refused ({e}); FROM line omitted. Use --base-image to specify.",
-                    language_packages::sanitize_for_comment(b)
-                ));
-            }
-        },
-        None => lines.push("# FROM line omitted \u{2014} target image could not be determined. Use --base-image to specify.".to_string()),
-    }
-    lines.push(String::new());
 
     let rpm = match &snap.rpm {
         Some(rpm) => rpm,
@@ -3008,6 +3013,235 @@ fn tmpfiles_lines() -> Vec<String> {
     // directives are captured by the inspector, content will be
     // rendered here conditionally. Until then, emit nothing.
     Vec::new()
+}
+
+// --- System accounts and their sysusers.d declarations (spec § 5.3) ---
+
+/// The sysusers.d file the accounts block mirrors each account it creates
+/// into, at the id the build gave it.
+const ACCOUNTS_MIRROR: &str = "/usr/lib/sysusers.d/inspectah-accounts.conf";
+
+/// Where the sysusers block moves the mirror while it reads every other
+/// declaration, so the glob does not list it and it is read last.
+const ACCOUNTS_MIRROR_ASIDE: &str = "/tmp/inspectah-accounts.conf";
+
+/// Where packages declare their accounts.
+const PACKAGE_SYSUSERS_DIR: &str = "/usr/lib/sysusers.d";
+
+/// Where a same-named file replaces a package's sysusers.d file whole.
+const OVERRIDE_SYSUSERS_DIR: &str = "/etc/sysusers.d";
+
+/// One shell command, as lines, joined into a `RUN` by [`run_chain`].
+type ShellCommand = Vec<String>;
+
+/// Join `commands` into one `RUN`: the first opens with `RUN `, each
+/// later one with ` && `, and every line but the last continues with
+/// ` \`. Each command's continuation lines carry their own indent, which
+/// `RUN ` and ` && ` (both four columns) line up with.
+fn run_chain(commands: Vec<ShellCommand>) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for (i, command) in commands.into_iter().enumerate() {
+        let opener = if i == 0 { "RUN " } else { " && " };
+        if let Some(last) = lines.last_mut() {
+            last.push_str(" \\");
+        }
+        for (j, line) in command.into_iter().enumerate() {
+            lines.push(if j == 0 {
+                format!("{opener}{line}")
+            } else {
+                line
+            });
+        }
+    }
+    lines
+}
+
+/// The commands that create one accounts-block entry when the image
+/// lacks it and mirror it in [`ACCOUNTS_MIRROR`]. One `if` per account:
+/// `&&` and `||` have equal precedence in `sh`, so a bare
+/// `getent || add` chain would carry on past a refused `groupadd`.
+fn account_command(account: &SystemAccount) -> ShellCommand {
+    match account {
+        SystemAccount::Group { name, gid } => {
+            let name = name.as_str();
+            vec![
+                format!("if ! getent group {name} >/dev/null; then \\"),
+                format!("      groupadd -r -g {gid} {name} \\"),
+                format!(
+                    "        || {{ echo \"inspectah: group {name}: gid {gid} is taken in the image\" >&2; exit 1; }}; \\"
+                ),
+                format!("      echo \"g {name} {gid}\" >> {ACCOUNTS_MIRROR}; \\"),
+                "    fi".to_string(),
+            ]
+        }
+        SystemAccount::User {
+            name,
+            uid,
+            primary_group,
+            home,
+            shell,
+        } => {
+            let (name, group) = (name.as_str(), primary_group.as_str());
+            let (home, shell) = (home.as_str(), shell.as_str());
+            vec![
+                format!("if ! getent passwd {name} >/dev/null; then \\"),
+                format!("      useradd -r -M -u {uid} -g {group} -d {home} -s {shell} {name} \\"),
+                format!(
+                    "        || {{ echo \"inspectah: user {name}: uid {uid} is taken in the image\" >&2; exit 1; }}; \\"
+                ),
+                format!(
+                    "      echo \"u {name} {uid}:$(getent group {group} | cut -d: -f3) - {home} {shell}\" \\"
+                ),
+                format!("        >> {ACCOUNTS_MIRROR}; \\"),
+                "    fi".to_string(),
+            ]
+        }
+    }
+}
+
+/// The accounts block: every system account the plan creates, groups
+/// first, at the source host's ids, before any package can allocate one.
+/// Every account line comes from the plan.
+fn accounts_section_lines(plan: &OwnershipPlan) -> Vec<String> {
+    if plan.create.is_empty() {
+        return Vec::new();
+    }
+    let mut body = vec![
+        "# Accounts carried files need, created at the source host's ids before".to_string(),
+        "# any package can allocate them. Each stops the build if its id is taken.".to_string(),
+    ];
+    body.extend(run_chain(plan.create.iter().map(account_command).collect()));
+    section("System Accounts", body)
+}
+
+/// The command that prunes [`ACCOUNTS_MIRROR`] by namespace and name: a
+/// `g n` line goes when another file declares `g n`, or `u n` with no
+/// `:` in its id field; a `u n` line goes only when another file
+/// declares `u n`. It names no account.
+fn mirror_prune_command() -> ShellCommand {
+    vec![
+        format!("f={ACCOUNTS_MIRROR}; m={ACCOUNTS_MIRROR_ASIDE}; \\"),
+        "    if [ -e \"$f\" ]; then \\".to_string(),
+        "      mv \"$f\" \"$m\"; \\".to_string(),
+        format!("      set -- {PACKAGE_SYSUSERS_DIR}/*.conf; [ -e \"$1\" ] || set --; \\"),
+        "      awk -v m=\"$m\" ' \\".to_string(),
+        "        FILENAME != m && $1 == \"u\" { u[$2] = 1; if ($3 !~ /:/) g[$2] = 1 } \\"
+            .to_string(),
+        "        FILENAME != m && $1 == \"g\" { g[$2] = 1 } \\".to_string(),
+        "        FILENAME == m && !(($1 == \"u\" && ($2 in u)) || ($1 == \"g\" && ($2 in g))) \\"
+            .to_string(),
+        "      ' \"$@\" \"$m\" > \"$f\" \\".to_string(),
+        "        || { echo \"inspectah: could not prune $f\" >&2; exit 1; }; \\".to_string(),
+        "      rm -f \"$m\"; \\".to_string(),
+        "      [ -s \"$f\" ] || rm -f \"$f\"; \\".to_string(),
+        "    fi".to_string(),
+    ]
+}
+
+/// The `awk` program of one override: each planned user's uid part and
+/// each planned group's id field set to the image's id, every implied
+/// group the file does not declare appended, every other line unchanged.
+const OVERRIDE_AWK: [&str; 6] = [
+    "        BEGIN { nu = split(users, a, \" \"); for (i = 1; i <= nu; i++) { split(a[i], kv, \"=\"); u[kv[1]] = kv[2] }; \\",
+    "                ng = split(groups, b, \" \"); for (i = 1; i <= ng; i++) { split(b[i], kv, \"=\"); g[kv[1]] = kv[2]; order[i] = kv[1] } } \\",
+    "        $1 == \"u\" && ($2 in u) { c = index($3, \":\"); $3 = (c == 0 ? u[$2] : u[$2] substr($3, c)) } \\",
+    "        $1 == \"g\" && ($2 in g) { $3 = g[$2]; seen[$2] = 1 } \\",
+    "        { print } \\",
+    "        END { for (i = 1; i <= ng; i++) if (!(order[i] in seen)) print \"g\", order[i], g[order[i]] } \\",
+];
+
+/// The command that writes one package file's override at
+/// `/etc/sysusers.d/<file>`: the package's file, read once, with every
+/// planned account it declares without a fixed id pinned at the id the
+/// image holds after packages. File names are `SysusersFileName`s and
+/// account names `AccountName`s, so neither leaves its operand.
+fn sysusers_override_command(over: &SysusersOverride) -> ShellCommand {
+    let file = over.file.as_str();
+    let users: Vec<(String, &str)> = over
+        .users
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (format!("u{}", i + 1), n.as_str()))
+        .collect();
+    let groups: Vec<(String, &str)> = over
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (format!("g{}", i + 1), n.as_str()))
+        .collect();
+    let lookups = |vars: &[(String, &str)], db: &str| {
+        vars.iter()
+            .map(|(var, n)| format!("{var}=$(getent {db} {n} | cut -d: -f3);"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let pairs = |vars: &[(String, &str)]| {
+        vars.iter()
+            .map(|(var, n)| format!("{n}=${var}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let checks = users
+        .iter()
+        .chain(&groups)
+        .map(|(var, _)| format!("[ -n \"${var}\" ]"))
+        .collect::<Vec<_>>()
+        .join(" && ");
+
+    let mut command = vec![format!("if [ -e {PACKAGE_SYSUSERS_DIR}/{file} ]; then \\")];
+    if !users.is_empty() {
+        command.push(format!("      {} \\", lookups(&users, "passwd")));
+    }
+    if !groups.is_empty() {
+        command.push(format!("      {} \\", lookups(&groups, "group")));
+    }
+    command.push(format!("      {checks} \\"));
+    command.push(format!(
+        "        || {{ echo \"inspectah: {file} override: an account is missing from the image\" >&2; exit 1; }}; \\"
+    ));
+    // The RHEL 9 and RHEL 10 systemd packages ship no /etc/sysusers.d,
+    // so the override's directory is made first; a failure here surfaces
+    // as the write failing below.
+    command.push(format!("      mkdir -p {OVERRIDE_SYSUSERS_DIR}; \\"));
+    command.push(format!(
+        "      awk -v users=\"{}\" -v groups=\"{}\" ' \\",
+        pairs(&users),
+        pairs(&groups)
+    ));
+    command.extend(OVERRIDE_AWK.iter().map(|l| l.to_string()));
+    command.push(format!(
+        "      ' {PACKAGE_SYSUSERS_DIR}/{file} > {OVERRIDE_SYSUSERS_DIR}/{file} \\"
+    ));
+    command.push(format!(
+        "        || {{ echo \"inspectah: could not write the {file} override\" >&2; exit 1; }}; \\"
+    ));
+    command.push("    fi".to_string());
+    command
+}
+
+/// The sysusers block, one `RUN` after the packages: the mirror pruned of
+/// every account a package declares, then one override per package file
+/// that declares a planned account without a fixed id.
+fn sysusers_section_lines(plan: &OwnershipPlan) -> Vec<String> {
+    if plan.create.is_empty() {
+        return Vec::new();
+    }
+    let mut body = vec![
+        "# Keep a sysusers.d line only for accounts no package declares: a".to_string(),
+        "# package's own line already covers its account.".to_string(),
+    ];
+    if !plan.overrides.is_empty() {
+        body.extend([
+            "# A package file that declares one of these accounts with no fixed id is".to_string(),
+            "# copied to /etc/sysusers.d with the image's id pinned. The copy replaces".to_string(),
+            "# the package's whole file and follows it on every rebuild; edited on a".to_string(),
+            "# host, it masks every later change to that file.".to_string(),
+        ]);
+    }
+    let mut commands = vec![mirror_prune_command()];
+    commands.extend(plan.overrides.iter().map(sysusers_override_command));
+    body.extend(run_chain(commands));
+    section("System Account Declarations", body)
 }
 
 fn validate_lines() -> Vec<String> {
@@ -8581,5 +8815,989 @@ RUN dnf install -y \
                 "{field}: the payload stays in a comment:\n{output}"
             );
         }
+    }
+}
+
+/// The accounts block and the sysusers block (spec § 5.3), rendered from
+/// the ownership plan. The `awk` programs are executed against sample
+/// sysusers.d files under `sh`, with a stub `getent` first on `PATH`.
+#[cfg(test)]
+mod account_block_tests {
+    use super::*;
+    use crate::render::ownership::{NoticeRow, OwnershipPlan, SystemAccount, SysusersOverride};
+    use crate::render::safety::AccountName;
+    use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
+    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::ownership::{
+        AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
+        OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName,
+        SysusersId, UserLookup,
+    };
+    use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
+    use inspectah_core::types::users::UserGroupSection;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+    use std::process::Command;
+
+    const BASE: &str = "registry.redhat.io/rhel9/rhel-bootc:9.8";
+    const REPO_COPY: &str = "COPY config/etc/yum.repos.d/ /etc/yum.repos.d/";
+
+    fn name(s: &str) -> AccountName {
+        AccountName::parse(s).expect("valid account name")
+    }
+
+    fn named(s: &str, id: u32) -> AccountRef {
+        AccountRef::Named { name: name(s), id }
+    }
+
+    fn file_name(s: &str) -> SysusersFileName {
+        SysusersFileName::parse(s).expect("valid sysusers file name")
+    }
+
+    fn unpinned(file: &str) -> Option<SysusersDeclaration> {
+        Some(SysusersDeclaration {
+            file: SysusersFile::Named {
+                name: file_name(file),
+            },
+            id: SysusersId::Unpinned,
+        })
+    }
+
+    /// A host snapshot with a base image, one carried package and one
+    /// custom repository, so the render has a repository `COPY`.
+    struct Host {
+        snap: InspectionSnapshot,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            let mut snap = InspectionSnapshot::new();
+            snap.target_image = Some(TargetImageIdentity {
+                image_ref: BASE.into(),
+                strategy: ResolutionStrategy::CliOverride,
+            });
+            snap.rpm = Some(RpmSection {
+                packages_added: vec![PackageEntry {
+                    name: "bind".into(),
+                    arch: "x86_64".into(),
+                    state: PackageState::Added,
+                    source_repo: "custom".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                }],
+                repo_files: vec![RepoFile {
+                    path: "/etc/yum.repos.d/custom.repo".into(),
+                    content: "[custom]\nname=Custom\nbaseurl=https://example.invalid/\n".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            snap.config = Some(ConfigSection::default());
+            snap.ownership = Some(OwnershipSection::default());
+            snap.users_groups = Some(UserGroupSection::default());
+            Self { snap }
+        }
+
+        fn section(&mut self) -> &mut OwnershipSection {
+            self.snap.ownership.as_mut().expect("ownership section")
+        }
+
+        /// An included config file with `content`, recorded at
+        /// `bits` and owned `owner:group`.
+        fn config(
+            mut self,
+            path: &str,
+            content: &str,
+            owner: AccountRef,
+            group: AccountRef,
+            bits: u16,
+        ) -> Self {
+            self.snap
+                .config
+                .as_mut()
+                .expect("config")
+                .files
+                .push(ConfigFileEntry {
+                    path: path.into(),
+                    content: content.into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            let host = Ownership::Recorded {
+                owner,
+                group,
+                mode: Mode::new(bits).expect("valid mode"),
+            };
+            self.section().paths.insert(
+                Destination::new(path).expect("valid destination"),
+                PathRecord::File { host, clamp: None },
+            );
+            self
+        }
+
+        fn dir(mut self, path: &str, owner: AccountRef, group: AccountRef, bits: u16) -> Self {
+            let host = Ownership::Recorded {
+                owner,
+                group,
+                mode: Mode::new(bits).expect("valid mode"),
+            };
+            self.section().paths.insert(
+                Destination::new(path).expect("valid destination"),
+                PathRecord::Directory { host, clamp: None },
+            );
+            self
+        }
+
+        fn user(self, user: &str, uid: u32, primary: AccountRef, home: &str, shell: &str) -> Self {
+            self.user_declared(
+                user,
+                uid,
+                primary,
+                home,
+                shell,
+                None,
+                AccountSource::LocalFiles,
+            )
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn user_declared(
+            mut self,
+            user: &str,
+            uid: u32,
+            primary: AccountRef,
+            home: &str,
+            shell: &str,
+            declared_by: Option<SysusersDeclaration>,
+            source: AccountSource,
+        ) -> Self {
+            self.section().users.insert(
+                name(user),
+                UserLookup::Found(HostUser {
+                    uid,
+                    primary_group: primary,
+                    home: home.into(),
+                    shell: shell.into(),
+                    source,
+                    declared_by,
+                }),
+            );
+            self
+        }
+
+        fn group(self, group: &str, gid: u32) -> Self {
+            self.group_declared(group, gid, None, AccountSource::LocalFiles)
+        }
+
+        fn group_declared(
+            mut self,
+            group: &str,
+            gid: u32,
+            declared_by: Option<SysusersDeclaration>,
+            source: AccountSource,
+        ) -> Self {
+            self.section().groups.insert(
+                name(group),
+                GroupLookup::Found(HostGroup {
+                    gid,
+                    source,
+                    declared_by,
+                }),
+            );
+            self
+        }
+
+        /// A custom local group in the users section.
+        fn local_group(mut self, group: &str, gid: u32) -> Self {
+            self.snap
+                .users_groups
+                .as_mut()
+                .expect("users section")
+                .groups
+                .push(serde_json::json!({"name": group, "gid": gid, "source": "custom"}));
+            self.group(group, gid)
+        }
+
+        fn render(&self) -> String {
+            render_containerfile(&self.snap, None, None)
+        }
+
+        fn plan(&self) -> OwnershipPlan {
+            OwnershipPlan::from_snapshot(&self.snap)
+        }
+    }
+
+    /// T1 and T2's host: `named.conf` group-owned by `named`, and the
+    /// `appsvc` system account owning its directory and secret.
+    fn t1_t2_host() -> Host {
+        Host::new()
+            .config(
+                "/etc/named.conf",
+                "options {};\n",
+                named("root", 0),
+                named("named", 25),
+                0o640,
+            )
+            .config(
+                "/etc/appsvc/secret.conf",
+                "token = x\n",
+                named("appsvc", 985),
+                named("appsvc", 985),
+                0o600,
+            )
+            .dir(
+                "/etc/appsvc",
+                named("appsvc", 985),
+                named("appsvc", 985),
+                0o750,
+            )
+            .group("named", 25)
+            .group("appsvc", 985)
+            .user(
+                "appsvc",
+                985,
+                named("appsvc", 985),
+                "/var/lib/appsvc",
+                "/sbin/nologin",
+            )
+    }
+
+    /// The first `RUN` instruction after `marker`, its continuation lines
+    /// included, as rendered.
+    fn run_after<'a>(output: &'a str, marker: &str) -> Vec<&'a str> {
+        let start = output
+            .find(marker)
+            .unwrap_or_else(|| panic!("{marker:?} is not rendered:\n{output}"));
+        let mut lines = Vec::new();
+        for line in output[start..]
+            .lines()
+            .skip_while(|l| !l.starts_with("RUN "))
+        {
+            lines.push(line);
+            if !line.ends_with('\\') {
+                break;
+            }
+        }
+        assert!(!lines.is_empty(), "no RUN after {marker:?}:\n{output}");
+        lines
+    }
+
+    /// `lines` as `/bin/sh -c` receives them: each trailing `\` and its
+    /// newline removed, as the build's parser folds a continuation, and
+    /// the `RUN ` keyword dropped.
+    fn fold(lines: &[&str]) -> String {
+        let joined: String = lines
+            .iter()
+            .map(|l| l.strip_suffix('\\').unwrap_or(l))
+            .collect();
+        joined
+            .strip_prefix("RUN ")
+            .expect("the instruction starts with RUN")
+            .to_string()
+    }
+
+    /// Whether `sh` and `awk` are on `PATH`; prints why a case skips.
+    fn shell_tools_present(case: &str) -> bool {
+        let ok = Command::new("sh")
+            .arg("-c")
+            .arg("command -v awk >/dev/null")
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("{case}: skipped, `sh` or `awk` is not on PATH");
+        }
+        ok
+    }
+
+    /// A temporary image root with `usr/lib/sysusers.d` and a `bin`
+    /// holding a stub `getent` that answers from `passwd` and `group`
+    /// lines given here. Like the RHEL 9 and RHEL 10 bases, it has no
+    /// `etc/sysusers.d`.
+    struct Image {
+        root: tempfile::TempDir,
+    }
+
+    impl Image {
+        fn new(passwd: &[&str], group: &[&str]) -> Self {
+            let root = tempfile::tempdir().expect("temp dir");
+            for dir in ["usr/lib/sysusers.d", "bin", "tmp", "db"] {
+                fs::create_dir_all(root.path().join(dir)).expect("create dir");
+            }
+            fs::write(root.path().join("db/passwd"), lines(passwd)).expect("passwd");
+            fs::write(root.path().join("db/group"), lines(group)).expect("group");
+            let db = root.path().join("db");
+            let stub = format!(
+                "#!/bin/sh\n\
+                 # getent <db> <name>: the entry whose first field is <name>.\n\
+                 grep \"^$2:\" '{}'/\"$1\" || exit 2\n",
+                db.display()
+            );
+            let getent = root.path().join("bin/getent");
+            fs::write(&getent, stub).expect("stub getent");
+            fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).expect("chmod");
+            Self { root }
+        }
+
+        fn path(&self, rel: &str) -> std::path::PathBuf {
+            self.root.path().join(rel)
+        }
+
+        fn write(&self, rel: &str, content: &str) {
+            fs::write(self.path(rel), content).expect("write sample file");
+        }
+
+        fn read(&self, rel: &str) -> Option<String> {
+            fs::read_to_string(self.path(rel)).ok()
+        }
+
+        /// Run the folded `RUN` with every image path moved under this
+        /// root. Returns the exit status and stderr.
+        fn run(&self, script: &str) -> (bool, String) {
+            let root = self.root.path().display().to_string();
+            let script = script
+                .replace("/usr/lib/sysusers.d", &format!("{root}/usr/lib/sysusers.d"))
+                .replace("/etc/sysusers.d", &format!("{root}/etc/sysusers.d"))
+                .replace(
+                    "/tmp/inspectah-accounts.conf",
+                    &format!("{root}/tmp/inspectah-accounts.conf"),
+                );
+            let path = format!(
+                "{}:{}",
+                self.path("bin").display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(&script)
+                .env("PATH", path)
+                .output()
+                .expect("run sh");
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            )
+        }
+    }
+
+    fn lines(entries: &[&str]) -> String {
+        entries.iter().map(|e| format!("{e}\n")).collect()
+    }
+
+    fn file_lines(content: &str) -> Vec<&str> {
+        content.lines().collect()
+    }
+
+    /// A plan for the sysusers block alone: `create` and `overrides` as
+    /// given, nothing else.
+    fn plan_with(create: Vec<SystemAccount>, overrides: Vec<SysusersOverride>) -> OwnershipPlan {
+        OwnershipPlan {
+            create,
+            overrides,
+            ..Default::default()
+        }
+    }
+
+    fn group_entry(n: &str, gid: u32) -> SystemAccount {
+        SystemAccount::Group { name: name(n), gid }
+    }
+
+    fn user_entry(n: &str, uid: u32, primary: &str) -> SystemAccount {
+        SystemAccount::User {
+            name: name(n),
+            uid,
+            primary_group: name(primary),
+            home: ExportPath::parse(&format!("/var/lib/{n}")).expect("home"),
+            shell: ExportPath::parse("/sbin/nologin").expect("shell"),
+        }
+    }
+
+    fn override_for(file: &str, users: &[&str], groups: &[&str]) -> SysusersOverride {
+        SysusersOverride {
+            file: file_name(file),
+            users: users.iter().map(|u| name(u)).collect(),
+            groups: groups.iter().map(|g| name(g)).collect(),
+        }
+    }
+
+    /// The sysusers block's `RUN`, folded.
+    fn sysusers_script(plan: &OwnershipPlan) -> String {
+        let body = sysusers_section_lines(plan).join("\n");
+        fold(&run_after(&body, "sysusers"))
+    }
+
+    const APPSVC_PASSWD: &str = "appsvc:x:985:985::/var/lib/appsvc:/sbin/nologin";
+    const APPSVC_GROUP: &str = "appsvc:x:985:";
+
+    #[test]
+    fn t1_t2_accounts_before_packages() {
+        let output = t1_t2_host().render();
+        let at = |needle: &str| {
+            output
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle:?} is not rendered:\n{output}"))
+        };
+        let from = at(&format!("FROM {BASE}"));
+        let named_group = at("groupadd -r -g 25 named");
+        let appsvc_group = at("groupadd -r -g 985 appsvc");
+        let appsvc_user =
+            at("useradd -r -M -u 985 -g appsvc -d /var/lib/appsvc -s /sbin/nologin appsvc");
+        let repo = at(REPO_COPY);
+        assert!(
+            from < named_group && named_group < repo,
+            "group named belongs between FROM and the repository COPY:\n{output}"
+        );
+        assert!(
+            from < appsvc_group && appsvc_group < appsvc_user && appsvc_user < repo,
+            "appsvc's group, then appsvc, between FROM and the repository COPY:\n{output}"
+        );
+        // Each account is its own `if`, and each mirrors only itself.
+        for line in [
+            "RUN if ! getent group appsvc >/dev/null; then \\",
+            " && if ! getent group named >/dev/null; then \\",
+            " && if ! getent passwd appsvc >/dev/null; then \\",
+            "      echo \"g appsvc 985\" >> /usr/lib/sysusers.d/inspectah-accounts.conf; \\",
+            "      echo \"g named 25\" >> /usr/lib/sysusers.d/inspectah-accounts.conf; \\",
+            "      echo \"u appsvc 985:$(getent group appsvc | cut -d: -f3) - /var/lib/appsvc /sbin/nologin\" \\",
+            "        >> /usr/lib/sysusers.d/inspectah-accounts.conf; \\",
+            "        || { echo \"inspectah: group named: gid 25 is taken in the image\" >&2; exit 1; }; \\",
+            "        || { echo \"inspectah: user appsvc: uid 985 is taken in the image\" >&2; exit 1; }; \\",
+        ] {
+            assert!(
+                output.lines().any(|l| l == line),
+                "missing line {line:?}:\n{output}"
+            );
+        }
+        assert!(
+            output.contains(
+                "# Accounts carried files need, created at the source host's ids before\n\
+                 # any package can allocate them. Each stops the build if its id is taken.\n\
+                 RUN if"
+            ),
+            "the block comment:\n{output}"
+        );
+    }
+
+    #[test]
+    fn t34_one_if_per_account() {
+        let host = t1_t2_host();
+        let plan = host.plan();
+        let output = host.render();
+        let run = run_after(&output, "# Accounts carried files need");
+        let ifs = run.iter().filter(|l| l.contains("if ! getent ")).count();
+        assert_eq!(
+            ifs,
+            plan.create.len(),
+            "one if per account:\n{}",
+            run.join("\n")
+        );
+        let fis = run
+            .iter()
+            .filter(|l| l.trim_start().starts_with("fi"))
+            .count();
+        assert_eq!(
+            fis,
+            plan.create.len(),
+            "each if closes:\n{}",
+            run.join("\n")
+        );
+        for line in &run {
+            assert!(
+                !(line.contains("getent")
+                    && (line.contains("|| groupadd") || line.contains("|| useradd"))),
+                "a bare getent || add chain: {line}"
+            );
+        }
+        // Accounts are joined only between whole `if` commands.
+        for line in run.iter().filter(|l| l.starts_with(" && ")) {
+            assert!(
+                line.starts_with(" && if ! getent "),
+                "a join inside an account: {line}"
+            );
+        }
+
+        // Executed: a refused groupadd stops the build before any useradd.
+        if !shell_tools_present("t34_one_if_per_account") {
+            return;
+        }
+        let image = Image::new(&[], &[]);
+        let marker = image.path("useradd-ran");
+        for (tool, body) in [
+            ("groupadd", "exit 4\n".to_string()),
+            ("useradd", format!("touch '{}'\n", marker.display())),
+        ] {
+            let stub = image.path(&format!("bin/{tool}"));
+            fs::write(&stub, format!("#!/bin/sh\n{body}")).expect("stub");
+            fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+        let (ok, stderr) = image.run(&fold(&run));
+        assert!(!ok, "a refused groupadd must fail the RUN");
+        assert!(
+            stderr.contains("inspectah: group appsvc: gid 985 is taken in the image"),
+            "{stderr}"
+        );
+        assert!(
+            !Path::new(&marker).exists(),
+            "useradd ran after a refused groupadd"
+        );
+    }
+
+    #[test]
+    fn t17_override() {
+        let plan = plan_with(
+            vec![
+                group_entry("appsvc", 985),
+                user_entry("appsvc", 985, "appsvc"),
+            ],
+            vec![override_for("appsvc.conf", &["appsvc"], &["appsvc"])],
+        );
+        let script = sysusers_script(&plan);
+        assert_eq!(
+            script
+                .matches("if [ -e /usr/lib/sysusers.d/appsvc.conf ]")
+                .count(),
+            1,
+            "one override for the file:\n{script}"
+        );
+        if !shell_tools_present("t17_override") {
+            return;
+        }
+        let image = Image::new(&[APPSVC_PASSWD], &[APPSVC_GROUP]);
+        image.write(
+            "usr/lib/sysusers.d/inspectah-accounts.conf",
+            "g appsvc 985\nu appsvc 985:985 - /var/lib/appsvc /sbin/nologin\n",
+        );
+        image.write(
+            "usr/lib/sysusers.d/appsvc.conf",
+            "# App service\nu appsvc - \"App service\" /var/lib/appsvc\n",
+        );
+        let (ok, stderr) = image.run(&script);
+        assert!(ok, "the sysusers RUN failed: {stderr}");
+        let written = image
+            .read("etc/sysusers.d/appsvc.conf")
+            .expect("the override is written");
+        assert_eq!(
+            file_lines(&written),
+            [
+                "# App service",
+                "u appsvc 985 \"App service\" /var/lib/appsvc",
+                "g appsvc 985",
+            ]
+        );
+        assert_eq!(
+            image.read("usr/lib/sysusers.d/appsvc.conf").as_deref(),
+            Some("# App service\nu appsvc - \"App service\" /var/lib/appsvc\n"),
+            "the package's own file is untouched"
+        );
+        assert_eq!(
+            image.read("usr/lib/sysusers.d/inspectah-accounts.conf"),
+            None,
+            "`u appsvc -` declares both, so the mirror empties and goes"
+        );
+        assert_eq!(image.read("tmp/inspectah-accounts.conf"), None);
+    }
+
+    #[test]
+    fn t17a_one_file_many_accounts() {
+        let plan = plan_with(
+            vec![
+                group_entry("appgrp", 990),
+                group_entry("appsvc", 985),
+                user_entry("appsvc", 985, "appsvc"),
+                user_entry("appwork", 986, "appgrp"),
+            ],
+            vec![override_for(
+                "appsvc.conf",
+                &["appsvc", "appwork"],
+                &["appgrp", "appsvc"],
+            )],
+        );
+        let script = sysusers_script(&plan);
+        assert_eq!(
+            script.matches("/usr/lib/sysusers.d/appsvc.conf > ").count(),
+            1,
+            "the file is read once:\n{script}"
+        );
+        if !shell_tools_present("t17a_one_file_many_accounts") {
+            return;
+        }
+        let image = Image::new(
+            &[
+                APPSVC_PASSWD,
+                "appwork:x:986:990::/var/lib/appwork:/sbin/nologin",
+            ],
+            &[APPSVC_GROUP, "appgrp:x:990:"],
+        );
+        image.write(
+            "usr/lib/sysusers.d/appsvc.conf",
+            "u appsvc -\nu appwork -:appgrp\ng appgrp /etc/appgrp-owner\nu pinned 500\n",
+        );
+        let (ok, stderr) = image.run(&script);
+        assert!(ok, "the sysusers RUN failed: {stderr}");
+        let written = image
+            .read("etc/sysusers.d/appsvc.conf")
+            .expect("the override is written");
+        assert_eq!(
+            file_lines(&written),
+            [
+                "u appsvc 985",
+                "u appwork 986:appgrp",
+                "g appgrp 990",
+                "u pinned 500",
+                "g appsvc 985",
+            ],
+            "every planned account pinned, every other line unchanged"
+        );
+    }
+
+    #[test]
+    fn t17_override_stops_on_a_missing_account() {
+        let plan = plan_with(
+            vec![
+                group_entry("appsvc", 985),
+                user_entry("appsvc", 985, "appsvc"),
+            ],
+            vec![override_for("appsvc.conf", &["appsvc"], &["appsvc"])],
+        );
+        let script = sysusers_script(&plan);
+        if !shell_tools_present("t17_override_stops_on_a_missing_account") {
+            return;
+        }
+        let image = Image::new(&[], &[APPSVC_GROUP]);
+        image.write("usr/lib/sysusers.d/appsvc.conf", "u appsvc -\n");
+        let (ok, stderr) = image.run(&script);
+        assert!(!ok, "a missing account must fail the RUN");
+        assert!(
+            stderr
+                .contains("inspectah: appsvc.conf override: an account is missing from the image"),
+            "{stderr}"
+        );
+        assert_eq!(image.read("etc/sysusers.d/appsvc.conf"), None);
+    }
+
+    #[test]
+    fn t17b_prune_by_namespace() {
+        let plan = plan_with(
+            vec![
+                group_entry("appsvc", 985),
+                user_entry("appsvc", 985, "appsvc"),
+            ],
+            Vec::new(),
+        );
+        let script = sysusers_script(&plan);
+        assert!(
+            !script.contains("appsvc"),
+            "no account name in the prune RUN:\n{script}"
+        );
+        if !shell_tools_present("t17b_prune_by_namespace") {
+            return;
+        }
+        const MIRROR: &str = "g appsvc 985\nu appsvc 985:985 - /var/lib/appsvc /sbin/nologin\n";
+        for (package, kept) in [
+            (
+                "g appsvc -\n",
+                Some(vec!["u appsvc 985:985 - /var/lib/appsvc /sbin/nologin"]),
+            ),
+            ("u appsvc 985:appgrp\n", Some(vec!["g appsvc 985"])),
+            ("u appsvc -\n", None),
+        ] {
+            let image = Image::new(&[], &[]);
+            image.write("usr/lib/sysusers.d/inspectah-accounts.conf", MIRROR);
+            image.write("usr/lib/sysusers.d/appsvc.conf", package);
+            let (ok, stderr) = image.run(&script);
+            assert!(ok, "{package:?}: the prune failed: {stderr}");
+            let mirror = image.read("usr/lib/sysusers.d/inspectah-accounts.conf");
+            assert_eq!(
+                mirror.as_deref().map(file_lines),
+                kept,
+                "package declares {package:?}"
+            );
+            assert_eq!(image.read("tmp/inspectah-accounts.conf"), None);
+        }
+
+        // No other file: the mirror is kept whole.
+        let image = Image::new(&[], &[]);
+        image.write("usr/lib/sysusers.d/inspectah-accounts.conf", MIRROR);
+        let (ok, stderr) = image.run(&script);
+        assert!(ok, "the prune failed alone: {stderr}");
+        assert_eq!(
+            image
+                .read("usr/lib/sysusers.d/inspectah-accounts.conf")
+                .as_deref(),
+            Some(MIRROR)
+        );
+
+        // No mirror, because the base held every account: nothing to do.
+        let image = Image::new(&[], &[]);
+        let (ok, stderr) = image.run(&script);
+        assert!(ok, "the prune failed with no mirror: {stderr}");
+        assert_eq!(
+            image.read("usr/lib/sysusers.d/inspectah-accounts.conf"),
+            None
+        );
+    }
+
+    #[test]
+    fn sysusers_block_follows_packages() {
+        let output = t1_t2_host().render();
+        let install = output.find("dnf install").expect("packages are installed");
+        let prune = output
+            .find("RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.conf; \\")
+            .unwrap_or_else(|| panic!("the prune RUN is rendered:\n{output}"));
+        let config = output
+            .find("# === Configuration Files")
+            .expect("config is copied");
+        assert!(install < prune && prune < config, "{output}");
+    }
+
+    #[test]
+    fn no_accounts_no_blocks() {
+        let output = Host::new()
+            .config(
+                "/etc/app.conf",
+                "x\n",
+                named("root", 0),
+                named("root", 0),
+                0o644,
+            )
+            .render();
+        assert!(!output.contains("getent"), "{output}");
+        assert!(!output.contains("sysusers.d"), "{output}");
+    }
+
+    #[test]
+    fn t13_refused_file_no_override() {
+        let host = Host::new()
+            .config(
+                "/etc/appsvc.conf",
+                "x\n",
+                named("appsvc", 985),
+                named("appsvc", 985),
+                0o640,
+            )
+            .group("appsvc", 985)
+            .user_declared(
+                "appsvc",
+                985,
+                named("appsvc", 985),
+                "/var/lib/appsvc",
+                "/sbin/nologin",
+                Some(SysusersDeclaration {
+                    file: SysusersFile::Refused {
+                        host_name: "x;y.conf".into(),
+                    },
+                    id: SysusersId::Unpinned,
+                }),
+                AccountSource::LocalFiles,
+            );
+        let plan = host.plan();
+        assert!(plan.overrides.is_empty(), "{:#?}", plan.overrides);
+        assert!(
+            plan.rows.iter().any(|r| matches!(
+                r,
+                NoticeRow::RefusedSysusersFile { host_name, name: n, .. }
+                    if host_name == "x;y.conf" && n.as_str() == "appsvc"
+            )),
+            "{:#?}",
+            plan.rows
+        );
+        let output = host.render();
+        assert!(
+            output.contains("useradd -r -M -u 985 -g appsvc"),
+            "{output}"
+        );
+        assert!(!output.contains("/etc/sysusers.d"), "{output}");
+        assert!(!output.contains("x;y.conf"), "{output}");
+    }
+
+    #[test]
+    fn t17_override_rendered_from_the_snapshot() {
+        let output = Host::new()
+            .config(
+                "/etc/appsvc.conf",
+                "x\n",
+                named("appsvc", 985),
+                named("appsvc", 985),
+                0o640,
+            )
+            .group_declared(
+                "appsvc",
+                985,
+                unpinned("appsvc.conf"),
+                AccountSource::LocalFiles,
+            )
+            .user_declared(
+                "appsvc",
+                985,
+                named("appsvc", 985),
+                "/var/lib/appsvc",
+                "/sbin/nologin",
+                unpinned("appsvc.conf"),
+                AccountSource::LocalFiles,
+            )
+            .render();
+        let accounts = output
+            .find("groupadd -r -g 985 appsvc")
+            .expect("accounts block");
+        let install = output.find("dnf install").expect("packages");
+        let over = output
+            .find(" && if [ -e /usr/lib/sysusers.d/appsvc.conf ]; then \\")
+            .unwrap_or_else(|| panic!("the override is rendered:\n{output}"));
+        assert!(accounts < install && install < over, "{output}");
+        for line in [
+            "      u1=$(getent passwd appsvc | cut -d: -f3); \\",
+            "      g1=$(getent group appsvc | cut -d: -f3); \\",
+            "      [ -n \"$u1\" ] && [ -n \"$g1\" ] \\",
+            "      mkdir -p /etc/sysusers.d; \\",
+            "      awk -v users=\"appsvc=$u1\" -v groups=\"appsvc=$g1\" ' \\",
+            "      ' /usr/lib/sysusers.d/appsvc.conf > /etc/sysusers.d/appsvc.conf \\",
+        ] {
+            assert!(
+                output.lines().any(|l| l == line),
+                "missing {line:?}:\n{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn t24_tmpfiles_account_created() {
+        let output = Host::new()
+            .config(
+                "/etc/tmpfiles.d/app.conf",
+                "d /var/lib/app 0750 appsvc appgrp -\n",
+                named("root", 0),
+                named("root", 0),
+                0o644,
+            )
+            .group("appgrp", 990)
+            .user(
+                "appsvc",
+                985,
+                named("appgrp", 990),
+                "/var/lib/app",
+                "/sbin/nologin",
+            )
+            .render();
+        let group = output
+            .find("groupadd -r -g 990 appgrp")
+            .unwrap_or_else(|| panic!("the fragment's group is created:\n{output}"));
+        let user = output
+            .find("useradd -r -M -u 985 -g appgrp -d /var/lib/app -s /sbin/nologin appsvc")
+            .unwrap_or_else(|| panic!("the fragment's user is created:\n{output}"));
+        let repo = output.find(REPO_COPY).expect("repository COPY");
+        assert!(group < user && user < repo, "{output}");
+    }
+
+    #[test]
+    fn t38_closure_rendered() {
+        let output = Host::new()
+            // appgrp is named by no carried path: only appsvc's primary group.
+            .config(
+                "/etc/appsvc.conf",
+                "x\n",
+                named("appsvc", 985),
+                named("root", 0),
+                0o640,
+            )
+            .group("appgrp", 990)
+            .user(
+                "appsvc",
+                985,
+                named("appgrp", 990),
+                "/var/lib/appsvc",
+                "/sbin/nologin",
+            )
+            // A system user whose primary group is a custom local group.
+            .config(
+                "/etc/locald.conf",
+                "x\n",
+                named("locald", 970),
+                named("root", 0),
+                0o640,
+            )
+            .local_group("staff", 1050)
+            .user(
+                "locald",
+                970,
+                named("staff", 1050),
+                "/var/lib/locald",
+                "/sbin/nologin",
+            )
+            // One whose primary group a directory serves.
+            .config(
+                "/etc/dird.conf",
+                "x\n",
+                named("dird", 960),
+                named("root", 0),
+                0o640,
+            )
+            .group_declared("adgroup", 700_000, None, AccountSource::Directory)
+            .user(
+                "dird",
+                960,
+                named("adgroup", 700_000),
+                "/var/lib/dird",
+                "/sbin/nologin",
+            )
+            .render();
+        let group = output
+            .find("groupadd -r -g 990 appgrp")
+            .unwrap_or_else(|| panic!("the primary group closes in:\n{output}"));
+        let user = output
+            .find("useradd -r -M -u 985 -g appgrp")
+            .unwrap_or_else(|| panic!("appsvc is created:\n{output}"));
+        assert!(group < user, "{output}");
+        let created = |tool: &str, n: &str| {
+            output
+                .lines()
+                .any(|l| l.contains(tool) && l.split_whitespace().any(|w| w == n))
+        };
+        for (tool, n) in [
+            ("useradd", "locald"),
+            ("useradd", "dird"),
+            ("groupadd", "staff"),
+            ("groupadd", "adgroup"),
+        ] {
+            assert!(
+                !created(tool, n),
+                "{tool} {n} must not be rendered:\n{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn home_shell_fallback() {
+        let output = Host::new()
+            .config(
+                "/etc/appsvc.conf",
+                "x\n",
+                named("appsvc", 985),
+                named("appsvc", 985),
+                0o640,
+            )
+            .group("appsvc", 985)
+            .user(
+                "appsvc",
+                985,
+                named("appsvc", 985),
+                "/var/lib/app svc",
+                "/bin/sh;reboot",
+            )
+            .render();
+        assert!(
+            output.contains("useradd -r -M -u 985 -g appsvc -d / -s /sbin/nologin appsvc"),
+            "{output}"
+        );
+        assert!(
+            output.contains(
+                "echo \"u appsvc 985:$(getent group appsvc | cut -d: -f3) - / /sbin/nologin\""
+            ),
+            "{output}"
+        );
+        assert!(!output.contains("app svc"), "{output}");
+        assert!(!output.contains("reboot"), "{output}");
     }
 }

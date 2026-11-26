@@ -4,6 +4,38 @@ expression: text
 ---
 # FROM line omitted — target image could not be determined. Use --base-image to specify.
 
+# === System Accounts ===
+# Accounts carried files need, created at the source host's ids before
+# any package can allocate them. Each stops the build if its id is taken.
+RUN if ! getent group svcsys >/dev/null; then \
+      groupadd -r -g 985 svcsys \
+        || { echo "inspectah: group svcsys: gid 985 is taken in the image" >&2; exit 1; }; \
+      echo "g svcsys 985" >> /usr/lib/sysusers.d/inspectah-accounts.conf; \
+    fi \
+ && if ! getent passwd svcsys >/dev/null; then \
+      useradd -r -M -u 985 -g svcsys -d /var/lib/svcsys -s /sbin/nologin svcsys \
+        || { echo "inspectah: user svcsys: uid 985 is taken in the image" >&2; exit 1; }; \
+      echo "u svcsys 985:$(getent group svcsys | cut -d: -f3) - /var/lib/svcsys /sbin/nologin" \
+        >> /usr/lib/sysusers.d/inspectah-accounts.conf; \
+    fi
+
+# === System Account Declarations ===
+# Keep a sysusers.d line only for accounts no package declares: a
+# package's own line already covers its account.
+RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.conf; \
+    if [ -e "$f" ]; then \
+      mv "$f" "$m"; \
+      set -- /usr/lib/sysusers.d/*.conf; [ -e "$1" ] || set --; \
+      awk -v m="$m" ' \
+        FILENAME != m && $1 == "u" { u[$2] = 1; if ($3 !~ /:/) g[$2] = 1 } \
+        FILENAME != m && $1 == "g" { g[$2] = 1 } \
+        FILENAME == m && !(($1 == "u" && ($2 in u)) || ($1 == "g" && ($2 in g))) \
+      ' "$@" "$m" > "$f" \
+        || { echo "inspectah: could not prune $f" >&2; exit 1; }; \
+      rm -f "$m"; \
+      [ -s "$f" ] || rm -f "$f"; \
+    fi
+
 
 # === Unmanaged files (no package manager provenance) ===
 # These files were copied directly from the source host. They have

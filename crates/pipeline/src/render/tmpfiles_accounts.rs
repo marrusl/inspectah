@@ -21,9 +21,7 @@
 //! a space is one field and the owner is the field systemd resolves.
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
-};
+use inspectah_core::types::storage::{TmpfilesEntry, is_tmpfiles_fragment_in};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -31,11 +29,8 @@ use super::configtree::staged_writes;
 use super::containerfile::rpm_provided_accounts;
 use super::language_packages::sanitize_for_comment;
 use super::md_literal::md_code;
+use super::ownership::CARRIED_TMPFILES_DIRS;
 use super::users::ContainerfileUserPlan;
-
-/// The tmpfiles.d directories a carried file can land in and systemd
-/// reads at boot.
-const CARRIED_TMPFILES_DIRS: [&str; 2] = [ETC_TMPFILES_PREFIX, USR_TMPFILES_PREFIX];
 
 /// What the operator does about a named line, one Containerfile comment
 /// line each. The audit reports join them into one paragraph.

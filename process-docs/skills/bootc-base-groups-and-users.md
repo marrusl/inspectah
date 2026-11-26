@@ -40,6 +40,68 @@ The base `/etc/group` holds six groups (`root`, `adm`, `wheel`,
 - `useradd -g <g>` works against a `/usr/lib/group` entry; only `-G` needs
   the copy.
 
+## System accounts are created before packages, by the ownership plan
+
+The Containerfile's accounts block (`accounts_section_lines` in
+`render/containerfile.rs`) sits between `FROM` and the repository `COPY`,
+so a carried package that creates an account (`bind` and `named`) finds it
+present and the image keeps the host's id. An id the build allocates can
+change on a rebuild, and nothing on bootc remaps owners when it does.
+Every line comes from `OwnershipPlan::create` (`render/ownership.rs`);
+never re-derive which accounts to create in the renderer.
+
+- **The plan closes over primary groups.** The block passes no `-G`, so a
+  user's only prerequisite is its primary group, and the plan puts that
+  group in `create` ahead of the user whether or not a carried path names
+  it. A user whose primary group is unnamed, a local group or a directory
+  group is never created: provisioning and the users block run too late,
+  and directory accounts are never made local.
+- **One `if` per account**, guarded by `getent`, so a base-held account is
+  left alone and gets no mirror line. `&&` and `||` have equal precedence
+  in `sh`: a bare `getent || groupadd && getent || useradd` chain runs the
+  `useradd` after a refused `groupadd`. A taken id stops the build with a
+  message naming the account and the id.
+- **The mirror.** Each account the block creates is echoed into
+  `/usr/lib/sysusers.d/inspectah-accounts.conf` at the id `getent`
+  reports, which keeps `bootc container lint` quiet and restores the
+  account on a host whose modified `/etc/passwd` lacks it. `useradd`, not
+  `systemd-sysusers`, creates it: `systemd-sysusers` silently takes another
+  id when the requested one is used.
+- **The mirror is pruned by namespace after packages** (the sysusers
+  block). Its `g n` line goes when another file declares `g n`, or `u n`
+  with no `:` in the id field, which implies the same-named group; its
+  `u n` line goes only when another file declares `u n`. The mirror is
+  moved aside first so the glob lists only the other files and it is read
+  last. No account name is written into that `RUN`.
+- **The override.** A package that declares a planned account without a
+  fixed id gets `/etc/sysusers.d/<its file name>`: its file, read once,
+  with every such account pinned at the image's id. A group the file only
+  implies (a `u` line with no `:`) gets a `g <name> <gid>` line appended;
+  `systemd-sysusers` handles groups first and a `u` line takes a queued
+  same-named group's gid, so the pair pins both. A same-named file in
+  `/etc/sysusers.d` replaces the package's file whole, so the override is
+  regenerated from the package's current file on every build. Edited on a
+  host, it stops following the image and masks every later change to the
+  package's file, not only the id. A declaring file whose name
+  `SysusersFileName` refuses gets no override, only a notice row.
+- **`/etc/sysusers.d` does not exist on the RHEL bases.** The RHEL 9 and
+  RHEL 10 `systemd` packages own `/etc/tmpfiles.d` but not
+  `/etc/sysusers.d` (checked on `ubi9` and `ubi10`, systemd 252 and 257,
+  2026-11-25), so the override `mkdir -p`s it before writing.
+- **POSIX awk only.** The prune and override programs run under the
+  image's awk (gawk on RHEL) and are tested under whatever awk the test
+  host has (BSD awk on macOS), with a stub `getent` first on `PATH`. Keep
+  them to POSIX features. A `RUN` is folded onto one line before `sh`
+  sees it, so the tests fold continuations the same way before running.
+- **Home and shell** are `ExportPath`s; one that refuses falls back to
+  `/` and `/sbin/nologin`.
+
+`COPY --chown=<name>` reads only the image's `/etc/passwd` and
+`/etc/group`, so it fails the build ("looking up UID/GID") for any account
+the base keeps in `/usr/lib/group` (image-mode review; the carried-file
+ownership spec's R9 checks it on both bases). Set ownership with `chown -h` by name
+in a `RUN` after the users block instead.
+
 ## `/home` is a symlink to a `/var/home` that does not exist at build time
 
 `useradd -m` exits 12 and `install -d /home/<u>/...` exits 1. The bases set
