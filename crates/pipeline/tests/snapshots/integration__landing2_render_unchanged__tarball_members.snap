@@ -1,0 +1,19 @@
+---
+source: crates/pipeline/tests/landing2_render_unchanged.rs
+expression: text
+---
+0755 export/
+0644 export/Containerfile
+0644 export/README.md
+0644 export/audit-report.html
+0644 export/audit-report.md
+0755 export/config/
+0755 export/config/usr/
+0755 export/config/usr/lib/
+0755 export/config/usr/lib/tmpfiles.d/
+0644 export/config/usr/lib/tmpfiles.d/inspectah-var.conf
+0644 export/inspectah-users.ks
+0644 export/inspectah-users.toml
+0644 export/inspection-snapshot.json
+0644 export/kickstart-suggestion.ks
+0644 export/secrets-review.md

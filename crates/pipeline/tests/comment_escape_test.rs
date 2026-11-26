@@ -641,11 +641,6 @@ fn var_fragment(path: &str, backing: VarDirBacking) -> String {
             path: path.into(),
             ownership: stat_ownership(0o750, 0, "root"),
             backing: Some(backing),
-            mode: Some("0750".into()),
-            owner_name: None,
-            group_name: None,
-            owner_uid: None,
-            owner_gid: None,
         }],
         ..Default::default()
     });

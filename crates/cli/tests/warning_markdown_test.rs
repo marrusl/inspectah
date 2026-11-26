@@ -365,11 +365,6 @@ fn audit_host_paths_render_literally() {
                         reason: "not read".into(),
                     },
                     backing: None,
-                    mode: None,
-                    owner_name: None,
-                    group_name: None,
-                    owner_uid: None,
-                    owner_gid: None,
                 }],
                 ..Default::default()
             }),

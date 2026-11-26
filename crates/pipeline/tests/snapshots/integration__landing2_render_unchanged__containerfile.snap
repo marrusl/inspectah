@@ -1,0 +1,21 @@
+---
+source: crates/pipeline/tests/landing2_render_unchanged.rs
+expression: text
+---
+# FROM line omitted — target image could not be determined. Use --base-image to specify.
+
+
+# === Unmanaged files (no package manager provenance) ===
+# These files were copied directly from the source host. They have
+# no upstream update path and must be manually maintained.
+# 4 of the files the COPY lines below carry had a non-root owner or
+# group, or setuid, setgid or sticky, on the host. The image gets them as
+# root:root without those bits; audit-report.md lists each to fix by hand.
+COPY unmanaged/opt/app/ /opt/app/
+# === /var directory provisioning ===
+# /var directories with known ownership/mode provisioned via tmpfiles.d
+COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf
+RUN mkdir -p /var/lib/unread
+
+# === Validate bootc compatibility ===
+RUN bootc container lint

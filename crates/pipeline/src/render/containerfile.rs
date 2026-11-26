@@ -20,6 +20,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
+use inspectah_core::types::ownership::{AccountRef, Mode, Ownership};
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::repo::parse_repo_sections;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
@@ -2604,13 +2605,14 @@ pub(crate) fn rpm_provided_accounts(
 /// 4. Name available but not guaranteed -> numeric UID:GID + warning comment
 /// 5. Name unavailable -> numeric UID:GID
 fn resolve_tmpfiles_ownership(
-    d: &inspectah_core::types::storage::VarDirectory,
+    owner: &AccountRef,
+    group: &AccountRef,
     users_plan: &ContainerfileUserPlan,
     rpm_accounts: &std::collections::HashMap<String, String>,
     replicated_rpms: &std::collections::HashSet<String>,
 ) -> (ExportToken, ExportToken, String) {
-    let uid = d.owner_uid.unwrap_or(0);
-    let gid = d.owner_gid.unwrap_or(0);
+    let uid = owner.id();
+    let gid = group.id();
 
     // Case 1: root
     if uid == 0 {
@@ -2627,8 +2629,8 @@ fn resolve_tmpfiles_ownership(
     // scan never captured, which routes it to the numeric fallback the
     // later cases already use: the same ownership, written the way this
     // function already writes it when `stat` reported no name.
-    let owner_name = proved_account_name(d.owner_name.as_deref());
-    let group_name = proved_account_name(d.group_name.as_deref());
+    let owner_name = proved_account_name(owner.host_name());
+    let group_name = proved_account_name(group.host_name());
 
     // tmpfiles rejects a line naming a group the image lacks, so a group
     // is named only when the image is sure to have it with the host's
@@ -2636,7 +2638,7 @@ fn resolve_tmpfiles_ownership(
     let plan_guarantees_group = !group_name.is_empty()
         && users_plan
             .guaranteed_gid(group_name)
-            .is_some_and(|image| d.owner_gid.is_none_or(|host| host == image));
+            .is_some_and(|image| image == gid);
 
     // Case 2: materialized user (being created by useradd in this Containerfile)
     if !owner_name.is_empty() && users_plan.creates_user(owner_name) {
@@ -2722,6 +2724,11 @@ fn known_token(value: &str) -> ExportToken {
     ExportToken::parse(value).expect("a module constant or a proved name passes the allowlist")
 }
 
+/// A recorded mode as a tmpfiles.d field: four octal digits.
+fn mode_token(mode: Mode) -> ExportToken {
+    known_token(&mode.to_string())
+}
+
 /// A numeric uid or gid as a tmpfiles.d field.
 fn numeric_token(id: u32) -> ExportToken {
     ExportToken::parse(&id.to_string()).expect("decimal digits pass the allowlist")
@@ -2788,8 +2795,6 @@ fn tmpfiles_dir_line(
 /// Why a directory got an instruction instead of a build step.
 const REFUSED_PATH_REASON: &str =
     "its path has characters this export will not write into a build instruction";
-const REFUSED_MODE_REASON: &str =
-    "its recorded mode is not one this export will write into a tmpfiles.d entry";
 
 /// The line a directory renders in place of its `RUN` or its `d` entry
 /// when one of its own fields is refused.
@@ -2829,16 +2834,13 @@ fn unresolved_fixme_lines(
     rpm_accounts: &std::collections::HashMap<String, String>,
     replicated_rpms: &std::collections::HashSet<String>,
 ) -> Vec<String> {
-    let (mode, owner, group) = match &d.mode {
-        Some(mode) => {
-            let Ok(mode) = ExportToken::parse(mode) else {
-                return vec![refused_field_comment(&d.path, REFUSED_MODE_REASON)];
-            };
+    let (mode, owner, group) = match &d.ownership {
+        Ownership::Recorded { owner, group, mode } => {
             let (owner, group, _) =
-                resolve_tmpfiles_ownership(d, users_plan, rpm_accounts, replicated_rpms);
-            (mode, owner, group)
+                resolve_tmpfiles_ownership(owner, group, users_plan, rpm_accounts, replicated_rpms);
+            (mode_token(*mode), owner, group)
         }
-        None => (
+        Ownership::Unknown { .. } => (
             known_token(DEFAULT_VAR_DIR_MODE),
             known_token(DEFAULT_VAR_DIR_OWNER),
             known_token(DEFAULT_VAR_DIR_OWNER),
@@ -2884,24 +2886,27 @@ pub(crate) fn render_tmpfiles_conf(snap: &InspectionSnapshot) -> Option<String> 
         match &outcome.outcome {
             EffectiveBacking::Carried => {}
             EffectiveBacking::Provision { lost } => {
-                // Per-directory: skip directories missing mode data.
-                // These get RUN mkdir fallback in var_dir_section_lines().
-                let Some(mode) = d.mode.as_deref() else {
+                // Per-directory: skip directories whose ownership the scan
+                // could not read. These get RUN mkdir fallback in
+                // var_dir_section_lines().
+                let Ownership::Recorded { owner, group, mode } = &d.ownership else {
                     continue;
                 };
                 let Ok(path) = ExportPath::parse(&d.path) else {
                     lines.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
                     continue;
                 };
-                let Ok(mode) = ExportToken::parse(mode) else {
-                    lines.push(refused_field_comment(&d.path, REFUSED_MODE_REASON));
-                    continue;
-                };
+                let mode = mode_token(*mode);
                 if let Some(creator) = lost {
                     lines.push(lost_creator_comment(&path, creator));
                 }
-                let (owner, group, comment) =
-                    resolve_tmpfiles_ownership(d, &users_plan, &rpm_accounts, &replicated_rpms);
+                let (owner, group, comment) = resolve_tmpfiles_ownership(
+                    owner,
+                    group,
+                    &users_plan,
+                    &rpm_accounts,
+                    &replicated_rpms,
+                );
                 if !comment.is_empty() {
                     lines.push(format!("# {comment}"));
                 }
@@ -2960,7 +2965,9 @@ fn var_dir_section_lines(snap: &InspectionSnapshot, tmpfiles_staged: bool) -> Ve
             EffectiveBacking::Carried => {}
             // Fallback: RUN mkdir for provisioned dirs WITHOUT
             // ownership/mode data. The rest are in the tmpfiles.d conf.
-            EffectiveBacking::Provision { lost } if d.mode.is_none() => {
+            EffectiveBacking::Provision { lost }
+                if matches!(d.ownership, Ownership::Unknown { .. }) =>
+            {
                 let Ok(path) = ExportPath::parse(&d.path) else {
                     body.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
                     continue;
@@ -7427,11 +7434,6 @@ RUN dnf install -y \
                 reason: "not read".into(),
             },
             backing: Some(backing),
-            mode: None,
-            owner_name: None,
-            group_name: None,
-            owner_uid: None,
-            owner_gid: None,
         }
     }
 
@@ -7447,11 +7449,6 @@ RUN dnf install -y \
             path: path.into(),
             ownership: stat_ownership(mode, uid, gid, owner, group),
             backing: Some(VarDirBacking::Unbacked),
-            mode: Some(mode.into()),
-            owner_uid: Some(uid),
-            owner_gid: Some(gid),
-            owner_name: owner.map(String::from),
-            group_name: group.map(String::from),
         }
     }
 
@@ -7620,11 +7617,6 @@ RUN dnf install -y \
                 path: "/var/lib/thing".into(),
                 ownership: stat_ownership("0755", 999, 999, None, None),
                 backing: Some(VarDirBacking::Unbacked),
-                mode: Some("0755".into()),
-                owner_uid: Some(999),
-                owner_gid: Some(999),
-                owner_name: None,
-                group_name: None,
             }],
             ..Default::default()
         });
@@ -7705,11 +7697,6 @@ RUN dnf install -y \
                     path: "/var/lib/numeric".into(),
                     ownership: stat_ownership("0700", 500, 500, None, None),
                     backing: Some(VarDirBacking::Unbacked),
-                    mode: Some("0700".into()),
-                    owner_uid: Some(500),
-                    owner_gid: Some(500),
-                    owner_name: None,
-                    group_name: None,
                 },
                 // Dir 3: no mode -> mkdir fallback
                 var_dir("/var/lib/nomode", VarDirBacking::Unbacked),
@@ -7959,11 +7946,6 @@ RUN dnf install -y \
                 path: path.into(),
                 ownership: stat_ownership(&mode, uid, uid, Some(owner), Some(group)),
                 backing: Some(VarDirBacking::Unbacked),
-                mode: Some(mode),
-                owner_uid: Some(uid),
-                owner_gid: Some(uid),
-                owner_name: Some(owner.into()),
-                group_name: Some(group.into()),
             };
 
         use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
@@ -8013,11 +7995,6 @@ RUN dnf install -y \
                         conf: format!("/etc/tmpfiles.d/appone.conf{PAYLOAD}"),
                         line: "d /var/lib/bad-creator 0700 root root -".into(),
                     }),
-                    mode: Some("0700".into()),
-                    owner_uid: Some(0),
-                    owner_gid: Some(0),
-                    owner_name: Some("root".into()),
-                    group_name: Some("root".into()),
                 },
                 VarDirectory {
                     path: "/var/lib/bad-unit".into(),
@@ -8027,11 +8004,6 @@ RUN dnf install -y \
                             "/usr/lib/systemd/system/appone.service{PAYLOAD}"
                         )],
                     }),
-                    mode: Some("0755".into()),
-                    owner_uid: Some(0),
-                    owner_gid: Some(0),
-                    owner_name: Some("root".into()),
-                    group_name: Some("root".into()),
                 },
             ],
             ..Default::default()

@@ -3306,11 +3306,6 @@ d /run/refused 0750 machine$ - -
             path: path.into(),
             backing: None,
             ownership,
-            mode: None,
-            owner_name: None,
-            group_name: None,
-            owner_uid: None,
-            owner_gid: None,
         };
         let mut snapshot = InspectionSnapshot::new();
         snapshot.storage = Some(StorageSection {

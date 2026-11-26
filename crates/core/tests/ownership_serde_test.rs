@@ -324,3 +324,69 @@ fn schema_32_refused() {
         .expect("the same payload loads at the current version");
     assert_eq!(loaded.ownership, None);
 }
+
+/// The accessors readers use: an account's id and host name whichever
+/// variant holds them, and the ownership recorded at a path, looked up by
+/// its normal form, with none for a symlink or a path not recorded.
+#[test]
+fn account_and_path_accessors() {
+    let accounts = [
+        (named("appsvc", 1001), 1001, Some("appsvc")),
+        (
+            AccountRef::Unnamed {
+                id: 5000,
+                host_name: None,
+            },
+            5000,
+            None,
+        ),
+        (
+            AccountRef::Unnamed {
+                id: 985,
+                host_name: Some("Bad Name".into()),
+            },
+            985,
+            Some("Bad Name"),
+        ),
+    ];
+    for (account, id, host_name) in accounts {
+        assert_eq!(account.id(), id, "{account:?}");
+        assert_eq!(account.host_name(), host_name, "{account:?}");
+    }
+
+    let file = recorded(named("appsvc", 1001), named("root", 0), 0o750);
+    let unknown = Ownership::Unknown {
+        reason: "permission denied".into(),
+    };
+    let section = OwnershipSection {
+        paths: BTreeMap::from([
+            (
+                dest("/opt/app/run"),
+                PathRecord::File {
+                    host: file.clone(),
+                    clamp: None,
+                },
+            ),
+            (
+                dest("/opt/app"),
+                PathRecord::Directory {
+                    host: unknown.clone(),
+                    clamp: None,
+                },
+            ),
+            (dest("/opt/app/link"), PathRecord::Symlink),
+        ]),
+        ..Default::default()
+    };
+    let cases = [
+        ("/opt/app/run", Some(&file)),
+        ("/opt/app//./run", Some(&file)),
+        ("/opt/app", Some(&unknown)),
+        ("/opt/app/link", None),
+        ("/opt/app/missing", None),
+        ("/opt/../etc", None),
+    ];
+    for (path, want) in cases {
+        assert_eq!(section.host_ownership(path), want, "{path}");
+    }
+}

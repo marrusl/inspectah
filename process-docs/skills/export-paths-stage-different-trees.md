@@ -131,8 +131,8 @@ carried, never re-derived:
 1. **Captured** by `bundle_unmanaged_files` (`render/unmanaged.rs`), which
    sets the bundled copy's mode from the host file masked with
    `PAYLOAD_MODE_BITS` (0o777: setuid, setgid and sticky dropped). The
-   snapshot's `permissions` field is not what ships; it is the walk's
-   `stat` record.
+   file's mode in `ownership.paths` is not what ships; it is the walk's
+   `lstat` record.
 2. **Packed** by `create_tarball` (`render/tarball.rs`) from the on-disk
    mode, for regular files under `unmanaged/` only
    (`is_unmanaged_payload`, compared by component). Everything else the
@@ -151,9 +151,10 @@ paths.
 Ownership crosses none of the four: every member packs as uid 0, and no
 `COPY` has `--chown`, so every payload is `root:root` in the image. Until
 ownership is carried, `render/unmanaged_owners.rs` names each carried
-regular file whose recorded `uid` or `gid` is not 0, or whose recorded
-mode has setuid, setgid or sticky, in the audit report's Software
-section, with a count in the Containerfile's unmanaged block and on the
+regular file whose record in `ownership.paths` has an owner or group id
+that is not 0, or a mode with setuid, setgid or sticky; a file recorded
+`Unknown`, or not recorded, is not named. The files are named in the
+audit report's Software section, with a count in the Containerfile's unmanaged block and on the
 scan's stderr. The Containerfile's count takes its files from
 `unmanaged::copied_files`, the grouped `COPY` decisions the renderer
 emits, never a per-file path check: a refused `COPY` carries nothing,
@@ -176,9 +177,10 @@ directory (`current -> v2` becomes `v2/v2 -> v2`), in GNU and BSD `ln`
 alike; `a_rendered_ln_replaces_a_link_to_a_directory_instead_of_following_it`
 runs the rendered command to check. A real directory at the destination
 still gets the link inside it; `-T` would fail the build instead, but is
-GNU only. The ownership count reads the walk's `stat` record (`provenance`), not the
-bundled copy, which has already lost the special bits. Directories are
-not named: the walk records files only. A change that starts carrying
+GNU only. The ownership count reads the walk's `lstat` record in
+`ownership.paths`, not the bundled copy, which has already lost the
+special bits. Directories are not named, though `ownership.paths` holds
+each one the walk entered that departs from `0755 root:root`. A change that starts carrying
 ownership or special bits must shrink or remove this notice in the same
 commit, or it reports a loss that no longer happens.
 

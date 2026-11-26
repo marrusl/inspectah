@@ -1393,24 +1393,30 @@ mod tests {
     /// what lies under it by path component; a refused one carries nothing.
     #[test]
     fn a_fixme_names_only_what_no_copy_carries() {
-        let file = |path: &str, uid: u32| UnmanagedFile {
-            path: path.into(),
-            disposition: FindingKind::included(),
-            provenance: inspectah_core::types::nonrpm::ProvenanceSignals {
-                uid,
-                gid: uid,
-                permissions: "0644".into(),
-                ..Default::default()
-            },
-            ..Default::default()
+        use inspectah_core::types::destination::Destination;
+        use inspectah_core::types::ownership::{
+            AccountRef, Mode, Ownership, OwnershipSection, PathRecord,
         };
-        let link = |path: &str, target: &str| UnmanagedFile {
-            file_type: FileType::Symlink,
-            link_target: target.into(),
-            ..file(path, 0)
+        // Each item with its owner's uid and gid; `None` for a symlink.
+        type Owned = (UnmanagedFile, Option<u32>);
+        let file = |path: &str, uid: u32| {
+            let item = UnmanagedFile {
+                path: path.into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            };
+            (item, Some(uid))
+        };
+        let link = |path: &str, target: &str| {
+            let item = UnmanagedFile {
+                file_type: FileType::Symlink,
+                link_target: target.into(),
+                ..file(path, 0).0
+            };
+            (item, None)
         };
         // (case, items, a substring of each FIXME expected, files counted)
-        let cases: Vec<(&str, Vec<UnmanagedFile>, &[&str], usize)> = vec![
+        let cases: Vec<(&str, Vec<Owned>, &[&str], usize)> = vec![
             (
                 "a nested file an ancestor directory COPY carries",
                 vec![
@@ -1484,7 +1490,33 @@ mod tests {
         ];
         let mut wrong = Vec::new();
         for (name, items, fixmes, counted) in cases {
-            let lines = unmanaged_file_lines(&test_snapshot_with_unmanaged(items));
+            let mut ownership = OwnershipSection::default();
+            for (item, uid) in &items {
+                let record = match *uid {
+                    Some(id) => PathRecord::File {
+                        host: Ownership::Recorded {
+                            owner: AccountRef::Unnamed {
+                                id,
+                                host_name: None,
+                            },
+                            group: AccountRef::Unnamed {
+                                id,
+                                host_name: None,
+                            },
+                            mode: Mode::new(0o644).expect("valid mode"),
+                        },
+                        clamp: None,
+                    },
+                    None => PathRecord::Symlink,
+                };
+                if let Ok(dest) = Destination::new(&item.path) {
+                    ownership.paths.insert(dest, record);
+                }
+            }
+            let mut snap =
+                test_snapshot_with_unmanaged(items.into_iter().map(|(item, _)| item).collect());
+            snap.ownership = Some(ownership);
+            let lines = unmanaged_file_lines(&snap);
             let got: Vec<&String> = lines.iter().filter(|l| l.starts_with("# FIXME:")).collect();
             if got.len() != fixmes.len()
                 || !fixmes

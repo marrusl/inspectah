@@ -350,16 +350,6 @@ pub struct VarDirectory {
     /// Owner, group and mode as the scan's `stat` read them; `Unknown`
     /// when it could not.
     pub ownership: Ownership,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_uid: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner_gid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -568,12 +558,11 @@ mod tests {
     }
 
     #[test]
-    fn var_directory_without_ids_or_names_deserializes() {
+    fn var_directory_with_unknown_ownership_deserializes() {
         let json = r#"{"path":"/var/lib/test","ownership":{"state":"unknown","reason":"r"}}"#;
         let dir: VarDirectory = serde_json::from_str(json).unwrap();
         assert_eq!(dir.path, "/var/lib/test");
-        assert!(dir.owner_uid.is_none());
-        assert!(dir.mode.is_none());
+        assert_eq!(dir.ownership, Ownership::Unknown { reason: "r".into() });
     }
 
     /// `ownership` has no default: a snapshot that lacks it is from an

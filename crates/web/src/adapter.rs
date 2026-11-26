@@ -14,6 +14,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use inspectah_core::types::network::IFCFG_DEPRECATION_NOTE;
 use inspectah_core::types::nonrpm::FileType;
+use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
@@ -486,6 +487,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                     .parent()
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_else(|| "/".to_string());
+                let (uid, gid, permissions) = unmanaged_file_ownership(snap, &file.path);
                 groups.entry(dir).or_default().push(UnmanagedFileItemDto {
                     path: file.path.clone(),
                     size: file.size,
@@ -494,9 +496,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                     provenance: ProvenanceSignalsDto {
                         file_type: file_type_str(&file.file_type),
                         last_modified: file.provenance.last_modified,
-                        uid: file.provenance.uid,
-                        gid: file.provenance.gid,
-                        permissions: file.provenance.permissions.clone(),
+                        uid,
+                        gid,
+                        permissions,
                         mutability: file.provenance.mutable,
                         writable_mount: file.provenance.writable_mount,
                         service_working_dir: file.provenance.service_working_dir,
@@ -717,6 +719,27 @@ fn generated_timer_dtos(
 // -- FileType helper -------------------------------------------------------
 
 /// Map a `FileType` enum variant to the snake_case string the frontend expects.
+/// An unmanaged file's owner uid, group gid and `permissions` text for
+/// the API, from its record in `ownership.paths`. `permissions` is the
+/// octal mode with one leading `0`, as the scan wrote it from `stat`'s
+/// `%a` (`"0644"`, `"04750"`). A file recorded `Unknown`, a symlink and a
+/// path with no record give `(0, 0, "")`, what a failed `stat` gave.
+pub(crate) fn unmanaged_file_ownership(
+    snap: &InspectionSnapshot,
+    path: &str,
+) -> (u32, u32, String) {
+    match snap
+        .ownership
+        .as_ref()
+        .and_then(|section| section.host_ownership(path))
+    {
+        Some(Ownership::Recorded { owner, group, mode }) => {
+            (owner.id(), group.id(), format!("0{:o}", mode.bits()))
+        }
+        _ => (0, 0, String::new()),
+    }
+}
+
 fn file_type_str(ft: &FileType) -> String {
     match ft {
         FileType::ElfBinary => "elf_binary".to_string(),
@@ -2801,9 +2824,6 @@ mod tests {
                     provenance: ProvenanceSignals {
                         file_type: FileType::ElfBinary,
                         last_modified: 1700000000,
-                        uid: 0,
-                        gid: 0,
-                        permissions: "0755".into(),
                         mutable: false,
                         writable_mount: false,
                         service_working_dir: false,
@@ -2819,9 +2839,6 @@ mod tests {
                     provenance: ProvenanceSignals {
                         file_type: FileType::Config,
                         last_modified: 1700000000,
-                        uid: 0,
-                        gid: 0,
-                        permissions: "0644".into(),
                         mutable: true,
                         writable_mount: false,
                         service_working_dir: false,

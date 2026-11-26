@@ -3,6 +3,7 @@ use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigCategory;
+use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::selinux::{FcontextRule, ModuleOrigin};
 use inspectah_core::types::units::{UnitName, UnitState};
@@ -561,11 +562,19 @@ pub fn project_ref_storage(snap: &InspectionSnapshot) -> RefStorage {
         .zip(outcomes)
         .map(|(d, outcome)| {
             debug_assert_eq!(d.path, outcome.path);
+            let (mode, owner_name, group_name) = match &d.ownership {
+                Ownership::Recorded { owner, group, mode } => (
+                    Some(mode.to_string()),
+                    owner.host_name().map(String::from),
+                    group.host_name().map(String::from),
+                ),
+                Ownership::Unknown { .. } => (None, None, None),
+            };
             RefVarDirectory {
                 path: d.path.clone(),
-                mode: d.mode.clone(),
-                owner_name: d.owner_name.clone(),
-                group_name: d.group_name.clone(),
+                mode,
+                owner_name,
+                group_name,
                 source: outcome.source,
                 outcome: outcome.outcome,
             }
@@ -2263,7 +2272,7 @@ mod tests {
     // ── project_ref_storage tests ──────────────────────────────────
 
     use inspectah_core::accounts::account_ref;
-    use inspectah_core::types::ownership::{Mode, Ownership};
+    use inspectah_core::types::ownership::Mode;
     use inspectah_core::types::storage::{
         CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, VarDirectory,
     };
@@ -2416,11 +2425,6 @@ mod tests {
                         mode: Mode::new(0o700).expect("valid mode"),
                     },
                     backing: None,
-                    mode: Some("0700".into()),
-                    owner_name: Some("postgres".into()),
-                    group_name: Some("postgres".into()),
-                    owner_uid: None,
-                    owner_gid: None,
                 }],
                 ..Default::default()
             }),
@@ -2504,11 +2508,6 @@ mod tests {
                         reason: "not read".into(),
                     },
                     backing: None,
-                    mode: None,
-                    owner_name: None,
-                    group_name: None,
-                    owner_uid: None,
-                    owner_gid: None,
                 }],
                 credential_refs: vec![CredentialRef {
                     credential_path: "/etc/cifs-creds".into(),

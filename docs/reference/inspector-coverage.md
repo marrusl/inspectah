@@ -405,7 +405,8 @@ Binaries are reported as `readelf (<language>)` (High) or `file scan` (Low), and
 
 | Signal | Source | Description |
 |:-------|:-------|:------------|
-| Size, last modified, permissions, UID / GID | `stat -c '%s %Y %u %g %a'` | File size, modification time, permission bits, owning user and group IDs |
+| Size, last modified | `stat -c '%s %Y'` | File size and modification time |
+| Owner, group, mode | `lstat` | Owning user and group IDs, and permission and special bits, recorded in the snapshot's `ownership` section by path |
 | Writable mount | `/proc/mounts` | Whether the file resides on a mount with the `rw` option (longest matching mount point wins) |
 | Mutable | `stat -c %Z /etc/machine-id` (fallback: install time of the `filesystem` package) | Whether the file changed after the system was installed |
 | Service working dir | `grep -rh WorkingDirectory=` over `/etc/systemd/system` and `/usr/lib/systemd/system` | Whether the path is under a service's `WorkingDirectory` |

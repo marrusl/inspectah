@@ -216,11 +216,6 @@ fn every_copy_source_is_in_the_archive() {
                 conf: APPONE_CONF.into(),
                 line: "d /var/lib/appone 0750 root root -".into(),
             }),
-            mode: Some("0750".into()),
-            owner_name: Some("root".into()),
-            group_name: Some("root".into()),
-            owner_uid: None,
-            owner_gid: None,
         }],
         ..Default::default()
     });

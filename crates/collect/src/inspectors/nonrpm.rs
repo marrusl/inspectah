@@ -2107,22 +2107,20 @@ fn classify_unmanaged_file_type(exec: &dyn Executor, path: &str) -> FileType {
 }
 
 /// Get metadata for a file via stat command.
-/// Returns (size, last_modified, uid, gid, permissions).
-fn get_file_metadata(exec: &dyn Executor, path: &str) -> (u64, u64, u32, u32, String) {
-    // stat -c '%s %Y %u %g %a' <path>
-    let result = exec.run("stat", &["-c", "%s %Y %u %g %a", path]);
+/// Returns (size, last_modified). Owner, group and mode are recorded in
+/// the ownership section, not here.
+fn get_file_metadata(exec: &dyn Executor, path: &str) -> (u64, u64) {
+    // stat -c '%s %Y' <path>
+    let result = exec.run("stat", &["-c", "%s %Y", path]);
     if result.exit_code == 0 {
         let parts: Vec<&str> = result.stdout.split_whitespace().collect();
-        if parts.len() >= 5 {
+        if parts.len() >= 2 {
             let size = parts[0].parse().unwrap_or(0);
             let mtime = parts[1].parse().unwrap_or(0);
-            let uid = parts[2].parse().unwrap_or(0);
-            let gid = parts[3].parse().unwrap_or(0);
-            let perms = format!("0{}", parts[4]);
-            return (size, mtime, uid, gid, perms);
+            return (size, mtime);
         }
     }
-    (0, 0, 0, 0, String::new())
+    (0, 0)
 }
 
 /// Check if a path is owned by an RPM package.
@@ -2283,7 +2281,7 @@ fn walk_for_unmanaged(
             let link_target = exec.read_link(Path::new(&child)).unwrap_or_default();
 
             // Use lstat metadata (symlink itself, not target).
-            let (size, last_modified, uid, gid, permissions) = get_file_metadata(exec, &child);
+            let (size, last_modified) = get_file_metadata(exec, &child);
 
             let mutable = install_date > 0 && last_modified > install_date;
             let writable_mount = is_on_writable_mount(&child, mounts);
@@ -2298,9 +2296,6 @@ fn walk_for_unmanaged(
                 provenance: ProvenanceSignals {
                     file_type: FileType::Symlink,
                     last_modified,
-                    uid,
-                    gid,
-                    permissions,
                     mutable,
                     writable_mount,
                     service_working_dir,
@@ -2381,7 +2376,7 @@ fn walk_for_unmanaged(
         }
 
         // Get file metadata via stat.
-        let (size, last_modified, uid, gid, permissions) = get_file_metadata(exec, &child);
+        let (size, last_modified) = get_file_metadata(exec, &child);
 
         let file_type = classify_unmanaged_file_type(exec, &child);
 
@@ -2415,9 +2410,6 @@ fn walk_for_unmanaged(
             provenance: ProvenanceSignals {
                 file_type,
                 last_modified,
-                uid,
-                gid,
-                permissions,
                 mutable,
                 writable_mount,
                 service_working_dir,

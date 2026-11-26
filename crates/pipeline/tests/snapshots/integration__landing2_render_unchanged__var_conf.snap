@@ -1,0 +1,11 @@
+---
+source: crates/pipeline/tests/landing2_render_unchanged.rs
+expression: text
+---
+# account 'appsvc' not guaranteed in image
+d /var/lib/appsvc 0750 1001 1001 -
+# account 'appsvc' not guaranteed in image
+d /var/lib/shared/cache 0770 1001 1002 -
+# account 'svcsys' not guaranteed in image
+d /var/lib/svcsys 0700 985 985 -
+d /var/lib/plain 0755 root root -

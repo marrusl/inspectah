@@ -1,0 +1,293 @@
+//! The scan landing changes where unmanaged-file and `/var` ownership is
+//! recorded, not what the export says about it.
+//!
+//! A collector-produced snapshot, built through the calls `scan.rs` makes,
+//! with unmanaged files owned by non-root accounts or carrying a special
+//! bit and `/var` directories with non-default ownership, renders the same
+//! Containerfile, `/var` tmpfiles.d fragment, tarball members and modes,
+//! audit report and HTML report as it did while the snapshot still recorded that ownership on
+//! `UnmanagedFile.provenance` and `VarDirectory` itself. The insta
+//! snapshots were recorded from the tree before those fields were removed.
+//!
+//! The host departs from `0755 root:root` only at leaves: its one `/var`
+//! parent is `0755 root:root`, which both the old and the new dedup drop.
+
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use inspectah_collect::accounts::index_host_accounts;
+use inspectah_collect::executor::mock::MockExecutor;
+use inspectah_collect::inspectors::nonrpm::scan_unmanaged_files;
+use inspectah_collect::inspectors::storage::StorageInspector;
+use inspectah_collect::inspectors::users::UsersGroupsInspector;
+use inspectah_core::machine_state::ScreenedExecutor;
+use inspectah_core::ownership_recorder::OwnershipRecorder;
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::traits::executor::ExecResult;
+use inspectah_core::traits::inspector::Inspector;
+use inspectah_core::traits::progress::NullProgress;
+use inspectah_core::traits::renderer::RenderContext;
+use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::system::SourceSystem;
+use inspectah_core::types::users::LocalUserDelivery;
+use inspectah_pipeline::collect::{collect_shared, finish_ownership};
+use inspectah_pipeline::render::render_all;
+use inspectah_pipeline::render::tarball::create_tarball;
+
+/// One unmanaged file: path, uid, gid and mode as the host has them.
+struct HostFile {
+    path: &'static str,
+    uid: u32,
+    gid: u32,
+    mode: u32,
+}
+
+/// The unmanaged files under `/opt/app`: a service account's script, a
+/// root file in a non-root group, a setuid root helper, a file a system
+/// account with no local-user row owns, and one plain root file.
+const UNMANAGED: &[HostFile] = &[
+    HostFile {
+        path: "/opt/app/run.sh",
+        uid: 1001,
+        gid: 1001,
+        mode: 0o750,
+    },
+    HostFile {
+        path: "/opt/app/app.conf",
+        uid: 0,
+        gid: 1002,
+        mode: 0o640,
+    },
+    HostFile {
+        path: "/opt/app/helper",
+        uid: 0,
+        gid: 0,
+        mode: 0o4755,
+    },
+    HostFile {
+        path: "/opt/app/spool.db",
+        uid: 985,
+        gid: 985,
+        mode: 0o600,
+    },
+    HostFile {
+        path: "/opt/app/README",
+        uid: 0,
+        gid: 0,
+        mode: 0o644,
+    },
+];
+
+/// The `/var/lib` directories the walk finds, each with the output of
+/// `stat -c '%04a %u %g %U %G'`, or `None` where `stat` fails.
+const VAR_LIB: &[(&str, Option<&str>)] = &[
+    ("/var/lib/appsvc", Some("0750 1001 1001 appsvc appsvc")),
+    ("/var/lib/shared", Some("0755 0 0 root root")),
+    (
+        "/var/lib/shared/cache",
+        Some("0770 1001 1002 appsvc appgrp"),
+    ),
+    ("/var/lib/svcsys", Some("0700 985 985 svcsys svcsys")),
+    ("/var/lib/plain", Some("0755 0 0 root root")),
+    ("/var/lib/unread", None),
+];
+
+const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
+                      svcsys:x:985:985::/var/lib/svcsys:/sbin/nologin\n\
+                      appsvc:x:1001:1001::/opt/app:/bin/bash\n";
+
+const GROUP: &str = "root:x:0:\nsvcsys:x:985:\nappsvc:x:1001:\nappgrp:x:1002:appsvc\n";
+
+/// Mtime of every unmanaged file, after the install date.
+const MTIME: u64 = 1_700_000_000;
+
+/// Size of every unmanaged file's content.
+const CONTENT: &str = "content\n";
+
+fn ok(stdout: &str) -> ExecResult {
+    ExecResult {
+        stdout: stdout.into(),
+        exit_code: 0,
+        ..Default::default()
+    }
+}
+
+fn failed(stderr: &str) -> ExecResult {
+    ExecResult {
+        stderr: stderr.into(),
+        exit_code: 1,
+        ..Default::default()
+    }
+}
+
+/// The host. Each unmanaged file's owner and mode is planted twice, with
+/// the same values: as the executor metadata the ownership recorder reads
+/// (`with_owner`, `with_file_mode`) and as the `stat` output the scan
+/// read for `UnmanagedFile.provenance` before the field removal. The
+/// recorded baseline came from the second; the test passes on the first.
+/// The scan now asks `stat` for size and mtime only, so each file answers
+/// both `stat` forms with the same size and mtime.
+fn host() -> MockExecutor {
+    let names: Vec<&str> = UNMANAGED
+        .iter()
+        .map(|f| Path::new(f.path).file_name().unwrap().to_str().unwrap())
+        .collect();
+    let mut exec = MockExecutor::new()
+        .with_file("/etc/passwd", PASSWD)
+        .with_file("/etc/group", GROUP)
+        .with_command("getent passwd", ok(PASSWD))
+        .with_command("getent group", ok(GROUP))
+        .with_command_prefix("getent passwd ", failed(""))
+        .with_command_prefix("getent group ", failed(""))
+        .with_file("/etc/fstab", "")
+        .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
+        .with_dir("/opt", vec!["app"])
+        .with_dir("/opt/app", names);
+    let size = CONTENT.len();
+    for f in UNMANAGED {
+        exec = exec
+            .with_file(f.path, CONTENT)
+            .with_owner(f.path, f.uid, f.gid)
+            .with_file_mode(f.path, 0o100_000 | f.mode)
+            .with_command(
+                &format!("stat -c %s %Y %u %g %a {}", f.path),
+                ok(&format!(
+                    "{size} {MTIME} {} {} {:o}\n",
+                    f.uid, f.gid, f.mode
+                )),
+            )
+            .with_command(
+                &format!("stat -c %s %Y {}", f.path),
+                ok(&format!("{size} {MTIME}\n")),
+            );
+    }
+    let found: String = VAR_LIB.iter().map(|(p, _)| format!("{p}\n")).collect();
+    exec = exec.with_command(
+        "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
+        ok(&found),
+    );
+    for (path, stat) in VAR_LIB {
+        let result = match stat {
+            Some(out) => ok(&format!("{out}\n")),
+            None => failed("stat: cannot statx: Permission denied"),
+        };
+        exec = exec.with_command(&format!("stat -c %04a %u %g %U %G {path}"), result);
+    }
+    exec
+}
+
+/// The snapshot `scan.rs` would produce: the inspectors through the
+/// shared collector, the unmanaged walk into the same recorder, then the
+/// ownership section finished once.
+fn collected(exec: &MockExecutor) -> InspectionSnapshot {
+    let screened = ScreenedExecutor::new(exec);
+    let source = SourceSystem::PackageBased {
+        os_release: OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "9.6".into(),
+            id: "rhel".into(),
+            ..Default::default()
+        },
+    };
+    let inspectors: Vec<Box<dyn Inspector>> = vec![
+        Box::new(UsersGroupsInspector::new()),
+        Box::new(StorageInspector::new()),
+    ];
+    let accounts = index_host_accounts(&screened);
+    let ownership = OwnershipRecorder::new();
+    let mut snapshot = collect_shared(
+        &source,
+        &screened,
+        &inspectors,
+        None,
+        &NullProgress,
+        &AtomicBool::new(false),
+        &accounts,
+        &ownership,
+    )
+    .state
+    .snapshot;
+    snapshot.unmanaged_files = Some(scan_unmanaged_files(&screened, &ownership, &[], &[]));
+    finish_ownership(&mut snapshot, &screened, &accounts, ownership);
+    snapshot
+}
+
+/// Every tarball member with its mode, `0644 Containerfile`.
+fn members_and_modes(tarball: &Path) -> String {
+    let f = std::fs::File::open(tarball).expect("open tarball");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(f));
+    archive
+        .entries()
+        .expect("entries")
+        .map(|e| {
+            let e = e.expect("entry");
+            let mode = e.header().mode().expect("mode");
+            format!("{mode:04o} {}", e.path().expect("path").display())
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The HTML report without the bodies of its `<script>` and `<style>`
+/// elements, which hold the bundled assets and no snapshot data.
+fn html_without_assets(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(open) = ["<script", "<style"]
+        .iter()
+        .filter_map(|tag| rest.find(tag).map(|i| (i, *tag)))
+        .min()
+    {
+        let (start, tag) = open;
+        let close = format!("</{}>", &tag[1..]);
+        let body = rest[start..].find('>').expect("tag closes") + start + 1;
+        let end = rest[body..].find(&close).expect("element closes") + body;
+        out.push_str(&rest[..body]);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Renders the export and returns the files the comparison reads, by
+/// snapshot name.
+fn rendered(snap: &InspectionSnapshot) -> Vec<(&'static str, String)> {
+    let work = tempfile::tempdir().expect("tempdir");
+    let out = work.path().join("export");
+    render_all(snap, &RenderContext { target: None }, &out).expect("render");
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).expect(name);
+    let tarball = work.path().join("export.tar.gz");
+    create_tarball(&out, &tarball, "export").expect("tarball");
+    vec![
+        ("containerfile", read("Containerfile")),
+        ("var_conf", read(VAR_CONF)),
+        ("tarball_members", members_and_modes(&tarball)),
+        ("audit_report", read("audit-report.md")),
+        (
+            "html_report",
+            html_without_assets(&read("audit-report.html")),
+        ),
+    ]
+}
+
+/// The `/var` fragment the export stages.
+const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
+
+#[test]
+fn landing2_render_unchanged() {
+    let mut snap = collected(&host());
+    for (name, text) in rendered(&snap) {
+        insta::assert_snapshot!(name, text);
+    }
+
+    // The image creates `appsvc`, so its directories name it.
+    snap.users_groups
+        .as_mut()
+        .expect("users section")
+        .local_user_delivery = LocalUserDelivery::Image;
+    for (name, text) in rendered(&snap) {
+        if matches!(name, "containerfile" | "var_conf") {
+            insta::assert_snapshot!(format!("image_delivery_{name}"), text);
+        }
+    }
+}

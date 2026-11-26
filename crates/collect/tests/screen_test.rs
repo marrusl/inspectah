@@ -252,7 +252,7 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
 #[test]
 fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
     let stat = ExecResult {
-        stdout: "12 1700000000 0 0 644\n".into(),
+        stdout: "12 1700000000\n".into(),
         exit_code: 0,
         ..Default::default()
     };
@@ -268,8 +268,8 @@ fn the_unmanaged_walk_withholds_a_hard_link_to_a_key() {
         .with_file("/opt/app/app.conf", "a = 1\n")
         .with_dir("/srv", vec![])
         .with_dir("/usr/local", vec![])
-        .with_command("stat -c %s %Y %u %g %a /opt/app/app.conf", stat.clone())
-        .with_command("stat -c %s %Y %u %g %a /opt/app/k", stat)
+        .with_command("stat -c %s %Y /opt/app/app.conf", stat.clone())
+        .with_command("stat -c %s %Y /opt/app/k", stat)
         .with_command("rpm -qf /opt/app/app.conf", not_owned.clone())
         .with_command("rpm -qf /opt/app/k", not_owned)
         .with_command("file -b /opt/app/app.conf", ok("ASCII text\n"));

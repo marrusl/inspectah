@@ -420,11 +420,6 @@ fn kernel_and_storage_snapshot() -> InspectionSnapshot {
                 conf: APPONE_CONF.into(),
                 line: APPONE_D_LINE.into(),
             }),
-            mode: Some(APPONE_VAR_MODE.into()),
-            owner_name: Some("root".into()),
-            group_name: Some("root".into()),
-            owner_uid: None,
-            owner_gid: None,
         }],
         ..Default::default()
     });

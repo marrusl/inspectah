@@ -1377,7 +1377,7 @@ fn build_reference_sections(
                     variants,
                     source_repo: String::new(),
                     repo_conflict: None,
-                    section_metadata: build_unmanaged_file_metadata(f),
+                    section_metadata: build_unmanaged_file_metadata(snap, f),
                     variant_payload,
                     shadowed_by: None,
                 }
@@ -1501,6 +1501,7 @@ fn build_language_package_metadata(
 /// Returns `Some(serde_json::Value)` with file type, size, under_var flag,
 /// and full provenance signals for the detail pane.
 fn build_unmanaged_file_metadata(
+    snap: &InspectionSnapshot,
     f: &inspectah_core::types::nonrpm::UnmanagedFile,
 ) -> Option<serde_json::Value> {
     // Use serde serialization for file_type to get snake_case wire format
@@ -1509,15 +1510,16 @@ fn build_unmanaged_file_metadata(
         .ok()
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_else(|| "other".to_string());
+    let (uid, gid, permissions) = crate::adapter::unmanaged_file_ownership(snap, &f.path);
     serde_json::to_value(UnmanagedFileMetadata {
         file_type: file_type_wire,
         size: f.size,
         under_var: f.under_var,
         provenance: UnmanagedFileProvenanceDto {
             last_modified: f.provenance.last_modified,
-            uid: f.provenance.uid,
-            gid: f.provenance.gid,
-            permissions: f.provenance.permissions.clone(),
+            uid,
+            gid,
+            permissions,
             writable_mount: f.provenance.writable_mount,
             mutability: f.provenance.mutable,
             service_working_dir: f.provenance.service_working_dir,
@@ -2668,10 +2670,13 @@ mod tests {
 
     #[test]
     fn unmanaged_files_section_metadata_populated() {
+        use inspectah_core::accounts::account_ref;
         use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        use inspectah_core::types::destination::Destination;
         use inspectah_core::types::nonrpm::{
             FileType, ProvenanceSignals, UnmanagedFile, UnmanagedFileSection,
         };
+        use inspectah_core::types::ownership::{Mode, Ownership, OwnershipSection, PathRecord};
         use inspectah_refine::session::RefineSession;
 
         let snap = InspectionSnapshot {
@@ -2685,9 +2690,6 @@ mod tests {
                     provenance: ProvenanceSignals {
                         file_type: FileType::ElfBinary,
                         last_modified: 1700000000,
-                        uid: 1001,
-                        gid: 1001,
-                        permissions: "0755".to_string(),
                         mutable: true,
                         writable_mount: true,
                         service_working_dir: false,
@@ -2701,6 +2703,20 @@ mod tests {
                     }),
                     ..Default::default()
                 }],
+                ..Default::default()
+            }),
+            ownership: Some(OwnershipSection {
+                paths: BTreeMap::from([(
+                    Destination::new("/var/lib/splunk/data").expect("valid path"),
+                    PathRecord::File {
+                        host: Ownership::Recorded {
+                            owner: account_ref(1001, Some("splunk".into())),
+                            group: account_ref(1001, Some("splunk".into())),
+                            mode: Mode::new(0o755).expect("valid mode"),
+                        },
+                        clamp: None,
+                    },
+                )]),
                 ..Default::default()
             }),
             ..Default::default()

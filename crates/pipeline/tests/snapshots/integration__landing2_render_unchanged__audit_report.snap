@@ -1,0 +1,68 @@
+---
+source: crates/pipeline/tests/landing2_render_unchanged.rs
+expression: text
+---
+# Audit Report
+
+**Source system:** Red Hat Enterprise Linux
+
+## System Configuration
+
+### Kernel & Boot
+
+#### Sysctl
+
+Sysctl explanation unavailable: (empty). Sysctl files are still carried as Configuration Files.
+
+## Users & Identity
+
+### Users & Groups (1)
+
+| Name | UID | Shell | Classification | Sudo | SSH Keys |
+|------|-----|-------|----------------|------|----------|
+| appsvc | 1001 | /bin/bash | interactive | no | none |
+
+Local user delivery: Provisioning. The kickstart and blueprint fragments create every local user; the Containerfile creates none.
+
+## Storage
+
+### Storage
+
+#### /var Directories (5)
+
+As the export resolves them. The Storage advisory lists them as found on the host.
+
+| Directory | Source verdict | Export outcome |
+|-----------|----------------|----------------|
+| `/var/lib/appsvc` | unbacked on host | provisioned |
+| `/var/lib/shared/cache` | unbacked on host | provisioned |
+| `/var/lib/svcsys` | unbacked on host | provisioned |
+| `/var/lib/plain` | unbacked on host | provisioned |
+| `/var/lib/unread` | unbacked on host | provisioned |
+
+### Advisories
+
+- ℹ **/var/lib/appsvc** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **/var/lib/shared/cache** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **/var/lib/svcsys** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **/var/lib/plain** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **/var/lib/unread** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+
+## Software & Files
+
+### Unmanaged Files That Lose Their Owner or Special Bits (4)
+
+These files are carried as root:root, without setuid, setgid or sticky, though the host gave them another owner or group, or one of those bits. Fix by hand any that need their original owner or bits, for example with RUN chown or RUN chmod after the COPY, once the account exists.
+
+| Path | Host owner | Host group | Host mode | Carried as |
+|------|------------|------------|-----------|------------|
+| `/opt/app/run.sh` | `appsvc` (1001) | `appsvc` (1001) | `0750` | `root:root` `0750` |
+| `/opt/app/app.conf` | `root` (0) | `appgrp` (1002) | `0640` | `root:root` `0640` |
+| `/opt/app/helper` | `root` (0) | `root` (0) | `4755` | `root:root` `0755` |
+| `/opt/app/spool.db` | 985 | 985 | `0600` | `root:root` `0600` |
+
+Directories are carried root-owned too. The scan does not record their owner or mode, so none is listed.
+
+## Warnings
+
+- `Could not read ownership/mode for /var/lib/unread: tmpfiles.d provisioning unavailable, falling back to mkdir`

@@ -17,6 +17,7 @@ mod e2e;
 mod failure_policy;
 mod failure_policy_2b;
 mod instruction_injection_test;
+mod landing2_render_unchanged;
 mod not_carried_aggregate_test;
 mod parallel_test;
 mod redaction_2b_surfaces_test;

@@ -46,6 +46,24 @@ pub enum AccountRef {
     },
 }
 
+impl AccountRef {
+    /// The host's numeric id for the account.
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Named { id, .. } | Self::Unnamed { id, .. } => *id,
+        }
+    }
+
+    /// The name the host gave the id, whether or not the export may
+    /// write it; `None` when the host has none.
+    pub fn host_name(&self) -> Option<&str> {
+        match self {
+            Self::Named { name, .. } => Some(name.as_str()),
+            Self::Unnamed { host_name, .. } => host_name.as_deref(),
+        }
+    }
+}
+
 /// The highest permission and special bits value, `0o7777`.
 const MAX_MODE_BITS: u16 = 0o7777;
 
@@ -132,6 +150,18 @@ pub struct OwnershipSection {
     pub acl: Detection,
     /// Paths with a file capability.
     pub capabilities: Detection,
+}
+
+impl OwnershipSection {
+    /// The host's ownership of the file or directory recorded at `path`;
+    /// `None` for a symlink, a path with no record, and a path that is
+    /// not a [`Destination`].
+    pub fn host_ownership(&self, path: &str) -> Option<&Ownership> {
+        match self.paths.get(&Destination::new(path).ok()?)? {
+            PathRecord::File { host, .. } | PathRecord::Directory { host, .. } => Some(host),
+            PathRecord::Symlink => None,
+        }
+    }
 }
 
 /// What the host had at one image path.

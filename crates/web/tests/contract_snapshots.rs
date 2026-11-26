@@ -548,11 +548,6 @@ fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row(
                     conf: "/etc/tmpfiles.d/appone.conf".into(),
                     line: "d /var/lib/appone/cache 0750 appone appone -".into(),
                 }),
-                mode: Some("0750".into()),
-                owner_name: Some("appone".into()),
-                group_name: Some("appone".into()),
-                owner_uid: None,
-                owner_gid: None,
             }],
             ..Default::default()
         });
@@ -635,11 +630,6 @@ fn an_unresolved_var_dir_is_counted_as_unconfirmed_not_unbacked() {
                 conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
                 line: "d /var/lib/vendor 0755 root root -".into(),
             }),
-            mode: Some("0755".into()),
-            owner_name: Some("root".into()),
-            group_name: Some("root".into()),
-            owner_uid: None,
-            owner_gid: None,
         }],
         ..Default::default()
     });
@@ -691,11 +681,6 @@ fn a_var_dir_with_no_recorded_ownership_says_so_rather_than_printing_a_dash() {
                 reason: "not read".into(),
             },
             backing: Some(VarDirBacking::Unbacked),
-            mode: None,
-            owner_name: None,
-            group_name: None,
-            owner_uid: None,
-            owner_gid: None,
         }],
         ..Default::default()
     });
@@ -745,11 +730,6 @@ fn an_absent_var_backing_verdict_reads_as_unbacked() {
                 path: "/var/lib/pgsql".into(),
                 ownership: stat_ownership(0o700, 26, "postgres"),
                 backing,
-                mode: Some("0700".into()),
-                owner_name: Some("postgres".into()),
-                group_name: Some("postgres".into()),
-                owner_uid: None,
-                owner_gid: None,
             }],
             ..Default::default()
         });
@@ -797,11 +777,6 @@ fn the_summary_counts_provisioned_and_unconfirmed_apart() {
                 path: "/var/lib/plain".into(),
                 ownership: stat_ownership(0o755, 0, "root"),
                 backing: Some(VarDirBacking::Unbacked),
-                mode: Some("0755".into()),
-                owner_name: Some("root".into()),
-                group_name: Some("root".into()),
-                owner_uid: None,
-                owner_gid: None,
             },
             VarDirectory {
                 path: "/var/lib/vendor".into(),
@@ -810,11 +785,6 @@ fn the_summary_counts_provisioned_and_unconfirmed_apart() {
                     conf: "/usr/lib/tmpfiles.d/vendor.conf".into(),
                     line: "d /var/lib/vendor 0755 root root -".into(),
                 }),
-                mode: Some("0755".into()),
-                owner_name: Some("root".into()),
-                group_name: Some("root".into()),
-                owner_uid: None,
-                owner_gid: None,
             },
         ],
         ..Default::default()

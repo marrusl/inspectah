@@ -42,11 +42,6 @@ fn dir(path: &str, backing: VarDirBacking) -> VarDirectory {
             reason: "not read".into(),
         },
         backing: Some(backing),
-        mode: None,
-        owner_name: None,
-        group_name: None,
-        owner_uid: None,
-        owner_gid: None,
     }
 }
 
@@ -61,11 +56,6 @@ fn dir_with_mode(
         path: path.into(),
         ownership: stat_ownership(mode, uid, owner),
         backing: Some(backing),
-        mode: Some(mode.into()),
-        owner_uid: Some(uid),
-        owner_gid: Some(uid),
-        owner_name: Some(owner.into()),
-        group_name: Some(owner.into()),
     }
 }
 

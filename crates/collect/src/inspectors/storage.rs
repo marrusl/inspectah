@@ -286,18 +286,13 @@ fn stat_var_directory(
             path,
             backing: None,
             ownership: Ownership::Unknown { reason },
-            mode: None,
-            owner_name: None,
-            group_name: None,
-            owner_uid: None,
-            owner_gid: None,
         };
     }
 
     // `split_whitespace`, not `splitn(5, ' ')`: the latter handed the
     // whole remainder of the output to the last field, so a `stat` that
     // printed anything after the group name put it, newlines included,
-    // into `group_name`. A mode, two ids and two account names contain no
+    // into the group name. A mode, two ids and two account names contain no
     // whitespace on any system that can produce them, so exactly five
     // whitespace-separated fields is what `stat` emits and anything else
     // is not parseable.
@@ -308,16 +303,10 @@ fn stat_var_directory(
             stat_result.stdout.trim()
         ),
     });
-    let field = |i: usize| (parts.len() == 5).then(|| parts[i]);
     VarDirectory {
         path,
         backing: None,
         ownership,
-        mode: field(0).map(String::from),
-        owner_name: field(3).map(String::from),
-        group_name: field(4).map(String::from),
-        owner_uid: field(1).and_then(|id| id.parse().ok()),
-        owner_gid: field(2).and_then(|id| id.parse().ok()),
     }
 }
 
@@ -1222,11 +1211,6 @@ mod tests {
         assert_eq!(dirs.len(), 1);
         let dir = &dirs[0];
         assert_eq!(dir.path, "/var/lib/rpm");
-        assert_eq!(dir.mode, Some("0755".to_string()));
-        assert_eq!(dir.owner_uid, Some(0));
-        assert_eq!(dir.owner_gid, Some(0));
-        assert_eq!(dir.owner_name, Some("root".to_string()));
-        assert_eq!(dir.group_name, Some("root".to_string()));
         assert_eq!(
             dir.ownership,
             var_recorded(var_named("root", 0), var_named("root", 0), 0o755)
@@ -1274,11 +1258,10 @@ mod tests {
         assert_eq!(dirs.len(), 1);
         let dir = &dirs[0];
         assert_eq!(dir.path, "/var/lib/pgsql/data");
-        assert_eq!(dir.mode, Some("0750".to_string()));
-        assert_eq!(dir.owner_uid, Some(26));
-        assert_eq!(dir.owner_gid, Some(26));
-        assert_eq!(dir.owner_name, Some("postgres".to_string()));
-        assert_eq!(dir.group_name, Some("postgres".to_string()));
+        assert_eq!(
+            dir.ownership,
+            var_recorded(var_named("postgres", 26), var_named("postgres", 26), 0o750)
+        );
     }
 
     /// A `find` and `stat` host for the `/var` tests: `lib`, `log` and
@@ -1473,11 +1456,14 @@ mod tests {
         assert_eq!(dirs.len(), 1);
         let dir = &dirs[0];
         assert_eq!(dir.path, "/var/lib/shared");
-        assert_eq!(dir.mode, Some("2770".to_string()));
-        assert_eq!(dir.owner_uid, Some(1000));
-        assert_eq!(dir.owner_gid, Some(100));
-        assert_eq!(dir.owner_name, Some("webadmin".to_string()));
-        assert_eq!(dir.group_name, Some("webgroup".to_string()));
+        assert_eq!(
+            dir.ownership,
+            var_recorded(
+                var_named("webadmin", 1000),
+                var_named("webgroup", 100),
+                0o2770
+            )
+        );
     }
 
     #[test]
@@ -1528,12 +1514,6 @@ mod tests {
         assert_eq!(dirs.len(), 1);
         let dir = &dirs[0];
         assert_eq!(dir.path, "/var/lib/missing");
-        // All ownership/mode fields should be None on stat failure
-        assert_eq!(dir.mode, None);
-        assert_eq!(dir.owner_uid, None);
-        assert_eq!(dir.owner_gid, None);
-        assert_eq!(dir.owner_name, None);
-        assert_eq!(dir.group_name, None);
         assert!(
             matches!(&dir.ownership, Ownership::Unknown { reason } if reason.contains("No such file")),
             "the failed stat's reason is kept: {:?}",

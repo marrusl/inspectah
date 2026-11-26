@@ -58,7 +58,7 @@ fn base_mock() -> MockExecutor {
 /// Mock stat output for a file with given size and mtime.
 fn stat_result(size: u64, mtime: u64) -> ExecResult {
     ExecResult {
-        stdout: format!("{size} {mtime} 0 0 755\n"),
+        stdout: format!("{size} {mtime}\n"),
         exit_code: 0,
         ..Default::default()
     }
@@ -120,14 +120,14 @@ fn scan_unmanaged_catalogs_elf_binaries() {
         .with_dir("/opt/splunk/etc", vec!["config.ini"])
         // splunkd: ELF binary, 50 MB
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/splunk/bin/splunkd",
+            "stat -c %s %Y /opt/splunk/bin/splunkd",
             stat_result(52428800, 1700000000),
         )
         .with_command("file -b /opt/splunk/bin/splunkd", file_elf_result())
         .with_command("rpm -qf /opt/splunk/bin/splunkd", rpm_not_owned())
         // config.ini: text file, 2 KB
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/splunk/etc/config.ini",
+            "stat -c %s %Y /opt/splunk/etc/config.ini",
             stat_result(2048, 1700000000),
         )
         .with_command("file -b /opt/splunk/etc/config.ini", file_config_result())
@@ -179,7 +179,7 @@ fn scan_unmanaged_excludes_rpm_owned_paths() {
         .with_dir("/opt/myapp", vec!["server"])
         .with_command("rpm -qf /opt/myapp/server", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/myapp/server",
+            "stat -c %s %Y /opt/myapp/server",
             stat_result(1024, 1700000000),
         )
         .with_command("file -b /opt/myapp/server", file_elf_result());
@@ -215,14 +215,14 @@ fn scan_unmanaged_excludes_tier1_language_paths() {
         .with_dir("/opt/myapp/venv/bin", vec!["python"])
         .with_command("rpm -qf /opt/myapp/venv/bin/python", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/myapp/venv/bin/python",
+            "stat -c %s %Y /opt/myapp/venv/bin/python",
             stat_result(4096, 1700000000),
         )
         .with_command("file -b /opt/myapp/venv/bin/python", file_elf_result())
         // server: ELF binary -- unclaimed
         .with_command("rpm -qf /opt/myapp/server", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/myapp/server",
+            "stat -c %s %Y /opt/myapp/server",
             stat_result(1024, 1700000000),
         )
         .with_command("file -b /opt/myapp/server", file_elf_result());
@@ -254,7 +254,7 @@ fn scan_unmanaged_applies_exclude_paths() {
         .with_dir("/opt/splunk/bin", vec!["splunkd"])
         .with_command("rpm -qf /opt/splunk/bin/splunkd", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/splunk/bin/splunkd",
+            "stat -c %s %Y /opt/splunk/bin/splunkd",
             stat_result(1024, 1700000000),
         )
         .with_command("file -b /opt/splunk/bin/splunkd", file_elf_result())
@@ -262,7 +262,7 @@ fn scan_unmanaged_applies_exclude_paths() {
         .with_dir("/opt/datadog/agent", vec!["dd-agent"])
         .with_command("rpm -qf /opt/datadog/agent/dd-agent", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/datadog/agent/dd-agent",
+            "stat -c %s %Y /opt/datadog/agent/dd-agent",
             stat_result(2048, 1700000000),
         )
         .with_command("file -b /opt/datadog/agent/dd-agent", file_elf_result());
@@ -314,7 +314,7 @@ fn scan_unmanaged_path_lists_match_on_path_boundary() {
     .fold(exec, |exec, path| {
         exec.with_command(&format!("rpm -qf {path}"), rpm_not_owned())
             .with_command(
-                &format!("stat -c %s %Y %u %g %a {path}"),
+                &format!("stat -c %s %Y {path}"),
                 stat_result(1024, 1700000000),
             )
             .with_command(&format!("file -b {path}"), file_config_result())
@@ -407,7 +407,7 @@ fn scan_unmanaged_classifies_scripts() {
         .with_dir("/opt/app", vec!["run.sh"])
         .with_command("rpm -qf /opt/app/run.sh", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/app/run.sh",
+            "stat -c %s %Y /opt/app/run.sh",
             stat_result(512, 1700000000),
         )
         .with_command("file -b /opt/app/run.sh", file_script_result());
@@ -438,7 +438,7 @@ fn scan_unmanaged_computes_mutability_signal() {
         .with_dir("/opt/app", vec!["data.log"])
         .with_command("rpm -qf /opt/app/data.log", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/app/data.log",
+            "stat -c %s %Y /opt/app/data.log",
             stat_result(256, 1700000000), // mtime > install date (1600000000)
         )
         .with_command("file -b /opt/app/data.log", file_config_result());
@@ -467,7 +467,7 @@ fn scan_unmanaged_computes_writable_mount_signal() {
         .with_dir("/opt/app", vec!["server"])
         .with_command("rpm -qf /opt/app/server", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/app/server",
+            "stat -c %s %Y /opt/app/server",
             stat_result(1024, 1700000000),
         )
         .with_command("file -b /opt/app/server", file_elf_result());
@@ -504,7 +504,7 @@ fn scan_unmanaged_computes_service_working_dir_signal() {
         .with_dir("/opt/myapp", vec!["data.log"])
         .with_command("rpm -qf /opt/myapp/data.log", rpm_not_owned())
         .with_command(
-            "stat -c %s %Y %u %g %a /opt/myapp/data.log",
+            "stat -c %s %Y /opt/myapp/data.log",
             stat_result(128, 1700000000),
         )
         .with_command("file -b /opt/myapp/data.log", file_config_result());

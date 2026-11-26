@@ -2417,28 +2417,51 @@ VARIANT_ID="workstation"
     /// prints no ownership line. The scan passes these lines its stderr.
     #[test]
     fn the_ownership_notice_follows_the_redaction_notice() {
+        use inspectah_core::types::destination::Destination;
         use inspectah_core::types::finding::FindingKind;
         use inspectah_core::types::nonrpm::{
-            PayloadRedaction, ProvenanceSignals, UnmanagedFile, UnmanagedFileSection,
+            PayloadRedaction, UnmanagedFile, UnmanagedFileSection,
+        };
+        use inspectah_core::types::ownership::{
+            AccountRef, Mode, Ownership, OwnershipSection, PathRecord,
         };
 
-        let file = |path: &str, uid: u32, redaction: PayloadRedaction| UnmanagedFile {
-            path: path.into(),
-            provenance: ProvenanceSignals {
-                uid,
-                permissions: "0644".into(),
+        // Each file with the ownership the scan recorded for it: `uid`
+        // as owner and group, mode `0644`.
+        let file = |path: &str, uid: u32, redaction: PayloadRedaction| {
+            let item = UnmanagedFile {
+                path: path.into(),
+                disposition: FindingKind::included(),
+                payload_redaction: redaction,
                 ..Default::default()
-            },
-            disposition: FindingKind::included(),
-            payload_redaction: redaction,
-            ..Default::default()
+            };
+            let id = AccountRef::Unnamed {
+                id: uid,
+                host_name: None,
+            };
+            let host = Ownership::Recorded {
+                owner: id.clone(),
+                group: id,
+                mode: Mode::new(0o644).expect("valid mode"),
+            };
+            (item, host)
         };
-        let snapshot = |items: Vec<UnmanagedFile>| {
+        let snapshot = |planted: Vec<(UnmanagedFile, Ownership)>| {
             let mut snap = inspectah_core::snapshot::InspectionSnapshot::new();
+            let mut ownership = OwnershipSection::default();
+            let mut items = Vec::new();
+            for (item, host) in planted {
+                ownership.paths.insert(
+                    Destination::new(&item.path).expect("valid path"),
+                    PathRecord::File { host, clamp: None },
+                );
+                items.push(item);
+            }
             snap.unmanaged_files = Some(UnmanagedFileSection {
                 items,
                 ..Default::default()
             });
+            snap.ownership = Some(ownership);
             snap
         };
         let redacted = "Notice: 1 unmanaged file redacted before bundling; see secrets-review.md.";

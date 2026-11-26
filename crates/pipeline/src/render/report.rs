@@ -12,6 +12,7 @@ use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::finding::ShadowType;
+use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, UnknownInput,
     VendorReplacement,
@@ -692,11 +693,17 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                     d.backing == Some(inspectah_core::types::storage::VarDirBacking::Unbacked)
                 })
                 .map(|d| {
+                    let (mode, owner_name, group_name) = match &d.ownership {
+                        Ownership::Recorded { owner, group, mode } => {
+                            (Some(mode.to_string()), owner.host_name(), group.host_name())
+                        }
+                        Ownership::Unknown { .. } => (None, None, None),
+                    };
                     Value::from_serialize(serde_json::json!({
                         "path": d.path,
-                        "mode": d.mode,
-                        "owner_name": d.owner_name,
-                        "group_name": d.group_name,
+                        "mode": mode,
+                        "owner_name": owner_name,
+                        "group_name": group_name,
                     }))
                 })
                 .collect()

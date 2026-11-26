@@ -16,6 +16,7 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
+use inspectah_core::types::ownership::Ownership;
 use std::collections::{HashMap, HashSet};
 
 use super::configtree::unmanaged_file_withheld;
@@ -59,9 +60,8 @@ pub struct OwnershipLoss {
     pub gid: u32,
     /// The group's name, when the snapshot records a group with `gid`.
     pub group: Option<String>,
-    /// The host mode, special bits included; `None` when the scan's
-    /// record of it cannot be read.
-    pub host_mode: Option<u32>,
+    /// The host mode, special bits included.
+    pub host_mode: u32,
     /// Whether a `COPY` line of the Containerfile carries the file. One
     /// under `/srv`, or one whose `COPY` the Containerfile refuses, only
     /// the export archive carries.
@@ -70,8 +70,8 @@ pub struct OwnershipLoss {
 
 impl OwnershipLoss {
     /// The mode the export gives the file: the host's permission bits.
-    pub fn carried_mode(&self) -> Option<u32> {
-        self.host_mode.map(|m| m & PAYLOAD_MODE_BITS)
+    pub fn carried_mode(&self) -> u32 {
+        self.host_mode & PAYLOAD_MODE_BITS
     }
 }
 
@@ -113,11 +113,6 @@ impl AccountNames {
     }
 }
 
-/// The host mode the scan recorded, such as `04750` or `0644`.
-fn parse_mode(permissions: &str) -> Option<u32> {
-    u32::from_str_radix(permissions, 8).ok()
-}
-
 /// Whether `file` is a payload the export carries: included, not
 /// withheld, and not a symlink.
 fn is_carried_file(file: &UnmanagedFile) -> bool {
@@ -128,8 +123,10 @@ fn is_carried_file(file: &UnmanagedFile) -> bool {
 
 /// Every carried unmanaged file whose host owner or group is not root,
 /// or whose host mode has setuid, setgid or sticky, in snapshot order.
+/// The owner, group and mode are the file's record in `ownership.paths`;
+/// a file recorded `Unknown`, or not recorded, is not named.
 pub fn ownership_losses(snap: &InspectionSnapshot) -> Vec<OwnershipLoss> {
-    let Some(section) = &snap.unmanaged_files else {
+    let (Some(section), Some(ownership)) = (&snap.unmanaged_files, &snap.ownership) else {
         return Vec::new();
     };
     let names = AccountNames::of(snap);
@@ -142,15 +139,19 @@ pub fn ownership_losses(snap: &InspectionSnapshot) -> Vec<OwnershipLoss> {
         .iter()
         .filter(|f| is_carried_file(f))
         .filter_map(|f| {
-            let p = &f.provenance;
-            let host_mode = parse_mode(&p.permissions);
-            let special = host_mode.is_some_and(|m| m & SPECIAL_MODE_BITS != 0);
-            (p.uid != ROOT_ID || p.gid != ROOT_ID || special).then(|| OwnershipLoss {
+            let Some(Ownership::Recorded { owner, group, mode }) =
+                ownership.host_ownership(&f.path)
+            else {
+                return None;
+            };
+            let (uid, gid, host_mode) = (owner.id(), group.id(), u32::from(mode.bits()));
+            let special = host_mode & SPECIAL_MODE_BITS != 0;
+            (uid != ROOT_ID || gid != ROOT_ID || special).then(|| OwnershipLoss {
                 path: f.path.clone(),
-                uid: p.uid,
-                owner: AccountNames::name(&names.users, p.uid),
-                gid: p.gid,
-                group: AccountNames::name(&names.groups, p.gid),
+                uid,
+                owner: AccountNames::name(&names.users, uid),
+                gid,
+                group: AccountNames::name(&names.groups, gid),
                 host_mode,
                 copied: copied.contains(f.path.as_str()),
             })
@@ -167,8 +168,8 @@ fn account_cell(name: Option<&str>, id: u32) -> String {
 }
 
 /// A mode as four octal digits, in code.
-fn mode_cell(mode: Option<u32>) -> String {
-    mode.map_or_else(|| "unknown".into(), |m| format!("`{m:04o}`"))
+fn mode_cell(mode: u32) -> String {
+    format!("`{mode:04o}`")
 }
 
 /// The audit report subsection naming each file, under Software. Empty
@@ -190,16 +191,13 @@ pub(crate) fn audit_lines(snap: &InspectionSnapshot) -> Vec<String> {
         "|------|------------|------------|-----------|------------|".into(),
     ];
     for loss in &losses {
-        let carried = match loss.carried_mode() {
-            Some(m) => format!("`root:root` `{m:04o}`"),
-            None => "`root:root`".into(),
-        };
         lines.push(format!(
-            "| {} | {} | {} | {} | {carried} |",
+            "| {} | {} | {} | {} | `root:root` {} |",
             md_code_cell(&loss.path),
             account_cell(loss.owner.as_deref(), loss.uid),
             account_cell(loss.group.as_deref(), loss.gid),
             mode_cell(loss.host_mode),
+            mode_cell(loss.carried_mode()),
         ));
     }
     lines.push(String::new());
@@ -242,33 +240,65 @@ pub fn ownership_notice(snap: &InspectionSnapshot) -> Option<ExportWarning> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use inspectah_core::types::destination::Destination;
     use inspectah_core::types::finding::FindingKind;
-    use inspectah_core::types::nonrpm::{
-        PayloadRedaction, ProvenanceSignals, UncheckedPayload, UnmanagedFileSection,
-    };
+    use inspectah_core::types::nonrpm::{PayloadRedaction, UncheckedPayload, UnmanagedFileSection};
+    use inspectah_core::types::ownership::{AccountRef, Mode, OwnershipSection, PathRecord};
     use inspectah_core::types::users::UserGroupSection;
 
-    fn file(path: &str, uid: u32, gid: u32, permissions: &str) -> UnmanagedFile {
-        UnmanagedFile {
-            path: path.into(),
-            file_type: FileType::DataFile,
-            provenance: ProvenanceSignals {
-                uid,
-                gid,
-                permissions: permissions.into(),
-                ..Default::default()
-            },
-            disposition: FindingKind::included(),
-            ..Default::default()
+    /// An included data file and the ownership the scan recorded for it.
+    type Planted = (UnmanagedFile, Ownership);
+
+    /// An id the host has no name for: the ownership tests read names
+    /// from `users_groups`, not from the record.
+    fn id(id: u32) -> AccountRef {
+        AccountRef::Unnamed {
+            id,
+            host_name: None,
         }
     }
 
-    fn snapshot(items: Vec<UnmanagedFile>) -> InspectionSnapshot {
+    fn file(path: &str, uid: u32, gid: u32, mode: u16) -> Planted {
+        planted(
+            path,
+            Ownership::Recorded {
+                owner: id(uid),
+                group: id(gid),
+                mode: Mode::new(mode).expect("valid mode"),
+            },
+        )
+    }
+
+    fn planted(path: &str, host: Ownership) -> Planted {
+        let file = UnmanagedFile {
+            path: path.into(),
+            file_type: FileType::DataFile,
+            disposition: FindingKind::included(),
+            ..Default::default()
+        };
+        (file, host)
+    }
+
+    fn snapshot(planted: Vec<Planted>) -> InspectionSnapshot {
+        let mut ownership = OwnershipSection::default();
+        let mut items = Vec::new();
+        for (file, host) in planted {
+            let record = if file.file_type == FileType::Symlink {
+                PathRecord::Symlink
+            } else {
+                PathRecord::File { host, clamp: None }
+            };
+            ownership
+                .paths
+                .insert(Destination::new(&file.path).expect("valid path"), record);
+            items.push(file);
+        }
         InspectionSnapshot {
             unmanaged_files: Some(UnmanagedFileSection {
                 items,
                 ..Default::default()
             }),
+            ownership: Some(ownership),
             users_groups: Some(UserGroupSection {
                 users: vec![serde_json::json!({"name": "appuser", "uid": 1001, "gid": 1001})],
                 groups: vec![serde_json::json!({"name": "appgroup", "gid": 1001})],
@@ -281,55 +311,54 @@ mod tests {
     /// Which files are named, and how each row reads.
     #[test]
     fn each_lost_owner_or_special_bit_is_one_row() {
-        let cases: &[(&str, UnmanagedFile, Option<&str>)] = &[
+        let cases: &[(&str, Planted, Option<&str>)] = &[
             (
                 "non-root owner, name resolves",
-                file("/opt/app/run", 1001, 0, "0755"),
+                file("/opt/app/run", 1001, 0, 0o755),
                 Some(
                     "| `/opt/app/run` | `appuser` (1001) | `root` (0) | `0755` | `root:root` `0755` |",
                 ),
             ),
             (
                 "non-root group only",
-                file("/opt/app/conf", 0, 1001, "0640"),
+                file("/opt/app/conf", 0, 1001, 0o640),
                 Some(
                     "| `/opt/app/conf` | `root` (0) | `appgroup` (1001) | `0640` | `root:root` `0640` |",
                 ),
             ),
             (
                 "setuid on a root-owned file",
-                file("/usr/local/bin/helper", 0, 0, "04755"),
+                file("/usr/local/bin/helper", 0, 0, 0o4755),
                 Some(
                     "| `/usr/local/bin/helper` | `root` (0) | `root` (0) | `4755` | `root:root` `0755` |",
                 ),
             ),
             (
                 "setgid, uid with no recorded name",
-                file("/opt/vendor/bin/mail", 985, 12, "02755"),
+                file("/opt/vendor/bin/mail", 985, 12, 0o2755),
                 Some("| `/opt/vendor/bin/mail` | 985 | 12 | `2755` | `root:root` `0755` |"),
             ),
             (
                 "sticky",
-                file("/opt/app/spool", 0, 0, "01777"),
+                file("/opt/app/spool", 0, 0, 0o1777),
                 Some(
                     "| `/opt/app/spool` | `root` (0) | `root` (0) | `1777` | `root:root` `0777` |",
                 ),
             ),
             (
-                "unreadable mode with a non-root owner",
-                file("/opt/app/odd", 1001, 1001, ""),
-                Some(
-                    "| `/opt/app/odd` | `appuser` (1001) | `appgroup` (1001) | unknown | `root:root` |",
+                "ownership the scan could not read",
+                planted(
+                    "/opt/app/odd",
+                    Ownership::Unknown {
+                        reason: "permission denied".into(),
+                    },
                 ),
-            ),
-            (
-                "root:root 0644",
-                file("/opt/app/README", 0, 0, "0644"),
                 None,
             ),
+            ("root:root 0644", file("/opt/app/README", 0, 0, 0o644), None),
             (
                 "root:root 0755",
-                file("/opt/app/bin/tool", 0, 0, "0755"),
+                file("/opt/app/bin/tool", 0, 0, 0o755),
                 None,
             ),
         ];
@@ -349,19 +378,31 @@ mod tests {
     /// Files the export does not carry are not named, nor symlinks.
     #[test]
     fn only_carried_regular_files_are_named() {
-        let excluded = UnmanagedFile {
-            disposition: FindingKind::excluded(),
-            ..file("/opt/app/excluded", 1001, 1001, "0755")
-        };
-        let withheld = UnmanagedFile {
-            payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::TooLarge),
-            ..file("/opt/app/withheld", 1001, 1001, "0644")
-        };
-        let link = UnmanagedFile {
-            file_type: FileType::Symlink,
-            link_target: "run".into(),
-            ..file("/opt/app/link", 1001, 1001, "0777")
-        };
+        let (f, host) = file("/opt/app/excluded", 1001, 1001, 0o755);
+        let excluded = (
+            UnmanagedFile {
+                disposition: FindingKind::excluded(),
+                ..f
+            },
+            host,
+        );
+        let (f, host) = file("/opt/app/withheld", 1001, 1001, 0o644);
+        let withheld = (
+            UnmanagedFile {
+                payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::TooLarge),
+                ..f
+            },
+            host,
+        );
+        let (f, host) = file("/opt/app/link", 1001, 1001, 0o777);
+        let link = (
+            UnmanagedFile {
+                file_type: FileType::Symlink,
+                link_target: "run".into(),
+                ..f
+            },
+            host,
+        );
         let snap = snapshot(vec![excluded, withheld, link]);
         assert!(ownership_losses(&snap).is_empty());
         assert!(audit_lines(&snap).is_empty());
@@ -374,9 +415,9 @@ mod tests {
     #[test]
     fn the_containerfile_counts_copied_files_only() {
         let snap = snapshot(vec![
-            file("/opt/app/run", 1001, 1001, "0755"),
-            file("/opt/app/helper", 0, 0, "04755"),
-            file("/srv/www/index.html", 1001, 1001, "0644"),
+            file("/opt/app/run", 1001, 1001, 0o755),
+            file("/opt/app/helper", 0, 0, 0o4755),
+            file("/srv/www/index.html", 1001, 1001, 0o644),
         ]);
         assert_eq!(ownership_losses(&snap).len(), 3);
         assert_eq!(
@@ -390,7 +431,7 @@ mod tests {
                  group or setuid, setgid or sticky bits; see audit-report.md."
             )
         );
-        let srv_only = snapshot(vec![file("/srv/www/index.html", 1001, 1001, "0644")]);
+        let srv_only = snapshot(vec![file("/srv/www/index.html", 1001, 1001, 0o644)]);
         assert!(containerfile_lines(&srv_only).is_empty());
         assert!(
             audit_lines(&srv_only)
@@ -405,62 +446,62 @@ mod tests {
     /// refused. The audit report and the scan's notice name every file.
     #[test]
     fn the_containerfile_counts_what_its_copy_lines_carry() {
-        let cases: &[(&str, Vec<UnmanagedFile>, usize)] = &[
+        let cases: &[(&str, Vec<Planted>, usize)] = &[
             (
                 "a single-file COPY refused for whitespace",
-                vec![file("/opt/app/config file", 1001, 1001, "0644")],
+                vec![file("/opt/app/config file", 1001, 1001, 0o644)],
                 0,
             ),
             (
                 "a directory COPY refused for whitespace",
                 vec![
-                    file("/opt/my app/run", 1001, 1001, "0755"),
-                    file("/opt/my app/conf", 0, 1001, "0640"),
+                    file("/opt/my app/run", 1001, 1001, 0o755),
+                    file("/opt/my app/conf", 0, 1001, 0o640),
                 ],
                 0,
             ),
             (
                 "a directory COPY carrying a name refused on its own",
                 vec![
-                    file("/opt/app/config file", 1001, 1001, "0644"),
-                    file("/opt/app/README", 0, 0, "0644"),
+                    file("/opt/app/config file", 1001, 1001, 0o644),
+                    file("/opt/app/README", 0, 0, 0o644),
                 ],
                 1,
             ),
             (
                 "an ancestor directory COPY carrying a nested file refused on its own",
                 vec![
-                    file("/opt/app/a", 0, 0, "0644"),
-                    file("/opt/app/b", 0, 0, "0644"),
-                    file("/opt/app/sub/config file", 1001, 1001, "0644"),
+                    file("/opt/app/a", 0, 0, 0o644),
+                    file("/opt/app/b", 0, 0, 0o644),
+                    file("/opt/app/sub/config file", 1001, 1001, 0o644),
                 ],
                 1,
             ),
             (
                 "an ancestor directory COPY carrying a refused nested directory",
                 vec![
-                    file("/opt/app/a", 0, 0, "0644"),
-                    file("/opt/app/b", 0, 0, "0644"),
-                    file("/opt/app/my dir/x", 1001, 1001, "0644"),
-                    file("/opt/app/my dir/y", 1001, 1001, "0644"),
+                    file("/opt/app/a", 0, 0, 0o644),
+                    file("/opt/app/b", 0, 0, 0o644),
+                    file("/opt/app/my dir/x", 1001, 1001, 0o644),
+                    file("/opt/app/my dir/y", 1001, 1001, 0o644),
                 ],
                 2,
             ),
             (
                 "a refused ancestor directory COPY carries nothing nested",
                 vec![
-                    file("/opt/my app/a", 0, 0, "0644"),
-                    file("/opt/my app/b", 0, 0, "0644"),
-                    file("/opt/my app/sub/config", 1001, 1001, "0644"),
+                    file("/opt/my app/a", 0, 0, 0o644),
+                    file("/opt/my app/b", 0, 0, 0o644),
+                    file("/opt/my app/sub/config", 1001, 1001, 0o644),
                 ],
                 0,
             ),
             (
                 "a directory COPY does not carry a sibling sharing its name prefix",
                 vec![
-                    file("/opt/app/a", 0, 0, "0644"),
-                    file("/opt/app/b", 0, 0, "0644"),
-                    file("/opt/app2/config file", 1001, 1001, "0644"),
+                    file("/opt/app/a", 0, 0, 0o644),
+                    file("/opt/app/b", 0, 0, 0o644),
+                    file("/opt/app2/config file", 1001, 1001, 0o644),
                 ],
                 0,
             ),
@@ -468,9 +509,19 @@ mod tests {
         let mut wrong = Vec::new();
         for (name, items, copied) in cases {
             let snap = snapshot(items.clone());
+            let paths = &snap.ownership.as_ref().expect("section").paths;
             let named = items
                 .iter()
-                .filter(|f| f.provenance.uid != 0 || f.provenance.gid != 0)
+                .filter(|(f, _)| {
+                    let dest = Destination::new(&f.path).expect("valid path");
+                    matches!(
+                        &paths[&dest],
+                        PathRecord::File {
+                            host: Ownership::Recorded { owner, group, .. },
+                            ..
+                        } if owner.id() != 0 || group.id() != 0
+                    )
+                })
                 .count();
             let lines = containerfile_lines(&snap);
             let want = (*copied > 0).then(|| {
@@ -497,9 +548,9 @@ mod tests {
     #[test]
     fn the_notice_is_the_only_difference_in_both_outputs() {
         // The root-owned `/srv` file gives both reports a Software section.
-        let srv = || file("/srv/www/index.html", 0, 0, "0644");
-        let lost = snapshot(vec![file("/opt/app/run", 1001, 1001, "04755"), srv()]);
-        let kept = snapshot(vec![file("/opt/app/run", 0, 0, "0755"), srv()]);
+        let srv = || file("/srv/www/index.html", 0, 0, 0o644);
+        let lost = snapshot(vec![file("/opt/app/run", 1001, 1001, 0o4755), srv()]);
+        let kept = snapshot(vec![file("/opt/app/run", 0, 0, 0o755), srv()]);
 
         let audit = crate::render::audit::render_audit(&lost);
         let section = audit_lines(&lost).join("\n");
@@ -533,7 +584,7 @@ mod tests {
     /// A host path is code in its cell, so table syntax in it stays text.
     #[test]
     fn a_path_with_a_pipe_stays_in_its_cell() {
-        let md = audit_lines(&snapshot(vec![file("/opt/a|b", 1001, 0, "0644")])).join("\n");
+        let md = audit_lines(&snapshot(vec![file("/opt/a|b", 1001, 0, 0o644)])).join("\n");
         assert!(md.contains("| `/opt/a\\|b` |"), "{md}");
     }
 }

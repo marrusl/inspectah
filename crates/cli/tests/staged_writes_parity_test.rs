@@ -342,11 +342,6 @@ fn var_snapshot(
                 mode: Mode::new(0o755).expect("valid mode"),
             },
             backing: Some(backing),
-            mode: Some("0755".into()),
-            owner_uid: Some(0),
-            owner_gid: Some(0),
-            owner_name: Some("root".into()),
-            group_name: Some("root".into()),
         }],
         ..Default::default()
     });

@@ -88,6 +88,9 @@ pub enum FileType {
     Symlink,
 }
 
+/// What the scan observed about an unmanaged file, for review. Its
+/// owner, group and mode are in the snapshot's `ownership.paths`, keyed by
+/// the file's path.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProvenanceSignals {
     #[serde(default)]
@@ -95,15 +98,6 @@ pub struct ProvenanceSignals {
     /// Last-modified timestamp (seconds since epoch)
     #[serde(default)]
     pub last_modified: u64,
-    /// Filesystem UID
-    #[serde(default)]
-    pub uid: u32,
-    /// Filesystem GID
-    #[serde(default)]
-    pub gid: u32,
-    /// Octal file permissions (e.g., "0755")
-    #[serde(default)]
-    pub permissions: String,
 
     // --- Derived signals (spec-required) ---
     /// True when the file's mtime is newer than the system install date.
@@ -348,9 +342,6 @@ mod tests {
             provenance: ProvenanceSignals {
                 file_type: FileType::ElfBinary,
                 last_modified: 1700000000,
-                uid: 0,
-                gid: 0,
-                permissions: "0755".into(),
                 mutable: false,
                 writable_mount: false,
                 service_working_dir: false,
@@ -369,9 +360,6 @@ mod tests {
         let signals = ProvenanceSignals {
             file_type: FileType::DataFile,
             last_modified: 1700000000,
-            uid: 1000,
-            gid: 1000,
-            permissions: "0644".into(),
             mutable: true,
             writable_mount: true,
             service_working_dir: true,

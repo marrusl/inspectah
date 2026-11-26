@@ -1,0 +1,42 @@
+---
+source: crates/pipeline/tests/landing2_render_unchanged.rs
+expression: text
+---
+# FROM line omitted — target image could not be determined. Use --base-image to specify.
+
+
+# === Unmanaged files (no package manager provenance) ===
+# These files were copied directly from the source host. They have
+# no upstream update path and must be manually maintained.
+# 4 of the files the COPY lines below carry had a non-root owner or
+# group, or setuid, setgid or sticky, on the host. The image gets them as
+# root:root without those bits; audit-report.md lists each to fix by hand.
+COPY unmanaged/opt/app/ /opt/app/
+# === Users and Groups ===
+# Local user delivery is set to Image: every local user is created here too.
+# This is for testing, not recommended for production. The kickstart and
+# blueprint fragments create every local user at provisioning either way.
+# Users and groups are written to /etc/passwd and /etc/group at build time.
+# A host that changed either file locally keeps its own copy on update, so
+# a user, group or membership added or changed in a later image does not
+# reach that host.
+# Each group keeps the host's gid, so ownership the export writes by number
+# still matches. A base image entry with the same name and gid is kept, and
+# copied from /usr/lib/group into /etc/group when useradd -G needs it there.
+# A group whose name or gid the image already uses differently stops the
+# build: deliver users at provisioning in refine, or renumber it on the host
+# and re-scan.
+RUN getent group appsvc | grep -q '^appsvc:[^:]*:1001:' || groupadd -g 1001 appsvc || \
+    { echo 'group appsvc (gid 1001): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
+RUN grep -q '^appgrp:[^:]*:1002:' /etc/group || getent group appgrp | grep '^appgrp:[^:]*:1002:' >> /etc/group || groupadd -g 1002 appgrp || \
+    { echo 'group appgrp (gid 1002): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }
+RUN useradd -M -u 1001 -g appsvc -G appgrp -s '/bin/bash' -d '/opt/app' appsvc
+# appsvc's home, /opt/app, is not created by this image.
+
+# === /var directory provisioning ===
+# /var directories with known ownership/mode provisioned via tmpfiles.d
+COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf
+RUN mkdir -p /var/lib/unread
+
+# === Validate bootc compatibility ===
+RUN bootc container lint
