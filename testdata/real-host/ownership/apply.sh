@@ -16,6 +16,9 @@
 #   r10-name      R10: a system account whose name the base holds at
 #                 another id
 #   r10-gid       R10: a system group whose gid the base holds
+#   sysusers      R17, R19: system accounts whose uid and gid differ, one
+#                 declared without a pin by the fixture package, one
+#                 declared by no package
 #
 # Revert the host to its clean snapshot before each group: the groups
 # overlap on account names.
@@ -36,6 +39,11 @@ readonly ORPHAN_GID=4343
 # on the clean hosts, and an id for it that neither base uses.
 readonly BASE_NAME=etcd
 readonly BASE_NAME_HOST_ID=965
+# The sysusers group: appsvc and appwork each have a gid other than their
+# uid, so a booted host that takes the gid from the uid shows it.
+readonly SYSUSERS_APPSVC_GID=974
+readonly APPWORK_UID=973
+readonly APPWORK_GID=972
 
 # Where the scan looks for cached RPMs, so a package installed from a
 # local file is carried as a repo-less install.
@@ -72,10 +80,11 @@ system_group() {
     require_id group "$name" "$id"
 }
 
-# A system user and its same-named primary group at one id.
+# A system user at uid $2 and its same-named primary group at gid $3,
+# which defaults to the uid.
 system_account() {
-    local name=$1 id=$2
-    system_group "$name" "$id"
+    local name=$1 id=$2 gid=${3:-$2}
+    system_group "$name" "$gid"
     getent passwd "$name" >/dev/null ||
         useradd -r -u "$id" -g "$name" -M -d / -s /sbin/nologin "$name"
     require_id passwd "$name" "$id"
@@ -210,6 +219,21 @@ group_r10_gid() {
     plant /etc/appsvc/secret.conf appsvc:appsvc 0600 'setting = 1'
 }
 
+group_sysusers() {
+    # R17, R19: installed on a booted host whose /etc/passwd lacks them,
+    # appsvc must come back at its uid and gid through the override of
+    # the fixture package's file, and appwork through the export's own
+    # sysusers.d line.
+    system_account appsvc "$APPSVC_ID" "$SYSUSERS_APPSVC_GID"
+    install_fixture_rpm inspectah-test-appsvc
+    mkdir -p /etc/appsvc
+    chown appsvc:appsvc /etc/appsvc
+    chmod 0750 /etc/appsvc
+    plant /etc/appsvc/secret.conf appsvc:appsvc 0600 'setting = 1'
+    system_account appwork "$APPWORK_UID" "$APPWORK_GID"
+    plant /etc/inspectah-appwork.conf appwork:appwork 0640 'work = 1'
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root"
 case "${1:-}" in
     success) group_success ;;
@@ -217,6 +241,7 @@ case "${1:-}" in
     r10-uid) group_r10_uid ;;
     r10-name) group_r10_name ;;
     r10-gid) group_r10_gid ;;
-    *) die "usage: apply.sh success|image-switch|r10-uid|r10-name|r10-gid" ;;
+    sysusers) group_sysusers ;;
+    *) die "usage: apply.sh success|image-switch|r10-uid|r10-name|r10-gid|sysusers" ;;
 esac
 echo "apply.sh: group ${1} applied"
