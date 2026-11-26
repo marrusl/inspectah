@@ -30,12 +30,16 @@ function hostText(record: PathRecord | null | undefined): string {
   return `owner ${accountText(host.owner)}, group ${accountText(host.group)}, mode ${host.mode}`;
 }
 
-/** The clamp the scan applied, said as what the image gets, or `null`. */
+/**
+ * The clamp the scan recorded, or `null`. It is the scan's narrowing, not
+ * the image's mode: the plan can narrow it further (a group that falls
+ * back to root loses its bits), so this never claims an image result.
+ */
 function clampText(record: PathRecord | null | undefined): string | null {
   if (record == null || record.kind === "symlink" || !record.clamp) return null;
   if (record.host.state !== "recorded") return null;
   const reason = CLAMP_REASON_TEXT[record.clamp.reason];
-  const narrowed = `In the image: mode narrowed from ${record.host.mode} to ${record.clamp.mode}`;
+  const narrowed = `Mode narrowed from ${record.host.mode} to ${record.clamp.mode} by the scan`;
   return reason ? `${narrowed} (${reason})` : narrowed;
 }
 
@@ -44,6 +48,8 @@ export interface HostOwnershipProps {
   record: PathRecord | null | undefined;
   testId: string;
   className?: string;
+  /** For a row that names itself and points `aria-describedby` here. */
+  id?: string;
 }
 
 /**
@@ -51,10 +57,15 @@ export interface HostOwnershipProps {
  * ownership spec): owner, group and mode as the source host had them, and
  * the clamp when the scan narrowed the mode. Text only; nothing edits it.
  */
-export function HostOwnership({ record, testId, className }: HostOwnershipProps) {
+export function HostOwnership({
+  record,
+  testId,
+  className,
+  id,
+}: HostOwnershipProps) {
   const clamp = clampText(record);
   return (
-    <div data-testid={testId} className={className}>
+    <div id={id} data-testid={testId} className={className}>
       <div>
         {SOURCE_HOST_LABEL} {hostText(record)}
       </div>

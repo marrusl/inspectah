@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Alert,
   AlertActionCloseButton,
@@ -20,6 +20,7 @@ import {
   repoSwitchChecked,
   type RepoFailure,
 } from "./repoControl";
+import { HostOwnership } from "./HostOwnership";
 
 export interface RepoBarProps {
   repos: RepoGroupInfo[];
@@ -58,7 +59,9 @@ function displayName(repo: RepoGroupInfo): string {
 /**
  * The files and keys a repo owns, one per item, by basename, with the
  * full destination and the export's state as its accessible name (spec
- * § 7.2). Nothing is said of a file that simply ships.
+ * § 7.2). Nothing is said of a file that simply ships. Each item also
+ * shows, and is described by, the scan's host ownership record (carried-
+ * file ownership spec § 7), a key no config row lists included.
  */
 function OwnsLine({
   repo,
@@ -67,22 +70,26 @@ function OwnsLine({
   repo: RepoGroupInfo;
   owned: ReadonlyMap<string, RepoOwnedEntry> | null;
 }) {
+  const idPrefix = useId();
   if (repo.owns.length === 0) return null;
   return (
     <ul
       className="inspectah-repo-bar__owns"
       aria-label={`Files and keys of repo ${repo.section_id}`}
     >
-      {repo.owns.map((destination) => {
+      {repo.owns.map((destination, i) => {
         const entry = owned?.get(destination);
         const word = entry ? ownedStateWord(entry) : "";
         const ships = entry ? entry.export.state === "ships" : true;
+        // The li names itself, so its ownership is its description.
+        const ownershipId = `${idPrefix}-owned-${i}`;
         return (
           <li
             key={destination}
             aria-label={
               entry ? `${destination}: ${word || "ships"}` : destination
             }
+            aria-describedby={entry ? ownershipId : undefined}
             className={
               ships
                 ? "inspectah-repo-bar__owned"
@@ -94,6 +101,14 @@ function OwnsLine({
             </span>
             {word && (
               <span className="inspectah-repo-bar__owned-state">{word}</span>
+            )}
+            {entry && (
+              <HostOwnership
+                id={ownershipId}
+                record={entry.ownership}
+                testId={`host-ownership-repo-${destination}`}
+                className="inspectah-repo-bar__ownership"
+              />
             )}
           </li>
         );
@@ -279,6 +294,11 @@ export function RepoBar({
                   <p className="inspectah-repo-bar__unlisted-why">
                     {repoOwnedExplanation(entry)}
                   </p>
+                  <HostOwnership
+                    record={entry.ownership}
+                    testId={`host-ownership-repo-${entry.destination}`}
+                    className="inspectah-repo-bar__ownership"
+                  />
                 </li>
               );
             })}

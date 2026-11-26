@@ -441,6 +441,11 @@ body,
   text-decoration: line-through;
 }
 
+/* A file or key's host ownership, on its own line under its name. */
+.inspectah-repo-bar__ownership {
+  font-size: var(--pf-t--global--font--size--xs);
+}
+
 .inspectah-repo-bar__owned-state {
   margin-left: var(--pf-t--global--spacer--xs);
   font-style: italic;

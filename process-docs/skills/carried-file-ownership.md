@@ -187,11 +187,16 @@ plan and can differ (a fallback, a clamp).
 
 The UI shows it through one component, `HostOwnership`
 (`crates/web/ui/src/components/HostOwnership.tsx`), labelled "On the
-source host:" so nobody reads it as the image's result; a clamp is its
-own line, "In the image: mode narrowed from 0666 to 0664", and a row
-with no record says "ownership not recorded". Config rows carry the
-repository and GPG key files too (rows with `shadowed_by:
-"repositories"`), so `ConfigDetail` covers all three. A firewall zone
+source host:" so nobody reads it as the image's result. A clamp is its
+own line, "Mode narrowed from 0666 to 0664 by the scan", and never says
+"in the image": the plan can narrow the mode further (a group that falls
+back to root loses its group bits, so 0666 clamped to 0664 can end as
+0604), and only the plan knows. A row with no record says "ownership
+not recorded". Config rows carry the repository and GPG key files that
+have one (rows with `shadowed_by: "repositories"`), and the
+Repositories bar (`RepoBar.tsx`) shows it on every `repo_owned` entry,
+owned or unlisted, so a key no config row lists still has it; there the
+item names itself, so the detail is its `aria-describedby`. A firewall zone
 is a `ContextItem`, a type every reference row shares, so its field is
 tri-state on the wire: absent on rows that are not carried files, `null`
 on a zone the scan has no record for, the record otherwise

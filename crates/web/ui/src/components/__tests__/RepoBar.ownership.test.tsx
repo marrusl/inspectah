@@ -194,3 +194,47 @@ describe("Repositories rows on a fleet", () => {
     expect(screen.queryByTestId("repo-bar-unlisted")).toBeNull();
   });
 });
+
+// § 7 of the carried-file ownership spec: a repository file or GPG key
+// shows the scan's host record read-only, whether or not a config row
+// also lists it. The recording's EPEL key has no config row.
+describe("Repositories rows show each file's host ownership", () => {
+  const EPEL_KEY = "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9";
+  const RECORDED_TEXT =
+    "On the source host: owner 0 (no name on the host), group 0 (no name on the host), mode 0644";
+
+  it("on a key no config row lists", () => {
+    renderBody(scanned);
+    const key = within(row("epel")).getByRole("listitem", {
+      name: `${EPEL_KEY}: ships`,
+    });
+    expect(key).toHaveAccessibleDescription(RECORDED_TEXT);
+    expect(within(key).getByTestId(`host-ownership-repo-${EPEL_KEY}`)).toHaveTextContent(
+      RECORDED_TEXT,
+    );
+  });
+
+  it("says the ownership was not recorded when the entry has none", () => {
+    const body: RepoBody = {
+      ...scanned,
+      repo_owned: scanned.repo_owned.map((e) =>
+        e.destination === EPEL_KEY ? { ...e, ownership: undefined } : e,
+      ),
+    };
+    renderBody(body);
+    const key = within(row("epel")).getByRole("listitem", {
+      name: `${EPEL_KEY}: ships`,
+    });
+    expect(key).toHaveAccessibleDescription(
+      "On the source host: ownership not recorded",
+    );
+  });
+
+  it("on a file no repo switch decides", () => {
+    renderBody(scanned);
+    const unlisted = screen.getByTestId("repo-bar-unlisted");
+    expect(
+      within(unlisted).getByTestId("host-ownership-repo-/etc/pki/rpm-gpg/token=vendor"),
+    ).toHaveTextContent(RECORDED_TEXT);
+  });
+});

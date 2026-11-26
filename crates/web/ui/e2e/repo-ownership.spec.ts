@@ -85,9 +85,14 @@ test.describe("Repositories", () => {
     await expect(
       custom.getByRole("switch", { name: "custom: 2 of 2 packages included" }),
     ).toBeChecked();
-    await expect(
-      custom.getByLabel("/etc/yum.repos.d/custom.repo: ships"),
-    ).toHaveText("custom.repo");
+    const customRepo = custom.getByLabel("/etc/yum.repos.d/custom.repo: ships");
+    await expect(customRepo.locator(".inspectah-repo-bar__owned-name")).toHaveText(
+      "custom.repo",
+    );
+    // The scan's host record, read-only (carried-file ownership spec § 7).
+    await expect(customRepo).toHaveAccessibleDescription(
+      "On the source host: owner 0 (no name on the host), group 0 (no name on the host), mode 0644",
+    );
 
     const baseos = bar.getByTestId("repo-bar-row-baseos");
     await expect(baseos).toContainText("always included");

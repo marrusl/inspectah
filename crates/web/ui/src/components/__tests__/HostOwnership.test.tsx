@@ -83,8 +83,11 @@ describe("host ownership on a config row (repository and GPG key rows too)", () 
     const detail = screen.getByTestId("host-ownership-config");
     expect(detail).toHaveTextContent(CLAMPED_TEXT);
     expect(detail).toHaveTextContent(
-      "In the image: mode narrowed from 0666 to 0664 (world-writable under /etc)",
+      "Mode narrowed from 0666 to 0664 by the scan (world-writable under /etc)",
     );
+    // The plan can narrow it further (a group that falls back loses its
+    // bits), so the detail claims nothing about the image's mode.
+    expect(detail.textContent).not.toMatch(/image/i);
     expectReadOnly(detail);
   });
 
