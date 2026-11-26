@@ -1,0 +1,100 @@
+# Carried-file ownership: one resolver
+
+`crates/pipeline/src/render/ownership.rs` builds one `OwnershipPlan` per
+render (`OwnershipPlan::from_snapshot`). Every ownership line, account
+line, tmpfiles `d` line owner, notice and report row comes from it.
+Nothing else reads the snapshot's `ownership` section or
+`VarDirectory.ownership` to decide output: a new surface that needs an
+owner, group or mode asks the plan.
+
+## The include set
+
+The plan covers exactly what the render carries:
+
+- every `staged_writes(snap).writes` entry whose kind stages host bytes
+  (`ConfigFile`, `RepoFile`, `GpgKey`, `FirewallZone`, `DropIn`), joined
+  by `Destination` to `ownership.paths`;
+- every included, not withheld unmanaged item outside `/srv` that is not
+  a symlink (a `/srv` finding belongs to the `/var` strategy);
+- every `Directory` record above one of those, and no other directory;
+- the accounts the included tmpfiles.d fragments name (staged writes
+  only: an unmanaged fragment's content is not in the snapshot at
+  render);
+- the `/var` directories whose effective backing is `Provision`, as
+  `var_lines`.
+
+Generated content (cron units, the flatpak service, the kargs file) gets
+no entry and keeps `0644 root:root`. A symlink is never planned: the plan
+has no symlink kind, so no link is a `chown` or `chmod` operand.
+
+## Resolver order, per subject
+
+Owner (user namespace) and group (group namespace) resolve independently:
+
+1. Id 0 is `Root`, by id, never by name.
+2. `Unknown` ownership: both subjects `Fallback(StatFailed)`; no record
+   at all (including every path of a fleet aggregate today, whose merged
+   `paths` is empty): `Fallback(NotRecorded)`.
+3. `Unnamed`: `Fallback(OrphanId)` without a host name,
+   `Fallback(InvalidName)` with one.
+4. A local account (the users section lists the user, lists the group as
+   custom, or the group is a listed user's own same-named primary
+   group): under `Image`, `ByName` when the users block creates it; then
+   `ByNumber { via: Provisioning }` when `ProvisioningDelivery` has it
+   `AtId` the recorded id, under either delivery value; otherwise
+   `Fallback(NotDelivered)` with the gap (`Refused`, `Excluded`,
+   `NoFixedId`).
+5. A `LocalFiles` account not in the users section: a system account.
+   The plan's `create` list gets it at the host's id, and a user's
+   primary group enters `create` ahead of it whether or not a path names
+   the group. A primary group that is unnamed, local or a directory group
+   makes the user `Fallback(Uncreatable)`, with no `useradd`.
+6. A `Directory` account: `ByNumber { via: Directory }`, never created.
+7. A tmpfiles name NSS did not know: `Fallback(NotFound)`.
+
+`ProvisioningDelivery` (`render/users.rs`) is the one walk
+`render_kickstart` and `render_blueprint_toml` render from, so the
+resolver's idea of what provisioning creates cannot drift from what the
+two fragments write. A user's own group is `AtId` only when both
+fragments write its gid: under `Image` the blueprint leaves the gid out
+for a user the users block creates (the osbuild workaround), but step 4
+places that group by name first anyway.
+
+## Fallback table
+
+| Cause | Image owner and group | Image mode |
+|---|---|---|
+| `stat` failed or not recorded | `root:root` | `0600` file, `0700` directory |
+| Owner falls back | `root` for the owner | host bits; a file's special bits cleared |
+| Group falls back | `root` for the group | host bits, group bits cleared; special bits cleared |
+
+The mode starts from the scan's clamp when there is one. Nothing in the
+plan widens a host mode, and no path defaults to `0644`. A carried path
+the token set refuses as an `ExportPath` is not planned; it is a
+`RefusedPath` row with the mode it stages at, both subjects treated as
+`root`.
+
+## The setuid rule
+
+`PlannedPath.mode` holds permission bits only; `special` holds what the
+ownership block restores after `chown`, which clears setuid and setgid.
+
+- File setuid or setgid carries only when neither subject falls back and
+  the image mode is neither group- nor world-writable. `Root` counts. A
+  kept bit on a `ByNumber` subject adds a `NumericSpecial` note (the
+  stern warning, by `via`).
+- Sticky on a regular file is dropped with no note: it does nothing on
+  Linux.
+- Directory setgid carries unless the group falls back; sticky always
+  carries; setuid carries only when both subjects carry.
+- Every dropped bit is a `SpecialDropped` note with its reason.
+
+## Where the notice reads
+
+A path's own facts are its `notes` (fallback per subject, clamp,
+world-writable carried, dropped bits, numeric warning). Account-level
+facts are `rows` (provisioned and directory accounts, not delivered,
+uncreatable, refused sysusers file names, tmpfiles fallbacks and
+directory accounts, `/var` fallbacks, refused paths). The accounts
+block, guards and overrides are their own lists; the notice reads all
+of them.

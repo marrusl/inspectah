@@ -1,0 +1,2275 @@
+//! The ownership resolver: one [`OwnershipPlan`] per render.
+//!
+//! Every ownership line, account line, tmpfiles `d` line owner, notice
+//! and report row comes from the plan; nothing else reads the snapshot's
+//! `ownership` section or `VarDirectory.ownership` to decide output.
+//!
+//! The plan's input is the render's include set: every staged write
+//! whose kind stages host bytes, every included and not withheld
+//! unmanaged item outside `/srv`, every `Directory` record above one of
+//! those, the accounts the included tmpfiles.d fragments name, and the
+//! `/var` directories the export provisions. Each path's owner and group
+//! are resolved independently ([`Subject`]); a subject that cannot be
+//! carried falls back to `root` and narrows the mode, and a path whose
+//! ownership the scan did not record fails closed at `0600` or `0700`
+//! `root:root`. Nothing here widens a host mode.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::nonrpm::FileType;
+use inspectah_core::types::ownership::{
+    AccountRef, AccountSource, ClampReason, GroupLookup, HostUser, Mode, ModeClamp, Ownership,
+    OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
+    UserLookup,
+};
+use inspectah_core::types::storage::{
+    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
+};
+use inspectah_core::types::users::LocalUserDelivery;
+
+use super::configtree::{StagedFileKind, staged_writes, unmanaged_file_withheld};
+use super::safety::{AccountName, ExportPath};
+use super::unmanaged::UnmanagedDestination;
+use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
+use super::var_dirs::{EffectiveBacking, effective_var_backing};
+
+/// The staged-write kinds whose bytes come from a host file, so whose
+/// ownership the scan recorded. Generated content (cron units, the
+/// flatpak service, the kargs file) keeps `0644 root:root` and gets no
+/// plan entry.
+const HOST_BYTE_KINDS: [StagedFileKind; 5] = [
+    StagedFileKind::ConfigFile,
+    StagedFileKind::RepoFile,
+    StagedFileKind::GpgKey,
+    StagedFileKind::FirewallZone,
+    StagedFileKind::DropIn,
+];
+
+/// The tmpfiles.d directories a staged write can land in and systemd
+/// reads at boot.
+const CARRIED_TMPFILES_DIRS: [&str; 2] = [ETC_TMPFILES_PREFIX, USR_TMPFILES_PREFIX];
+
+/// Permission bits: owner, group and other.
+const PERMISSION_BITS: u16 = 0o777;
+/// The group's permission bits, cleared when the group falls back.
+const GROUP_BITS: u16 = 0o070;
+/// Group- or world-writable: setuid and setgid never carry on such a file.
+const WRITABLE_BY_OTHERS: u16 = 0o022;
+/// World-writable.
+const WORLD_WRITABLE: u16 = 0o002;
+const SETUID: u16 = 0o4000;
+const SETGID: u16 = 0o2000;
+const STICKY: u16 = 0o1000;
+
+/// The mode a file falls back to when its ownership is not known.
+const UNKNOWN_FILE_MODE: u16 = 0o600;
+/// The mode a directory falls back to when its ownership is not known.
+const UNKNOWN_DIR_MODE: u16 = 0o700;
+
+/// Where a system user goes when the host's home or shell is not a path
+/// the export may write.
+const FALLBACK_HOME: &str = "/";
+const FALLBACK_SHELL: &str = "/sbin/nologin";
+
+/// How one subject of a carried path, its owner or its group, reaches
+/// the image. Owner and group are resolved independently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    /// Id 0, by id: nothing to do.
+    Root,
+    /// The image holds the account by this name when the ownership block
+    /// runs: the accounts block, the users block or the base made it.
+    ByName(AccountName),
+    /// Written as a number, behind a guard.
+    ByNumber {
+        id: u32,
+        name: AccountName,
+        via: NumericVia,
+    },
+    /// Not carried: `root` for this subject.
+    Fallback(FallbackCause),
+}
+
+impl Subject {
+    /// The subject falls back to `root`.
+    pub fn is_fallback(&self) -> bool {
+        matches!(self, Self::Fallback(_))
+    }
+
+    /// How a numeric subject is placed; `None` for any other.
+    pub fn numeric_via(&self) -> Option<NumericVia> {
+        match self {
+            Self::ByNumber { via, .. } => Some(*via),
+            _ => None,
+        }
+    }
+
+    /// The user or group field of a tmpfiles.d `d` line: a name for
+    /// `Root`, `ByName` and a provisioned account, which tmpfiles resolves
+    /// at boot after provisioning created it; the number for a directory
+    /// account, which the directory may not serve yet when
+    /// `systemd-tmpfiles-setup` runs; `root` for a fallback.
+    pub fn tmpfiles_field(&self) -> String {
+        match self {
+            Self::Root | Self::Fallback(_) => "root".to_string(),
+            Self::ByName(name)
+            | Self::ByNumber {
+                name,
+                via: NumericVia::Provisioning,
+                ..
+            } => name.as_str().to_string(),
+            Self::ByNumber {
+                id,
+                via: NumericVia::Directory,
+                ..
+            } => id.to_string(),
+        }
+    }
+}
+
+/// How a numeric subject's account comes to exist on a deployed host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NumericVia {
+    /// A local user or group the export's kickstart and blueprint create.
+    Provisioning,
+    /// A directory service serves the account at runtime.
+    Directory,
+}
+
+/// Why a subject falls back to `root`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FallbackCause {
+    /// The scan's `stat` failed.
+    StatFailed,
+    /// The scan recorded no ownership for the path, or no entry for the
+    /// account it names.
+    NotRecorded,
+    /// The host has no name for the id.
+    OrphanId(u32),
+    /// The host's name for the id is not one the export may write.
+    InvalidName(String),
+    /// A local user or group that neither the users block nor
+    /// provisioning creates at the recorded id.
+    NotDelivered { name: AccountName, why: DeliveryGap },
+    /// A system account the accounts block cannot create.
+    Uncreatable { name: AccountName, why: Uncreatable },
+    /// A carried tmpfiles.d line names it and the host had no answer.
+    NotFound(AccountName),
+}
+
+/// Why the accounts block cannot create a system user: its primary
+/// group cannot exist when `useradd -g` runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Uncreatable {
+    /// The host has no valid name for the primary gid.
+    PrimaryGroupUnnamed,
+    /// The primary group is a local group. Provisioning creates it at
+    /// install and the users block after the accounts block, both too
+    /// late, and the accounts block never creates a local account.
+    PrimaryGroupLocal(AccountName),
+    /// The primary group is a directory group, never created.
+    PrimaryGroupDirectory(AccountName),
+}
+
+/// One entry of the accounts block, in the order it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SystemAccount {
+    Group {
+        name: AccountName,
+        gid: u32,
+    },
+    /// Its `primary_group` is a `Group` entry earlier in the list.
+    User {
+        name: AccountName,
+        uid: u32,
+        primary_group: AccountName,
+        home: ExportPath,
+        shell: ExportPath,
+    },
+}
+
+/// A path the ownership block may act on. There is no symlink kind: a
+/// link is never an operand of `chown` or `chmod`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlannedKind {
+    File,
+    Directory,
+}
+
+/// The setuid, setgid and sticky bits of a mode, and nothing else.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpecialBits(u16);
+
+impl SpecialBits {
+    /// The special bits of `mode`.
+    pub fn of(mode: Mode) -> Self {
+        Self(mode.bits() & (SETUID | SETGID | STICKY))
+    }
+
+    /// The bits, within `0o7000`.
+    pub fn bits(self) -> u16 {
+        self.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn setuid(self) -> bool {
+        self.0 & SETUID != 0
+    }
+
+    pub fn setgid(self) -> bool {
+        self.0 & SETGID != 0
+    }
+
+    pub fn sticky(self) -> bool {
+        self.0 & STICKY != 0
+    }
+
+    fn without(self, bits: u16) -> Self {
+        Self(self.0 & !bits)
+    }
+}
+
+/// Why a special bit the host had does not reach the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecialDrop {
+    /// The owner or group falls back (for setgid on a directory, the
+    /// group).
+    SubjectFallback,
+    /// The file's image mode is group- or world-writable.
+    Writable,
+}
+
+/// What the notice says about one planned path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PathNote {
+    /// This subject falls back to `root`.
+    Fallback {
+        namespace: Namespace,
+        cause: FallbackCause,
+    },
+    /// The scan's clamp narrowed the host mode.
+    Clamped { host: Mode, reason: ClampReason },
+    /// A world-writable mode outside `/etc`, carried.
+    WorldWritable,
+    /// Special bits the host had that the image does not get.
+    SpecialDropped { bits: SpecialBits, why: SpecialDrop },
+    /// A setuid or setgid file kept under a numeric owner or group: the
+    /// stern warning row, and an audit listing.
+    NumericSpecial { via: NumericVia },
+}
+
+/// A path the ownership block may act on, with what the image gets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedPath {
+    pub path: ExportPath,
+    pub kind: PlannedKind,
+    pub owner: Subject,
+    pub group: Subject,
+    /// Permission bits for the image. Never wider than the host's.
+    pub mode: Mode,
+    /// Special bits restored after `chown`.
+    pub special: SpecialBits,
+    /// The clamp, a carried world-writable mode, a dropped special bit, a
+    /// fallback: what the notice says about this path.
+    pub notes: Vec<PathNote>,
+}
+
+impl PlannedPath {
+    /// The full mode the image ends with: permission and special bits.
+    pub fn image_mode(&self) -> Mode {
+        mode_of(self.mode.bits() | self.special.bits())
+    }
+}
+
+/// One account namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Namespace {
+    User,
+    Group,
+}
+
+/// One `ByNumber` subject the build checks in both directions: the id is
+/// not another account's, and the name is not at another id.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NumericGuard {
+    pub namespace: Namespace,
+    pub id: u32,
+    pub name: AccountName,
+    pub via: NumericVia,
+}
+
+/// One package sysusers.d file the build overrides at
+/// `/etc/sysusers.d/<file>`, pinning every planned account it declares
+/// with no fixed id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SysusersOverride {
+    pub file: SysusersFileName,
+    /// Planned users whose `u` line has no fixed uid.
+    pub users: BTreeSet<AccountName>,
+    /// Planned groups the file declares or implies with no fixed gid.
+    pub groups: BTreeSet<AccountName>,
+}
+
+/// The owner, group and mode of one `inspectah-var.conf` line, for a
+/// `/var` directory the export provisions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VarLine {
+    /// The directory as the scan recorded it; the renderer proves it.
+    pub path: String,
+    /// The line's mode, special bits included.
+    pub mode: Mode,
+    pub owner: Subject,
+    pub group: Subject,
+    /// The scan could not read the directory: the line's mode, user and
+    /// group apply only when it creates the directory.
+    pub create_only: bool,
+}
+
+/// A notice row that is not one planned path's note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeRow {
+    /// A provisioned local account a carried path or line names by
+    /// number: the required-accounts list.
+    ProvisioningAccount {
+        namespace: Namespace,
+        name: AccountName,
+        id: u32,
+    },
+    /// A directory account placed by number, served by the directory.
+    DirectoryAccount {
+        namespace: Namespace,
+        name: AccountName,
+        id: u32,
+    },
+    /// A local account neither provisioning nor the users block delivers.
+    NotDelivered {
+        namespace: Namespace,
+        name: AccountName,
+        why: DeliveryGap,
+    },
+    /// A system user the accounts block cannot create.
+    Uncreatable { name: AccountName, why: Uncreatable },
+    /// A planned account declared, with no fixed id, by a package file
+    /// whose name the override may not write: its id is not pinned on a
+    /// host that lacks it.
+    RefusedSysusersFile {
+        host_name: String,
+        namespace: Namespace,
+        name: AccountName,
+    },
+    /// A carried tmpfiles.d line names an account that falls back.
+    TmpfilesFallback {
+        file: Destination,
+        path: String,
+        namespace: Namespace,
+        name: AccountName,
+        cause: FallbackCause,
+    },
+    /// A carried tmpfiles.d line names a directory account: carried as
+    /// written, and skipped at boot if the directory is not reachable.
+    TmpfilesDirectoryAccount {
+        file: Destination,
+        path: String,
+        namespace: Namespace,
+        name: AccountName,
+    },
+    /// A `/var` line subject that falls back.
+    VarFallback {
+        path: String,
+        namespace: Namespace,
+        cause: FallbackCause,
+    },
+    /// A carried path the export may not write into a build instruction:
+    /// no `chown` or `chmod` names it, and it is staged at `mode`.
+    RefusedPath {
+        path: Destination,
+        kind: PlannedKind,
+        mode: Mode,
+    },
+}
+
+/// The one ownership plan of a render.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnershipPlan {
+    /// Every file and directory the ownership block may act on, by path.
+    pub paths: Vec<PlannedPath>,
+    /// The accounts block, groups before users.
+    pub create: Vec<SystemAccount>,
+    /// One per distinct `ByNumber` subject.
+    pub guards: Vec<NumericGuard>,
+    /// Package-declared accounts with an unpinned id, one per file.
+    pub overrides: Vec<SysusersOverride>,
+    /// Owner and group fields for `inspectah-var.conf`.
+    pub var_lines: Vec<VarLine>,
+    /// Rows not tied to one planned path; a planned path's own rows are
+    /// its `notes`.
+    pub rows: Vec<NoticeRow>,
+}
+
+/// `bits` as a [`Mode`]. Every caller passes bits already masked to
+/// `0o7777`.
+fn mode_of(bits: u16) -> Mode {
+    Mode::new(bits).expect("mode bits are masked to 0o7777")
+}
+
+/// Where one included path's ownership comes from.
+enum Carried<'a> {
+    /// A content write: the image holds a regular file there.
+    Content(Option<&'a PathRecord>),
+    /// An unmanaged item that is not a link.
+    Unmanaged(Option<&'a PathRecord>),
+    /// A `Directory` record above an included path.
+    Ancestor(&'a Ownership, Option<ModeClamp>),
+}
+
+/// A system user's entry in the accounts block, before ordering.
+struct PlannedSystemUser {
+    uid: u32,
+    primary_group: AccountName,
+    home: ExportPath,
+    shell: ExportPath,
+}
+
+/// The resolver's inputs and what it has decided so far.
+struct Resolver<'a> {
+    section: Option<&'a OwnershipSection>,
+    delivery: ProvisioningDelivery<'a>,
+    users_block: ContainerfileUserPlan,
+    image: bool,
+    /// Every user the users section lists.
+    local_users: BTreeSet<&'a str>,
+    /// Every custom group the section lists, and every listed user's own
+    /// same-named primary group.
+    local_groups: BTreeSet<&'a str>,
+    create_groups: BTreeMap<AccountName, u32>,
+    create_users: BTreeMap<AccountName, PlannedSystemUser>,
+    guards: BTreeSet<NumericGuard>,
+    overrides: BTreeMap<String, SysusersOverride>,
+    rows: Vec<NoticeRow>,
+}
+
+impl OwnershipPlan {
+    /// Resolve the render's include set into the plan.
+    pub fn from_snapshot(snap: &InspectionSnapshot) -> Self {
+        let mut resolver = Resolver::new(snap);
+        let mut plan = Self::default();
+
+        for (dest, carried) in include_set(snap, resolver.section) {
+            if let Some(path) = resolver.plan_path(&dest, carried) {
+                plan.paths.push(path);
+            }
+        }
+        resolver.tmpfiles_accounts(snap);
+        plan.var_lines = resolver.var_lines(snap);
+
+        plan.create = resolver
+            .create_groups
+            .iter()
+            .map(|(name, gid)| SystemAccount::Group {
+                name: name.clone(),
+                gid: *gid,
+            })
+            .chain(
+                resolver
+                    .create_users
+                    .into_iter()
+                    .map(|(name, u)| SystemAccount::User {
+                        name,
+                        uid: u.uid,
+                        primary_group: u.primary_group,
+                        home: u.home,
+                        shell: u.shell,
+                    }),
+            )
+            .collect();
+        plan.guards = resolver.guards.into_iter().collect();
+        plan.overrides = resolver.overrides.into_values().collect();
+        plan.rows = resolver.rows;
+        plan
+    }
+}
+
+/// The render's include set, keyed and ordered by image path.
+fn include_set<'a>(
+    snap: &'a InspectionSnapshot,
+    section: Option<&'a OwnershipSection>,
+) -> BTreeMap<Destination, Carried<'a>> {
+    let record = |dest: &Destination| section.and_then(|s| s.paths.get(dest));
+    let mut set = BTreeMap::new();
+    for (dest, write) in staged_writes(snap).writes {
+        if HOST_BYTE_KINDS.contains(&write.source) {
+            let carried = Carried::Content(record(&dest));
+            set.insert(dest, carried);
+        }
+    }
+    let unmanaged = snap
+        .unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|f| {
+            f.disposition.is_included()
+                && unmanaged_file_withheld(f).is_none()
+                && UnmanagedDestination::of(&f.path) == UnmanagedDestination::Image
+                && f.file_type != FileType::Symlink
+        });
+    for file in unmanaged {
+        let Ok(dest) = Destination::new(&file.path) else {
+            continue;
+        };
+        let found = record(&dest);
+        // A link is recreated, never acted through.
+        if matches!(found, Some(PathRecord::Symlink)) {
+            continue;
+        }
+        set.entry(dest).or_insert(Carried::Unmanaged(found));
+    }
+
+    let Some(section) = section else {
+        return set;
+    };
+    let mut ancestors = BTreeMap::new();
+    for dest in set.keys() {
+        let mut parent = dest.parent();
+        while let Some(dir) = parent {
+            if let Some(PathRecord::Directory { host, clamp }) = section.paths.get(&dir)
+                && !set.contains_key(&dir)
+            {
+                ancestors
+                    .entry(dir.clone())
+                    .or_insert(Carried::Ancestor(host, *clamp));
+            }
+            parent = dir.parent();
+        }
+    }
+    set.extend(ancestors);
+    set
+}
+
+impl<'a> Resolver<'a> {
+    fn new(snap: &'a InspectionSnapshot) -> Self {
+        let mut local_users = BTreeSet::new();
+        let mut local_groups = BTreeSet::new();
+        let mut image = false;
+        if let Some(ug) = &snap.users_groups {
+            image = ug.local_user_delivery == LocalUserDelivery::Image;
+            for u in &ug.users {
+                let Some(name) = u.get("name").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                local_users.insert(name);
+                if u.get("primary_group").and_then(|v| v.as_str()) == Some(name) {
+                    local_groups.insert(name);
+                }
+            }
+            for g in &ug.groups {
+                if g.get("source").and_then(|v| v.as_str()) == Some("custom")
+                    && let Some(name) = g.get("name").and_then(|v| v.as_str())
+                {
+                    local_groups.insert(name);
+                }
+            }
+        }
+        Self {
+            section: snap.ownership.as_ref(),
+            delivery: ProvisioningDelivery::from_snapshot(snap),
+            users_block: ContainerfileUserPlan::from_snapshot(snap),
+            image,
+            local_users,
+            local_groups,
+            create_groups: BTreeMap::new(),
+            create_users: BTreeMap::new(),
+            guards: BTreeSet::new(),
+            overrides: BTreeMap::new(),
+            rows: Vec::new(),
+        }
+    }
+
+    fn row(&mut self, row: NoticeRow) {
+        if !self.rows.contains(&row) {
+            self.rows.push(row);
+        }
+    }
+
+    fn is_local(&self, namespace: Namespace, name: &AccountName) -> bool {
+        match namespace {
+            Namespace::User => self.local_users.contains(name.as_str()),
+            Namespace::Group => self.local_groups.contains(name.as_str()),
+        }
+    }
+
+    /// Plan one included path, or record it as refused.
+    fn plan_path(&mut self, dest: &Destination, carried: Carried<'_>) -> Option<PlannedPath> {
+        let (kind, host, clamp) = match carried {
+            Carried::Content(Some(PathRecord::File { host, clamp }))
+            | Carried::Unmanaged(Some(PathRecord::File { host, clamp })) => {
+                (PlannedKind::File, Some(host), *clamp)
+            }
+            // No record, or one of a kind the image does not hold here:
+            // the path fails closed.
+            Carried::Content(_) | Carried::Unmanaged(_) => (PlannedKind::File, None, None),
+            Carried::Ancestor(host, clamp) => (PlannedKind::Directory, Some(host), clamp),
+        };
+
+        let Ok(path) = ExportPath::parse(dest.as_str()) else {
+            // No `chown` or `chmod` can name it, so both subjects are
+            // `root`: the group's bits go unless the group already was.
+            let mode = match host {
+                Some(Ownership::Recorded { group, mode, .. }) => {
+                    let base = clamp.map_or(*mode, |c| c.mode).bits() & PERMISSION_BITS;
+                    if group.id() == 0 {
+                        base
+                    } else {
+                        base & !GROUP_BITS
+                    }
+                }
+                _ => unknown_mode(kind),
+            };
+            self.row(NoticeRow::RefusedPath {
+                path: dest.clone(),
+                kind,
+                mode: mode_of(mode),
+            });
+            return None;
+        };
+
+        let (owner, group, host_mode, mut notes) = match host {
+            Some(Ownership::Recorded { owner, group, mode }) => {
+                let mut notes = Vec::new();
+                if let Some(c) = clamp {
+                    notes.push(PathNote::Clamped {
+                        host: *mode,
+                        reason: c.reason,
+                    });
+                }
+                let base = clamp.map_or(*mode, |c| c.mode);
+                (
+                    self.resolve(Namespace::User, owner),
+                    self.resolve(Namespace::Group, group),
+                    Some(base),
+                    notes,
+                )
+            }
+            Some(Ownership::Unknown { .. }) => (
+                Subject::Fallback(FallbackCause::StatFailed),
+                Subject::Fallback(FallbackCause::StatFailed),
+                None,
+                Vec::new(),
+            ),
+            None => (
+                Subject::Fallback(FallbackCause::NotRecorded),
+                Subject::Fallback(FallbackCause::NotRecorded),
+                None,
+                Vec::new(),
+            ),
+        };
+        for (namespace, subject) in [(Namespace::User, &owner), (Namespace::Group, &group)] {
+            if let Subject::Fallback(cause) = subject {
+                notes.push(PathNote::Fallback {
+                    namespace,
+                    cause: cause.clone(),
+                });
+            }
+        }
+
+        let (mode, special) = match host_mode {
+            Some(base) => {
+                let (mode, special, mode_notes) = image_bits(kind, base, &owner, &group);
+                notes.extend(mode_notes);
+                if mode & WORLD_WRITABLE != 0 {
+                    notes.push(PathNote::WorldWritable);
+                }
+                (mode, special)
+            }
+            None => (unknown_mode(kind), SpecialBits::default()),
+        };
+
+        Some(PlannedPath {
+            path,
+            kind,
+            owner,
+            group,
+            mode: mode_of(mode),
+            special,
+            notes,
+        })
+    }
+
+    /// Resolve one recorded subject (§ 5.1 steps 1 to 3, then by name).
+    fn resolve(&mut self, namespace: Namespace, account: &AccountRef) -> Subject {
+        if account.id() == 0 {
+            return Subject::Root;
+        }
+        match account {
+            AccountRef::Unnamed {
+                id,
+                host_name: None,
+            } => Subject::Fallback(FallbackCause::OrphanId(*id)),
+            AccountRef::Unnamed {
+                host_name: Some(host_name),
+                ..
+            } => Subject::Fallback(FallbackCause::InvalidName(host_name.clone())),
+            AccountRef::Named { name, id } => self.resolve_name(namespace, name, Some(*id)),
+        }
+    }
+
+    /// Resolve an account by name: a local account (step 4), a system
+    /// account (step 5), a directory account (step 6), or a name the host
+    /// did not know (step 7). `id` is the recorded id, when a path
+    /// records one.
+    fn resolve_name(
+        &mut self,
+        namespace: Namespace,
+        name: &AccountName,
+        id: Option<u32>,
+    ) -> Subject {
+        if self.is_local(namespace, name) {
+            return self.resolve_local(namespace, name, id);
+        }
+        let Some(section) = self.section else {
+            return Subject::Fallback(FallbackCause::NotRecorded);
+        };
+        match namespace {
+            Namespace::User => match section.users.get(name) {
+                None => Subject::Fallback(FallbackCause::NotRecorded),
+                Some(UserLookup::NotFound) => {
+                    Subject::Fallback(FallbackCause::NotFound(name.clone()))
+                }
+                Some(UserLookup::Found(user)) => {
+                    let id = id.unwrap_or(user.uid);
+                    match (id, user.source) {
+                        (0, _) => Subject::Root,
+                        (id, AccountSource::Directory) => {
+                            self.directory_account(namespace, name, id)
+                        }
+                        (_, AccountSource::LocalFiles) => match self.create_user(name, user) {
+                            Ok(()) => Subject::ByName(name.clone()),
+                            Err(why) => {
+                                self.row(NoticeRow::Uncreatable {
+                                    name: name.clone(),
+                                    why: why.clone(),
+                                });
+                                Subject::Fallback(FallbackCause::Uncreatable {
+                                    name: name.clone(),
+                                    why,
+                                })
+                            }
+                        },
+                    }
+                }
+            },
+            Namespace::Group => match section.groups.get(name) {
+                None => Subject::Fallback(FallbackCause::NotRecorded),
+                Some(GroupLookup::NotFound) => {
+                    Subject::Fallback(FallbackCause::NotFound(name.clone()))
+                }
+                Some(GroupLookup::Found(group)) => {
+                    let id = id.unwrap_or(group.gid);
+                    match (id, group.source) {
+                        (0, _) => Subject::Root,
+                        (id, AccountSource::Directory) => {
+                            self.directory_account(namespace, name, id)
+                        }
+                        (_, AccountSource::LocalFiles) => {
+                            self.create_group(name, group.gid, group.declared_by.as_ref());
+                            Subject::ByName(name.clone())
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+    /// Step 6: a directory account, placed by number and never created.
+    fn directory_account(&mut self, namespace: Namespace, name: &AccountName, id: u32) -> Subject {
+        self.guard(namespace, id, name, NumericVia::Directory);
+        self.row(NoticeRow::DirectoryAccount {
+            namespace,
+            name: name.clone(),
+            id,
+        });
+        Subject::ByNumber {
+            id,
+            name: name.clone(),
+            via: NumericVia::Directory,
+        }
+    }
+
+    /// Step 4: a local user or group.
+    fn resolve_local(
+        &mut self,
+        namespace: Namespace,
+        name: &AccountName,
+        id: Option<u32>,
+    ) -> Subject {
+        if self.image {
+            let created = match namespace {
+                Namespace::User => self.users_block.creates_user(name.as_str()),
+                Namespace::Group => self.users_block.guaranteed_gid(name.as_str()).is_some(),
+            };
+            if created {
+                return Subject::ByName(name.clone());
+            }
+        }
+        // A tmpfiles.d line records no id: the host's entry gives it.
+        let id = id.or_else(|| self.host_id(namespace, name));
+        let delivery = match namespace {
+            Namespace::User => self.delivery.user(name),
+            Namespace::Group => self.delivery.group(name),
+        };
+        let why = match delivery {
+            Some(Delivery::AtId(at)) if id.is_none_or(|id| id == at) => {
+                self.guard(namespace, at, name, NumericVia::Provisioning);
+                self.row(NoticeRow::ProvisioningAccount {
+                    namespace,
+                    name: name.clone(),
+                    id: at,
+                });
+                return Subject::ByNumber {
+                    id: at,
+                    name: name.clone(),
+                    via: NumericVia::Provisioning,
+                };
+            }
+            Some(Delivery::NotDelivered(why)) => why,
+            // Written at an id other than the recorded one, or by no line.
+            Some(Delivery::AtId(_)) | None => DeliveryGap::NoFixedId,
+        };
+        self.row(NoticeRow::NotDelivered {
+            namespace,
+            name: name.clone(),
+            why,
+        });
+        Subject::Fallback(FallbackCause::NotDelivered {
+            name: name.clone(),
+            why,
+        })
+    }
+
+    /// The host's id for `name`, from the ownership section.
+    fn host_id(&self, namespace: Namespace, name: &AccountName) -> Option<u32> {
+        let section = self.section?;
+        match namespace {
+            Namespace::User => match section.users.get(name)? {
+                UserLookup::Found(user) => Some(user.uid),
+                UserLookup::NotFound => None,
+            },
+            Namespace::Group => match section.groups.get(name)? {
+                GroupLookup::Found(group) => Some(group.gid),
+                GroupLookup::NotFound => None,
+            },
+        }
+    }
+
+    fn guard(&mut self, namespace: Namespace, id: u32, name: &AccountName, via: NumericVia) {
+        self.guards.insert(NumericGuard {
+            namespace,
+            id,
+            name: name.clone(),
+            via,
+        });
+    }
+
+    /// Plan a system group in the accounts block at the host's gid.
+    fn create_group(
+        &mut self,
+        name: &AccountName,
+        gid: u32,
+        declared_by: Option<&SysusersDeclaration>,
+    ) {
+        if self.create_groups.contains_key(name) {
+            return;
+        }
+        self.create_groups.insert(name.clone(), gid);
+        self.declared(Namespace::Group, name, declared_by);
+    }
+
+    /// Plan a system user and its primary group (step 5's closure), or
+    /// say why its primary group cannot exist when `useradd -g` runs.
+    fn create_user(&mut self, name: &AccountName, user: &'a HostUser) -> Result<(), Uncreatable> {
+        if self.create_users.contains_key(name) {
+            return Ok(());
+        }
+        let AccountRef::Named {
+            name: primary,
+            id: primary_gid,
+        } = &user.primary_group
+        else {
+            return Err(Uncreatable::PrimaryGroupUnnamed);
+        };
+        if self.is_local(Namespace::Group, primary) {
+            return Err(Uncreatable::PrimaryGroupLocal(primary.clone()));
+        }
+        let group = self.section.and_then(|s| s.groups.get(primary));
+        let (gid, declared_by) = match group {
+            Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory => {
+                return Err(Uncreatable::PrimaryGroupDirectory(primary.clone()));
+            }
+            Some(GroupLookup::Found(g)) => (g.gid, g.declared_by.as_ref()),
+            Some(GroupLookup::NotFound) | None => (*primary_gid, None),
+        };
+        let path = |value: &str, fallback: &str| {
+            ExportPath::parse(value)
+                .or_else(|_| ExportPath::parse(fallback))
+                .expect("the fallback home and shell are valid paths")
+        };
+        let planned = PlannedSystemUser {
+            uid: user.uid,
+            primary_group: primary.clone(),
+            home: path(&user.home, FALLBACK_HOME),
+            shell: path(&user.shell, FALLBACK_SHELL),
+        };
+        self.create_group(primary, gid, declared_by);
+        self.create_users.insert(name.clone(), planned);
+        self.declared(Namespace::User, name, user.declared_by.as_ref());
+        Ok(())
+    }
+
+    /// Record a planned account's package declaration: an override when
+    /// the package leaves its id unpinned, or a row when the file's name
+    /// cannot be written.
+    fn declared(
+        &mut self,
+        namespace: Namespace,
+        name: &AccountName,
+        declared_by: Option<&SysusersDeclaration>,
+    ) {
+        let Some(declaration) = declared_by else {
+            return;
+        };
+        if let SysusersId::Pinned { .. } = declaration.id {
+            return;
+        }
+        match &declaration.file {
+            SysusersFile::Named { name: file } => {
+                let entry = self
+                    .overrides
+                    .entry(file.as_str().to_string())
+                    .or_insert_with(|| SysusersOverride {
+                        file: file.clone(),
+                        users: BTreeSet::new(),
+                        groups: BTreeSet::new(),
+                    });
+                match namespace {
+                    Namespace::User => entry.users.insert(name.clone()),
+                    Namespace::Group => entry.groups.insert(name.clone()),
+                };
+            }
+            SysusersFile::Refused { host_name } => self.row(NoticeRow::RefusedSysusersFile {
+                host_name: host_name.clone(),
+                namespace,
+                name: name.clone(),
+            }),
+        }
+    }
+
+    /// The accounts each included tmpfiles.d fragment's lines name, each
+    /// placed like any subject (§ 5.7).
+    fn tmpfiles_accounts(&mut self, snap: &InspectionSnapshot) {
+        let staged = staged_writes(snap);
+        let fragments = staged.writes.iter().filter(|(dest, _)| {
+            CARRIED_TMPFILES_DIRS
+                .iter()
+                .any(|dir| is_tmpfiles_fragment_in(dest.as_str(), dir))
+        });
+        for (dest, write) in fragments {
+            for line in write.content.lines() {
+                let Some(entry) = TmpfilesEntry::parse(line) else {
+                    continue;
+                };
+                for (namespace, field) in [
+                    (Namespace::User, entry.user.as_deref()),
+                    (Namespace::Group, entry.group.as_deref()),
+                ] {
+                    // `-`, a number and a specifier need no account; a name
+                    // the token set refuses is the tmpfiles notice's.
+                    let Some(name) = field
+                        .filter(|f| *f != "-" && !f.contains('%'))
+                        .filter(|f| !f.bytes().all(|b| b.is_ascii_digit()))
+                        .and_then(|f| AccountName::parse(f).ok())
+                    else {
+                        continue;
+                    };
+                    match self.resolve_name(namespace, &name, None) {
+                        Subject::Fallback(cause) => self.row(NoticeRow::TmpfilesFallback {
+                            file: dest.clone(),
+                            path: entry.path.clone(),
+                            namespace,
+                            name,
+                            cause,
+                        }),
+                        Subject::ByNumber {
+                            via: NumericVia::Directory,
+                            ..
+                        } => self.row(NoticeRow::TmpfilesDirectoryAccount {
+                            file: dest.clone(),
+                            path: entry.path.clone(),
+                            namespace,
+                            name,
+                        }),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// One line per `/var` directory the export provisions, in
+    /// `storage.var_directories` order (§ 5.6).
+    fn var_lines(&mut self, snap: &InspectionSnapshot) -> Vec<VarLine> {
+        let Some(storage) = &snap.storage else {
+            return Vec::new();
+        };
+        let mut lines = Vec::new();
+        for (dir, outcome) in storage
+            .var_directories
+            .iter()
+            .zip(effective_var_backing(snap))
+        {
+            if !matches!(outcome.outcome, EffectiveBacking::Provision { .. }) {
+                continue;
+            }
+            let line = match &dir.ownership {
+                Ownership::Recorded { owner, group, mode } => {
+                    let owner = self.resolve(Namespace::User, owner);
+                    let group = self.resolve(Namespace::Group, group);
+                    let (bits, special, _) =
+                        image_bits(PlannedKind::Directory, *mode, &owner, &group);
+                    VarLine {
+                        path: dir.path.clone(),
+                        mode: mode_of(bits | special.bits()),
+                        owner,
+                        group,
+                        create_only: false,
+                    }
+                }
+                Ownership::Unknown { .. } => VarLine {
+                    path: dir.path.clone(),
+                    mode: mode_of(UNKNOWN_DIR_MODE),
+                    owner: Subject::Fallback(FallbackCause::StatFailed),
+                    group: Subject::Fallback(FallbackCause::StatFailed),
+                    create_only: true,
+                },
+            };
+            for (namespace, subject) in [
+                (Namespace::User, &line.owner),
+                (Namespace::Group, &line.group),
+            ] {
+                if let Subject::Fallback(cause) = subject {
+                    self.row(NoticeRow::VarFallback {
+                        path: line.path.clone(),
+                        namespace,
+                        cause: cause.clone(),
+                    });
+                }
+            }
+            lines.push(line);
+        }
+        lines
+    }
+}
+
+/// The fail-closed mode of a path whose ownership is not known.
+fn unknown_mode(kind: PlannedKind) -> u16 {
+    match kind {
+        PlannedKind::File => UNKNOWN_FILE_MODE,
+        PlannedKind::Directory => UNKNOWN_DIR_MODE,
+    }
+}
+
+/// The image's permission bits and special bits for a recorded `mode`
+/// (already clamped), and the notes for each special bit dropped (§ 5.4,
+/// § 5.5).
+fn image_bits(
+    kind: PlannedKind,
+    mode: Mode,
+    owner: &Subject,
+    group: &Subject,
+) -> (u16, SpecialBits, Vec<PathNote>) {
+    let mut bits = mode.bits() & PERMISSION_BITS;
+    // Group bits granted to a group that is not in the image are cleared;
+    // owner bits handed to root grant nothing root does not have.
+    if group.is_fallback() {
+        bits &= !GROUP_BITS;
+    }
+    let host = SpecialBits::of(mode);
+    let mut notes = Vec::new();
+    let either_falls_back = owner.is_fallback() || group.is_fallback();
+    let special = match kind {
+        PlannedKind::File => {
+            // Sticky on a regular file has no effect on Linux.
+            let privileged = host.without(STICKY);
+            if privileged.is_empty() {
+                privileged
+            } else if either_falls_back {
+                notes.push(PathNote::SpecialDropped {
+                    bits: privileged,
+                    why: SpecialDrop::SubjectFallback,
+                });
+                SpecialBits::default()
+            } else if bits & WRITABLE_BY_OTHERS != 0 {
+                notes.push(PathNote::SpecialDropped {
+                    bits: privileged,
+                    why: SpecialDrop::Writable,
+                });
+                SpecialBits::default()
+            } else {
+                let via = owner.numeric_via().or_else(|| group.numeric_via());
+                if let Some(via) = via {
+                    notes.push(PathNote::NumericSpecial { via });
+                }
+                privileged
+            }
+        }
+        PlannedKind::Directory => {
+            // Sticky always carries: it narrows. setgid governs group
+            // inheritance and goes only with its group; setuid follows
+            // rule 5.
+            let mut dropped = 0;
+            if host.setgid() && group.is_fallback() {
+                dropped |= SETGID;
+            }
+            if host.setuid() && either_falls_back {
+                dropped |= SETUID;
+            }
+            if dropped != 0 {
+                notes.push(PathNote::SpecialDropped {
+                    bits: SpecialBits(dropped),
+                    why: SpecialDrop::SubjectFallback,
+                });
+            }
+            host.without(dropped)
+        }
+    };
+    (bits, special, notes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::users::{Delivery, DeliveryGap, ProvisioningDelivery};
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::finding::FindingKind;
+    use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::ownership::{
+        AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, ModeClamp, PathRecord,
+        UserLookup,
+    };
+    use inspectah_core::types::storage::{StorageSection, VarDirectory};
+    use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+    use serde_json::json;
+
+    fn name(s: &str) -> AccountName {
+        AccountName::parse(s).expect("valid account name")
+    }
+
+    fn named(s: &str, id: u32) -> AccountRef {
+        AccountRef::Named { name: name(s), id }
+    }
+
+    fn root() -> AccountRef {
+        named("root", 0)
+    }
+
+    fn orphan(id: u32) -> AccountRef {
+        AccountRef::Unnamed {
+            id,
+            host_name: None,
+        }
+    }
+
+    fn mode(bits: u16) -> Mode {
+        Mode::new(bits).expect("valid mode")
+    }
+
+    fn recorded(owner: AccountRef, group: AccountRef, bits: u16) -> Ownership {
+        Ownership::Recorded {
+            owner,
+            group,
+            mode: mode(bits),
+        }
+    }
+
+    fn unknown() -> Ownership {
+        Ownership::Unknown {
+            reason: "Permission denied (os error 13)".into(),
+        }
+    }
+
+    fn dest(p: &str) -> Destination {
+        Destination::new(p).expect("valid destination")
+    }
+
+    /// A local user as the users inspector records one.
+    fn local(user: &str, uid: u32, gid: u32) -> serde_json::Value {
+        json!({
+            "name": user, "uid": uid, "gid": gid,
+            "home": format!("/home/{user}"), "shell": "/bin/bash",
+            "primary_group": user, "group_gids": {user: gid},
+            "supplementary_groups": []
+        })
+    }
+
+    /// A hand-built host snapshot: every builder call adds what the scan
+    /// would have recorded for it.
+    struct Host {
+        snap: InspectionSnapshot,
+    }
+
+    impl Host {
+        fn new() -> Self {
+            let snap = InspectionSnapshot {
+                config: Some(ConfigSection::default()),
+                unmanaged_files: Some(UnmanagedFileSection::default()),
+                ownership: Some(OwnershipSection::default()),
+                users_groups: Some(UserGroupSection::default()),
+                ..Default::default()
+            };
+            Self { snap }
+        }
+
+        fn section(&mut self) -> &mut OwnershipSection {
+            self.snap.ownership.as_mut().expect("ownership section")
+        }
+
+        fn users(&mut self) -> &mut UserGroupSection {
+            self.snap.users_groups.as_mut().expect("users section")
+        }
+
+        fn record(mut self, path: &str, record: PathRecord) -> Self {
+            self.section().paths.insert(dest(path), record);
+            self
+        }
+
+        /// An included config entry at `path` with no ownership record.
+        fn config_unrecorded(mut self, path: &str, content: &str) -> Self {
+            self.snap
+                .config
+                .as_mut()
+                .expect("config")
+                .files
+                .push(ConfigFileEntry {
+                    path: path.into(),
+                    content: content.into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            self
+        }
+
+        fn config(self, path: &str, host: Ownership) -> Self {
+            self.config_unrecorded(path, "x = 1\n")
+                .record(path, PathRecord::File { host, clamp: None })
+        }
+
+        fn config_clamped(self, path: &str, host: Ownership, clamp: u16) -> Self {
+            let clamp = Some(ModeClamp {
+                mode: mode(clamp),
+                reason: ClampReason::WorldWritableUnderEtc,
+            });
+            self.config_unrecorded(path, "x = 1\n")
+                .record(path, PathRecord::File { host, clamp })
+        }
+
+        fn config_excluded(mut self, path: &str, host: Ownership) -> Self {
+            self.snap
+                .config
+                .as_mut()
+                .expect("config")
+                .files
+                .push(ConfigFileEntry {
+                    path: path.into(),
+                    content: "x\n".into(),
+                    disposition: FindingKind::excluded(),
+                    ..Default::default()
+                });
+            self.record(path, PathRecord::File { host, clamp: None })
+        }
+
+        fn unmanaged_item(mut self, path: &str, file_type: FileType) -> Self {
+            self.snap
+                .unmanaged_files
+                .as_mut()
+                .expect("unmanaged")
+                .items
+                .push(UnmanagedFile {
+                    path: path.into(),
+                    file_type,
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            self
+        }
+
+        fn unmanaged(self, path: &str, host: Ownership) -> Self {
+            self.unmanaged_item(path, FileType::DataFile)
+                .record(path, PathRecord::File { host, clamp: None })
+        }
+
+        fn dir(self, path: &str, host: Ownership) -> Self {
+            self.record(path, PathRecord::Directory { host, clamp: None })
+        }
+
+        fn dir_clamped(self, path: &str, host: Ownership, clamp: u16) -> Self {
+            let clamp = Some(ModeClamp {
+                mode: mode(clamp),
+                reason: ClampReason::WorldWritableUnderEtc,
+            });
+            self.record(path, PathRecord::Directory { host, clamp })
+        }
+
+        fn host_user(
+            mut self,
+            user: &str,
+            uid: u32,
+            primary: AccountRef,
+            source: AccountSource,
+        ) -> Self {
+            self.section().users.insert(
+                name(user),
+                UserLookup::Found(HostUser {
+                    uid,
+                    primary_group: primary,
+                    home: format!("/var/lib/{user}"),
+                    shell: "/sbin/nologin".into(),
+                    source,
+                    declared_by: None,
+                }),
+            );
+            self
+        }
+
+        fn host_group(mut self, group: &str, gid: u32, source: AccountSource) -> Self {
+            self.section().groups.insert(
+                name(group),
+                GroupLookup::Found(HostGroup {
+                    gid,
+                    source,
+                    declared_by: None,
+                }),
+            );
+            self
+        }
+
+        fn system_user(self, user: &str, uid: u32, primary: AccountRef) -> Self {
+            self.host_user(user, uid, primary, AccountSource::LocalFiles)
+        }
+
+        fn system_group(self, group: &str, gid: u32) -> Self {
+            self.host_group(group, gid, AccountSource::LocalFiles)
+        }
+
+        /// A local user in the users section, and its host entries.
+        fn local_user(mut self, user: serde_json::Value) -> Self {
+            let n = user["name"].as_str().expect("name").to_string();
+            let uid = user["uid"].as_u64().unwrap_or(0) as u32;
+            let gid = user["gid"].as_u64().unwrap_or(0) as u32;
+            self.users().users.push(user);
+            if let Ok(account) = AccountName::parse(&n) {
+                self.section().users.insert(
+                    account.clone(),
+                    UserLookup::Found(HostUser {
+                        uid,
+                        primary_group: AccountRef::Named {
+                            name: account.clone(),
+                            id: gid,
+                        },
+                        home: format!("/home/{n}"),
+                        shell: "/bin/bash".into(),
+                        source: AccountSource::LocalFiles,
+                        declared_by: None,
+                    }),
+                );
+                self = self.system_group(&n, gid);
+            }
+            self
+        }
+
+        fn custom_group(mut self, group: &str, gid: u32) -> Self {
+            self.users()
+                .groups
+                .push(json!({"name": group, "gid": gid, "source": "custom"}));
+            self.system_group(group, gid)
+        }
+
+        fn delivery(mut self, delivery: LocalUserDelivery) -> Self {
+            self.users().local_user_delivery = delivery;
+            self
+        }
+
+        fn aggregate(mut self) -> Self {
+            self.snap.aggregate_meta = Some(AggregateSnapshotMeta {
+                label: "fleet".into(),
+                host_count: 2,
+                hostnames: vec!["a".into(), "b".into()],
+                merged_at: "2026-11-25T00:00:00Z".into(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+            });
+            self
+        }
+
+        fn plan(&self) -> OwnershipPlan {
+            OwnershipPlan::from_snapshot(&self.snap)
+        }
+    }
+
+    fn planned<'p>(plan: &'p OwnershipPlan, p: &str) -> &'p PlannedPath {
+        plan.paths
+            .iter()
+            .find(|planned| planned.path.as_str() == p)
+            .unwrap_or_else(|| panic!("{p} is not planned: {:#?}", plan.paths))
+    }
+
+    fn is_planned(plan: &OwnershipPlan, p: &str) -> bool {
+        plan.paths.iter().any(|planned| planned.path.as_str() == p)
+    }
+
+    fn fallback(cause: FallbackCause) -> Subject {
+        Subject::Fallback(cause)
+    }
+
+    fn by_number(id: u32, n: &str, via: NumericVia) -> Subject {
+        Subject::ByNumber {
+            id,
+            name: name(n),
+            via,
+        }
+    }
+
+    fn has_note(path: &PlannedPath, note: &PathNote) -> bool {
+        path.notes.contains(note)
+    }
+
+    fn dropped(bits: u16, why: SpecialDrop) -> PathNote {
+        PathNote::SpecialDropped {
+            bits: SpecialBits::of(mode(bits)),
+            why,
+        }
+    }
+
+    fn subject_note(namespace: Namespace, cause: FallbackCause) -> PathNote {
+        PathNote::Fallback { namespace, cause }
+    }
+
+    /// T4 (fallback half): `Unknown` and not-recorded writes fail closed.
+    #[test]
+    fn t4_unknown_falls_back() {
+        let plan = Host::new()
+            .config("/etc/app/stat-failed.conf", unknown())
+            .config_unrecorded("/etc/not-recorded.conf", "x\n")
+            .dir("/etc/app", unknown())
+            .unmanaged_item("/opt/tool/run", FileType::Script)
+            .plan();
+        let cases = [
+            (
+                "/etc/app/stat-failed.conf",
+                0o600,
+                FallbackCause::StatFailed,
+            ),
+            ("/etc/not-recorded.conf", 0o600, FallbackCause::NotRecorded),
+            ("/etc/app", 0o700, FallbackCause::StatFailed),
+            ("/opt/tool/run", 0o600, FallbackCause::NotRecorded),
+        ];
+        for (p, bits, cause) in cases {
+            let path = planned(&plan, p);
+            assert_eq!(path.mode, mode(bits), "{p}");
+            assert_ne!(path.mode, mode(0o644), "{p}");
+            assert_eq!(path.owner, fallback(cause.clone()), "{p}");
+            assert_eq!(path.group, fallback(cause.clone()), "{p}");
+            assert!(path.special.is_empty(), "{p}");
+            for namespace in [Namespace::User, Namespace::Group] {
+                assert!(
+                    has_note(path, &subject_note(namespace, cause.clone())),
+                    "{p}: no fallback row: {:?}",
+                    path.notes
+                );
+            }
+        }
+        assert_eq!(planned(&plan, "/etc/app").kind, PlannedKind::Directory);
+        assert_eq!(
+            planned(&plan, "/etc/not-recorded.conf").kind,
+            PlannedKind::File
+        );
+    }
+
+    /// T5: an orphan owner falls back alone; the group carries by name.
+    #[test]
+    fn t5_orphan_owner() {
+        let plan = Host::new()
+            .unmanaged(
+                "/opt/app/bin/tool",
+                recorded(orphan(4242), named("appgrp", 990), 0o2750),
+            )
+            .system_group("appgrp", 990)
+            .plan();
+        let path = planned(&plan, "/opt/app/bin/tool");
+        assert_eq!(path.owner, fallback(FallbackCause::OrphanId(4242)));
+        assert_eq!(path.group, Subject::ByName(name("appgrp")));
+        assert_eq!(path.mode, mode(0o750));
+        assert!(path.special.is_empty());
+        assert!(has_note(
+            path,
+            &subject_note(Namespace::User, FallbackCause::OrphanId(4242))
+        ));
+        assert!(has_note(
+            path,
+            &dropped(0o2000, SpecialDrop::SubjectFallback)
+        ));
+        assert_eq!(
+            plan.create,
+            vec![SystemAccount::Group {
+                name: name("appgrp"),
+                gid: 990
+            }]
+        );
+    }
+
+    /// T6 (plan half): setuid with both subjects system accounts by name.
+    #[test]
+    fn t6_setuid_system_owner() {
+        let plan = Host::new()
+            .unmanaged(
+                "/opt/app/bin/helper",
+                recorded(named("appsvc", 985), named("appgrp", 990), 0o4750),
+            )
+            .system_user("appsvc", 985, named("appgrp", 990))
+            .system_group("appgrp", 990)
+            .plan();
+        let path = planned(&plan, "/opt/app/bin/helper");
+        assert_eq!(path.owner, Subject::ByName(name("appsvc")));
+        assert_eq!(path.group, Subject::ByName(name("appgrp")));
+        assert_eq!(path.mode, mode(0o750));
+        assert_eq!(path.special, SpecialBits::of(mode(0o4000)));
+        assert_eq!(path.image_mode(), mode(0o4750));
+        assert!(path.notes.is_empty(), "{:?}", path.notes);
+        assert!(plan.guards.is_empty());
+    }
+
+    /// T7: the six setuid cases.
+    #[test]
+    fn t7_special_bits() {
+        let appuser = || named("appuser", 1001);
+        let refused = || named("appweird", 1005);
+        let jdoe = || named("jdoe", 1_234_567);
+        let mut weird = local("appweird", 1005, 1005);
+        weird["home"] = json!("/home/app weird");
+        let plan = Host::new()
+            .local_user(local("appuser", 1001, 1001))
+            .local_user(weird)
+            .host_user(
+                "jdoe",
+                1_234_567,
+                named("jdoe", 1_234_567),
+                AccountSource::Directory,
+            )
+            .host_group("jdoe", 1_234_567, AccountSource::Directory)
+            .unmanaged("/opt/a", recorded(root(), root(), 0o4777))
+            .unmanaged("/opt/b", recorded(orphan(4242), root(), 0o4755))
+            .unmanaged("/opt/c", recorded(appuser(), appuser(), 0o4755))
+            .unmanaged("/opt/d", recorded(appuser(), appuser(), 0o4775))
+            .unmanaged("/opt/e", recorded(jdoe(), jdoe(), 0o4755))
+            .unmanaged("/opt/f", recorded(refused(), refused(), 0o4755))
+            .plan();
+        let setuid = SpecialBits::of(mode(0o4000));
+        let none = SpecialBits::default();
+        let cases = [
+            (
+                "/opt/a",
+                0o777,
+                none,
+                Some(dropped(0o4000, SpecialDrop::Writable)),
+            ),
+            (
+                "/opt/b",
+                0o755,
+                none,
+                Some(dropped(0o4000, SpecialDrop::SubjectFallback)),
+            ),
+            (
+                "/opt/c",
+                0o755,
+                setuid,
+                Some(PathNote::NumericSpecial {
+                    via: NumericVia::Provisioning,
+                }),
+            ),
+            (
+                "/opt/d",
+                0o775,
+                none,
+                Some(dropped(0o4000, SpecialDrop::Writable)),
+            ),
+            (
+                "/opt/e",
+                0o755,
+                setuid,
+                Some(PathNote::NumericSpecial {
+                    via: NumericVia::Directory,
+                }),
+            ),
+            (
+                "/opt/f",
+                0o705,
+                none,
+                Some(dropped(0o4000, SpecialDrop::SubjectFallback)),
+            ),
+        ];
+        for (p, bits, special, note) in cases {
+            let path = planned(&plan, p);
+            assert_eq!(path.mode, mode(bits), "{p}");
+            assert_eq!(path.special, special, "{p}");
+            if let Some(note) = note {
+                assert!(has_note(path, &note), "{p}: {:?}", path.notes);
+            }
+        }
+        // The sixth's row names the gap.
+        let gap = FallbackCause::NotDelivered {
+            name: name("appweird"),
+            why: DeliveryGap::Refused("the home directory is not a plain absolute path"),
+        };
+        assert!(has_note(
+            planned(&plan, "/opt/f"),
+            &subject_note(Namespace::User, gap)
+        ));
+    }
+
+    /// T32 (plan half): directory special bits.
+    #[test]
+    fn t32_directory_bits() {
+        let plan = Host::new()
+            .system_group("appgrp", 990)
+            .dir("/opt/share", recorded(root(), named("appgrp", 990), 0o2775))
+            .unmanaged("/opt/share/a", recorded(root(), root(), 0o644))
+            .dir("/opt/tmp", recorded(root(), root(), 0o1777))
+            .unmanaged("/opt/tmp/a", recorded(root(), root(), 0o644))
+            .dir("/opt/team", recorded(root(), orphan(7000), 0o2770))
+            .unmanaged("/opt/team/a", recorded(root(), root(), 0o644))
+            .plan();
+        let share = planned(&plan, "/opt/share");
+        assert_eq!(share.image_mode(), mode(0o2775));
+        assert_eq!(share.group, Subject::ByName(name("appgrp")));
+        let tmp = planned(&plan, "/opt/tmp");
+        assert_eq!(tmp.image_mode(), mode(0o1777));
+        assert!(has_note(tmp, &PathNote::WorldWritable));
+        let team = planned(&plan, "/opt/team");
+        assert_eq!(team.image_mode(), mode(0o0700));
+        assert!(has_note(
+            team,
+            &dropped(0o2000, SpecialDrop::SubjectFallback)
+        ));
+    }
+
+    /// T8 (image half): clamped modes reach the plan; elsewhere a
+    /// world-writable mode carries with a row.
+    #[test]
+    fn t8_image_modes() {
+        let plan = Host::new()
+            .config_clamped("/etc/foo.conf", recorded(root(), root(), 0o666), 0o664)
+            .dir_clamped("/etc/drop", recorded(root(), root(), 0o777), 0o775)
+            .config("/etc/drop/a.conf", recorded(root(), root(), 0o644))
+            .dir_clamped("/etc/spool", recorded(root(), root(), 0o1777), 0o1775)
+            .config("/etc/spool/a.conf", recorded(root(), root(), 0o644))
+            .unmanaged("/opt/foo", recorded(root(), root(), 0o666))
+            .plan();
+        let clamped = |host: u16| PathNote::Clamped {
+            host: mode(host),
+            reason: ClampReason::WorldWritableUnderEtc,
+        };
+        for (p, image, host) in [
+            ("/etc/foo.conf", 0o664, 0o666),
+            ("/etc/drop", 0o775, 0o777),
+            ("/etc/spool", 0o1775, 0o1777),
+        ] {
+            let path = planned(&plan, p);
+            assert_eq!(path.image_mode(), mode(image), "{p}");
+            assert!(has_note(path, &clamped(host)), "{p}: {:?}", path.notes);
+        }
+        let foo = planned(&plan, "/opt/foo");
+        assert_eq!(foo.image_mode(), mode(0o666));
+        assert!(has_note(foo, &PathNote::WorldWritable));
+    }
+
+    const TMPFILES_LINE: &str = "d /var/lib/app 0750 appuser appuser -\n";
+
+    /// T11 (plan half): a tmpfiles line naming a local user.
+    #[test]
+    fn t11_tmpfiles_local_user() {
+        let host = || {
+            Host::new()
+                .local_user(local("appuser", 1001, 1001))
+                .config_unrecorded("/etc/tmpfiles.d/app.conf", TMPFILES_LINE)
+                .record(
+                    "/etc/tmpfiles.d/app.conf",
+                    PathRecord::File {
+                        host: recorded(root(), root(), 0o644),
+                        clamp: None,
+                    },
+                )
+        };
+        let provisioning = host().plan();
+        assert!(provisioning.create.is_empty());
+        assert!(
+            !provisioning
+                .rows
+                .iter()
+                .any(|r| matches!(r, NoticeRow::TmpfilesFallback { .. })),
+            "{:?}",
+            provisioning.rows
+        );
+        for namespace in [Namespace::User, Namespace::Group] {
+            assert!(provisioning.rows.contains(&NoticeRow::ProvisioningAccount {
+                namespace,
+                name: name("appuser"),
+                id: 1001,
+            }));
+        }
+
+        let image = host().delivery(LocalUserDelivery::Image).plan();
+        assert!(image.create.is_empty());
+        assert!(image.guards.is_empty());
+        assert!(image.rows.is_empty(), "{:?}", image.rows);
+    }
+
+    /// T15 (plan half): a local owner by number under `Provisioning`, by
+    /// name under `Image`.
+    #[test]
+    fn t15_local_owner() {
+        let host = || {
+            Host::new()
+                .local_user(local("appuser", 1001, 1001))
+                .unmanaged(
+                    "/opt/tools/report.sh",
+                    recorded(named("appuser", 1001), named("appuser", 1001), 0o755),
+                )
+        };
+        let plan = host().plan();
+        let path = planned(&plan, "/opt/tools/report.sh");
+        assert_eq!(
+            path.owner,
+            by_number(1001, "appuser", NumericVia::Provisioning)
+        );
+        assert_eq!(
+            path.group,
+            by_number(1001, "appuser", NumericVia::Provisioning)
+        );
+        assert_eq!(
+            plan.guards,
+            vec![
+                NumericGuard {
+                    namespace: Namespace::User,
+                    id: 1001,
+                    name: name("appuser"),
+                    via: NumericVia::Provisioning,
+                },
+                NumericGuard {
+                    namespace: Namespace::Group,
+                    id: 1001,
+                    name: name("appuser"),
+                    via: NumericVia::Provisioning,
+                },
+            ]
+        );
+
+        let plan = host().delivery(LocalUserDelivery::Image).plan();
+        let path = planned(&plan, "/opt/tools/report.sh");
+        assert_eq!(path.owner, Subject::ByName(name("appuser")));
+        assert_eq!(path.group, Subject::ByName(name("appuser")));
+        assert!(plan.guards.is_empty());
+    }
+
+    /// T26 (plan half): a directory account is placed by number, never
+    /// created.
+    #[test]
+    fn t26_directory_account() {
+        let plan = Host::new()
+            .host_user(
+                "jdoe",
+                1_234_567,
+                named("staff", 50),
+                AccountSource::Directory,
+            )
+            .unmanaged("/opt/x", recorded(named("jdoe", 1_234_567), root(), 0o640))
+            .plan();
+        let path = planned(&plan, "/opt/x");
+        assert_eq!(
+            path.owner,
+            by_number(1_234_567, "jdoe", NumericVia::Directory)
+        );
+        assert_eq!(path.group, Subject::Root);
+        assert!(plan.create.is_empty());
+        assert_eq!(
+            plan.guards,
+            vec![NumericGuard {
+                namespace: Namespace::User,
+                id: 1_234_567,
+                name: name("jdoe"),
+                via: NumericVia::Directory,
+            }]
+        );
+        assert!(plan.rows.contains(&NoticeRow::DirectoryAccount {
+            namespace: Namespace::User,
+            name: name("jdoe"),
+            id: 1_234_567,
+        }));
+    }
+
+    /// T28: owner and group resolve independently.
+    #[test]
+    fn t28_mixed_subjects() {
+        let plan = Host::new()
+            .local_user(local("appuser", 1001, 1001))
+            .system_group("named", 25)
+            .unmanaged(
+                "/opt/a",
+                recorded(named("appuser", 1001), named("named", 25), 0o640),
+            )
+            .unmanaged(
+                "/opt/b",
+                recorded(orphan(4242), named("appuser", 1001), 0o640),
+            )
+            .plan();
+        let a = planned(&plan, "/opt/a");
+        assert_eq!(
+            a.owner,
+            by_number(1001, "appuser", NumericVia::Provisioning)
+        );
+        assert_eq!(a.group, Subject::ByName(name("named")));
+        let b = planned(&plan, "/opt/b");
+        assert_eq!(b.owner, fallback(FallbackCause::OrphanId(4242)));
+        assert_eq!(
+            b.group,
+            by_number(1001, "appuser", NumericVia::Provisioning)
+        );
+        let guarded: Vec<(Namespace, u32)> =
+            plan.guards.iter().map(|g| (g.namespace, g.id)).collect();
+        assert_eq!(
+            guarded,
+            vec![(Namespace::User, 1001), (Namespace::Group, 1001)]
+        );
+    }
+
+    /// T29: what is not in the include set gets no plan entry.
+    #[test]
+    fn t29_not_in_include_set() {
+        let plan = Host::new()
+            .config_excluded("/etc/hostname", recorded(root(), root(), 0o644))
+            .dir("/etc/lonely", recorded(root(), root(), 0o750))
+            .config_excluded("/etc/lonely/a.conf", recorded(root(), root(), 0o640))
+            .plan();
+        assert!(plan.paths.is_empty(), "{:#?}", plan.paths);
+    }
+
+    /// T37: local owners the kickstart and blueprint do not write fall
+    /// back with their gap, and `ProvisioningDelivery` says what the
+    /// renderers write.
+    #[test]
+    fn t37_not_delivered() {
+        let mut weird = local("appweird", 1005, 1005);
+        weird["home"] = json!("/home/app weird");
+        let mut excluded = local("gone", 1006, 1006);
+        excluded["include"] = json!(false);
+        let mut nouid = local("nouid", 0, 0);
+        nouid.as_object_mut().expect("object").remove("uid");
+        let plan = Host::new()
+            .aggregate()
+            .local_user(weird)
+            .local_user(excluded)
+            .local_user(nouid)
+            .unmanaged("/opt/a", recorded(named("appweird", 1005), root(), 0o640))
+            .unmanaged("/opt/b", recorded(named("gone", 1006), root(), 0o640))
+            .unmanaged("/opt/c", recorded(named("nouid", 1007), root(), 0o640))
+            .plan();
+        let cases = [
+            (
+                "/opt/a",
+                "appweird",
+                DeliveryGap::Refused("the home directory is not a plain absolute path"),
+            ),
+            ("/opt/b", "gone", DeliveryGap::Excluded),
+            ("/opt/c", "nouid", DeliveryGap::NoFixedId),
+        ];
+        for (p, user, why) in cases {
+            let cause = FallbackCause::NotDelivered {
+                name: name(user),
+                why,
+            };
+            let path = planned(&plan, p);
+            assert_eq!(path.owner, fallback(cause.clone()), "{p}");
+            assert!(has_note(path, &subject_note(Namespace::User, cause)), "{p}");
+            assert!(plan.rows.contains(&NoticeRow::NotDelivered {
+                namespace: Namespace::User,
+                name: name(user),
+                why,
+            }));
+        }
+        assert!(plan.guards.is_empty());
+    }
+
+    /// T37: `ProvisioningDelivery` matches the `# FIXME:` and directive
+    /// lines both renderers write, on a single host and in an aggregate.
+    #[test]
+    fn t37_delivery_matches_rendered_lines() {
+        let mut weird = local("appweird", 1005, 1005);
+        weird["home"] = json!("/home/app weird");
+        let mut excluded = local("gone", 1006, 1006);
+        excluded["include"] = json!(false);
+        let mut nouid = local("nouid", 0, 0);
+        nouid.as_object_mut().expect("object").remove("uid");
+        let host = || {
+            let mut host = Host::new()
+                .local_user(local("appuser", 1001, 1001))
+                .local_user(weird.clone())
+                .local_user(excluded.clone())
+                .local_user(nouid.clone())
+                .custom_group("appgrp", 1050)
+                .custom_group("nogid", 0);
+            host.users().groups.push(
+                json!({"name": "skipped", "gid": 1060, "source": "custom", "include": false}),
+            );
+            host
+        };
+        for host in [host(), host().aggregate()] {
+            let snap = &host.snap;
+            let delivery = ProvisioningDelivery::from_snapshot(snap);
+            let ks = crate::render::users::render_kickstart(snap);
+            let toml = crate::render::users::render_blueprint_toml(snap);
+            let ks_lines: Vec<&str> = ks.lines().collect();
+            let fleet = snap.aggregate_meta.is_some();
+            for (user, delivered) in delivery.users() {
+                let user = user.as_str();
+                let directive = ks_lines
+                    .iter()
+                    .find(|l| l.starts_with(&format!("user --name={user} ")));
+                let fixme = format!("# FIXME: user {user} not created");
+                match delivered {
+                    Delivery::AtId(uid) => {
+                        let line = directive.unwrap_or_else(|| panic!("{user}: {ks}"));
+                        assert!(line.contains(&format!(" --uid={uid}")), "{line}");
+                        assert!(
+                            toml.contains(&format!("name = \"{user}\"\nuid = {uid}")),
+                            "{toml}"
+                        );
+                    }
+                    Delivery::NotDelivered(DeliveryGap::Refused(why)) => {
+                        assert!(ks.contains(&format!("{fixme}: {why}")), "{ks}");
+                        assert!(toml.contains(&format!("{fixme}: {why}")), "{toml}");
+                    }
+                    Delivery::NotDelivered(DeliveryGap::NoFixedId) => {
+                        let line = directive.unwrap_or_else(|| panic!("{user}: {ks}"));
+                        assert!(!line.contains("--uid"), "{line}");
+                    }
+                    Delivery::NotDelivered(DeliveryGap::Excluded) => {
+                        assert!(fleet, "{user}: excluded on a single host");
+                        assert!(directive.is_none() && !ks.contains(&fixme), "{ks}");
+                        assert!(!toml.contains(&format!("name = \"{user}\"")), "{toml}");
+                    }
+                }
+            }
+            assert_eq!(
+                delivery.user(&name("gone")),
+                Some(if fleet {
+                    Delivery::NotDelivered(DeliveryGap::Excluded)
+                } else {
+                    Delivery::AtId(1006)
+                })
+            );
+            assert_eq!(
+                delivery.user(&name("appweird")),
+                Some(Delivery::NotDelivered(DeliveryGap::Refused(
+                    "the home directory is not a plain absolute path"
+                )))
+            );
+            assert_eq!(
+                delivery.user(&name("nouid")),
+                Some(Delivery::NotDelivered(DeliveryGap::NoFixedId))
+            );
+            for (group, delivered) in delivery.groups() {
+                let group = group.as_str();
+                match delivered {
+                    Delivery::AtId(gid) => {
+                        let custom = ks_lines
+                            .contains(&format!("group --name={group} --gid={gid}").as_str());
+                        let own = ks_lines.iter().any(|l| {
+                            l.starts_with(&format!("user --name={group} "))
+                                && l.contains(&format!(" --gid={gid}"))
+                        });
+                        assert!(custom || own, "{group}: {ks}");
+                    }
+                    Delivery::NotDelivered(DeliveryGap::NoFixedId) => {
+                        assert!(
+                            ks_lines.contains(&format!("group --name={group}").as_str())
+                                || !ks.contains(&format!("--name={group} --gid")),
+                            "{group}: {ks}"
+                        );
+                    }
+                    Delivery::NotDelivered(DeliveryGap::Excluded) => {
+                        assert!(!ks.contains(&format!("group --name={group}")), "{ks}");
+                        assert!(!toml.contains(&format!("name = \"{group}\"")), "{toml}");
+                    }
+                    Delivery::NotDelivered(DeliveryGap::Refused(_)) => {
+                        assert!(
+                            ks.contains(&format!("# FIXME: user {group} not created")),
+                            "{ks}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(delivery.group(&name("appgrp")), Some(Delivery::AtId(1050)));
+            assert_eq!(
+                delivery.group(&name("nogid")),
+                Some(Delivery::NotDelivered(DeliveryGap::NoFixedId))
+            );
+            assert_eq!(
+                delivery.group(&name("skipped")),
+                Some(Delivery::NotDelivered(DeliveryGap::Excluded))
+            );
+            assert_eq!(delivery.group(&name("appuser")), Some(Delivery::AtId(1001)));
+        }
+    }
+
+    /// T38 (plan half): a system user's primary group enters `create`
+    /// ahead of it; a local or directory primary group makes it
+    /// uncreatable.
+    #[test]
+    fn t38_primary_group_closure() {
+        let plan = Host::new()
+            .system_user("appsvc", 985, named("appgrp", 990))
+            .system_group("appgrp", 990)
+            .unmanaged("/opt/a", recorded(named("appsvc", 985), root(), 0o640))
+            .custom_group("localgrp", 1050)
+            .system_user("svc2", 986, named("localgrp", 1050))
+            .unmanaged("/opt/b", recorded(named("svc2", 986), root(), 0o640))
+            .host_group("dirgrp", 1_234_000, AccountSource::Directory)
+            .system_user("svc3", 987, named("dirgrp", 1_234_000))
+            .unmanaged("/opt/c", recorded(named("svc3", 987), root(), 0o640))
+            .plan();
+        assert_eq!(
+            plan.create,
+            vec![
+                SystemAccount::Group {
+                    name: name("appgrp"),
+                    gid: 990
+                },
+                SystemAccount::User {
+                    name: name("appsvc"),
+                    uid: 985,
+                    primary_group: name("appgrp"),
+                    home: ExportPath::parse("/var/lib/appsvc").expect("path"),
+                    shell: ExportPath::parse("/sbin/nologin").expect("path"),
+                },
+            ]
+        );
+        for (p, user, why) in [
+            (
+                "/opt/b",
+                "svc2",
+                Uncreatable::PrimaryGroupLocal(name("localgrp")),
+            ),
+            (
+                "/opt/c",
+                "svc3",
+                Uncreatable::PrimaryGroupDirectory(name("dirgrp")),
+            ),
+        ] {
+            let cause = FallbackCause::Uncreatable {
+                name: name(user),
+                why: why.clone(),
+            };
+            assert_eq!(planned(&plan, p).owner, fallback(cause), "{p}");
+            assert!(plan.rows.contains(&NoticeRow::Uncreatable {
+                name: name(user),
+                why
+            }));
+        }
+    }
+
+    /// T25 (plan half): an unnamed primary gid, and a tmpfiles line naming
+    /// an account NSS does not know.
+    #[test]
+    fn t25_uncreatable_and_not_found() {
+        let mut host = Host::new()
+            .system_user("svc4", 988, orphan(777))
+            .unmanaged("/opt/x", recorded(named("svc4", 988), root(), 0o640))
+            .config(
+                "/etc/tmpfiles.d/ghost.conf",
+                recorded(root(), root(), 0o644),
+            );
+        host.snap.config.as_mut().expect("config").files[0].content =
+            "d /var/lib/ghost 0750 ghost - -\n".into();
+        host.section()
+            .users
+            .insert(name("ghost"), UserLookup::NotFound);
+        let plan = host.plan();
+        let cause = FallbackCause::Uncreatable {
+            name: name("svc4"),
+            why: Uncreatable::PrimaryGroupUnnamed,
+        };
+        assert_eq!(planned(&plan, "/opt/x").owner, fallback(cause));
+        assert!(plan.rows.contains(&NoticeRow::Uncreatable {
+            name: name("svc4"),
+            why: Uncreatable::PrimaryGroupUnnamed,
+        }));
+        assert!(plan.rows.contains(&NoticeRow::TmpfilesFallback {
+            file: dest("/etc/tmpfiles.d/ghost.conf"),
+            path: "/var/lib/ghost".into(),
+            namespace: Namespace::User,
+            name: name("ghost"),
+            cause: FallbackCause::NotFound(name("ghost")),
+        }));
+        assert!(plan.create.is_empty(), "{:?}", plan.create);
+    }
+
+    /// T14 (fallback half): a host name the token set refuses.
+    #[test]
+    fn t14_invalid_name_fallback() {
+        let sssd = AccountRef::Unnamed {
+            id: 5000,
+            host_name: Some("jdoe@ad.example.com".into()),
+        };
+        let plan = Host::new()
+            .unmanaged("/opt/x", recorded(sssd, root(), 0o640))
+            .plan();
+        assert_eq!(
+            planned(&plan, "/opt/x").owner,
+            fallback(FallbackCause::InvalidName("jdoe@ad.example.com".into()))
+        );
+    }
+
+    /// § 5.1: an unmanaged item under `/srv` stays with the `/var`
+    /// strategy, and a symlink is never planned.
+    #[test]
+    fn srv_excluded() {
+        let plan = Host::new()
+            .unmanaged("/srv/data/x", recorded(named("appsvc", 985), root(), 0o640))
+            .unmanaged_item("/opt/app/current", FileType::Symlink)
+            .record("/opt/app/current", PathRecord::Symlink)
+            .plan();
+        assert!(!is_planned(&plan, "/srv/data/x"));
+        assert!(!is_planned(&plan, "/srv/data"));
+        assert!(!is_planned(&plan, "/opt/app/current"));
+    }
+
+    /// § 5.5: sticky on a regular file is dropped; on a directory it
+    /// carries.
+    #[test]
+    fn sticky_dropped_on_regular_file() {
+        let plan = Host::new()
+            .dir("/opt/d", recorded(root(), root(), 0o1777))
+            .unmanaged("/opt/d/x", recorded(root(), root(), 0o1644))
+            .plan();
+        let file = planned(&plan, "/opt/d/x");
+        assert_eq!(file.image_mode(), mode(0o644));
+        assert!(file.special.is_empty());
+        assert_eq!(planned(&plan, "/opt/d").image_mode(), mode(0o1777));
+    }
+
+    /// The accepted interim fleet state: an aggregate with no merged
+    /// `paths` plans every carried file `0600 root:root`, with rows.
+    #[test]
+    fn aggregate_interim_fails_closed() {
+        let mut host = Host::new()
+            .aggregate()
+            .config_unrecorded("/etc/app.conf", "x = 1\n")
+            .unmanaged_item("/opt/app/bin/tool", FileType::ElfBinary);
+        host.users().users.push(local("appuser", 1001, 1001));
+        let plan = host.plan();
+        assert_eq!(plan.paths.len(), 2, "{:#?}", plan.paths);
+        for path in &plan.paths {
+            assert_eq!(path.image_mode(), mode(0o600), "{}", path.path.as_str());
+            assert_eq!(path.owner, fallback(FallbackCause::NotRecorded));
+            assert_eq!(path.group, fallback(FallbackCause::NotRecorded));
+            assert!(!path.notes.is_empty());
+        }
+    }
+
+    /// § 5.6 (plan half): `/var` line fields come from the subjects, and
+    /// an `Unknown` directory gets a create-only fallback line.
+    #[test]
+    fn var_lines_from_subjects() {
+        let mut host = Host::new()
+            .system_user("appsvc", 985, named("appsvc", 985))
+            .system_group("appsvc", 985)
+            .host_user(
+                "jdoe",
+                1_234_567,
+                named("jdoe", 1_234_567),
+                AccountSource::Directory,
+            )
+            .host_group("jdoe", 1_234_567, AccountSource::Directory);
+        host.snap.storage = Some(StorageSection {
+            var_directories: vec![
+                VarDirectory {
+                    path: "/var/lib/app".into(),
+                    backing: None,
+                    ownership: recorded(named("appsvc", 985), named("appsvc", 985), 0o750),
+                },
+                VarDirectory {
+                    path: "/var/lib/dirsvc".into(),
+                    backing: None,
+                    ownership: recorded(named("jdoe", 1_234_567), named("jdoe", 1_234_567), 0o750),
+                },
+                VarDirectory {
+                    path: "/var/lib/unread".into(),
+                    backing: None,
+                    ownership: unknown(),
+                },
+            ],
+            ..Default::default()
+        });
+        let plan = host.plan();
+        let fields: Vec<(&str, String, String, String, bool)> = plan
+            .var_lines
+            .iter()
+            .map(|l| {
+                (
+                    l.path.as_str(),
+                    l.mode.to_string(),
+                    l.owner.tmpfiles_field(),
+                    l.group.tmpfiles_field(),
+                    l.create_only,
+                )
+            })
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                (
+                    "/var/lib/app",
+                    "0750".into(),
+                    "appsvc".into(),
+                    "appsvc".into(),
+                    false
+                ),
+                (
+                    "/var/lib/dirsvc",
+                    "0750".into(),
+                    "1234567".into(),
+                    "1234567".into(),
+                    false
+                ),
+                (
+                    "/var/lib/unread",
+                    "0700".into(),
+                    "root".into(),
+                    "root".into(),
+                    true
+                ),
+            ]
+        );
+        assert!(plan.create.contains(&SystemAccount::Group {
+            name: name("appsvc"),
+            gid: 985
+        }));
+        assert!(plan.rows.contains(&NoticeRow::VarFallback {
+            path: "/var/lib/unread".into(),
+            namespace: Namespace::User,
+            cause: FallbackCause::StatFailed,
+        }));
+    }
+}

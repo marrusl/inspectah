@@ -3,7 +3,7 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::comment::LINE_TERMINATORS;
 use super::language_packages::sanitize_for_comment;
@@ -143,6 +143,184 @@ pub(super) fn toml_string(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// What provisioning delivers
+// ---------------------------------------------------------------------------
+
+/// Whether the kickstart and blueprint write one local account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// Both renderers write the account at this id.
+    AtId(u32),
+    NotDelivered(DeliveryGap),
+}
+
+/// Why a listed local account is not written at a fixed id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeliveryGap {
+    /// `useradd_refusal` refused the name, home, shell or a
+    /// supplementary group, and a refusal costs the whole user.
+    Refused(&'static str),
+    /// A fleet aggregate excludes the user, or the custom group is
+    /// excluded.
+    Excluded,
+    /// No id is recorded, so the line has no `--uid` or `--gid` and
+    /// provisioning picks one; or the line's id is not the one the
+    /// carried file records.
+    NoFixedId,
+}
+
+/// One entry of the provisioning walk, in the order both renderers
+/// write it: custom groups first, then users.
+pub(crate) enum Provisioned<'a> {
+    /// A custom group; `gid` is `0` when none is recorded.
+    Group { name: AccountName, gid: u32 },
+    /// A custom group whose name is not a valid group name.
+    RefusedGroup { name: &'a str },
+    /// A user `useradd_refusal` passes.
+    User(&'a serde_json::Value),
+    /// A user `useradd_refusal` refuses.
+    RefusedUser { name: &'a str, reason: &'static str },
+}
+
+/// The local accounts the kickstart and blueprint write, and why any
+/// listed account is not written. `render_kickstart` and
+/// `render_blueprint_toml` render from this, so what they write and
+/// what the ownership resolver assumes cannot diverge.
+pub(crate) struct ProvisioningDelivery<'a> {
+    users: BTreeMap<AccountName, Delivery>,
+    groups: BTreeMap<AccountName, Delivery>,
+    /// What both renderers write, in order.
+    walk: Vec<Provisioned<'a>>,
+    /// The section lists a delivered user or a custom group. Both
+    /// renderers write nothing at all otherwise.
+    listed: bool,
+}
+
+impl<'a> ProvisioningDelivery<'a> {
+    /// Walk the users section once, as both renderers write it.
+    pub(crate) fn from_snapshot(snap: &'a InspectionSnapshot) -> Self {
+        let groups_listed = custom_groups(snap);
+        let users_listed = included_users(snap);
+        let mut walk = Vec::new();
+        for g in &groups_listed {
+            let name = str_field(g, "name");
+            if name.is_empty() {
+                continue;
+            }
+            walk.push(match AccountName::parse(name) {
+                Ok(name) => Provisioned::Group {
+                    name,
+                    gid: uid_field(g, "gid"),
+                },
+                Err(_) => Provisioned::RefusedGroup { name },
+            });
+        }
+        for u in &users_listed {
+            let name = str_field(u, "name");
+            if name.is_empty() {
+                continue;
+            }
+            walk.push(match useradd_refusal(u) {
+                Some(reason) => Provisioned::RefusedUser { name, reason },
+                None => Provisioned::User(u),
+            });
+        }
+        let listed = !groups_listed.is_empty() || !users_listed.is_empty();
+
+        let mut users = BTreeMap::new();
+        let mut groups = BTreeMap::new();
+        if let Some(ug) = &snap.users_groups {
+            for g in &ug.groups {
+                if str_field(g, "source") != "custom" {
+                    continue;
+                }
+                let Ok(name) = AccountName::parse(str_field(g, "name")) else {
+                    continue;
+                };
+                let include = g.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
+                let delivery = match (include, uid_field(g, "gid")) {
+                    (false, _) => Delivery::NotDelivered(DeliveryGap::Excluded),
+                    (true, 0) => Delivery::NotDelivered(DeliveryGap::NoFixedId),
+                    (true, gid) => Delivery::AtId(gid),
+                };
+                groups.insert(name, delivery);
+            }
+            // Under `Image` the blueprint leaves out the gid of a user the
+            // users block creates (the osbuild workaround in
+            // `render_blueprint_toml`), so that user's own group is not
+            // written at a fixed id by both renderers.
+            let in_image = ContainerfileUserPlan::from_snapshot(snap);
+            let fleet = snap.aggregate_meta.is_some();
+            for u in &ug.users {
+                let Ok(name) = AccountName::parse(str_field(u, "name")) else {
+                    continue;
+                };
+                let include = u.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
+                let delivery = if fleet && !include {
+                    Delivery::NotDelivered(DeliveryGap::Excluded)
+                } else if let Some(reason) = useradd_refusal(u) {
+                    Delivery::NotDelivered(DeliveryGap::Refused(reason))
+                } else {
+                    match uid_field(u, "uid") {
+                        0 => Delivery::NotDelivered(DeliveryGap::NoFixedId),
+                        uid => Delivery::AtId(uid),
+                    }
+                };
+                // The user's own same-named primary group, which the
+                // user line's `--gid` creates with it.
+                if str_field(u, "primary_group") == name.as_str() {
+                    let gid = uid_field(u, "gid");
+                    let own = match delivery {
+                        Delivery::AtId(_) if gid > 0 && !in_image.creates_user(name.as_str()) => {
+                            Delivery::AtId(gid)
+                        }
+                        Delivery::AtId(_) => Delivery::NotDelivered(DeliveryGap::NoFixedId),
+                        gap => gap,
+                    };
+                    // Written at a fixed id by either line, it is delivered.
+                    let entry = groups.entry(name.clone()).or_insert(own);
+                    if matches!(own, Delivery::AtId(_)) {
+                        *entry = own;
+                    }
+                }
+                users.insert(name, delivery);
+            }
+        }
+        Self {
+            users,
+            groups,
+            walk,
+            listed,
+        }
+    }
+
+    /// What provisioning makes of the listed local user `name`; `None`
+    /// when the users section does not list it.
+    pub(crate) fn user(&self, name: &AccountName) -> Option<Delivery> {
+        self.users.get(name).copied()
+    }
+
+    /// What provisioning makes of the local group `name`, a custom group
+    /// or a listed user's own same-named primary group; `None` for any
+    /// other group.
+    pub(crate) fn group(&self, name: &AccountName) -> Option<Delivery> {
+        self.groups.get(name).copied()
+    }
+
+    /// Every listed local user with what provisioning makes of it.
+    #[cfg(test)]
+    pub(crate) fn users(&self) -> impl Iterator<Item = (&AccountName, Delivery)> {
+        self.users.iter().map(|(name, d)| (name, *d))
+    }
+
+    /// Every local group with what provisioning makes of it.
+    #[cfg(test)]
+    pub(crate) fn groups(&self) -> impl Iterator<Item = (&AccountName, Delivery)> {
+        self.groups.iter().map(|(name, d)| (name, *d))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 1. Kickstart renderer
 // ---------------------------------------------------------------------------
 
@@ -153,52 +331,45 @@ pub(super) fn toml_string(s: &str) -> String {
 pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
     let mut lines: Vec<String> = Vec::new();
 
-    let groups = custom_groups(snap);
-    let users = included_users(snap);
-
-    if groups.is_empty() && users.is_empty() {
+    let delivery = ProvisioningDelivery::from_snapshot(snap);
+    if !delivery.listed {
         return String::new();
     }
 
-    // Groups first
-    for g in &groups {
-        let name = str_field(g, "name");
-        let gid = uid_field(g, "gid");
-        if name.is_empty() {
-            continue;
-        }
-        // Every value on a kickstart directive line is proved, as on the
-        // Containerfile's `groupadd` and `useradd` lines: a space adds an
-        // option and a line break adds a directive.
-        if AccountName::parse(name).is_err() {
-            lines.push(format!(
-                "# FIXME: group {} not created: the name is not a valid group name",
-                sanitize_for_comment(name)
-            ));
-            continue;
-        }
-        if gid > 0 {
-            lines.push(format!("group --name={name} --gid={gid}"));
-        } else {
-            lines.push(format!("group --name={name}"));
-        }
-    }
-
-    // Users
-    for u in &users {
+    // Groups first, then users, in the walk's order. Every value on a
+    // kickstart directive line is proved, as on the Containerfile's
+    // `groupadd` and `useradd` lines: a space adds an option and a line
+    // break adds a directive.
+    for item in &delivery.walk {
+        let u = match item {
+            Provisioned::RefusedGroup { name } => {
+                lines.push(format!(
+                    "# FIXME: group {} not created: the name is not a valid group name",
+                    sanitize_for_comment(name)
+                ));
+                continue;
+            }
+            Provisioned::Group { name, gid } => {
+                let name = name.as_str();
+                if *gid > 0 {
+                    lines.push(format!("group --name={name} --gid={gid}"));
+                } else {
+                    lines.push(format!("group --name={name}"));
+                }
+                continue;
+            }
+            // A refusal costs the whole user, and its keys, as in the
+            // Containerfile: dropping one field would create a different user.
+            Provisioned::RefusedUser { name, reason } => {
+                lines.push(format!(
+                    "# FIXME: user {} not created: {reason}",
+                    sanitize_for_comment(name)
+                ));
+                continue;
+            }
+            Provisioned::User(u) => *u,
+        };
         let name = str_field(u, "name");
-        if name.is_empty() {
-            continue;
-        }
-        // A refusal costs the whole user, and its keys, as in the
-        // Containerfile: dropping one field would create a different user.
-        if let Some(reason) = useradd_refusal(u) {
-            lines.push(format!(
-                "# FIXME: user {} not created: {reason}",
-                sanitize_for_comment(name)
-            ));
-            continue;
-        }
         let uid = uid_field(u, "uid");
         let gid = uid_field(u, "gid");
         let groups_list = supp_groups(u);
@@ -274,10 +445,8 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
 pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     let mut lines: Vec<String> = Vec::new();
 
-    let groups = custom_groups(snap);
-    let users = included_users(snap);
-
-    if groups.is_empty() && users.is_empty() {
+    let delivery = ProvisioningDelivery::from_snapshot(snap);
+    if !delivery.listed {
         return String::new();
     }
 
@@ -288,45 +457,40 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     // osbuild 191; `useradd` in the same stage converts it with `str()`.
     let in_image = ContainerfileUserPlan::from_snapshot(snap);
 
-    // Groups
-    for g in &groups {
-        let name = str_field(g, "name");
-        let gid = uid_field(g, "gid");
-        if name.is_empty() {
-            continue;
-        }
-        // TOML escaping keeps the name in its string, but the blueprint's
-        // consumer still creates the account, so the name gets the proof
-        // the kickstart and the Containerfile give it.
-        if AccountName::parse(name).is_err() {
-            lines.push(format!(
-                "# FIXME: group {} not created: the name is not a valid group name",
-                sanitize_for_comment(name)
-            ));
-            continue;
-        }
-        lines.push("[[customizations.group]]".into());
-        lines.push(format!("name = {}", toml_string(name)));
-        if gid > 0 {
-            lines.push(format!("gid = {gid}"));
-        }
-        lines.push(String::new());
-    }
-
-    // Users
-    for u in &users {
+    // Groups first, then users, in the walk's order: the same accounts
+    // as the kickstart.
+    for item in &delivery.walk {
+        let u = match item {
+            // TOML escaping keeps the name in its string, but the
+            // blueprint's consumer still creates the account, so the name
+            // gets the proof the kickstart and the Containerfile give it.
+            Provisioned::RefusedGroup { name } => {
+                lines.push(format!(
+                    "# FIXME: group {} not created: the name is not a valid group name",
+                    sanitize_for_comment(name)
+                ));
+                continue;
+            }
+            Provisioned::Group { name, gid } => {
+                lines.push("[[customizations.group]]".into());
+                lines.push(format!("name = {}", toml_string(name.as_str())));
+                if *gid > 0 {
+                    lines.push(format!("gid = {gid}"));
+                }
+                lines.push(String::new());
+                continue;
+            }
+            // A refusal costs the whole user.
+            Provisioned::RefusedUser { name, reason } => {
+                lines.push(format!(
+                    "# FIXME: user {} not created: {reason}",
+                    sanitize_for_comment(name)
+                ));
+                continue;
+            }
+            Provisioned::User(u) => *u,
+        };
         let name = str_field(u, "name");
-        if name.is_empty() {
-            continue;
-        }
-        // The same users as the kickstart: a refusal costs the whole user.
-        if let Some(reason) = useradd_refusal(u) {
-            lines.push(format!(
-                "# FIXME: user {} not created: {reason}",
-                sanitize_for_comment(name)
-            ));
-            continue;
-        }
         let uid = uid_field(u, "uid");
         let gid = uid_field(u, "gid");
         let groups_list = supp_groups(u);

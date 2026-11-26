@@ -20,6 +20,7 @@ pub mod containerfile;
 pub mod kickstart;
 pub mod machine_state;
 pub mod md_literal;
+pub mod ownership;
 pub mod readme;
 pub mod report;
 pub mod safety;
