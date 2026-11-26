@@ -310,3 +310,51 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   copying it (permission denied); re-run the scan`) before writing any
   export. So the `Unknown` fallback was not seen in a built image; the
   contract matrix's T4 row and `t4_unknown_falls_back` cover it.
+
+### Booted hosts
+
+Measured 2026-11-26 on RHEL 9.8 and RHEL 10.2 (aarch64, bootc 1.16.4,
+ostree 2025.7), each export installed with `bootc install
+to-existing-root` and moved on with `bootc switch` and `bootc upgrade`
+from root's containers-storage.
+
+- **A directory's owner and mode set in a later layer never reach a
+  deployed host.** On import, the first layer that holds a directory
+  sets its metadata; a `chown` or `chmod` of it in any later layer is
+  dropped, while the same change to a file arrives. The image itself
+  (`podman run ... stat`) is correct, so a build check cannot see this.
+  Measured: `/etc/appsvc` is `750 975:975` in the image and `755 0:0`
+  deployed, in `/usr/etc` too; `/opt/app/lost` is `700` in the image
+  and `755` deployed; a probe made with `mkdir` in one `RUN` and
+  `chmod 0700` plus `chown 975:975` in the next deploys `755 0:0`, one
+  made and changed in the same `RUN` deploys `700 975:975`, and
+  `chmod 0700 /usr/share/doc` on a base directory deploys `755`. So
+  the ownership block's directory `chown` and `chmod` do nothing on a
+  booted host, for a directory the `COPY` created and for one the base
+  created. Base directories keep the base's metadata (`/etc/sudoers.d`
+  `750`), so the `COPY` reset to `755` does not reach a host either.
+  Upstream tracks this as bootc pull request 2571 (from a web search,
+  not checked against bootc's source).
+- **File ownership, mode and setuid arrive.** `/opt/app/bin/helper` is
+  `4750 975:970` deployed; `/` is a composefs overlay mounted `ro`
+  without `nosuid`; `/opt` and `/usr/local` are real read-only
+  directories and `/srv`, `/root`, `/home` and `/mnt` are links into
+  `/var`.
+- **`systemd-sysusers` runs at the first boot of every new
+  deployment** and placed every pinned account on a host whose
+  modified `/etc/passwd` lacked it: the override's `u appsvc 975` plus
+  appended `g appsvc 974` gave `975:974`, and the export's own
+  `u appwork 973:972` gave `973:972`, with no conflict line in
+  `journalctl -b -u systemd-sysusers`.
+- **The `/etc` merge** behaves as § 12 Q1 reads: a `chown` alone makes
+  `ostree admin config-diff` print `M chrony.conf` and the host copy
+  wins the next upgrade while an untouched file follows;
+  `cp -a /usr/etc/chrony.conf /etc/chrony.conf` drops it from
+  `config-diff` and the next upgrade follows. A directory with an
+  edited file inside keeps the host's mode in both directions.
+- **`/var` lines** revert a host `chown` on parent and leaf at the next
+  boot, and a create-only line (`:0700 :root :root`) leaves an
+  existing directory alone and creates a missing one `700 root:root`.
+- **An account renumbered in the image** keeps the host's old number:
+  `/etc/passwd` was modified on the host, so the image's new id stayed
+  in `/usr/etc/passwd`.

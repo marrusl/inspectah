@@ -104,6 +104,18 @@ stops with `looking up UID/GID for "root:cdrom"`, while `RUN chown
 root:cdrom` works (measured 2026-11-26, podman 5.8.2). Set ownership with `chown -h` by name
 in a `RUN` after the users block instead.
 
+## Users split the same way, measured on booted hosts
+
+On booted `rhel-bootc` hosts (2026-11-26), `/usr/lib/passwd` holds 34
+(9.8) or 37 (10.2) lines and `/usr/lib/group` 55 or 61, while
+`/etc/passwd` held 6 lines with three of them added by the test run
+(a local user and two carried accounts). `chrony` is only in
+`/usr/lib/passwd` and `getent passwd chrony` finds it. `nsswitch.conf`
+reads `passwd: sss files altfiles systemd` on 9.8 and
+`passwd: files altfiles systemd` with
+`group: files [SUCCESS=merge] altfiles [SUCCESS=merge] systemd` on
+10.2.
+
 ## `/home` is a symlink to a `/var/home` that does not exist at build time
 
 `useradd -m` exits 12 and `install -d /home/<u>/...` exits 1. The bases set

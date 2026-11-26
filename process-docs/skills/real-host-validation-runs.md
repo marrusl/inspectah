@@ -2379,6 +2379,39 @@ what a later run needs to know:
 - **The harness refuses `rm -rf`**, so move a used work directory aside
   on the guest instead of deleting it before a second run.
 
+### Measured, 2026-11-26: carried-file ownership on booted hosts
+
+Task 21 of the carried-file ownership plan, on `rhel9` and `rhel10`,
+binary `7aee19ca`. What the booted hosts showed is in
+[carried-file-ownership](carried-file-ownership.md#booted-hosts); how
+the run was done:
+
+- **Build every image on the package-mode guest first**, then
+  `podman save --format oci-archive` the ones the booted host needs to
+  a directory on the root filesystem, such as `/t21-images`. After
+  `to-existing-root` and a reboot, the old root is mounted at
+  `/sysroot`, so `podman load -i /sysroot/t21-images/<name>.oci.tar`
+  puts them in the booted host's storage without a registry. The
+  booted host's `/var` is new and empty, and root has no registry login
+  there, so a `FROM` of a registry image fails; build later images
+  `FROM` a loaded or booted local tag.
+- **`bootc switch --transport containers-storage localhost/<tag>`, then
+  rebuild the same tag and `bootc upgrade`**, works on bootc 1.16.4 and
+  is how to test an upgrade without a registry.
+- **To reach a host whose `/etc/passwd` lacks an account**, install an
+  image without it, `useradd` a throwaway user so `/etc/passwd` is
+  locally modified, then switch. `bootc rollback` returns to the earlier
+  deployment with its own `/etc` untouched, so one install can serve a
+  second switch.
+- **Root ssh worked on every boot of both releases** with
+  `--root-ssh-authorized-keys` and the guest's usual address, and a
+  reboot took about 40 s. Host keys change at install, so use
+  `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` and
+  leave `known_hosts` alone; a revert restores the old keys.
+- **Check a directory's metadata on the booted host, never only in the
+  image**: the two differ for any directory changed after the layer that
+  created it.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
