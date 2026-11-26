@@ -3296,7 +3296,7 @@ d /run/refused 0750 machine$ - -
             assert_primary_groups_recorded(&section);
             // Kept per fragment, keyed by the fragment alone: the
             // `.rpmsave` and the file outside the directory are not
-            // fragments, and the numeric line names no account.
+            // fragments.
             assert_eq!(
                 fragment_accounts(&section),
                 vec![appsvc_fragment(path)],
@@ -3305,8 +3305,15 @@ d /run/refused 0750 machine$ - -
         }
     }
 
-    /// One recorded line as `(path, user, group)`.
-    type Line = (String, Option<String>, Option<String>);
+    /// One recorded line as `(path, user, group, refused user, refused
+    /// group)`.
+    type Line = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
 
     /// The recorded lines, by fragment.
     fn fragment_accounts(section: &OwnershipSection) -> Vec<(String, Vec<Line>)> {
@@ -3317,23 +3324,43 @@ d /run/refused 0750 machine$ - -
             .map(|(fragment, lines)| {
                 let lines = lines
                     .iter()
-                    .map(|l| (l.path.clone(), name(&l.user), name(&l.group)))
+                    .map(|l| {
+                        (
+                            l.path.clone(),
+                            name(&l.user),
+                            name(&l.group),
+                            l.refused_user.clone(),
+                            l.refused_group.clone(),
+                        )
+                    })
                     .collect();
                 (fragment.as_str().to_string(), lines)
             })
             .collect()
     }
 
-    /// `FRAGMENT`'s recorded lines at `fragment`: only the line that
-    /// names an account the export may write.
+    /// `FRAGMENT`'s recorded lines at `fragment`: the line that names
+    /// accounts the export may write, and the one whose user it refuses,
+    /// kept as host text. The numeric line and `-` name no account.
     fn appsvc_fragment(fragment: &str) -> (String, Vec<Line>) {
         (
             fragment.to_string(),
-            vec![(
-                "/run/appsvc".into(),
-                Some("appsvc".into()),
-                Some("appgrp".into()),
-            )],
+            vec![
+                (
+                    "/run/appsvc".into(),
+                    Some("appsvc".into()),
+                    Some("appgrp".into()),
+                    None,
+                    None,
+                ),
+                (
+                    "/run/refused".into(),
+                    None,
+                    None,
+                    Some("machine$".into()),
+                    None,
+                ),
+            ],
         )
     }
 

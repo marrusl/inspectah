@@ -183,9 +183,13 @@ impl OwnershipSection {
 }
 
 /// One tmpfiles.d line that names an account: the path it acts on and
-/// the account names in its user and group fields. A field
-/// `AccountName` refuses (`-`, a number, a `%` specifier) is `None`: a
-/// number needs no account. A line with neither is not recorded.
+/// the account names in its user and group fields. A field that names
+/// no account (`-`, a number, a `%` specifier) is `None` everywhere: a
+/// number needs no account. A field that names an account
+/// `AccountName` refuses is kept as host text in `refused_user` or
+/// `refused_group`, so the notice can name it whether or not the
+/// snapshot holds the fragment's content. A line with none of the four
+/// is not recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TmpfilesLine {
     pub path: String,
@@ -193,24 +197,56 @@ pub struct TmpfilesLine {
     pub user: Option<AccountName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<AccountName>,
+    /// The user field, when it names an account `AccountName` refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_user: Option<String>,
+    /// The group field, when it names an account `AccountName` refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_group: Option<String>,
+}
+
+/// A tmpfiles.d user or group field, read for its account: a valid name,
+/// a name `AccountName` refuses, or no account at all.
+fn tmpfiles_field(field: Option<String>) -> (Option<AccountName>, Option<String>) {
+    let Some(field) = field else {
+        return (None, None);
+    };
+    let names_no_account =
+        field == "-" || field.bytes().all(|b| b.is_ascii_digit()) || field.contains('%');
+    if names_no_account {
+        return (None, None);
+    }
+    match AccountName::parse(&field) {
+        Ok(name) => (Some(name), None),
+        Err(_) => (None, Some(field)),
+    }
 }
 
 impl TmpfilesLine {
-    /// Every line of a fragment's `content` that names an account, in
-    /// file order, read through the one tmpfiles.d line parser. The scan
-    /// records these, and the renderer reads staged content the same way.
+    /// Every line of a fragment's `content` that names an account, valid
+    /// or refused, in file order, read through the one tmpfiles.d line
+    /// parser. The scan records these, and the renderer reads staged
+    /// content the same way, so a line's place in the list is its
+    /// identity on both paths.
     pub fn from_content(content: &str) -> Vec<Self> {
-        let name = |field: Option<String>| field.and_then(|f| AccountName::parse(&f).ok());
         content
             .lines()
             .filter_map(TmpfilesEntry::parse)
             .filter_map(|entry| {
+                let (user, refused_user) = tmpfiles_field(entry.user);
+                let (group, refused_group) = tmpfiles_field(entry.group);
                 let line = Self {
-                    user: name(entry.user),
-                    group: name(entry.group),
                     path: entry.path,
+                    user,
+                    group,
+                    refused_user,
+                    refused_group,
                 };
-                (line.user.is_some() || line.group.is_some()).then_some(line)
+                (line.user.is_some()
+                    || line.group.is_some()
+                    || line.refused_user.is_some()
+                    || line.refused_group.is_some())
+                .then_some(line)
             })
             .collect()
     }

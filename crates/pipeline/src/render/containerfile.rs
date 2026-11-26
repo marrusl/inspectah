@@ -1742,7 +1742,6 @@ fn config_section_lines(
                 )),
             }
         }
-        cfg_body.extend(super::tmpfiles_accounts::containerfile_lines(snap));
         lines.extend(section("Configuration Files", cfg_body));
     }
 
@@ -3004,8 +3003,6 @@ fn guard_comment(guards: &[NumericGuard]) -> [&'static str; 3] {
 /// refuses is a `# FIXME:`.
 fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let mut body = Vec::new();
-    // The notice's counts, one line; the audit report lists each row.
-    body.extend(plan.containerfile_counts_line());
 
     if !plan.guards.is_empty() {
         body.extend(guard_comment(&plan.guards).map(str::to_string));
@@ -3093,6 +3090,17 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         }
     }
 
+    // The notice's counts, one line; the audit report lists each row. It
+    // heads the section when the section has a line of its own, and
+    // stands alone otherwise, so it never opens a section with nothing
+    // in it.
+    let counts = plan.containerfile_counts_line();
+    if body.is_empty() {
+        return counts
+            .map(|line| vec![line, String::new()])
+            .unwrap_or_default();
+    }
+    body.splice(0..0, counts);
     section("Ownership", body)
 }
 
@@ -10044,22 +10052,20 @@ mod account_block_tests {
             );
         }
 
-        /// A plan with nothing to change renders no block: at most the
-        /// notice's counts line, here for the fixture's unrecorded repo
-        /// file.
+        /// A plan with nothing to change renders no block and no
+        /// Ownership section: the notice's counts line, here for the
+        /// fixture's unrecorded repo file, stands alone.
         #[test]
         fn root_only_no_block() {
             let output = render(&Host::new().config("/etc/app.conf", "x\n", root(), root(), 0o644));
             assert!(!output.contains(OWNERSHIP_MARKER), "{output}");
-            let section: Vec<&str> = output
-                .split("# === Ownership ===\n")
-                .nth(1)
-                .map(|rest| rest.lines().take_while(|l| !l.is_empty()).collect())
-                .unwrap_or_default();
-            assert!(
-                section
-                    .iter()
-                    .all(|l| l.starts_with("# Carried file ownership: ")),
+            assert!(!output.contains("# === Ownership ==="), "{output}");
+            assert_eq!(
+                output
+                    .lines()
+                    .filter(|l| l.starts_with("# Carried file ownership: "))
+                    .count(),
+                1,
                 "{output}"
             );
         }
@@ -10077,6 +10083,7 @@ mod account_block_tests {
                 mode: Mode::new(bits).expect("mode"),
                 special: SpecialBits::of(Mode::new(special).expect("mode")),
                 notes: Vec::new(),
+                host: None,
             };
             let by = |n: &str| Subject::ByName(name(n));
             let plan = OwnershipPlan {

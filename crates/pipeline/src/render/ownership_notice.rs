@@ -2,8 +2,8 @@
 //! reports, in the audit report and the HTML report, with how carried
 //! ownership behaves after deployment said once on each.
 //!
-//! Every row comes from the plan; the snapshot supplies only the host
-//! owner, group and mode a fallback or dropped-bit row quotes. A row is a
+//! Every row comes from the plan alone, the host owner, group and mode a
+//! row quotes included (the plan carries the scan's record). A row is a
 //! list of [`Span`]s: fixed text, and code, which is where every piece of
 //! host text goes. Each surface escapes code its own way: the audit report
 //! through [`md_code`], the HTML report through [`literal_text`] and
@@ -154,18 +154,17 @@ fn fixed(s: &str) -> Row {
 }
 
 impl OwnershipNotice {
-    /// The notice for `plan`, the plan of `snap`.
-    pub fn of(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Self {
-        let host = HostRecords { snap };
+    /// The notice for `plan`.
+    pub fn of(plan: &OwnershipPlan) -> Self {
         let groups = [
-            fallback_paths(plan, &host),
+            fallback_paths(plan),
             tmpfiles_lines(plan),
             created_accounts(plan),
             required_accounts(plan),
             not_delivered(plan),
             uncreatable(plan),
             sysusers(plan),
-            special_files(plan, &host),
+            special_files(plan),
             world_writable(plan),
             detections(plan),
             image_users(plan),
@@ -177,7 +176,7 @@ impl OwnershipNotice {
 
     /// The notice for `snap`'s own plan.
     pub fn from_snapshot(snap: &InspectionSnapshot) -> Self {
-        Self::of(snap, &OwnershipPlan::from_snapshot(snap))
+        Self::of(&OwnershipPlan::from_snapshot(snap))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -300,26 +299,16 @@ fn html_row(row: &Row) -> Vec<HtmlSpan> {
         .collect()
 }
 
-/// The host records a row quotes.
-struct HostRecords<'a> {
-    snap: &'a InspectionSnapshot,
-}
-
-impl HostRecords<'_> {
-    /// The scan's record for a carried path.
-    fn path(&self, path: &str) -> Option<&Ownership> {
-        self.snap.ownership.as_ref()?.host_ownership(path)
-    }
-
-    /// The scan's record for a `/var` directory.
-    fn var_dir(&self, path: &str) -> Option<&Ownership> {
-        self.snap
-            .storage
-            .as_ref()?
-            .var_directories
-            .iter()
-            .find(|d| d.path == path)
-            .map(|d| &d.ownership)
+/// The name the scan recorded for an account: its name, the host's
+/// name the export may not write, or the bare id.
+fn scan_name(account: &AccountRef) -> String {
+    match account {
+        AccountRef::Named { name, .. } => name.as_str().to_string(),
+        AccountRef::Unnamed {
+            host_name: Some(host_name),
+            ..
+        } => host_name.clone(),
+        AccountRef::Unnamed { id, .. } => id.to_string(),
     }
 }
 
@@ -447,6 +436,18 @@ fn cause_spans(cause: &FallbackCause) -> Row {
     }
 }
 
+/// Whether `cause` settles that the image lacks the account: a local
+/// account neither path delivers, a system user the build cannot create,
+/// a name the host did not know.
+fn is_confirmed_missing(cause: &FallbackCause) -> bool {
+    matches!(
+        cause,
+        FallbackCause::NotDelivered { .. }
+            | FallbackCause::Uncreatable { .. }
+            | FallbackCause::NotFound(_)
+    )
+}
+
 fn special_words(bits: SpecialBits) -> String {
     let words: Vec<&str> = [
         (bits.setuid(), "setuid"),
@@ -459,7 +460,7 @@ fn special_words(bits: SpecialBits) -> String {
     words.join(" and ")
 }
 
-fn fallback_paths(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
+fn fallback_paths(plan: &OwnershipPlan) -> NoticeGroup {
     let mut rows = Vec::new();
     for path in &plan.paths {
         let falls_back: Vec<(Namespace, &FallbackCause)> = path
@@ -477,7 +478,7 @@ fn fallback_paths(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
             code(path.path.as_str()),
             text(format!(" ({}): ", kind_word(path.kind))),
         ];
-        row.extend(host_spans(host.path(path.path.as_str())));
+        row.extend(host_spans(path.host.as_ref()));
         for (namespace, cause) in falls_back {
             row.push(text(format!(
                 "; {} falls back to root: ",
@@ -495,12 +496,18 @@ fn fallback_paths(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
         rows.push(row);
     }
     for r in &plan.rows {
-        if let NoticeRow::RefusedPath { path, kind, mode } = r {
+        if let NoticeRow::RefusedPath {
+            path,
+            kind,
+            mode,
+            host,
+        } = r
+        {
             let mut row = vec![
                 code(path.as_str()),
                 text(format!(" ({}): ", kind_word(*kind))),
             ];
-            row.extend(host_spans(host.path(path.as_str())));
+            row.extend(host_spans(host.as_ref()));
             row.push(text("; kept "));
             row.push(code(format!("root:root {mode}")));
             row.push(text(": no chown or chmod can name the path"));
@@ -517,8 +524,9 @@ fn fallback_paths(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
         }
     }
     for dir in var_dirs {
+        let line = plan.var_lines.iter().find(|l| l.path == dir);
         let mut row = vec![code(dir), text(" (/var directory): ")];
-        row.extend(host_spans(host.var_dir(dir)));
+        row.extend(host_spans(line.map(|l| &l.host)));
         for r in &plan.rows {
             if let NoticeRow::VarFallback {
                 path,
@@ -534,10 +542,7 @@ fn fallback_paths(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
                 row.extend(cause_spans(cause));
             }
         }
-        let create_only = plan
-            .var_lines
-            .iter()
-            .any(|l| l.path == dir && l.create_only);
+        let create_only = line.is_some_and(|l| l.create_only);
         if create_only {
             row.push(text(
                 "; its tmpfiles.d line applies only when it creates the directory",
@@ -565,16 +570,34 @@ fn tmpfiles_lines(plan: &OwnershipPlan) -> NoticeGroup {
                 cause,
                 ..
             } => {
+                let account = format!("{} ", namespace_word(*namespace));
                 let mut row = vec![
                     text("line in "),
                     code(file.as_str()),
                     text(" for "),
                     code(path.as_str()),
-                    text(format!(": {} ", namespace_word(*namespace))),
-                    code(name.as_str()),
-                    text(" is not in the image: "),
                 ];
-                row.extend(cause_spans(cause));
+                // Only a cause that settles the account's absence says it
+                // is missing; for the rest the base or a package may
+                // still provide it.
+                if is_confirmed_missing(cause) {
+                    row.push(text(format!(": the image does not get {account}")));
+                    row.push(code(name.as_str()));
+                    row.push(text(": "));
+                    row.extend(cause_spans(cause));
+                } else {
+                    row.push(text(format!(
+                        ": the line may be skipped at boot if the image does not provide {account}"
+                    )));
+                    row.push(code(name.as_str()));
+                    row.push(text(": "));
+                    row.extend(match cause {
+                        FallbackCause::NotRecorded => {
+                            vec![text("the scan recorded nothing for the account")]
+                        }
+                        other => cause_spans(other),
+                    });
+                }
                 Some(row)
             }
             NoticeRow::TmpfilesRefusedName {
@@ -582,6 +605,7 @@ fn tmpfiles_lines(plan: &OwnershipPlan) -> NoticeGroup {
                 path,
                 namespace,
                 host_name,
+                ..
             } => Some(vec![
                 text("line in "),
                 code(file.as_str()),
@@ -595,9 +619,9 @@ fn tmpfiles_lines(plan: &OwnershipPlan) -> NoticeGroup {
         })
         .collect();
     NoticeGroup {
-        title: "tmpfiles.d Lines Naming Accounts the Image Does Not Get",
+        title: "tmpfiles.d Lines Whose Account the Image May Lack",
         lead: Some(
-            "systemd-tmpfiles skips each line below at boot, and \
+            "systemd-tmpfiles skips a line whose account the image lacks, and \
              systemd-tmpfiles-setup.service still reports success.",
         ),
         rows,
@@ -861,7 +885,7 @@ fn sysusers(plan: &OwnershipPlan) -> NoticeGroup {
 
 /// Carried setuid and setgid files, setuid-root first, then the dropped
 /// special bits (§ 5.5).
-fn special_files(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
+fn special_files(plan: &OwnershipPlan) -> NoticeGroup {
     let mut carried: Vec<&PlannedPath> =
         plan.paths.iter().filter(|p| p.is_special_file()).collect();
     carried.sort_by_key(|p| !(p.special.setuid() && p.owner == Subject::Root));
@@ -877,21 +901,16 @@ fn special_files(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
                 p.image_mode()
             )),
         ];
-        let recorded: Vec<&str> = [&p.owner, &p.group]
+        // A numeric subject: the host's full uid:gid and the names the
+        // scan recorded, so both ids can be checked (§ 5.5).
+        let numeric = [&p.owner, &p.group]
             .into_iter()
-            .filter_map(|s| match s {
-                Subject::ByNumber { name, .. } => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
-        if !recorded.is_empty() {
+            .any(|s| matches!(s, Subject::ByNumber { .. }));
+        if numeric && let Some(Ownership::Recorded { owner, group, .. }) = &p.host {
+            row.push(text(", host uid:gid "));
+            row.push(code(format!("{}:{}", owner.id(), group.id())));
             row.push(text(", recorded at scan as "));
-            for (i, name) in recorded.into_iter().enumerate() {
-                if i > 0 {
-                    row.push(text(" and "));
-                }
-                row.push(code(name));
-            }
+            row.push(code(format!("{}:{}", scan_name(owner), scan_name(group))));
         }
         for note in &p.notes {
             if let PathNote::NumericSpecial { via } = note {
@@ -911,7 +930,7 @@ fn special_files(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
                     code(p.path.as_str()),
                     text(format!(": {} dropped (", special_words(*bits))),
                 ];
-                row.extend(host_spans(host.path(p.path.as_str())));
+                row.extend(host_spans(p.host.as_ref()));
                 row.push(text(match why {
                     SpecialDrop::SubjectFallback => "): the owner or group falls back to root",
                     SpecialDrop::Writable => "): the mode is group- or world-writable",
@@ -1041,6 +1060,7 @@ mod tests {
                 mode: Mode::new(0o666).expect("mode"),
                 special: SpecialBits::default(),
                 notes: vec![PathNote::WorldWritable],
+                host: None,
             }],
             ..OwnershipPlan::default()
         };

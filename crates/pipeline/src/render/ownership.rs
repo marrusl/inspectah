@@ -25,8 +25,8 @@ use inspectah_core::types::ownership::{
     SysusersId, TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX,
-    VarDirectory, is_tmpfiles_fragment_in,
+    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
+    is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::users::LocalUserDelivery;
 
@@ -294,6 +294,9 @@ pub struct PlannedPath {
     /// The clamp, a carried world-writable mode, a dropped special bit, a
     /// fallback: what the notice says about this path.
     pub notes: Vec<PathNote>,
+    /// The scan's record the notice quotes: `Recorded`, `Unknown`, or
+    /// `None` when the scan recorded nothing for the path.
+    pub host: Option<Ownership>,
 }
 
 impl PlannedPath {
@@ -393,6 +396,8 @@ pub struct VarLine {
     /// The scan could not read the directory: the line's mode, user and
     /// group apply only when it creates the directory.
     pub create_only: bool,
+    /// The scan's record the notice quotes.
+    pub host: Ownership,
 }
 
 /// A notice row that is not one planned path's note.
@@ -453,6 +458,8 @@ pub enum NoticeRow {
     /// name the export may not write: the image cannot be given it.
     TmpfilesRefusedName {
         file: Destination,
+        /// The line's place, as in [`NoticeRow::TmpfilesFallback`].
+        line: usize,
         /// The path the line acts on.
         path: String,
         namespace: Namespace,
@@ -480,6 +487,8 @@ pub enum NoticeRow {
         path: Destination,
         kind: PlannedKind,
         mode: Mode,
+        /// The scan's record the notice quotes, as [`PlannedPath::host`].
+        host: Option<Ownership>,
     },
 }
 
@@ -640,6 +649,7 @@ impl OwnershipPlan {
                 path,
                 kind: PlannedKind::File,
                 mode,
+                ..
             } => Some((path.as_str(), mode_of(mode.bits() & PERMISSION_BITS))),
             _ => None,
         });
@@ -995,6 +1005,7 @@ impl<'a> Resolver<'a> {
                 path: dest.clone(),
                 kind,
                 mode: mode_of(mode),
+                host: host.cloned(),
             });
             return None;
         };
@@ -1058,6 +1069,7 @@ impl<'a> Resolver<'a> {
             mode: mode_of(mode),
             special,
             notes,
+            host: host.cloned(),
         })
     }
 
@@ -1350,23 +1362,12 @@ impl<'a> Resolver<'a> {
     fn tmpfiles_accounts(&mut self, snap: &InspectionSnapshot, carried: &BTreeSet<Destination>) {
         let staged = staged_writes(snap);
         let recorded = self.section.map(|s| &s.tmpfiles_accounts);
-        let mut refused = Vec::new();
         let fragments: Vec<(Destination, Vec<TmpfilesLine>)> =
             carried_fragments(snap, &staged, carried)
                 .into_iter()
                 .map(|(fragment, source)| {
                     let lines = match staged.writes.get(&source) {
-                        Some(write) => {
-                            refused.extend(
-                                refused_names(&write.content)
-                                    .into_iter()
-                                    .map(|(path, ns, name)| (fragment.clone(), path, ns, name)),
-                            );
-                            TmpfilesLine::from_content(&write.content)
-                        }
-                        // The scan records only the names it accepts, so
-                        // a refused one in an unmanaged fragment is not
-                        // known here.
+                        Some(write) => TmpfilesLine::from_content(&write.content),
                         None => recorded
                             .and_then(|r| r.get(&fragment))
                             .cloned()
@@ -1375,17 +1376,23 @@ impl<'a> Resolver<'a> {
                     (fragment, lines)
                 })
                 .collect();
-        for (file, path, namespace, host_name) in refused {
-            self.row(NoticeRow::TmpfilesRefusedName {
-                file,
-                path,
-                namespace,
-                host_name,
-            });
-        }
 
         for (fragment, lines) in fragments {
             for (index, line) in lines.into_iter().enumerate() {
+                let refused = line
+                    .refused_user
+                    .iter()
+                    .map(|n| (Namespace::User, n))
+                    .chain(line.refused_group.iter().map(|n| (Namespace::Group, n)));
+                for (namespace, host_name) in refused {
+                    self.row(NoticeRow::TmpfilesRefusedName {
+                        file: fragment.clone(),
+                        line: index,
+                        path: line.path.clone(),
+                        namespace,
+                        host_name: host_name.clone(),
+                    });
+                }
                 let names = line
                     .user
                     .iter()
@@ -1460,6 +1467,7 @@ impl<'a> Resolver<'a> {
                     owner,
                     group,
                     create_only: false,
+                    host: dir.ownership.clone(),
                 }
             }
             Ownership::Unknown { .. } => VarLine {
@@ -1469,6 +1477,7 @@ impl<'a> Resolver<'a> {
                 owner: Subject::Fallback(FallbackCause::StatFailed),
                 group: Subject::Fallback(FallbackCause::StatFailed),
                 create_only: true,
+                host: dir.ownership.clone(),
             },
         }
     }
@@ -1539,32 +1548,6 @@ fn carried_fragments(
         }
     }
     fragments
-}
-
-/// The user and group fields of `content`'s lines that name an account
-/// [`AccountName`] refuses, with the path each line acts on. `-`, a
-/// number and a `%` specifier name no account, so none is refused.
-fn refused_names(content: &str) -> Vec<(String, Namespace, String)> {
-    let refused = |field: &Option<String>| {
-        field
-            .as_deref()
-            .filter(|f| {
-                *f != "-"
-                    && !f.bytes().all(|b| b.is_ascii_digit())
-                    && !f.contains('%')
-                    && AccountName::parse(f).is_err()
-            })
-            .map(str::to_string)
-    };
-    content
-        .lines()
-        .filter_map(TmpfilesEntry::parse)
-        .flat_map(|entry| {
-            let user = refused(&entry.user).map(|n| (entry.path.clone(), Namespace::User, n));
-            let group = refused(&entry.group).map(|n| (entry.path.clone(), Namespace::Group, n));
-            user.into_iter().chain(group)
-        })
-        .collect()
 }
 
 /// The fail-closed mode of a path whose ownership is not known.
@@ -1902,6 +1885,8 @@ mod tests {
                     path: (*path).into(),
                     user: user.map(name),
                     group: group.map(name),
+                    refused_user: None,
+                    refused_group: None,
                 })
                 .collect();
             self.section()
@@ -3269,6 +3254,7 @@ mod tests {
             mode: Mode::new(0o640).expect("mode"),
             special: SpecialBits::of(Mode::new(0).expect("mode")),
             notes,
+            host: None,
         };
         const FRAGMENT: &str = "/etc/tmpfiles.d/app.conf";
         let tmpfiles_fallback = |line, namespace, n: &str| NoticeRow::TmpfilesFallback {
@@ -3337,6 +3323,61 @@ mod tests {
              1 directory account placed by number; \
              1 system user the build cannot create; 1 world-writable path carried. \
              See audit-report.md."
+        );
+    }
+
+    /// A refused name keeps its line's identity, as a missing account
+    /// does: two lines refusing a user on one path are two entries, and
+    /// one line refusing its user and naming a missing group is one.
+    #[test]
+    fn refused_names_keep_line_identity() {
+        let mut host =
+            Host::new().config("/etc/tmpfiles.d/app.conf", recorded(root(), root(), 0o644));
+        host.snap.config.as_mut().expect("config").files[0].content = "\
+            d /run/app 0750 -bad1 - -\n\
+            z /run/app 0750 -bad2 - -\n\
+            d /run/both 0750 -bad3 ghostgrp -\n"
+            .into();
+        host.section()
+            .groups
+            .insert(name("ghostgrp"), GroupLookup::NotFound);
+        let owners = crate::render::tmpfiles_accounts::missing_owners_in(&host.plan());
+        let got: Vec<_> = owners
+            .iter()
+            .map(|o| (o.path.as_str(), o.user.as_deref(), o.group.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("/run/app", Some("-bad1"), None),
+                ("/run/app", Some("-bad2"), None),
+                ("/run/both", Some("-bad3"), Some("ghostgrp")),
+            ]
+        );
+    }
+
+    /// An unmanaged fragment's content is not in the snapshot; its
+    /// recorded lines keep a refused name, so the plan rows it as a
+    /// staged fragment's would be.
+    #[test]
+    fn refused_names_in_an_unmanaged_fragment() {
+        const FRAGMENT: &str = "/usr/local/lib/tmpfiles.d/app.conf";
+        let mut host = Host::new().unmanaged(FRAGMENT, recorded(root(), root(), 0o644));
+        host.section().tmpfiles_accounts.insert(
+            dest(FRAGMENT),
+            TmpfilesLine::from_content("d /var/lib/app 0750 -bad - -\n"),
+        );
+        let plan = host.plan();
+        assert!(
+            plan.rows.contains(&NoticeRow::TmpfilesRefusedName {
+                file: dest(FRAGMENT),
+                line: 0,
+                path: "/var/lib/app".into(),
+                namespace: Namespace::User,
+                host_name: "-bad".into(),
+            }),
+            "{:#?}",
+            plan.rows
         );
     }
 }

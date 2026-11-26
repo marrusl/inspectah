@@ -491,6 +491,8 @@ fn bare_snapshot_session_plans_fragment_accounts() {
             path: "/run/appsvc".into(),
             user: Some(name("appsvc")),
             group: Some(name("appgrp")),
+            refused_user: None,
+            refused_group: None,
         }],
     );
     let mut snap = InspectionSnapshot::new();

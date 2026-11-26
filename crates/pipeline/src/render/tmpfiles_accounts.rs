@@ -4,9 +4,9 @@
 //! and `systemd-tmpfiles-setup.service` accepts its exit status as
 //! success, so whatever the line does (create a path, set ownership on
 //! one) silently does not happen on a deployed host. The export does not
-//! change such a line; it names it, in the Containerfile next to the
-//! config `COPY` and in both audit reports, and refine carries the same
-//! rows, so the operator can give the image the account.
+//! change such a line; it names it in both audit reports, and refine
+//! carries the same rows, so the operator can give the image the account.
+//! The Containerfile gets only the ownership notice's counts line.
 //!
 //! The ownership plan places every account a carried line names (spec
 //! § 5.7): a local account provisioning or the users block delivers, a
@@ -18,12 +18,11 @@
 use inspectah_core::snapshot::InspectionSnapshot;
 use serde::{Deserialize, Serialize};
 
-use super::language_packages::sanitize_for_comment;
 use super::md_literal::md_code;
 use super::ownership::{FallbackCause, Namespace, NoticeRow, OwnershipPlan};
 
-/// What the operator does about a named line, one Containerfile comment
-/// line each. The audit reports join them into one paragraph.
+/// What the operator does about a named line, in three parts the audit
+/// reports and refine join into one paragraph.
 const REMEDY: [&str; 3] = [
     "Add each missing user or group to the base image or the Containerfile, or",
     "edit the line to name an account the image has. Otherwise systemd-tmpfiles",
@@ -77,10 +76,8 @@ fn is_named(cause: &FallbackCause) -> bool {
     )
 }
 
-/// One line's identity: its fragment, its place there (none for a
-/// refused name, which the plan records by path), and the path it acts
-/// on.
-type LineKey = (String, Option<usize>, String);
+/// One line's identity: its fragment and its place there.
+type LineKey = (String, usize);
 
 /// Every carried tmpfiles.d line whose user or group the image lacks, in
 /// file order, from `snap`'s ownership plan.
@@ -89,12 +86,11 @@ pub fn missing_owners(snap: &InspectionSnapshot) -> Vec<MissingOwner> {
 }
 
 /// [`missing_owners`] from a plan already built: one entry per line,
-/// identified by its fragment and its place there, or, for a name the
-/// export may not write, by its fragment and path.
+/// identified by its fragment and its place there.
 pub fn missing_owners_in(plan: &OwnershipPlan) -> Vec<MissingOwner> {
     let mut out: Vec<(LineKey, MissingOwner)> = Vec::new();
-    let mut add = |file: &str, line: Option<usize>, path: &str, ns: Namespace, name: &str| {
-        let key = (file.to_string(), line, path.to_string());
+    let mut add = |file: &str, line: usize, path: &str, ns: Namespace, name: &str| {
+        let key = (file.to_string(), line);
         match out.iter_mut().find(|(k, _)| *k == key) {
             Some((_, entry)) => entry.set(ns, name),
             None => {
@@ -118,45 +114,19 @@ pub fn missing_owners_in(plan: &OwnershipPlan) -> Vec<MissingOwner> {
                 namespace,
                 name,
                 cause,
-            } if is_named(cause) => {
-                add(file.as_str(), Some(*line), path, *namespace, name.as_str())
-            }
+            } if is_named(cause) => add(file.as_str(), *line, path, *namespace, name.as_str()),
             NoticeRow::TmpfilesRefusedName {
                 file,
+                line,
                 path,
                 namespace,
                 host_name,
-            } => add(file.as_str(), None, path, *namespace, host_name),
+            } => add(file.as_str(), *line, path, *namespace, host_name),
             _ => {}
         }
     }
-    let mut out: Vec<MissingOwner> = out.into_iter().map(|(_, entry)| entry).collect();
-    out.sort_by(|a, b| a.file.cmp(&b.file));
-    out
-}
-
-/// The Containerfile comment that names each line, for the Configuration
-/// Files section. Empty when there is none.
-pub(crate) fn containerfile_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let missing = missing_owners(snap);
-    if missing.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = vec![
-        String::new(),
-        "# NOTE: these carried tmpfiles.d lines name an account this image does not".into(),
-        "# create.".into(),
-    ];
-    for m in &missing {
-        lines.push(format!(
-            "#   {}: {} needs {}",
-            sanitize_for_comment(&m.file),
-            sanitize_for_comment(&m.path),
-            m.accounts(sanitize_for_comment)
-        ));
-    }
-    lines.extend(REMEDY.iter().map(|l| format!("# {l}")));
-    lines
+    out.sort_by(|(a, _), (b, _)| a.cmp(b));
+    out.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// The audit report subsection that names each line, under

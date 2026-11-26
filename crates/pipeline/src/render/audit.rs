@@ -2942,7 +2942,7 @@ mod tests {
                 ),
                 (
                     "setuid carried, numeric, with the warning",
-                    "- `/opt/tools/su` carried setuid as `1001:1001 4755`, recorded at scan as `appuser` and `appuser`. Warning: This file is setuid or setgid and owned by a number. The bit only does what the host intended if provisioning creates the account at that uid and gid; otherwise it runs as whoever holds that number. Confirm the fixed-id check (R11) on your install path.",
+                    "- `/opt/tools/su` carried setuid as `1001:1001 4755`, host uid:gid `1001:1001`, recorded at scan as `appuser:appuser`. Warning: This file is setuid or setgid and owned by a number. The bit only does what the host intended if provisioning creates the account at that uid and gid; otherwise it runs as whoever holds that number. Confirm the fixed-id check (R11) on your install path.",
                 ),
                 (
                     "setuid dropped",
@@ -3164,10 +3164,7 @@ mod tests {
                 !md.contains("tmpfiles.d Lines Naming Accounts the Image Lacks"),
                 "{md}"
             );
-            assert!(
-                !md.contains("tmpfiles.d Lines Naming Accounts the Image Does Not Get"),
-                "{md}"
-            );
+            assert!(!md.contains("tmpfiles.d Lines Whose Account"), "{md}");
             assert!(
                 md.contains("- user `appuser`, uid 1001, primary group `appuser`, gid 1001: provisioning must create it at these ids"),
                 "{md}"
@@ -3187,6 +3184,139 @@ mod tests {
             assert!(!md.contains("tmpfiles.d Lines Naming Accounts"), "{md}");
             assert!(!md.contains("provisioning must create it"), "{md}");
             assert!(crate::render::tmpfiles_accounts::missing_owners(&image.snap).is_empty());
+        }
+
+        /// § 5.5: a setuid file under a numeric subject is listed with the
+        /// host's full `uid:gid` and the names the scan recorded, also
+        /// when only one subject is numeric.
+        #[test]
+        fn numeric_special_listing_shows_full_ids() {
+            let host = Host::new()
+                .user("ldapsvc", 50001, root(), AccountSource::Directory, None)
+                .unmanaged(
+                    "/opt/ldap/su",
+                    recorded(named("ldapsvc", 50001), root(), 0o4755),
+                )
+                .local_user("appuser", 1001, "/home/appuser")
+                .group("named", 25, AccountSource::LocalFiles, None)
+                .unmanaged(
+                    "/opt/tools/su",
+                    recorded(named("appuser", 1001), named("named", 25), 0o4750),
+                );
+            let md = render_audit(&host.snap);
+            for row in [
+                "- `/opt/ldap/su` carried setuid as `50001:root 4755`, host uid:gid `50001:0`, \
+                 recorded at scan as `ldapsvc:root`.",
+                "- `/opt/tools/su` carried setuid as `1001:named 4750`, host uid:gid `1001:25`, \
+                 recorded at scan as `appuser:named`.",
+            ] {
+                assert!(md.contains(row), "missing {row:?}\n{md}");
+            }
+        }
+
+        /// The notice is built from the plan alone: a plan keeps the host
+        /// owner, group and mode its rows quote, whatever snapshot is
+        /// at hand when it renders.
+        #[test]
+        fn notice_reads_the_plan_alone() {
+            let snap = every_case().snap;
+            let plan = OwnershipPlan::from_snapshot(&snap);
+            let md = crate::render::ownership_notice::OwnershipNotice::of(&plan)
+                .markdown_lines()
+                .join("\n");
+            assert!(
+                md.contains(
+                    "- `/opt/app/orphan` (file): host owner 4242, no name, group `root` (0), \
+                     mode `0640`"
+                ),
+                "{md}"
+            );
+            assert!(
+                md.contains("- `/opt/bin/ws`: setuid dropped (host owner `root` (0)"),
+                "{md}"
+            );
+        }
+
+        /// A tmpfiles.d account whose availability the scan could not
+        /// establish is not said to be missing: the line may be skipped.
+        /// One the host did not know is missing for certain.
+        #[test]
+        fn unknown_tmpfiles_accounts_get_conditional_wording() {
+            let mut host = Host::new();
+            host.snap
+                .config
+                .as_mut()
+                .expect("config")
+                .files
+                .push(ConfigFileEntry {
+                    path: "/etc/tmpfiles.d/app.conf".into(),
+                    content: "d /run/a 0750 unrecorded - -\nd /run/b 0750 ghost - -\n".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            host.section().paths.insert(
+                Destination::new("/etc/tmpfiles.d/app.conf").expect("path"),
+                PathRecord::File {
+                    host: recorded(root(), root(), 0o644),
+                    clamp: None,
+                },
+            );
+            host.section()
+                .users
+                .insert(name("ghost"), UserLookup::NotFound);
+            let md = render_audit(&host.snap);
+            let unknown = "- line in `/etc/tmpfiles.d/app.conf` for `/run/a`: the line may be \
+                           skipped at boot if the image does not provide user `unrecorded`: \
+                           the scan recorded nothing for the account";
+            let missing = "- line in `/etc/tmpfiles.d/app.conf` for `/run/b`: the image does \
+                           not get user `ghost`: the host did not know the account `ghost`";
+            assert!(md.contains(unknown), "{md}");
+            assert!(md.contains(missing), "{md}");
+            assert!(!md.contains("does not get user `unrecorded`"), "{md}");
+        }
+
+        /// The Containerfile names no tmpfiles.d path or account: only the
+        /// plan's counts line, and no Ownership section that holds no `RUN`.
+        #[test]
+        fn containerfile_carries_counts_only() {
+            let mut host = Host::new();
+            host.snap
+                .config
+                .as_mut()
+                .expect("config")
+                .files
+                .push(ConfigFileEntry {
+                    path: "/etc/tmpfiles.d/app.conf".into(),
+                    content: "d /run/b 0750 ghost - -\n".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            host.section().paths.insert(
+                Destination::new("/etc/tmpfiles.d/app.conf").expect("path"),
+                PathRecord::File {
+                    host: recorded(root(), root(), 0o644),
+                    clamp: None,
+                },
+            );
+            host.section()
+                .users
+                .insert(name("ghost"), UserLookup::NotFound);
+            let containerfile =
+                crate::render::containerfile::render_containerfile(&host.snap, None, None);
+            assert!(!containerfile.contains("ghost"), "{containerfile}");
+            assert!(!containerfile.contains("/run/b"), "{containerfile}");
+            assert_eq!(
+                containerfile
+                    .lines()
+                    .filter(|l| l.starts_with("# Carried file ownership: "))
+                    .count(),
+                1,
+                "{containerfile}"
+            );
+            assert!(
+                !containerfile.contains("# === Ownership ==="),
+                "{containerfile}"
+            );
         }
     }
 }

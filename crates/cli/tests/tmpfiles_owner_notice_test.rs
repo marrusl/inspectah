@@ -38,24 +38,15 @@ const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
                       appuser:x:1001:1001::/home/appuser:/bin/bash\n";
 const GROUP: &str = "root:x:0:\napache:x:48:\nappgroup:x:1001:\n";
 
-/// The Containerfile line that names the unknown account's line.
-const CONTAINERFILE_ROW: &str =
-    "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/ghost needs user ghost";
-/// The audit report row that names it.
+/// The audit report row that names the unknown account's line.
 const AUDIT_ROW: &str = "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/ghost` needs \
                          user `ghost`";
-/// Present wherever any line is named.
-const NOTICE_MARKER: &str = "tmpfiles.d lines name an account";
 const AUDIT_HEADING: &str = "#### tmpfiles.d Lines Naming Accounts the Image Lacks";
 /// The HTML audit report's heading and row for the same line.
 const HTML_HEADING: &str = "tmpfiles.d Lines Naming Accounts the Image Lacks";
 const HTML_ROW: &str = "<li><code>/etc/tmpfiles.d/appone.conf</code>: \
                         <code>/var/lib/appone/ghost</code> needs user <code>ghost</code></li>";
-/// What the operator does about a named line, in the Containerfile.
-const CONTAINERFILE_REMEDY: &str = "# Add each missing user or group to the base image or the Containerfile, or\n\
-     # edit the line to name an account the image has. Otherwise systemd-tmpfiles\n\
-     # skips the line, and systemd-tmpfiles-setup.service still reports success.\n";
-/// The same, in the audit report.
+/// What the operator does about a named line.
 const AUDIT_REMEDY: &str = "Add each missing user or group to the base image or the \
                             Containerfile, or edit the line to name an account the image \
                             has. Otherwise systemd-tmpfiles skips the line, and \
@@ -234,26 +225,27 @@ fn the_fragment_is_carried() {
     );
 }
 
-/// The rows every surface names for `snap`, checked on both export paths
-/// and in the scan's HTML report: `containerfile_rows`, `audit_rows`,
-/// `html_rows` in that order, each with its heading or remedy exactly
-/// when there is a row.
-fn assert_named(
-    snap: &InspectionSnapshot,
-    containerfile_rows: &[&str],
-    audit_rows: &[&str],
-    html_rows: &[&str],
-) {
+/// The rows every report surface names for `snap`, checked on both
+/// export paths and in the scan's HTML report: `audit_rows` and
+/// `html_rows`, with the audit heading exactly when there is a row. The
+/// Containerfile names no line: it holds the ownership notice's counts
+/// line instead (spec § 5.8).
+fn assert_named(snap: &InspectionSnapshot, audit_rows: &[&str], html_rows: &[&str]) {
     for (label, root) in both_exports(snap, false) {
         let containerfile = read(root.path(), "Containerfile");
-        assert_eq!(
-            named_rows(&containerfile, "#   "),
-            containerfile_rows,
-            "{label}:\n{containerfile}"
+        assert!(
+            !containerfile
+                .lines()
+                .any(|l| l.starts_with('#') && l.contains("/var/lib/appone/")),
+            "{label}: the Containerfile names no tmpfiles.d line:\n{containerfile}"
         );
-        assert_eq!(
-            containerfile.contains(CONTAINERFILE_REMEDY),
-            !containerfile_rows.is_empty(),
+        // A named line is a notice row, so the counts line is there; it
+        // may be there without one, for an account the build creates.
+        assert!(
+            audit_rows.is_empty()
+                || containerfile
+                    .lines()
+                    .any(|l| l.starts_with("# Carried file ownership: ")),
             "{label}:\n{containerfile}"
         );
         let audit = read(root.path(), "audit-report.md");
@@ -287,15 +279,15 @@ fn assert_named(
 #[test]
 fn only_an_account_the_image_cannot_get_is_named_on_both_export_paths() {
     let snap = scanned_host();
-    assert_named(&snap, &[CONTAINERFILE_ROW], &[AUDIT_ROW], &[HTML_ROW]);
+    assert_named(&snap, &[AUDIT_ROW], &[HTML_ROW]);
     let audit = read(render_export(&snap).path(), "audit-report.md");
     assert!(audit.contains(AUDIT_REMEDY), "{audit}");
     for row in [
         "- user `appuser`, uid 1001, primary group `appgroup`, gid 1001: provisioning must \
          create it at these ids",
         "- user `apache`, uid 48, primary group `apache`, shell `/sbin/nologin`",
-        "- line in `/etc/tmpfiles.d/appone.conf` for `/var/lib/appone/ghost`: user `ghost` is \
-         not in the image: the host did not know the account `ghost`",
+        "- line in `/etc/tmpfiles.d/appone.conf` for `/var/lib/appone/ghost`: the image does \
+         not get user `ghost`: the host did not know the account `ghost`",
     ] {
         assert!(audit.contains(row), "{row}\n{audit}");
     }
@@ -323,11 +315,6 @@ fn a_quoted_line_is_named_with_the_owner_systemd_reads() {
     assert_named(
         &snap,
         &[
-            "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/cache dir needs user ghost, \
-             group ghostgrp",
-            "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/x y needs user ghost",
-        ],
-        &[
             "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/cache dir` needs user `ghost`, \
              group `ghostgrp`",
             "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/x y` needs user `ghost`",
@@ -352,7 +339,6 @@ fn a_local_user_neither_path_delivers_is_named() {
     );
     assert_named(
         &snap,
-        &["#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/cache needs user appuser"],
         &["- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/cache` needs user `appuser`"],
         &["<code>/var/lib/appone/cache</code> needs user <code>appuser</code></li>"],
     );
@@ -369,7 +355,6 @@ fn a_name_the_export_refuses_is_named() {
     );
     assert_named(
         &snap,
-        &["#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/bad needs user -bad"],
         &["- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/bad` needs user `-bad`"],
         &["<code>/var/lib/appone/bad</code> needs user <code>-bad</code></li>"],
     );
@@ -389,10 +374,6 @@ fn a_user_the_image_creates_is_not_named_on_either_export_path() {
         assert!(
             containerfile.contains("RUN useradd -M -u 1001 -g appgroup"),
             "{label}: the image creates appuser:\n{containerfile}"
-        );
-        assert!(
-            !containerfile.contains(NOTICE_MARKER),
-            "{label}:\n{containerfile}"
         );
         let audit = read(root.path(), "audit-report.md");
         assert!(!audit.contains(AUDIT_HEADING), "{label}:\n{audit}");
@@ -423,10 +404,6 @@ fn a_quoted_path_never_names_a_misread_owner_on_either_export_path() {
             containerfile.contains("RUN useradd -M -u 1001 -g appgroup"),
             "{label}: the image creates appuser:\n{containerfile}"
         );
-        assert!(
-            !containerfile.contains(NOTICE_MARKER),
-            "{label}:\n{containerfile}"
-        );
         let audit = read(root.path(), "audit-report.md");
         assert!(!audit.contains(AUDIT_HEADING), "{label}:\n{audit}");
     }
@@ -442,7 +419,7 @@ fn a_system_account_the_build_creates_is_not_named_on_either_export_path() {
         PASSWD,
         GROUP,
     );
-    assert_named(&snap, &[], &[], &[]);
+    assert_named(&snap, &[], &[]);
     assert!(refine_rows(&snap).is_empty());
     for (label, root) in both_exports(&snap, false) {
         let containerfile = read(root.path(), "Containerfile");
@@ -458,7 +435,7 @@ fn a_system_account_the_build_creates_is_not_named_on_either_export_path() {
 #[test]
 fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
     let snap = scan_host("z /var/lib/appone/ghost 0750 ghost - -\n", PASSWD, GROUP);
-    assert_named(&snap, &[CONTAINERFILE_ROW], &[AUDIT_ROW], &[HTML_ROW]);
+    assert_named(&snap, &[AUDIT_ROW], &[HTML_ROW]);
     for (label, root) in both_exports(&snap, false) {
         for file in ["Containerfile", "audit-report.md"] {
             let text = read(root.path(), file);

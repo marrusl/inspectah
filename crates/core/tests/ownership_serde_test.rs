@@ -247,11 +247,15 @@ fn t35_round_trips() {
                     path: "/run/appsvc".into(),
                     user: Some(name("appsvc")),
                     group: Some(name("appgrp")),
+                    refused_user: None,
+                    refused_group: None,
                 },
                 TmpfilesLine {
                     path: "/var/log/appsvc".into(),
                     user: Some(name("appsvc")),
                     group: Some(name("appsvc")),
+                    refused_user: None,
+                    refused_group: None,
                 },
             ],
         ),
@@ -261,6 +265,8 @@ fn t35_round_trips() {
                 path: "/run/shared".into(),
                 user: None,
                 group: Some(name("appgrp")),
+                refused_user: None,
+                refused_group: None,
             }],
         ),
     ]);
@@ -468,4 +474,45 @@ fn account_and_path_accessors() {
     for (path, want) in cases {
         assert_eq!(section.host_ownership(path), want, "{path}");
     }
+}
+
+/// A user or group field that names an account `AccountName` refuses is
+/// kept as host text, so a refused name in a fragment whose content the
+/// snapshot lacks still reaches the notice. `-`, a number and a `%`
+/// specifier name no account and are not kept. A line holding only a
+/// refused name is recorded, and the field is left out of the wire form
+/// when absent, so earlier schema-33 snapshots still load.
+#[test]
+fn tmpfiles_line_keeps_refused_names() {
+    let lines = TmpfilesLine::from_content(
+        "d /run/a 0750 -bad - -\nd /run/b 0750 appsvc bad;grp -\nd /run/c 0750 %U 1234 -\n",
+    );
+    let got: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            (
+                l.path.as_str(),
+                l.user.as_ref().map(AccountName::as_str),
+                l.refused_user.as_deref(),
+                l.group.as_ref().map(AccountName::as_str),
+                l.refused_group.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("/run/a", None, Some("-bad"), None, None),
+            ("/run/b", Some("appsvc"), None, None, Some("bad;grp")),
+        ]
+    );
+    let json = serde_json::to_value(&lines[0]).expect("serializes");
+    assert_eq!(
+        json,
+        serde_json::json!({"path": "/run/a", "refused_user": "-bad"})
+    );
+    let loaded: TmpfilesLine =
+        serde_json::from_str(r#"{"path": "/run/x", "user": "appsvc"}"#).expect("loads");
+    assert_eq!(loaded.refused_user, None);
+    assert_eq!(loaded.refused_group, None);
 }

@@ -196,6 +196,16 @@ tmpfiles names and directory accounts, `/var` fallbacks, refused paths).
 The accounts block, guards and overrides are their own lists, and the
 plan carries the section's ACL and capability `Detection`s whole (not
 filtered to carried paths) and whether `Image` puts local users in the
-image; the notice (`render/ownership_notice.rs`) reads all of them, and
-takes from the snapshot only the host owner, group and mode a row
-quotes.
+image; the notice (`render/ownership_notice.rs`) reads all of them and
+nothing else. The host owner, group and mode a row quotes travel in the
+plan too (`PlannedPath::host`, `NoticeRow::RefusedPath::host`,
+`VarLine::host`), so never reach for `snapshot.ownership` or
+`VarDirectory.ownership` from a notice. A numeric setuid or setgid file
+is listed with the host's full `uid:gid` and the names the scan
+recorded. A tmpfiles.d row says the image lacks the account only for a
+cause that settles it (`NotDelivered`, `Uncreatable`, `NotFound`); any
+other cause gets conditional wording, since the base or a package may
+still provide the account. The Containerfile carries the counts line
+alone, heading the Ownership section when that section has a line of its
+own and standing alone otherwise; no path or account name from the
+notice reaches it.

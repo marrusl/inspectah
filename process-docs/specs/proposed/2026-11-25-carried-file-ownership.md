@@ -196,8 +196,12 @@ pub struct OwnershipSection {
 }
 
 /// One line that names an account: the path it acts on, and its user
-/// and group fields where each is a valid `AccountName`. A numeric field
-/// is not one, and a line with neither is not recorded.
+/// and group fields where each is a valid `AccountName`. A field that
+/// names an account `AccountName` refuses is kept as host text in
+/// `refused_user` or `refused_group`, so the notice names it for a
+/// fragment whose content the snapshot lacks. A field naming no account
+/// (`-`, a number, a `%` specifier) is none of these, and a line with
+/// none of the four is not recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TmpfilesLine {
     pub path: String,
@@ -205,6 +209,10 @@ pub struct TmpfilesLine {
     pub user: Option<AccountName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<AccountName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_group: Option<String>,
 }
 
 /// What the host had at one image path.
@@ -878,7 +886,7 @@ The aggregate merge must consider exactly these snapshot keys:
 1. `ownership.paths`: map keyed by image path; values `PathRecord` (`kind`, `host`, `clamp`).
 2. `ownership.users`: map keyed by name; values `UserLookup` (`uid`, `primary_group`, `home`, `shell`, `source`, `declared_by`).
 3. `ownership.groups`: map keyed by name; values `GroupLookup` (`gid`, `source`, `declared_by`). `declared_by` is `{ file: SysusersFile, id: SysusersId }` on users and groups alike.
-4. `ownership.tmpfiles_accounts`: map keyed by fragment image path; values lists of `TmpfilesLine` (`path`, `user`, `group`), the lines of a carried tmpfiles.d fragment that name an account (Mark Russell, 2026-11-25).
+4. `ownership.tmpfiles_accounts`: map keyed by fragment image path; values lists of `TmpfilesLine` (`path`, `user`, `group`, and `refused_user` and `refused_group` holding a name `AccountName` refuses as host text), the lines of a carried tmpfiles.d fragment that name an account (Mark Russell, 2026-11-25).
 5. `ownership.acl` and `ownership.capabilities`: `Detection` (`paths`, `gaps[]` with `root`, `reason`, `host`). The merge takes the union of `paths` and the concatenation of `gaps`, setting each merged gap's `host` to the host it came from. A host that degraded keeps the paths every other host found, and the notice names both. Notice only.
 6. `storage.var_directories[].ownership`: `Ownership`.
 7. `users_groups.local_user_delivery` (§ 0): one value per aggregate, `provisioning` unless edited.
