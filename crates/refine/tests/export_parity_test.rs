@@ -430,3 +430,94 @@ fn excluded_items_absent_from_both_containerfile_and_export() {
         "export must not contain any repoless-packages/ files when all are excluded"
     );
 }
+
+/// § 7 parity for the accounts carried tmpfiles.d fragments name: a
+/// session imported from a bare snapshot, with no source tarball and so
+/// no unmanaged payloads, plans the same accounts as the CLI export,
+/// because the scan recorded each fragment's names in the snapshot.
+#[test]
+fn bare_snapshot_session_plans_fragment_accounts() {
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::ownership::{
+        AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership,
+        OwnershipSection, PathRecord, TmpfilesAccounts, UserLookup,
+    };
+    use inspectah_pipeline::render::ownership::{OwnershipPlan, SystemAccount};
+
+    const FRAGMENT: &str = "/usr/local/lib/tmpfiles.d/appsvc.conf";
+    let name = |s: &str| AccountName::parse(s).expect("valid name");
+    let root = || AccountRef::Named {
+        name: name("root"),
+        id: 0,
+    };
+    let mut ownership = OwnershipSection::default();
+    ownership.paths.insert(
+        Destination::new(FRAGMENT).expect("path"),
+        PathRecord::File {
+            host: Ownership::Recorded {
+                owner: root(),
+                group: root(),
+                mode: Mode::new(0o644).expect("mode"),
+            },
+            clamp: None,
+        },
+    );
+    ownership.users.insert(
+        name("appsvc"),
+        UserLookup::Found(HostUser {
+            uid: 985,
+            primary_group: AccountRef::Named {
+                name: name("appgrp"),
+                id: 990,
+            },
+            home: "/var/lib/appsvc".into(),
+            shell: "/sbin/nologin".into(),
+            source: AccountSource::LocalFiles,
+            declared_by: None,
+        }),
+    );
+    ownership.groups.insert(
+        name("appgrp"),
+        GroupLookup::Found(HostGroup {
+            gid: 990,
+            source: AccountSource::LocalFiles,
+            declared_by: None,
+        }),
+    );
+    ownership.tmpfiles_accounts.insert(
+        Destination::new(FRAGMENT).expect("path"),
+        TmpfilesAccounts {
+            users: [name("appsvc")].into(),
+            groups: [name("appgrp")].into(),
+        },
+    );
+    let mut snap = InspectionSnapshot::new();
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items: vec![UnmanagedFile {
+            path: FRAGMENT.into(),
+            file_type: FileType::Config,
+            disposition: FindingKind::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.ownership = Some(ownership);
+
+    let cli = OwnershipPlan::from_snapshot(&snap);
+    let text = snap.to_validated_json().expect("serializes");
+    let imported = InspectionSnapshot::load(&text).expect("loads");
+    let session = RefineSession::new(imported);
+    assert!(session.source_tarball_path().is_none());
+    let refine = OwnershipPlan::from_snapshot(&session.snapshot_projected());
+
+    let created: Vec<&str> = cli
+        .create
+        .iter()
+        .map(|a| match a {
+            SystemAccount::Group { name, .. } | SystemAccount::User { name, .. } => name.as_str(),
+        })
+        .collect();
+    assert_eq!(created, vec!["appgrp", "appsvc"]);
+    assert_eq!(refine, cli);
+}

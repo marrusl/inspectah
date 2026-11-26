@@ -157,6 +157,12 @@ pub struct OwnershipSection {
     /// the primary group of every recorded user.
     #[serde(default)]
     pub groups: BTreeMap<AccountName, GroupLookup>,
+    /// The accounts each carried tmpfiles.d fragment's lines name, keyed
+    /// by the fragment's image path, whatever its disposition: the
+    /// renderer takes a fragment's accounts only when the render carries
+    /// it, and an unmanaged fragment's content is not in the snapshot.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tmpfiles_accounts: BTreeMap<Destination, TmpfilesAccounts>,
     /// Paths with a POSIX ACL beyond the mode bits.
     pub acl: Detection,
     /// Paths with a file capability.
@@ -173,6 +179,17 @@ impl OwnershipSection {
             PathRecord::Symlink => None,
         }
     }
+}
+
+/// The account names one tmpfiles.d fragment's user and group fields
+/// hold. A field `AccountName` refuses (`-`, a number, a `%` specifier)
+/// is not recorded: a number needs no account.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TmpfilesAccounts {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub users: BTreeSet<AccountName>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub groups: BTreeSet<AccountName>,
 }
 
 /// What the host had at one image path.

@@ -184,10 +184,24 @@ pub struct OwnershipSection {
     /// the primary group of every recorded user.
     #[serde(default)]
     pub groups: BTreeMap<AccountName, GroupLookup>,
+    /// The accounts each carried tmpfiles.d fragment's lines name, keyed
+    /// by the fragment's image path, any disposition (§ 4.4).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tmpfiles_accounts: BTreeMap<Destination, TmpfilesAccounts>,
     /// Paths with a POSIX ACL beyond the mode bits (§ 4.6).
     pub acl: Detection,
     /// Paths with a file capability (§ 4.6).
     pub capabilities: Detection,
+}
+
+/// The names in one fragment's user and group fields, each a valid
+/// `AccountName`; a numeric field is not one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TmpfilesAccounts {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub users: BTreeSet<AccountName>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub groups: BTreeSet<AccountName>,
 }
 
 /// What the host had at one image path.
@@ -347,6 +361,7 @@ Whether an account is a local user, a system account or a directory account is n
 | `UnmanagedFile.provenance` | loses `uid`, `gid`, `permissions`. Their readers, `ownership_losses` and its uid/gid filter (`render/unmanaged_owners.rs:131`, `:473`), `crates/web/src/adapter.rs:497-499` and `crates/web/src/aggregate_handlers.rs:1518-1520`, read `ownership.paths` instead, in the same landing (§ 14). |
 | `VarDirectory` | `ownership: Ownership` replaces `mode`, `owner_name`, `group_name`, `owner_uid`, `owner_gid`. A provisioned directory with no recorded mode is `Unknown`. Their readers, `resolve_tmpfiles_ownership` and `mkdir_line` (`containerfile.rs:2606`, `:2761`), the report's `/var` rows (`render/report.rs:697`), refine's projection (`crates/refine/src/projection/reference.rs:567`) and the web adapter (`adapter.rs:1786`, `:2009`), read `ownership` instead, in the same landing. |
 | `WithheldConfigEntry` | unchanged. Withheld members never ship, whatever their mode, and are not recorded in `paths`. |
+| `OwnershipSection.tmpfiles_accounts` | new in schema 33. The snapshot holds no unmanaged content, and a refine session imported from a bare snapshot has no payloads, so the render cannot read an unmanaged fragment's lines; the scan records each fragment's names instead, and the resolver takes them only for a fragment the render carries (Mark Russell, 2026-11-25). |
 
 A directory is recorded only when it departs from `0755 root:root` or its `lstat` failed. An unrecorded directory is therefore `0755 root:root` on the host, which is what the tarball already writes.
 
@@ -445,7 +460,7 @@ A new `HostAccounts` index, built once per scan in the collect context and share
 After the inspectors and the recorder run, a pass in `finalize_cross_inspector` fills `users` and `groups` from the index:
 
 1. Every `Named` owner of a recorded `File` or `Directory` goes into `users`, and every `Named` group into `groups`.
-2. Every account name in the user and group fields of a carried tmpfiles.d fragment (config entries under `/etc/tmpfiles.d/`, unmanaged files under `/usr/local/lib/tmpfiles.d/`, any disposition) is looked up by name; no NSS answer is `NotFound`. A numeric field needs no account. A field `AccountName` refuses is not recorded, and the tmpfiles notice names its line, as today.
+2. Every account name in the user and group fields of a carried tmpfiles.d fragment (config entries under `/etc/tmpfiles.d/`, unmanaged files under `/usr/local/lib/tmpfiles.d/`, a fragment link read at its carried target, any disposition) is looked up by name; no NSS answer is `NotFound`. The same pass records the names under the fragment's path in `tmpfiles_accounts`, the link's own path for a link, so the render reads them for a carried fragment without its content (Mark Russell, 2026-11-25). A numeric field needs no account. A field `AccountName` refuses is not recorded, and the tmpfiles notice names its line, as today.
 3. Each `Found` user's primary gid goes into `groups` when it has a valid name; otherwise the user keeps `primary_group: Unnamed` and § 5.1 treats it as uncreatable.
 
 Accounts in the users inspector's range are recorded too: the resolver needs one table, and the users section's `serde_json::Value` entries do not hold the source.

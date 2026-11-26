@@ -11,7 +11,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{
     AccountRef, AccountSource, ClampReason, Detection, DetectionGap, GroupLookup, HostGroup,
     HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, STAT_NO_NAME,
-    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId, UserLookup,
+    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId, TmpfilesAccounts, UserLookup,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -239,10 +239,28 @@ fn t35_round_trips() {
         (name("lostgrp"), GroupLookup::NotFound),
     ]);
 
+    let tmpfiles_accounts = BTreeMap::from([
+        (
+            dest("/usr/local/lib/tmpfiles.d/appsvc.conf"),
+            TmpfilesAccounts {
+                users: BTreeSet::from([name("appsvc")]),
+                groups: BTreeSet::from([name("appgrp"), name("appsvc")]),
+            },
+        ),
+        (
+            dest("/etc/tmpfiles.d/groups-only.conf"),
+            TmpfilesAccounts {
+                users: BTreeSet::new(),
+                groups: BTreeSet::from([name("appgrp")]),
+            },
+        ),
+    ]);
+
     let section = OwnershipSection {
         paths,
         users,
         groups,
+        tmpfiles_accounts,
         acl: Detection {
             paths: BTreeSet::from(["/etc/appsvc/secret.conf".to_string()]),
             gaps: Vec::new(),
@@ -277,6 +295,17 @@ fn t35_round_trips() {
     assert_eq!(json["paths"]["/etc/drop"]["host"]["mode"], "7777");
     assert_eq!(json["paths"]["/etc/named.conf"]["host"]["mode"], "0000");
     assert!(json["paths"]["/etc/named.conf"].get("clamp").is_none());
+    let fragments = &json["tmpfiles_accounts"];
+    assert_eq!(
+        fragments["/usr/local/lib/tmpfiles.d/appsvc.conf"]["groups"],
+        serde_json::json!(["appgrp", "appsvc"])
+    );
+    assert!(
+        fragments["/etc/tmpfiles.d/groups-only.conf"]
+            .get("users")
+            .is_none(),
+        "an empty name set is left out"
+    );
 
     // The whole section also survives on a snapshot.
     let mut snap = InspectionSnapshot::new();
@@ -284,6 +313,21 @@ fn t35_round_trips() {
     let text = snap.to_validated_json().expect("serializes");
     let loaded = InspectionSnapshot::load(&text).expect("loads");
     assert_eq!(loaded.ownership, snap.ownership);
+}
+
+/// The per-fragment tmpfiles accounts are optional on the wire: a
+/// section without them loads empty and writes none back, and a name the
+/// token set refuses is a load error.
+#[test]
+fn tmpfiles_accounts_wire_form() {
+    let section: OwnershipSection =
+        serde_json::from_str(r#"{"acl": {}, "capabilities": {}}"#).expect("loads");
+    assert!(section.tmpfiles_accounts.is_empty());
+    assert!(round_trip(&section).get("tmpfiles_accounts").is_none());
+    assert!(
+        serde_json::from_str::<TmpfilesAccounts>(r#"{"users": ["app user"]}"#).is_err(),
+        "an account name with a space is a load error"
+    );
 }
 
 /// A `Destination` key loads in normal form: absolute, no trailing `/`.

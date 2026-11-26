@@ -22,7 +22,7 @@ use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::{FileType, UnmanagedFile};
 use inspectah_core::types::os::SystemType;
 use inspectah_core::types::ownership::{
-    AccountRef, HostUser, Ownership, OwnershipSection, PathRecord, UserLookup,
+    AccountRef, HostUser, Ownership, OwnershipSection, PathRecord, TmpfilesAccounts, UserLookup,
 };
 use inspectah_core::types::progress::{InspectorOutcome, ProgressEvent};
 use inspectah_core::types::storage::{
@@ -376,9 +376,17 @@ fn fill_ownership_accounts(
     for dir in var_directories {
         named.add_owner(&dir.ownership);
     }
-    // Step 2: the accounts carried tmpfiles.d lines name.
-    let unread = carried_tmpfiles_fragments(snapshot, executor, |content| {
-        named.add_tmpfiles_content(content);
+    // Step 2: the accounts carried tmpfiles.d lines name, kept per
+    // fragment too, so the renderer takes only the fragments it carries.
+    let unread = carried_tmpfiles_fragments(snapshot, executor, |fragment, content| {
+        let accounts = tmpfiles_accounts(content);
+        named.users.extend(accounts.users.iter().cloned());
+        named.groups.extend(accounts.groups.iter().cloned());
+        if let Ok(dest) = Destination::new(fragment) {
+            let entry = section.tmpfiles_accounts.entry(dest).or_default();
+            entry.users.extend(accounts.users);
+            entry.groups.extend(accounts.groups);
+        }
     });
 
     section.users = named
@@ -434,33 +442,35 @@ impl NamedAccounts {
             self.groups.insert(name.clone());
         }
     }
-
-    /// The user and group fields of each line of a tmpfiles.d fragment.
-    /// A field `AccountName` refuses (`-`, a numeric id, a `%`
-    /// specifier, a name the export may not write) is not recorded: a
-    /// number needs no account, and the tmpfiles notice names the rest.
-    fn add_tmpfiles_content(&mut self, content: &str) {
-        for entry in content.lines().filter_map(TmpfilesEntry::parse) {
-            let parse = |field: Option<String>| field.and_then(|f| AccountName::parse(&f).ok());
-            self.users.extend(parse(entry.user));
-            self.groups.extend(parse(entry.group));
-        }
-    }
 }
 
-/// Pass `visit` the content of every carried tmpfiles.d fragment, whatever
-/// its disposition: config entries under `/etc/tmpfiles.d/` from the
+/// The user and group fields of each line of a tmpfiles.d fragment.
+/// A field `AccountName` refuses (`-`, a numeric id, a `%` specifier, a
+/// name the export may not write) is not recorded: a number needs no
+/// account, and the tmpfiles notice names the rest.
+fn tmpfiles_accounts(content: &str) -> TmpfilesAccounts {
+    let mut accounts = TmpfilesAccounts::default();
+    for entry in content.lines().filter_map(TmpfilesEntry::parse) {
+        let parse = |field: Option<String>| field.and_then(|f| AccountName::parse(&f).ok());
+        accounts.users.extend(parse(entry.user));
+        accounts.groups.extend(parse(entry.group));
+    }
+    accounts
+}
+
+/// Pass `visit` the image path and content of every carried tmpfiles.d
+/// fragment, whatever its disposition: config entries under `/etc/tmpfiles.d/` from the
 /// captured content, and unmanaged files under
 /// `/usr/local/lib/tmpfiles.d/` read from the host, since the snapshot
 /// holds no unmanaged content. An unmanaged fragment that is a symlink
 /// is read at its target ([`carried_link_target`]) when the image holds
 /// that target too; otherwise systemd finds nothing behind the link and
-/// it names no account. Withheld entries never ship and are not read.
-/// Returns a warning for each unmanaged fragment the host would not give.
+/// it names no account; the path passed is the link's own. Withheld
+/// entries never ship and are not read. Returns a warning for each unmanaged fragment the host would not give.
 fn carried_tmpfiles_fragments(
     snapshot: &InspectionSnapshot,
     executor: &dyn Executor,
-    mut visit: impl FnMut(&str),
+    mut visit: impl FnMut(&str, &str),
 ) -> Vec<Warning> {
     let config = snapshot
         .config
@@ -470,7 +480,7 @@ fn carried_tmpfiles_fragments(
         .iter()
         .filter(|e| is_tmpfiles_fragment_in(&e.path, ETC_TMPFILES_PREFIX))
     {
-        visit(&entry.content);
+        visit(&entry.path, &entry.content);
     }
     let mut unread = Vec::new();
     let items = snapshot
@@ -486,7 +496,7 @@ fn carried_tmpfiles_fragments(
             match carried_link_target(item, items, config) {
                 Some(LinkTarget::Unmanaged(target)) => target,
                 Some(LinkTarget::Config(entry)) => {
-                    visit(&entry.content);
+                    visit(&item.path, &entry.content);
                     continue;
                 }
                 None => continue,
@@ -495,7 +505,7 @@ fn carried_tmpfiles_fragments(
             item
         };
         match executor.read_file(Path::new(&source.path)) {
-            Ok(content) => visit(&content),
+            Ok(content) => visit(&item.path, &content),
             Err(err) => unread.push(Warning {
                 inspector: ACCOUNTS_WARNING_SOURCE.into(),
                 message: format!(
@@ -545,7 +555,7 @@ fn carried_link_target<'a>(
 /// normalized lexically: `.` and empty components dropped, `..` removes
 /// the previous one and stays at `/`. A relative target is taken from
 /// the link's directory. `None` for an empty target.
-fn resolve_link_target(link: &str, target: &str) -> Option<String> {
+pub(crate) fn resolve_link_target(link: &str, target: &str) -> Option<String> {
     if target.is_empty() {
         return None;
     }
@@ -3292,7 +3302,41 @@ d /run/refused 0750 machine$ - -
             assert_eq!(found_user(&section, "appsvc").uid, 1001, "{path}");
             assert_found_group(&section, "appgrp");
             assert_primary_groups_recorded(&section);
+            // Kept per fragment, keyed by the fragment alone: the
+            // `.rpmsave` and the file outside the directory are not
+            // fragments, and the numeric line names no account.
+            assert_eq!(
+                fragment_accounts(&section),
+                vec![appsvc_fragment(path)],
+                "{path}"
+            );
         }
+    }
+
+    /// The per-fragment accounts as `(fragment, users, groups)`.
+    fn fragment_accounts(section: &OwnershipSection) -> Vec<(String, Vec<String>, Vec<String>)> {
+        let strings =
+            |names: &BTreeSet<AccountName>| names.iter().map(|n| n.as_str().to_string()).collect();
+        section
+            .tmpfiles_accounts
+            .iter()
+            .map(|(fragment, a)| {
+                (
+                    fragment.as_str().to_string(),
+                    strings(&a.users),
+                    strings(&a.groups),
+                )
+            })
+            .collect()
+    }
+
+    /// `FRAGMENT`'s accounts recorded at `fragment`.
+    fn appsvc_fragment(fragment: &str) -> (String, Vec<String>, Vec<String>) {
+        (
+            fragment.to_string(),
+            vec!["appsvc".into()],
+            vec!["appgrp".into()],
+        )
     }
 
     /// Spec § 4.5: the owners and groups the `/var` collector names go
@@ -3414,6 +3458,11 @@ d /run/refused 0750 machine$ - -
         assert!(unread.is_empty(), "{unread:?}");
         assert_eq!(names(&section.users), vec!["appsvc", "root"]);
         assert_eq!(names(&section.groups), vec!["appgrp", "appsvc", "root"]);
+        // Recorded at the link's own path, where systemd reads it.
+        assert_eq!(
+            fragment_accounts(&section),
+            vec![appsvc_fragment(FRAGMENT_LINK)]
+        );
     }
 
     /// A fragment link whose target the image does not hold names no
@@ -3429,6 +3478,7 @@ d /run/refused 0750 machine$ - -
         assert!(unread.is_empty(), "{unread:?}");
         assert!(section.users.is_empty(), "{:?}", section.users);
         assert!(section.groups.is_empty(), "{:?}", section.groups);
+        assert!(section.tmpfiles_accounts.is_empty());
     }
 
     /// An unmanaged fragment linking to `/etc/app/tmpfiles.conf`.
@@ -3457,6 +3507,10 @@ d /run/refused 0750 machine$ - -
         assert!(unread.is_empty(), "{unread:?}");
         assert_eq!(names(&section.users), vec!["appsvc"]);
         assert_eq!(names(&section.groups), vec!["appgrp", "appsvc"]);
+        assert_eq!(
+            fragment_accounts(&section),
+            vec![appsvc_fragment(FRAGMENT_LINK)]
+        );
     }
 
     /// A fragment linking to a withheld config entry names nothing,

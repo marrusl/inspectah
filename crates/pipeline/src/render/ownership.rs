@@ -24,9 +24,6 @@ use inspectah_core::types::ownership::{
     OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
     UserLookup,
 };
-use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
-};
 use inspectah_core::types::users::LocalUserDelivery;
 
 use super::configtree::{StagedFileKind, staged_writes, unmanaged_file_withheld};
@@ -34,6 +31,7 @@ use super::safety::{AccountName, ExportPath};
 use super::unmanaged::UnmanagedDestination;
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
 use super::var_dirs::{EffectiveBacking, effective_var_backing};
+use crate::collect::resolve_link_target;
 
 /// The staged-write kinds whose bytes come from a host file, so whose
 /// ownership the scan recorded. Generated content (cron units, the
@@ -46,10 +44,6 @@ const HOST_BYTE_KINDS: [StagedFileKind; 5] = [
     StagedFileKind::FirewallZone,
     StagedFileKind::DropIn,
 ];
-
-/// The tmpfiles.d directories a staged write can land in and systemd
-/// reads at boot.
-const CARRIED_TMPFILES_DIRS: [&str; 2] = [ETC_TMPFILES_PREFIX, USR_TMPFILES_PREFIX];
 
 /// Permission bits: owner, group and other.
 const PERMISSION_BITS: u16 = 0o777;
@@ -373,7 +367,6 @@ pub enum NoticeRow {
     /// A carried tmpfiles.d line names an account that falls back.
     TmpfilesFallback {
         file: Destination,
-        path: String,
         namespace: Namespace,
         name: AccountName,
         cause: FallbackCause,
@@ -382,7 +375,6 @@ pub enum NoticeRow {
     /// written, and skipped at boot if the directory is not reachable.
     TmpfilesDirectoryAccount {
         file: Destination,
-        path: String,
         namespace: Namespace,
         name: AccountName,
     },
@@ -467,12 +459,14 @@ impl OwnershipPlan {
         let mut resolver = Resolver::new(snap);
         let mut plan = Self::default();
 
-        for (dest, carried) in include_set(snap, resolver.section) {
+        let set = include_set(snap, resolver.section);
+        let carried: BTreeSet<Destination> = set.keys().cloned().collect();
+        for (dest, carried) in set {
             if let Some(path) = resolver.plan_path(&dest, carried) {
                 plan.paths.push(path);
             }
         }
-        resolver.tmpfiles_accounts(snap);
+        resolver.tmpfiles_accounts(snap, &carried);
         plan.var_lines = resolver.var_lines(snap);
 
         plan.create = resolver
@@ -986,52 +980,39 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The accounts each included tmpfiles.d fragment's lines name, each
-    /// placed like any subject (§ 5.7).
-    fn tmpfiles_accounts(&mut self, snap: &InspectionSnapshot) {
-        let staged = staged_writes(snap);
-        let fragments = staged.writes.iter().filter(|(dest, _)| {
-            CARRIED_TMPFILES_DIRS
+    /// The accounts each carried tmpfiles.d fragment's lines name, each
+    /// placed like any subject (§ 5.7). The scan recorded every
+    /// fragment's names; a fragment the render does not carry adds none.
+    fn tmpfiles_accounts(&mut self, snap: &InspectionSnapshot, carried: &BTreeSet<Destination>) {
+        let Some(section) = self.section else {
+            return;
+        };
+        for (fragment, accounts) in &section.tmpfiles_accounts {
+            if !fragment_carried(snap, fragment, carried) {
+                continue;
+            }
+            let names = accounts
+                .users
                 .iter()
-                .any(|dir| is_tmpfiles_fragment_in(dest.as_str(), dir))
-        });
-        for (dest, write) in fragments {
-            for line in write.content.lines() {
-                let Some(entry) = TmpfilesEntry::parse(line) else {
-                    continue;
-                };
-                for (namespace, field) in [
-                    (Namespace::User, entry.user.as_deref()),
-                    (Namespace::Group, entry.group.as_deref()),
-                ] {
-                    // `-`, a number and a specifier need no account; a name
-                    // the token set refuses is the tmpfiles notice's.
-                    let Some(name) = field
-                        .filter(|f| *f != "-" && !f.contains('%'))
-                        .filter(|f| !f.bytes().all(|b| b.is_ascii_digit()))
-                        .and_then(|f| AccountName::parse(f).ok())
-                    else {
-                        continue;
-                    };
-                    match self.resolve_name(namespace, &name, None) {
-                        Subject::Fallback(cause) => self.row(NoticeRow::TmpfilesFallback {
-                            file: dest.clone(),
-                            path: entry.path.clone(),
-                            namespace,
-                            name,
-                            cause,
-                        }),
-                        Subject::ByNumber {
-                            via: NumericVia::Directory,
-                            ..
-                        } => self.row(NoticeRow::TmpfilesDirectoryAccount {
-                            file: dest.clone(),
-                            path: entry.path.clone(),
-                            namespace,
-                            name,
-                        }),
-                        _ => {}
-                    }
+                .map(|n| (Namespace::User, n))
+                .chain(accounts.groups.iter().map(|n| (Namespace::Group, n)));
+            for (namespace, name) in names {
+                match self.resolve_name(namespace, name, None) {
+                    Subject::Fallback(cause) => self.row(NoticeRow::TmpfilesFallback {
+                        file: fragment.clone(),
+                        namespace,
+                        name: name.clone(),
+                        cause,
+                    }),
+                    Subject::ByNumber {
+                        via: NumericVia::Directory,
+                        ..
+                    } => self.row(NoticeRow::TmpfilesDirectoryAccount {
+                        file: fragment.clone(),
+                        namespace,
+                        name: name.clone(),
+                    }),
+                    _ => {}
                 }
             }
         }
@@ -1090,6 +1071,31 @@ impl<'a> Resolver<'a> {
         }
         lines
     }
+}
+
+/// Whether the render carries the tmpfiles.d fragment at `fragment`: it
+/// is in the include set (a staged write or an included unmanaged file),
+/// or it is an included unmanaged link whose target the render carries,
+/// so systemd reads the target's lines at the link's path.
+fn fragment_carried(
+    snap: &InspectionSnapshot,
+    fragment: &Destination,
+    carried: &BTreeSet<Destination>,
+) -> bool {
+    if carried.contains(fragment) {
+        return true;
+    }
+    snap.unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|f| {
+            f.file_type == FileType::Symlink
+                && f.disposition.is_included()
+                && unmanaged_file_withheld(f).is_none()
+        })
+        .filter(|f| Destination::new(&f.path).is_ok_and(|d| d == *fragment))
+        .filter_map(|f| resolve_link_target(&f.path, &f.link_target))
+        .any(|target| Destination::new(&target).is_ok_and(|t| carried.contains(&t)))
 }
 
 /// The fail-closed mode of a path whose ownership is not known.
@@ -1181,7 +1187,7 @@ mod tests {
     use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
     use inspectah_core::types::ownership::{
         AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, ModeClamp, PathRecord,
-        UserLookup,
+        TmpfilesAccounts, UserLookup,
     };
     use inspectah_core::types::storage::{StorageSection, VarDirectory};
     use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
@@ -1410,6 +1416,18 @@ mod tests {
                 );
                 self = self.system_group(&n, gid);
             }
+            self
+        }
+
+        /// The accounts the scan read from the fragment at `fragment`.
+        fn tmpfiles(mut self, fragment: &str, users: &[&str], groups: &[&str]) -> Self {
+            let accounts = TmpfilesAccounts {
+                users: users.iter().map(|u| name(u)).collect(),
+                groups: groups.iter().map(|g| name(g)).collect(),
+            };
+            self.section()
+                .tmpfiles_accounts
+                .insert(dest(fragment), accounts);
             self
         }
 
@@ -1734,6 +1752,7 @@ mod tests {
                         clamp: None,
                     },
                 )
+                .tmpfiles("/etc/tmpfiles.d/app.conf", &["appuser"], &["appuser"])
         };
         let provisioning = host().plan();
         assert!(provisioning.create.is_empty());
@@ -2226,7 +2245,9 @@ mod tests {
         host.section()
             .users
             .insert(name("ghost"), UserLookup::NotFound);
-        let plan = host.plan();
+        let plan = host
+            .tmpfiles("/etc/tmpfiles.d/ghost.conf", &["ghost"], &[])
+            .plan();
         let cause = FallbackCause::Uncreatable {
             name: name("svc4"),
             why: Uncreatable::PrimaryGroupUnnamed,
@@ -2238,12 +2259,94 @@ mod tests {
         }));
         assert!(plan.rows.contains(&NoticeRow::TmpfilesFallback {
             file: dest("/etc/tmpfiles.d/ghost.conf"),
-            path: "/var/lib/ghost".into(),
             namespace: Namespace::User,
             name: name("ghost"),
             cause: FallbackCause::NotFound(name("ghost")),
         }));
         assert!(plan.create.is_empty(), "{:?}", plan.create);
+    }
+
+    const UNMANAGED_FRAGMENT: &str = "/usr/local/lib/tmpfiles.d/appsvc.conf";
+
+    /// A host whose only reference to `appsvc:appgrp` is an unmanaged
+    /// tmpfiles.d fragment's content, which the scan recorded.
+    fn fragment_host() -> Host {
+        Host::new()
+            .system_user("appsvc", 985, named("appgrp", 990))
+            .system_group("appgrp", 990)
+            .tmpfiles(UNMANAGED_FRAGMENT, &["appsvc"], &["appgrp"])
+    }
+
+    fn appsvc_accounts() -> Vec<SystemAccount> {
+        vec![
+            SystemAccount::Group {
+                name: name("appgrp"),
+                gid: 990,
+            },
+            SystemAccount::User {
+                name: name("appsvc"),
+                uid: 985,
+                primary_group: name("appgrp"),
+                home: ExportPath::parse("/var/lib/appsvc").expect("path"),
+                shell: ExportPath::parse("/sbin/nologin").expect("path"),
+            },
+        ]
+    }
+
+    /// § 5.7 and T24's resolver half: an included unmanaged fragment's
+    /// accounts enter the accounts block; an excluded one adds nothing.
+    #[test]
+    fn unmanaged_fragment_accounts() {
+        let included = fragment_host()
+            .unmanaged(UNMANAGED_FRAGMENT, recorded(root(), root(), 0o644))
+            .plan();
+        assert_eq!(included.create, appsvc_accounts());
+
+        let mut excluded =
+            fragment_host().unmanaged(UNMANAGED_FRAGMENT, recorded(root(), root(), 0o644));
+        excluded
+            .snap
+            .unmanaged_files
+            .as_mut()
+            .expect("unmanaged")
+            .items[0]
+            .disposition = FindingKind::excluded();
+        let excluded = excluded.plan();
+        assert!(excluded.create.is_empty(), "{:?}", excluded.create);
+        assert!(excluded.rows.is_empty(), "{:?}", excluded.rows);
+
+        // An excluded config fragment adds nothing either.
+        let config = Host::new()
+            .system_user("appsvc", 985, named("appgrp", 990))
+            .system_group("appgrp", 990)
+            .config_excluded(
+                "/etc/tmpfiles.d/appsvc.conf",
+                recorded(root(), root(), 0o644),
+            )
+            .tmpfiles("/etc/tmpfiles.d/appsvc.conf", &["appsvc"], &["appgrp"])
+            .plan();
+        assert!(config.create.is_empty(), "{:?}", config.create);
+    }
+
+    /// A fragment that is an included unmanaged link names its target's
+    /// accounts only while the render carries the target.
+    #[test]
+    fn linked_unmanaged_fragment_accounts() {
+        const TARGET: &str = "/usr/local/share/app/tmpfiles.conf";
+        let host = |target_included: bool| {
+            let mut host = fragment_host()
+                .unmanaged_item(UNMANAGED_FRAGMENT, FileType::Symlink)
+                .record(UNMANAGED_FRAGMENT, PathRecord::Symlink)
+                .unmanaged(TARGET, recorded(root(), root(), 0o644));
+            let items = &mut host.snap.unmanaged_files.as_mut().expect("unmanaged").items;
+            items[0].link_target = "../../share/app/tmpfiles.conf".into();
+            if !target_included {
+                items[1].disposition = FindingKind::excluded();
+            }
+            host.plan()
+        };
+        assert_eq!(host(true).create, appsvc_accounts());
+        assert!(host(false).create.is_empty());
     }
 
     /// T14 (fallback half): a host name the token set refuses.

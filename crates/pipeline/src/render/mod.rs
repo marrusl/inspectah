@@ -642,11 +642,12 @@ mod tests {
 
         // `ownership`: no file content is read into it.
         let OwnershipSection {
-            paths: _,        // image paths, account names and ids, modes, a stat error
-            users: _,        // account names and ids, home, shell, source
-            groups: _,       // account names and ids, source, a sysusers.d file name
-            acl: _,          // image paths and tool errors
-            capabilities: _, // image paths and tool errors
+            paths: _,             // image paths, account names and ids, modes, a stat error
+            users: _,             // account names and ids, home, shell, source
+            groups: _,            // account names and ids, source, a sysusers.d file name
+            tmpfiles_accounts: _, // fragment image paths and account names
+            acl: _,               // image paths and tool errors
+            capabilities: _,      // image paths and tool errors
         } = OwnershipSection::default();
 
         // `selinux`.
