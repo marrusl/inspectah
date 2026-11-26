@@ -4,6 +4,7 @@
 //! and only the paths are kept: an ACL entry can name a directory user.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::Path;
 
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
@@ -15,6 +16,17 @@ const NOT_INSTALLED_EXIT: i32 = 127;
 
 /// The line `getfacl` opens each file's block with.
 const GETFACL_FILE_PREFIX: &str = "# file: ";
+
+/// The gap reason for a `getcap` line no single path can be read from.
+const AMBIGUOUS_GETCAP_LINE: &str =
+    "getcap printed a line whose path could not be told from its capabilities";
+
+/// The operators of a capability clause (`cap_to_text(3)`).
+const CAPABILITY_OPERATORS: [char; 3] = ['=', '+', '-'];
+
+/// What may follow a clause's names: its operators and the flags they
+/// set (effective, inheritable, permitted).
+const CAPABILITY_ACTION_BYTES: &[u8] = b"=+-eip";
 
 /// Paths under the carried roots with an ACL beyond the mode bits.
 pub fn detect_acls(exec: &dyn Executor) -> Detection {
@@ -34,6 +46,13 @@ enum Tool {
     Getcap,
 }
 
+/// The paths one run printed, and whether any line named none clearly.
+#[derive(Default)]
+struct Parsed {
+    paths: BTreeSet<String>,
+    ambiguous: bool,
+}
+
 impl Tool {
     fn command(self) -> &'static str {
         match self {
@@ -49,30 +68,52 @@ impl Tool {
         }
     }
 
-    fn paths(self, stdout: &str) -> impl Iterator<Item = String> + '_ {
-        stdout.lines().filter_map(move |line| match self {
-            Tool::Getfacl => line.strip_prefix(GETFACL_FILE_PREFIX).map(unescape_getfacl),
-            Tool::Getcap => getcap_path(line).map(str::to_string),
-        })
+    fn parse(self, exec: &dyn Executor, stdout: &str) -> Parsed {
+        let mut parsed = Parsed::default();
+        for line in stdout.lines() {
+            match self {
+                Tool::Getfacl => {
+                    if let Some(name) = line.strip_prefix(GETFACL_FILE_PREFIX) {
+                        parsed.paths.insert(unescape_getfacl(name));
+                    }
+                }
+                Tool::Getcap if line.trim().is_empty() => {}
+                Tool::Getcap => match getcap_path(exec, line) {
+                    Some(path) => {
+                        parsed.paths.insert(path.to_string());
+                    }
+                    None => parsed.ambiguous = true,
+                },
+            }
+        }
+        parsed
     }
 }
 
-/// Run `tool` once on each carried root the host has. A root with no
-/// such directory holds nothing to carry and is skipped. A failed run
-/// keeps whatever paths it printed and is a gap for that root.
+/// Run `tool` once on each carried root. Only a root the host reports
+/// absent (`NotFound`) is skipped, since it holds nothing to carry; a
+/// root whose metadata fails otherwise is still checked. A run that
+/// fails, writes to stderr, or prints a line no path can be read from is
+/// a gap for that root, and keeps the paths it did print.
 fn detect(exec: &dyn Executor, tool: Tool) -> Detection {
     let mut paths = BTreeSet::new();
     let mut gaps = Vec::new();
     for root in CARRIED_ROOTS {
-        if !exec.file_exists(Path::new(root)) {
+        if matches!(exec.symlink_metadata(Path::new(root)), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
             continue;
         }
         let result = exec.run(tool.command(), &tool.args(root));
-        paths.extend(tool.paths(&result.stdout));
-        if !result.success() {
+        let parsed = tool.parse(exec, &result.stdout);
+        paths.extend(parsed.paths);
+        let reasons: Vec<String> = failure_reason(tool, &result)
+            .into_iter()
+            .chain(parsed.ambiguous.then(|| AMBIGUOUS_GETCAP_LINE.to_string()))
+            .collect();
+        if !reasons.is_empty() {
             gaps.push(DetectionGap {
                 root: root.to_string(),
-                reason: failure_reason(tool, &result),
+                reason: reasons.join("; "),
                 host: None,
             });
         }
@@ -80,21 +121,25 @@ fn detect(exec: &dyn Executor, tool: Tool) -> Detection {
     Detection { paths, gaps }
 }
 
-/// Why a run failed: the tool is not installed, or its exit status and
-/// the first line it wrote to stderr.
-fn failure_reason(tool: Tool, result: &ExecResult) -> String {
+/// Why a run did not complete, if it did not: the tool is not installed,
+/// it exited non-zero, or it reported an error on stderr while exiting
+/// zero (getcap does so for a file it cannot read). Names the exit status
+/// where non-zero and the first line of stderr.
+fn failure_reason(tool: Tool, result: &ExecResult) -> Option<String> {
     let command = tool.command();
     if result.exit_code == NOT_INSTALLED_EXIT {
-        return format!("{command} is not installed");
+        return Some(format!("{command} is not installed"));
     }
     let first = result
         .stderr
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty());
-    match first {
-        Some(line) => format!("{command} exited {}: {line}", result.exit_code),
-        None => format!("{command} exited {}", result.exit_code),
+    match (result.success(), first) {
+        (true, None) => None,
+        (true, Some(line)) => Some(format!("{command} reported: {line}")),
+        (false, Some(line)) => Some(format!("{command} exited {}: {line}", result.exit_code)),
+        (false, None) => Some(format!("{command} exited {}", result.exit_code)),
     }
 }
 
@@ -130,18 +175,66 @@ fn unescape_getfacl(name: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The path on one `getcap` line. libcap 2.48 and later print
-/// `<path> <caps>`; earlier releases print `<path> = <caps>`. The
-/// capability text starts with `cap_` or `=` (all capabilities), so the
-/// path ends at the first space before either. A path that itself holds
-/// ` cap_` or ` =` is cut short; such names are not expected on a carried
-/// root, and the notice still points at the right directory.
-fn getcap_path(line: &str) -> Option<&str> {
-    let end = [" =", " cap_"]
-        .into_iter()
-        .filter_map(|separator| line.find(separator))
-        .min()?;
-    Some(&line[..end]).filter(|path| !path.is_empty())
+/// The path on one `getcap` line, or `None` when no single path can be
+/// read from it. libcap 2.48 and later print `<path> <caps>`; earlier
+/// releases print `<path> = <caps>`. getcap does not escape the path, so
+/// the line is read from the right: every split where all the words
+/// after a space are capability clauses (`cap_to_text(3)`) is a
+/// candidate. One candidate is the path; among several (a name whose
+/// last words read as clauses, or the older format's ` = `), the one
+/// candidate the host has is the path, and otherwise the line is
+/// ambiguous.
+fn getcap_path<'a>(exec: &dyn Executor, line: &'a str) -> Option<&'a str> {
+    let mut candidates = Vec::new();
+    let mut rest = line;
+    while let Some(space) = rest.rfind(' ') {
+        let (path, caps) = (&rest[..space], &line[space + 1..]);
+        if !caps.split(' ').all(is_capability_clause) {
+            break;
+        }
+        // `=` alone is an empty set, which getcap -r never lists.
+        if caps != "=" && !path.is_empty() {
+            candidates.push(path);
+        }
+        rest = path;
+    }
+    match candidates.as_slice() {
+        [only] => Some(only),
+        _ => {
+            let mut present = candidates
+                .into_iter()
+                .filter(|path| exec.symlink_metadata(Path::new(path)).is_ok());
+            match (present.next(), present.next()) {
+                (Some(path), None) => Some(path),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Whether `word` is one capability clause: an optional comma list of
+/// capability names (`cap_*`, `all` or a number), then one or more
+/// operators, each followed by any of the flags `e`, `i`, `p`.
+fn is_capability_clause(word: &str) -> bool {
+    let Some(at) = word.find(CAPABILITY_OPERATORS) else {
+        return false;
+    };
+    let (names, actions) = word.split_at(at);
+    let names_valid = names.is_empty()
+        || names.split(',').all(|name| {
+            name == "all"
+                || (!name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+                || name.strip_prefix("cap_").is_some_and(|rest| {
+                    !rest.is_empty()
+                        && rest
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                })
+        });
+    names_valid
+        && actions
+            .bytes()
+            .all(|b| CAPABILITY_ACTION_BYTES.contains(&b))
 }
 
 #[cfg(test)]
@@ -278,8 +371,9 @@ mod tests {
     }
 
     /// Both `getcap` formats: `path caps` (libcap 2.48 and later) and
-    /// `path = caps` (earlier), including the all-capabilities `=ep` and
-    /// a space in the path.
+    /// `path = caps` (earlier), the all-capabilities `=ep`, several
+    /// clauses, and a space in the path. Where more than one split reads
+    /// as path and capabilities, the one whose path the host has wins.
     #[test]
     fn getcap_output_formats() {
         let cases: [(&str, &[&str]); 5] = [
@@ -303,12 +397,140 @@ mod tests {
         ];
         for (stdout, expected) in cases {
             let exec = host()
+                .with_file("/usr/local/bin/ping", "")
+                .with_file("/usr/local/my tool", "")
                 .with_command("getcap -r /usr/local", ok(stdout))
                 .with_command_prefix("getcap ", ok(""));
             let caps = detect_capabilities(&exec);
             assert_eq!(caps.paths, paths(expected), "{stdout:?}");
-            assert!(caps.gaps.is_empty(), "{stdout:?}");
+            assert!(caps.gaps.is_empty(), "{stdout:?}: {:?}", caps.gaps);
         }
+    }
+
+    /// ` cap_` and ` =` inside a directory or file name stay part of the
+    /// path: the capability text is read from the right and validated.
+    #[test]
+    fn getcap_separators_inside_names_keep_the_whole_path() {
+        let cases = [
+            (
+                "/usr/local/app cap_notes/bin/helper cap_net_raw=ep",
+                "/usr/local/app cap_notes/bin/helper",
+            ),
+            (
+                "/usr/local/app =notes/bin/helper cap_net_raw=ep",
+                "/usr/local/app =notes/bin/helper",
+            ),
+            (
+                "/usr/local/bin/helper cap_notes cap_net_raw=ep",
+                "/usr/local/bin/helper cap_notes",
+            ),
+            (
+                "/usr/local/bin/helper =notes cap_net_raw=ep",
+                "/usr/local/bin/helper =notes",
+            ),
+        ];
+        for (line, expected) in cases {
+            let exec = host()
+                .with_command("getcap -r /usr/local", ok(&format!("{line}\n")))
+                .with_command_prefix("getcap ", ok(""));
+            let caps = detect_capabilities(&exec);
+            assert_eq!(caps.paths, paths(&[expected]), "{line:?}");
+            assert!(caps.gaps.is_empty(), "{line:?}: {:?}", caps.gaps);
+        }
+    }
+
+    /// A line whose path end cannot be told from its capabilities, or
+    /// that holds no capability text at all, is a gap for its root; the
+    /// root's other lines are kept. When exactly one candidate path
+    /// exists on the host, it is the path.
+    #[test]
+    fn an_ambiguous_getcap_line_is_a_gap() {
+        const AMBIGUOUS: &str = "/usr/local/bin/tool =ep cap_kill=ep";
+        let reason = "getcap printed a line whose path could not be told from its capabilities";
+        let stdout = format!("{AMBIGUOUS}\n/usr/local/bin/ok cap_chown=ep\nnot a getcap line\n");
+        let exec = host()
+            .with_command("getcap -r /usr/local", ok(&stdout))
+            .with_command_prefix("getcap ", ok(""));
+        let caps = detect_capabilities(&exec);
+        assert_eq!(caps.paths, paths(&["/usr/local/bin/ok"]));
+        assert_eq!(caps.gaps, vec![gap("/usr/local", reason)]);
+
+        let resolved = host()
+            .with_file("/usr/local/bin/tool =ep", "")
+            .with_command("getcap -r /usr/local", ok(&format!("{AMBIGUOUS}\n")))
+            .with_command_prefix("getcap ", ok(""));
+        let caps = detect_capabilities(&resolved);
+        assert_eq!(caps.paths, paths(&["/usr/local/bin/tool =ep"]));
+        assert!(caps.gaps.is_empty(), "{:?}", caps.gaps);
+    }
+
+    /// getcap reports a file it cannot read on stderr and still exits
+    /// zero: the root is a gap, and the paths it printed are kept.
+    /// getfacl is held to the same rule.
+    #[test]
+    fn an_error_on_stderr_with_exit_zero_is_a_gap() {
+        let exec = host()
+            .with_command(
+                "getcap -r /opt",
+                failed(
+                    0,
+                    "/opt/app/bin/probe cap_net_raw=ep\n",
+                    "Failed to get capabilities of file '/opt/app/bin/locked' (Permission denied)\n",
+                ),
+            )
+            .with_command_prefix("getcap ", ok(""))
+            .with_command(
+                "getfacl -R --skip-base --absolute-names /etc",
+                failed(0, "", "getfacl: /etc/app/x: Permission denied\n"),
+            )
+            .with_command_prefix("getfacl ", ok(""));
+        let caps = detect_capabilities(&exec);
+        assert_eq!(caps.paths, paths(&["/opt/app/bin/probe"]));
+        assert_eq!(
+            caps.gaps,
+            vec![gap(
+                "/opt",
+                "getcap reported: Failed to get capabilities of file \
+                 '/opt/app/bin/locked' (Permission denied)"
+            )]
+        );
+        let acl = detect_acls(&exec);
+        assert_eq!(
+            acl.gaps,
+            vec![gap(
+                "/etc",
+                "getfacl reported: getfacl: /etc/app/x: Permission denied"
+            )]
+        );
+    }
+
+    /// A root whose metadata cannot be read for any reason but its
+    /// absence is still checked, and the failing commands make it a gap
+    /// for both tools. `/opt` is not listed as a directory here: like
+    /// `Path::exists` on a real host, an existence test reads it as
+    /// absent, which is the case that must not skip it.
+    #[test]
+    fn an_inaccessible_root_is_a_gap_for_both_tools() {
+        let denied = failed(1, "", "/opt: Permission denied\n");
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec![])
+            .with_dir("/usr/local", vec![])
+            .with_metadata_error("/opt", std::io::ErrorKind::PermissionDenied)
+            .with_command(
+                "getfacl -R --skip-base --absolute-names /opt",
+                denied.clone(),
+            )
+            .with_command("getcap -r /opt", denied)
+            .with_command_prefix("getfacl ", ok(""))
+            .with_command_prefix("getcap ", ok(""));
+        assert_eq!(
+            detect_acls(&exec).gaps,
+            vec![gap("/opt", "getfacl exited 1: /opt: Permission denied")]
+        );
+        assert_eq!(
+            detect_capabilities(&exec).gaps,
+            vec![gap("/opt", "getcap exited 1: /opt: Permission denied")]
+        );
     }
 
     /// A command that fails part way keeps the paths it printed and still
