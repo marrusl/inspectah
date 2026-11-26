@@ -172,6 +172,19 @@ nothing else:
   override, no row. Nothing in the build acts on it, so nothing may be
   planned for it. There is no second resolver.
 
+## Refine reads, never writes
+
+Refine carries the `ownership` section through the session unchanged:
+no op writes it, and every edit reaches ownership only through the next
+render's plan. Its rows show the scan's record read-only. Config,
+repository, GPG key, firewall zone, drop-in and unmanaged rows each take
+`row_ownership(snap, path)` (`crates/refine/src/projection/reference.rs`),
+the record in `ownership.paths` at the row's own path, joined by
+`Destination` so an ostree scan's relative spelling finds it. The field
+is absent when the scan recorded nothing there. It is the host's record,
+not the plan's result: the image's owner, group and mode come from the
+plan and can differ (a fallback, a clamp).
+
 ## Where the notice reads
 
 A path's own facts are its `notes` (fallback per subject, clamp,

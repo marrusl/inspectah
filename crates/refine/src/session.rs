@@ -3730,6 +3730,7 @@ impl RefineSession {
                 kind,
                 owners,
                 export,
+                ownership: crate::projection::row_ownership(projected, dest.as_str()),
             });
         }
         out
@@ -5057,8 +5058,18 @@ pub fn render_refine_export(
     }
     // The unmanaged redaction notice, the line the scan prints, follows
     // for the same reason: there is at most one, so the cap never drops it.
-    if let Some(notice) = inspectah_pipeline::render::unmanaged::unmanaged_redaction_notice(snap) {
+    let redaction = inspectah_pipeline::render::unmanaged::unmanaged_redaction_notice(snap);
+    let after_redaction = after_rpm_va + usize::from(redaction.is_some());
+    if let Some(notice) = redaction {
         warnings.insert(after_rpm_va, notice);
+    }
+    // The ownership notice (§ 5.8), from the plan the Containerfile's
+    // ownership lines and the staged modes come from, follows it: also at
+    // most one.
+    if let Some(notice) =
+        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap).export_notice()
+    {
+        warnings.insert(after_redaction, notice);
     }
 
     // 2e. Extract payload files from source tarball for unmanaged files

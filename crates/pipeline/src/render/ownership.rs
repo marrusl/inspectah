@@ -36,6 +36,7 @@ use super::unmanaged::UnmanagedDestination;
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
 use super::var_dirs::{EffectiveBacking, effective_var_backing};
 use crate::collect::resolve_link_target;
+use crate::export_warning::ExportWarning;
 
 /// The staged-write kinds whose bytes come from a host file, so whose
 /// ownership the scan recorded. Generated content (cron units, the
@@ -593,6 +594,131 @@ impl OwnershipPlan {
             _ => None,
         });
         planned.chain(refused).collect()
+    }
+
+    /// The export's ownership notice, built from this plan: one
+    /// [`ExportWarning::notice`] counting each kind of fact the notice
+    /// reports (§ 5.8), in that section's order, or `None` when the plan
+    /// reports nothing. Counts only, so no host text reaches it. The
+    /// refine download sends it in `x-export-warnings`.
+    pub fn export_notice(&self) -> Option<ExportWarning> {
+        let notes = |pick: fn(&PathNote) -> bool| {
+            self.paths
+                .iter()
+                .filter(|p| p.notes.iter().any(pick))
+                .count()
+        };
+        let rows = |pick: fn(&NoticeRow) -> bool| self.rows.iter().filter(|r| pick(r)).count();
+        let var_fallbacks: BTreeSet<&str> = self
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                NoticeRow::VarFallback { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        let special_carried = self
+            .paths
+            .iter()
+            .filter(|p| p.special.setuid() || p.special.setgid())
+            .count();
+
+        let counts = [
+            (
+                notes(|n| matches!(n, PathNote::Fallback { .. })) + var_fallbacks.len(),
+                "path falling back to root for an owner or group",
+                "paths falling back to root for an owner or group",
+            ),
+            (
+                rows(|r| matches!(r, NoticeRow::TmpfilesFallback { .. })),
+                "tmpfiles.d line naming an account that falls back to root",
+                "tmpfiles.d lines naming an account that falls back to root",
+            ),
+            (
+                self.create.len(),
+                "account created at the source host's id",
+                "accounts created at the source host's ids",
+            ),
+            (
+                rows(|r| {
+                    matches!(
+                        r,
+                        NoticeRow::ProvisioningUser { .. } | NoticeRow::ProvisioningGroup { .. }
+                    )
+                }),
+                "account provisioning must create at the source host's id",
+                "accounts provisioning must create at the source host's ids",
+            ),
+            (
+                rows(|r| {
+                    matches!(
+                        r,
+                        NoticeRow::DirectoryAccount { .. }
+                            | NoticeRow::TmpfilesDirectoryAccount { .. }
+                    )
+                }),
+                "directory account placed by number",
+                "directory accounts placed by number",
+            ),
+            (
+                rows(|r| matches!(r, NoticeRow::NotDelivered { .. })),
+                "local account neither provisioning nor the image delivers",
+                "local accounts neither provisioning nor the image delivers",
+            ),
+            (
+                rows(|r| matches!(r, NoticeRow::Uncreatable { .. })),
+                "system user the build cannot create",
+                "system users the build cannot create",
+            ),
+            (
+                self.overrides.len(),
+                "package sysusers.d file overridden",
+                "package sysusers.d files overridden",
+            ),
+            (
+                rows(|r| matches!(r, NoticeRow::RefusedSysusersFile { .. })),
+                "sysusers.d declaration whose file name cannot be pinned",
+                "sysusers.d declarations whose file name cannot be pinned",
+            ),
+            (
+                special_carried,
+                "setuid or setgid file carried",
+                "setuid or setgid files carried",
+            ),
+            (
+                notes(|n| matches!(n, PathNote::NumericSpecial { .. })),
+                "setuid or setgid file owned by number",
+                "setuid or setgid files owned by number",
+            ),
+            (
+                notes(|n| matches!(n, PathNote::SpecialDropped { .. })),
+                "path losing setuid, setgid or sticky bits",
+                "paths losing setuid, setgid or sticky bits",
+            ),
+            (
+                notes(|n| matches!(n, PathNote::Clamped { .. })),
+                "world-writable path narrowed under /etc",
+                "world-writable paths narrowed under /etc",
+            ),
+            (
+                notes(|n| matches!(n, PathNote::WorldWritable)),
+                "world-writable path carried",
+                "world-writable paths carried",
+            ),
+            (
+                rows(|r| matches!(r, NoticeRow::RefusedPath { .. })),
+                "path kept root:root because no chown or chmod can name it",
+                "paths kept root:root because no chown or chmod can name them",
+            ),
+        ];
+        let clauses: Vec<String> = counts
+            .into_iter()
+            .filter(|(n, ..)| *n > 0)
+            .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+            .collect();
+        (!clauses.is_empty()).then(|| {
+            ExportWarning::notice(format!("Carried file ownership: {}.", clauses.join("; ")))
+        })
     }
 }
 
@@ -2918,5 +3044,68 @@ mod tests {
         assert!(plan.guards.is_empty(), "{:?}", plan.guards);
         assert!(plan.overrides.is_empty(), "{:?}", plan.overrides);
         assert!(plan.rows.is_empty(), "{:?}", plan.rows);
+    }
+
+    /// The export notice counts each kind of fact once per path or row,
+    /// in § 5.8's order, says nothing for a plan with nothing to report,
+    /// and counts a `/var` directory with two fallback subjects once.
+    #[test]
+    fn export_notice_counts_the_plan() {
+        assert_eq!(OwnershipPlan::default().export_notice(), None);
+
+        let fallback = PathNote::Fallback {
+            namespace: Namespace::Group,
+            cause: FallbackCause::OrphanId(4242),
+        };
+        let path = |p: &str, notes: Vec<PathNote>| PlannedPath {
+            path: ExportPath::parse(p).expect("path"),
+            kind: PlannedKind::File,
+            owner: Subject::Root,
+            group: Subject::Root,
+            mode: Mode::new(0o640).expect("mode"),
+            special: SpecialBits::of(Mode::new(0).expect("mode")),
+            notes,
+        };
+        let var_fallback = |namespace| NoticeRow::VarFallback {
+            path: "/var/lib/app".into(),
+            namespace,
+            cause: FallbackCause::StatFailed,
+        };
+        let plan = OwnershipPlan {
+            paths: vec![
+                path("/etc/a.conf", vec![fallback.clone(), fallback]),
+                path("/etc/b.conf", vec![PathNote::WorldWritable]),
+            ],
+            create: vec![
+                SystemAccount::Group {
+                    name: name("g1"),
+                    gid: 990,
+                },
+                SystemAccount::Group {
+                    name: name("g2"),
+                    gid: 991,
+                },
+            ],
+            rows: vec![
+                var_fallback(Namespace::User),
+                var_fallback(Namespace::Group),
+                NoticeRow::Uncreatable {
+                    name: name("svc"),
+                    why: Uncreatable::PrimaryGroupUnnamed,
+                },
+            ],
+            ..OwnershipPlan::default()
+        };
+        let notice = plan.export_notice().expect("a notice");
+        assert_eq!(
+            notice.kind(),
+            crate::export_warning::ExportWarningKind::Notice
+        );
+        assert_eq!(
+            notice.text(),
+            "Carried file ownership: 2 paths falling back to root for an owner or group; \
+             2 accounts created at the source host's ids; \
+             1 system user the build cannot create; 1 world-writable path carried."
+        );
     }
 }

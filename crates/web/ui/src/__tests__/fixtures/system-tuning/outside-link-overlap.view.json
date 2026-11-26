@@ -18,6 +18,21 @@
         "rpm_va_flags": null,
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {

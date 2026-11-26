@@ -69,6 +69,7 @@ fn plain_context_item_is_byte_identical() {
         advisory: None,
         unit_link: None,
         generated_timer: None,
+        ownership: None,
     };
     insta::assert_snapshot!(
         serde_json::to_string(&item).expect("ContextItem serializes"),

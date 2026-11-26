@@ -17,6 +17,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -40,6 +55,21 @@
         "rpm_va_flags": null,
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_unowned",
@@ -65,6 +95,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -88,6 +133,21 @@
         "rpm_va_flags": null,
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_unowned",
@@ -113,6 +173,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -136,6 +211,21 @@
         "rpm_va_flags": null,
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_unowned",
@@ -161,6 +251,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -184,6 +289,21 @@
         "rpm_va_flags": null,
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_unowned",
@@ -209,6 +329,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -232,6 +367,21 @@
         "rpm_va_flags": null,
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_unowned",
@@ -257,6 +407,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -280,6 +445,21 @@
         "rpm_va_flags": "S.5....T.",
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_modified",
@@ -305,6 +485,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -329,6 +524,21 @@
         "shadowed_by": "repositories",
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -352,6 +562,21 @@
         "rpm_va_flags": null,
         "shadowed_by": "repositories",
         "variant_selection": "Only"
+      },
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
       },
       "triage": {
         "primary_reason": "config_unowned",
@@ -696,6 +921,21 @@
           "section_id": "epel-debuginfo"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9"
       ]
@@ -714,6 +954,21 @@
           "section_id": "baseos"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg/RPM-GPG-KEY-company"
       ]
@@ -732,6 +987,21 @@
           "section_id": "custom"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg/RPM-GPG-KEY-custom"
       ]
@@ -750,6 +1020,21 @@
           "section_id": "dis"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg/RPM-GPG-KEY-dis"
       ]
@@ -768,6 +1053,21 @@
           "section_id": "rej"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg/RPM-GPG-KEY-notpgp"
       ]
@@ -791,6 +1091,21 @@
           "section_id": "b"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg//RPM-GPG-KEY-shared",
         "/etc/pki/rpm-gpg/RPM-GPG-KEY-shared"
@@ -809,6 +1124,21 @@
       },
       "kind": "gpg_key",
       "owners": [],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/pki/rpm-gpg/token=vendor"
       ]
@@ -827,6 +1157,21 @@
           "section_id": "a"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/a.repo"
       ]
@@ -845,6 +1190,21 @@
           "section_id": "b"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/b.repo"
       ]
@@ -863,6 +1223,21 @@
           "section_id": "baseos"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/company.repo"
       ]
@@ -881,6 +1256,21 @@
           "section_id": "custom"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/custom.repo"
       ]
@@ -899,6 +1289,21 @@
           "section_id": "dis"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/dis.repo"
       ]
@@ -922,6 +1327,21 @@
           "section_id": "epel-debuginfo"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/epel.repo"
       ]
@@ -939,6 +1359,21 @@
           "section_id": "rhel-9-for-x86_64-baseos-rpms"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/redhat.repo"
       ]
@@ -957,6 +1392,21 @@
           "section_id": "rej"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/reject.repo"
       ]
@@ -975,6 +1425,21 @@
           "section_id": "vend"
         }
       ],
+      "ownership": {
+        "host": {
+          "group": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "mode": "0644",
+          "owner": {
+            "id": 0,
+            "kind": "unnamed"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
       "recorded_paths": [
         "/etc/yum.repos.d/vend.repo"
       ]

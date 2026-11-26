@@ -51,7 +51,7 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let plan = plan_units(&snap, &staged);
     let withheld = WithheldIndex::new(&staged);
     let unit_states = unit_state_views(&snap, states, &plan);
-    let unit_dropins = drop_in_views(dropins, &withheld);
+    let unit_dropins = drop_in_views(&snap, dropins, &withheld);
     let mount_findings = mount_finding_views(&snap, &plan);
     let (manual_links, undetermined_installs) = link_finding_views(&snap, &plan);
     let default_target = default_target_view(&snap, &plan);
@@ -363,9 +363,13 @@ impl<'a> WithheldIndex<'a> {
     }
 }
 
-/// One view per drop-in row, with its parent's kind and, for an included
-/// row, why the export does not write its file.
-fn drop_in_views(dropins: Vec<RefinedDropIn>, withheld: &WithheldIndex<'_>) -> Vec<DropInView> {
+/// One view per drop-in row, with its parent's kind, its ownership record
+/// and, for an included row, why the export does not write its file.
+fn drop_in_views(
+    snap: &InspectionSnapshot,
+    dropins: Vec<RefinedDropIn>,
+    withheld: &WithheldIndex<'_>,
+) -> Vec<DropInView> {
     dropins
         .into_iter()
         .map(|RefinedDropIn { entry, triage }| {
@@ -377,11 +381,13 @@ fn drop_in_views(dropins: Vec<RefinedDropIn>, withheld: &WithheldIndex<'_>) -> V
                 .is_included()
                 .then(|| withheld.view(StagedFileKind::DropIn, &entry.path))
                 .flatten();
+            let ownership = super::row_ownership(snap, &entry.path);
             DropInView {
                 entry,
                 triage,
                 kind,
                 withheld,
+                ownership,
             }
         })
         .collect()

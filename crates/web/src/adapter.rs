@@ -184,6 +184,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 &d.entry.path,
                 inspectah_core::types::config::ConfigShadow::Units,
             ),
+            ownership: d.ownership.clone(),
         })
         .collect();
 
@@ -516,6 +517,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                                 .map(|w| w.withheld.clone())
                         })
                         .flatten(),
+                    ownership: inspectah_refine::projection::row_ownership(snap, &file.path),
                 });
             }
             let mut result: Vec<UnmanagedFileGroupDto> = groups
@@ -1414,6 +1416,7 @@ pub fn web_network_section(data: &RefNetwork) -> ReferenceSection {
                 zone.ports.join(" "),
                 zone.rich_rules.join(" ")
             ),
+            ownership: zone.ownership.clone(),
             ..Default::default()
         });
     }
@@ -2296,6 +2299,7 @@ mod tests {
                         primary_reason: TriageReason::ConfigUnowned,
                         annotations: Vec::new(),
                     },
+                    ownership: None,
                 })
                 .collect();
             // What a replayed stale SetInclude leaves behind.
@@ -2792,6 +2796,7 @@ mod tests {
                 services: vec!["ssh".into()],
                 ports: vec!["8080/tcp".into()],
                 rich_rules: vec![],
+                ownership: None,
             }],
             firewall_direct_rules: vec![RefFirewallDirectRule {
                 ipv: "ipv4".into(),

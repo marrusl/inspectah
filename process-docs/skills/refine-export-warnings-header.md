@@ -50,6 +50,17 @@ back). `render_refine_export` in `crates/refine/src/session.rs` returns:
   the same entry, and its clauses, `unmanaged_redaction_reasons`, are
   the 428 `sensitivity_summary` entries for those payloads, so the
   refusal, the header and the scan's line cannot drift.
+- `OwnershipPlan::export_notice` (`crates/pipeline/src/render/ownership.rs`):
+  one notice, right after the unmanaged redaction notice, when the
+  render's ownership plan reports anything (§ 5.8 of the carried-file
+  ownership spec): fallbacks, created and provisioned accounts, sysusers.d
+  overrides, special bits, world-writable paths, refused paths. It is
+  counts only, so no host text reaches the header, and it comes from the
+  same plan as the Containerfile's ownership lines and the staged modes.
+  A hand-made fixture whose carried files have no `ownership.paths`
+  record falls back on every one and so gets this notice; record the
+  paths when a test means to assert `[]`. An aggregate records no
+  ownership yet, so its export carries the notice for every carried file.
 - `not_verified_warning` (`session.rs`): one failure per included package that claimed
   a staged upload the export could not prove. Its `name.arch` is
   sanitized and cut to `NOT_VERIFIED_ID_MAX` (128) bytes.

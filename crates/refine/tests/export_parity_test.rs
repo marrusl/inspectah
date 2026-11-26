@@ -522,3 +522,375 @@ fn bare_snapshot_session_plans_fragment_accounts() {
     assert_eq!(created, vec!["appgrp", "appsvc"]);
     assert_eq!(refine, cli);
 }
+
+// ── Carried-file ownership through a refine session (§ 7) ────────────
+
+mod ownership {
+    use super::*;
+    use inspectah_core::traits::renderer::RenderContext;
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::config::{
+        ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
+    };
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::network::{FirewallZone, NetworkSection};
+    use inspectah_core::types::ownership::{
+        AccountRef, AccountSource, ClampReason, GroupLookup, HostGroup, Mode, ModeClamp, Ownership,
+        OwnershipSection, PathRecord,
+    };
+    use inspectah_core::types::rpm::RepoFile;
+    use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+    use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+    use inspectah_pipeline::export_warning::ExportWarningKind;
+    use inspectah_pipeline::render;
+    use inspectah_refine::types::{ItemId, RefinementOp};
+    use std::collections::BTreeMap;
+
+    const PRIVATE: &str = "/etc/app/private.conf";
+    const SHARED: &str = "/etc/app/shared.conf";
+    const WIDE: &str = "/etc/app/wide.conf";
+    const REPO: &str = "/etc/yum.repos.d/site.repo";
+    const GPG_KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-site";
+    const ZONE: &str = "/etc/firewalld/zones/public.xml";
+    const DROP_IN: &str = "/etc/systemd/system/sshd.service.d/override.conf";
+    const UNMANAGED: &str = "/opt/app/app.ini";
+    /// A system group the host resolves, which the accounts block creates.
+    const APP_GROUP: (&str, u32) = ("appgrp", 990);
+
+    fn name(s: &str) -> AccountName {
+        AccountName::parse(s).expect("valid name")
+    }
+
+    fn root() -> AccountRef {
+        AccountRef::Named {
+            name: name("root"),
+            id: 0,
+        }
+    }
+
+    fn app_group() -> AccountRef {
+        AccountRef::Named {
+            name: name(APP_GROUP.0),
+            id: APP_GROUP.1,
+        }
+    }
+
+    fn record(group: AccountRef, mode: u16, clamp: Option<ModeClamp>) -> PathRecord {
+        PathRecord::File {
+            host: Ownership::Recorded {
+                owner: root(),
+                group,
+                mode: Mode::new(mode).expect("mode"),
+            },
+            clamp,
+        }
+    }
+
+    fn config(path: &str) -> ConfigFileEntry {
+        ConfigFileEntry {
+            path: path.into(),
+            kind: ConfigFileKind::Unowned,
+            category: ConfigCategory::Other,
+            content: format!("# {path}\n"),
+            disposition: FindingKind::included(),
+            ..Default::default()
+        }
+    }
+
+    /// Carried config files at `0600` and `0640`, a world-writable one the
+    /// scan clamped, a repo file, a GPG key, a firewall zone, a drop-in and
+    /// an unmanaged file, each with its record in `ownership.paths`, and a
+    /// users section at the scan's delivery value.
+    fn scanned() -> InspectionSnapshot {
+        let mut ownership = OwnershipSection::default();
+        let clamp = ModeClamp {
+            mode: Mode::new(0o664).expect("mode"),
+            reason: ClampReason::WorldWritableUnderEtc,
+        };
+        for (path, record) in [
+            (PRIVATE, record(root(), 0o600, None)),
+            (SHARED, record(app_group(), 0o640, None)),
+            (WIDE, record(root(), 0o666, Some(clamp))),
+            (REPO, record(root(), 0o644, None)),
+            (GPG_KEY, record(root(), 0o644, None)),
+            (ZONE, record(root(), 0o640, None)),
+            (DROP_IN, record(root(), 0o600, None)),
+            (UNMANAGED, record(app_group(), 0o640, None)),
+        ] {
+            ownership
+                .paths
+                .insert(Destination::new(path).expect("path"), record);
+        }
+        ownership.groups.insert(
+            name(APP_GROUP.0),
+            GroupLookup::Found(HostGroup {
+                gid: APP_GROUP.1,
+                source: AccountSource::LocalFiles,
+                declared_by: None,
+            }),
+        );
+
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            files: [PRIVATE, SHARED, WIDE].into_iter().map(config).collect(),
+            ..Default::default()
+        });
+        snap.rpm = Some(RpmSection {
+            repo_files: vec![RepoFile {
+                path: REPO.into(),
+                content: format!(
+                    "[site]\nname=Site\nbaseurl=https://repo.example.com/\nenabled=1\ngpgcheck=1\ngpgkey=file://{GPG_KEY}\n"
+                ),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            gpg_keys: vec![RepoFile {
+                path: GPG_KEY.into(),
+                content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQENBF\n-----END PGP PUBLIC KEY BLOCK-----\n"
+                    .into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.network = Some(NetworkSection {
+            firewall_zones: vec![FirewallZone {
+                path: ZONE.into(),
+                name: "public".into(),
+                content: "<zone/>\n".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.units = Some(UnitSection {
+            drop_ins: vec![SystemdDropIn {
+                unit: "sshd.service".into(),
+                path: DROP_IN.into(),
+                content: "[Service]\nNice=5\n".into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: UNMANAGED.into(),
+                file_type: FileType::Config,
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.users_groups = Some(UserGroupSection::default());
+        snap.ownership = Some(ownership);
+        snap
+    }
+
+    /// The snapshot as a refine session imports it: through its JSON.
+    fn imported(snap: &InspectionSnapshot) -> RefineSession {
+        let text = snap.to_validated_json().expect("serializes");
+        RefineSession::new(InspectionSnapshot::load(&text).expect("loads"))
+    }
+
+    /// Every regular member of a tarball, by its path under the single
+    /// top-level directory, with its mode and content.
+    fn members(tarball: &Path) -> BTreeMap<String, (u32, Vec<u8>)> {
+        let file = std::fs::File::open(tarball).expect("the tarball opens");
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        let mut out = BTreeMap::new();
+        for entry in archive.entries().expect("entries") {
+            let mut entry = entry.expect("entry");
+            if entry.header().entry_type() != tar::EntryType::Regular {
+                continue;
+            }
+            let raw = entry.path().expect("path").to_string_lossy().to_string();
+            let path = raw.split_once('/').map_or(raw.clone(), |(_, p)| p.into());
+            let mode = entry.header().mode().expect("mode") & 0o7777;
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
+            out.insert(path, (mode, bytes));
+        }
+        out
+    }
+
+    fn cli_tarball(snap: &InspectionSnapshot, dir: &Path) -> std::path::PathBuf {
+        let staged = dir.join("scan");
+        render::render_all(snap, &RenderContext { target: None }, &staged).expect("render");
+        let tarball = dir.join("scan.tar.gz");
+        render::tarball::create_tarball(&staged, &tarball, "host").expect("pack");
+        tarball
+    }
+
+    fn refine_tarball(
+        session: &RefineSession,
+        dir: &Path,
+    ) -> (
+        std::path::PathBuf,
+        Vec<inspectah_pipeline::export_warning::ExportWarning>,
+    ) {
+        let tarball = dir.join("export.tar.gz");
+        let warnings = session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball)
+            .expect("the export writes");
+        (tarball, warnings)
+    }
+
+    fn snapshot_json(members: &BTreeMap<String, (u32, Vec<u8>)>) -> serde_json::Value {
+        let (_, bytes) = &members["inspection-snapshot.json"];
+        serde_json::from_slice(bytes).expect("the snapshot parses")
+    }
+
+    fn config_modes(members: &BTreeMap<String, (u32, Vec<u8>)>) -> BTreeMap<String, u32> {
+        members
+            .iter()
+            .filter(|(path, _)| path.starts_with("config/"))
+            .map(|(path, (mode, _))| (path.clone(), *mode))
+            .collect()
+    }
+
+    /// § 10.1 T12, single host: an unedited export of an imported snapshot
+    /// equals the CLI tarball in its Containerfile, its staged modes and
+    /// its `ownership` section, and § 0's switch is unchanged.
+    #[test]
+    fn t12_unedited_export_matches_tarball() {
+        let snap = scanned();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cli = members(&cli_tarball(&snap, dir.path()));
+        let (export, _) = refine_tarball(&imported(&snap), dir.path());
+        let refine = members(&export);
+
+        let text = |m: &BTreeMap<String, (u32, Vec<u8>)>| {
+            String::from_utf8(m["Containerfile"].1.clone()).expect("utf-8")
+        };
+        assert_eq!(text(&refine), text(&cli), "the Containerfiles differ");
+        assert!(
+            text(&cli).contains(&format!("chown -h root:{} {SHARED}", APP_GROUP.0)),
+            "the fixture's ownership block is the case under test:\n{}",
+            text(&cli)
+        );
+
+        let modes = config_modes(&cli);
+        assert_eq!(modes[&format!("config{PRIVATE}")], 0o600);
+        assert_eq!(modes[&format!("config{SHARED}")], 0o640);
+        assert_eq!(modes[&format!("config{WIDE}")], 0o664);
+        assert_eq!(config_modes(&refine), modes, "the staged modes differ");
+
+        let (cli_snap, refine_snap) = (snapshot_json(&cli), snapshot_json(&refine));
+        assert_eq!(refine_snap["ownership"], cli_snap["ownership"]);
+        assert!(cli_snap["ownership"]["paths"].as_object().is_some());
+        let delivery = |s: &serde_json::Value| s["users_groups"]["local_user_delivery"].clone();
+        assert_eq!(delivery(&refine_snap), delivery(&cli_snap));
+        assert_eq!(delivery(&cli_snap), "provisioning");
+    }
+
+    /// § 10.1 T16, refine half: a `0600` config file is a `0600` member of
+    /// the refine download.
+    #[test]
+    fn t16_refine_download_keeps_0600() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (export, _) = refine_tarball(&imported(&scanned()), dir.path());
+        let members = members(&export);
+        assert_eq!(members[&format!("config{PRIVATE}")].0, 0o600);
+        assert_eq!(members[&format!("drop-ins{DROP_IN}")].0, 0o600);
+    }
+
+    /// § 5.8: the refine download's `x-export-warnings` carries the
+    /// ownership notice the plan builds.
+    #[test]
+    fn export_warnings_carry_the_ownership_notice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let snap = scanned();
+        let (_, warnings) = refine_tarball(&imported(&snap), dir.path());
+        let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(&snap);
+        let notice = plan.export_notice().expect("the fixture's plan has notes");
+        assert_eq!(notice.kind(), ExportWarningKind::Notice);
+        assert_eq!(
+            notice.text(),
+            "Carried file ownership: 1 account created at the source host's id; \
+             1 world-writable path narrowed under /etc."
+        );
+        assert!(
+            warnings.contains(&notice),
+            "the ownership notice is missing: {warnings:?}"
+        );
+    }
+
+    /// § 7: each config, repository, GPG key, firewall zone, drop-in and
+    /// unmanaged row carries the scan's record at its own path, read-only.
+    #[test]
+    fn ownership_detail_projected() {
+        let snap = scanned();
+        let session = imported(&snap);
+        let recorded = |path: &str| {
+            snap.ownership.as_ref().expect("section").paths[&Destination::new(path).expect("path")]
+                .clone()
+        };
+
+        for path in [PRIVATE, SHARED, WIDE] {
+            let row = session
+                .view()
+                .config_files
+                .iter()
+                .find(|c| c.entry.path == path)
+                .unwrap_or_else(|| panic!("a config row at {path}"));
+            assert_eq!(row.ownership, Some(recorded(path)), "config row {path}");
+        }
+        for path in [REPO, GPG_KEY] {
+            let entry = session
+                .repo_owned()
+                .iter()
+                .find(|e| e.destination == path)
+                .unwrap_or_else(|| panic!("a repo-owned entry at {path}"));
+            assert_eq!(entry.ownership, Some(recorded(path)), "repo-owned {path}");
+        }
+        let zone = &session.reference().network.firewall_zones[0];
+        assert_eq!(zone.ownership, Some(recorded(ZONE)));
+        let drop_in = &session.decisions().unit_dropins[0];
+        assert_eq!(drop_in.ownership, Some(recorded(DROP_IN)));
+        assert_eq!(
+            inspectah_refine::projection::row_ownership(&session.snapshot_projected(), UNMANAGED),
+            Some(recorded(UNMANAGED))
+        );
+
+        // The clamp travels with the host mode, and a path with no record
+        // has no detail.
+        assert!(matches!(
+            recorded(WIDE),
+            PathRecord::File { clamp: Some(_), .. }
+        ));
+        assert_eq!(
+            inspectah_refine::projection::row_ownership(&snap, "/etc/app/absent.conf"),
+            None
+        );
+    }
+
+    /// § 7: refine never writes `ownership`. An include edit and the
+    /// delivery switch leave the session's section byte-equal to the
+    /// scan's. A guard: refine has no op that writes the section.
+    #[test]
+    fn refine_never_writes_ownership() {
+        let snap = scanned();
+        let mut session = imported(&snap);
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Config {
+                    path: SHARED.into(),
+                },
+                include: false,
+            })
+            .expect("the include edit applies");
+        session
+            .apply(RefinementOp::SetLocalUserDelivery {
+                delivery: LocalUserDelivery::Image,
+            })
+            .expect("the delivery switch applies");
+
+        let json = |s: &InspectionSnapshot| {
+            serde_json::to_string(&s.ownership).expect("the section serializes")
+        };
+        assert_eq!(json(&session.snapshot_projected()), json(&snap));
+        assert_eq!(json(session.snapshot()), json(&snap));
+    }
+}

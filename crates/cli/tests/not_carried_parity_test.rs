@@ -1454,9 +1454,19 @@ fn the_fleet_export_notices_the_unit_owners_its_merge_drops() {
     let aggregate_root = unpack(&aggregate, &dir.path().join("aggregate"));
     let session =
         inspectah_refine::tarball::from_tarball(&aggregate).expect("refine opens the aggregate");
+    // An aggregate records no ownership yet (the convergence spec merges
+    // it), so its carried files fall back, and the export says so after
+    // the owners notice.
+    let ownership = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
+        &session.snapshot_projected(),
+    )
+    .export_notice();
+    assert!(ownership.is_some(), "the aggregate carries a fallback");
     assert_eq!(
         export_warnings(&session),
-        vec![ExportWarning::notice(OWNERS_NOTICE)],
+        std::iter::once(ExportWarning::notice(OWNERS_NOTICE))
+            .chain(ownership)
+            .collect::<Vec<_>>(),
         "the refine export of the aggregate"
     );
     let refine_dir = dir.path().join("refine");

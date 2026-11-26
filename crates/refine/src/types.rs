@@ -4,6 +4,7 @@ use inspectah_core::types::FindingKind;
 use inspectah_core::types::aggregate::{AggregateSnapshotMeta, PrevalenceZone, RepoSourceEntry};
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::{FlatpakApp, QuadletUnit};
+use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::PackageEntry;
 use inspectah_core::types::units::{SystemdDropIn, UnitName, UnitStateChange};
 use inspectah_core::types::users::LocalUserDelivery;
@@ -444,6 +445,11 @@ pub struct RefinedPackage {
 pub struct RefinedConfig {
     pub entry: ConfigFileEntry,
     pub triage: TriageTag,
+    /// The scan's ownership record at the entry's path, read-only
+    /// ([`row_ownership`](crate::projection::row_ownership)). Absent when
+    /// the scan recorded none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<PathRecord>,
 }
 
 /// A classified service state change with triage assignment.
@@ -722,6 +728,11 @@ pub struct RepoOwnedEntry {
     /// for `export: no_owner`.
     pub owners: Vec<RepoOwner>,
     pub export: RepoOwnedExport,
+    /// The scan's ownership record at `destination`, read-only
+    /// ([`row_ownership`](crate::projection::row_ownership)). Absent when
+    /// the scan recorded none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<PathRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

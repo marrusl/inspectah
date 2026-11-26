@@ -3,6 +3,8 @@ use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigCategory;
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::selinux::{FcontextRule, ModuleOrigin};
 use inspectah_core::types::units::{UnitName, UnitState};
@@ -20,6 +22,17 @@ use super::types::{
     RefServices, RefStaticRoute, RefStorage, RefVarDirectory, RefVersionChangeItem,
     RefVersionChanges, ReferenceProjection, ScheduledSource, TimerUnitLink,
 };
+
+/// A carried row's read-only ownership detail (§ 7 of the carried-file
+/// ownership spec): the scan's record at the row's own `path` in
+/// `ownership.paths`, which holds the host owner, group and mode and the
+/// clamp. `None` when the scan recorded nothing there, or `path` is not
+/// an image path. Every row kind that shows the detail reads it here, and
+/// refine never writes the section, so the detail is what the scan saw.
+pub fn row_ownership(snap: &InspectionSnapshot, path: &str) -> Option<PathRecord> {
+    let dest = Destination::new(path).ok()?;
+    snap.ownership.as_ref()?.paths.get(&dest).cloned()
+}
 
 /// Project version changes from snapshot into reference format.
 ///
@@ -450,6 +463,7 @@ pub fn project_ref_network(snap: &InspectionSnapshot) -> RefNetwork {
             services: z.services.clone(),
             ports: z.ports.clone(),
             rich_rules: z.rich_rules.clone(),
+            ownership: row_ownership(snap, &z.path),
         })
         .collect();
 

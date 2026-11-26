@@ -17,6 +17,13 @@
         "rpm_va_flags": null,
         "variant_selection": "Only"
       },
+      "ownership": {
+        "host": {
+          "reason": "stat /etc/sysctl.d/50-x.conf: /etc/sysctl.d/50-x.conf",
+          "state": "unknown"
+        },
+        "kind": "file"
+      },
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {

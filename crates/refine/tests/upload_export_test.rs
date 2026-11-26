@@ -1550,6 +1550,41 @@ fn assert_every_staged_file_is_copied(tarball: &Path) {
 /// `openh264` from `epel-cisco-openh264`, a repo the host keeps disabled
 /// and whose `.repo` file the export carries, with its RPM in the host's
 /// dnf cache. Without an upload it installs from that repo.
+/// Record each carried repo file as the scan would, `0644 root:root`, so
+/// the export plans its ownership rather than falling back and sending
+/// the ownership notice these tests do not exercise.
+fn record_repo_files_as_root(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, PathRecord};
+
+    let root = || AccountRef::Named {
+        name: AccountName::parse("root").expect("valid name"),
+        id: 0,
+    };
+    let paths: Vec<String> = snap
+        .rpm
+        .iter()
+        .flat_map(|rpm| &rpm.repo_files)
+        .map(|f| f.path.clone())
+        .collect();
+    let section = snap.ownership.get_or_insert_with(Default::default);
+    for path in paths {
+        section.paths.insert(
+            Destination::new(&path).expect("an image path"),
+            PathRecord::File {
+                host: Ownership::Recorded {
+                    owner: root(),
+                    group: root(),
+                    mode: Mode::new(0o644).expect("mode"),
+                },
+                clamp: None,
+            },
+        );
+    }
+    snap
+}
+
 fn disabled_repo_snapshot(cache_path: &Path) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.rpm = Some(RpmSection {
@@ -1584,7 +1619,7 @@ fn disabled_repo_snapshot(cache_path: &Path) -> InspectionSnapshot {
         }],
         ..Default::default()
     });
-    snap
+    record_repo_files_as_root(snap)
 }
 
 /// An upload the export verifies wins over the disabled repo: the package
@@ -1696,7 +1731,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
         }],
         ..Default::default()
     });
-    snap
+    record_repo_files_as_root(snap)
 }
 
 fn set_include_bootstrap(h: &mut Harness, include: bool) {

@@ -8,7 +8,7 @@ use crate::types::{
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
-use inspectah_core::types::ownership::Ownership;
+use inspectah_core::types::ownership::{Ownership, PathRecord};
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
 use inspectah_core::types::storage::VarDirBacking;
 use inspectah_core::types::units::{
@@ -248,6 +248,9 @@ pub struct DropInView {
     pub kind: Option<String>,
     /// Present when the export does not write the file this row offers.
     pub withheld: Option<WithheldView>,
+    /// The scan's ownership record at the row's path, read-only
+    /// ([`row_ownership`](super::row_ownership)).
+    pub ownership: Option<PathRecord>,
 }
 
 /// An included config row whose file the export does not write.
@@ -625,6 +628,9 @@ pub struct RefFirewallZone {
     pub services: Vec<String>,
     pub ports: Vec<String>,
     pub rich_rules: Vec<String>,
+    /// The scan's ownership record at `path`, read-only
+    /// ([`row_ownership`](super::row_ownership)).
+    pub ownership: Option<PathRecord>,
 }
 
 #[derive(Debug, Clone)]

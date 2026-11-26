@@ -11,6 +11,7 @@ use inspectah_core::types::machine_state::{
     MachineStateMember, MachineStateReason, OverrideLevel, ProvisioningNotice, ProvisioningStep,
     RecreatedBy,
 };
+use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::sysctl::SysctlDir;
 use inspectah_core::types::units::UnitName;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
@@ -78,6 +79,11 @@ pub struct UnmanagedFileItemDto {
     /// or the row is excluded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<WithheldView>,
+    /// The scan's host ownership record at this row's path (owner,
+    /// group, mode and the clamp), read-only: no op writes it. Absent when
+    /// the scan recorded none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<PathRecord>,
 }
 
 /// Directory group for unmanaged files.
@@ -143,6 +149,11 @@ pub struct ContextItem {
     /// view's `generated_timers` and `declined_generated` are keyed by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generated_timer: Option<String>,
+    /// On a firewall zone row only: the scan's host ownership record at
+    /// the zone's path (owner, group, mode and the clamp), read-only.
+    /// Absent on every other row and when the scan recorded none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<PathRecord>,
 }
 
 /// The unit a scheduled timer row describes, so the row can link to the
@@ -298,6 +309,11 @@ pub struct DropInDecisionDto {
     /// so a `"units"` config row joins on its own `path`, an ostree
     /// scan's relative spelling included.
     pub config_paths: Vec<String>,
+    /// The scan's host ownership record at this row's path (owner,
+    /// group, mode and the clamp), read-only: no op writes it. Absent when
+    /// the scan recorded none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<PathRecord>,
 }
 
 /// A config row for the view response: the refined row as before, and

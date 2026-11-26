@@ -504,6 +504,7 @@ pub fn classify_configs(snap: &InspectionSnapshot) -> Vec<RefinedConfig> {
                     primary_reason: reason,
                     annotations,
                 },
+                ownership: crate::projection::row_ownership(snap, &entry.path),
             }
         })
         .collect();
