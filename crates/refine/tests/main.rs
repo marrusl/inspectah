@@ -27,6 +27,7 @@ mod export_contract_test;
 mod export_parity_test;
 mod gpgkey_reference_test;
 mod normalize_test;
+mod ownership_parity_test;
 mod repo_exclusion_carry_test;
 mod repo_index_test;
 mod serde_test;

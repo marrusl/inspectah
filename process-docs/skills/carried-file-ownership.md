@@ -227,3 +227,32 @@ still provide the account. The Containerfile carries the counts line
 alone, heading the Ownership section when that section has a line of its
 own and standing alone otherwise; no path or account name from the
 notice reaches it.
+
+## The contract matrix
+
+Spec § 10.1 runs end to end in `crates/pipeline/tests/ownership_contract_test.rs`,
+one row per T id, over snapshots `tests/ownership_support/mod.rs` builds:
+the real inspectors over a `MockExecutor` host, through the scan's own
+calls (`collect_shared`, the unmanaged walk, `finish_ownership`,
+`finish_scan`), then only refine or fleet-merge edits. Never hand-build
+an `ownership` section there. A new case adds files to `main_host()` and
+a row; refine's T12 parity (`crates/refine/tests/ownership_parity_test.rs`)
+picks it up through the same module.
+
+- The mock host needs what the collectors ask for: `test -L` answered for
+  every unmanaged link (the walk asks the command, not `lstat`), a
+  `systemctl list-unit-files` with a unit and a preset file for drop-ins,
+  a source repository for packages, and a baseline. Without a baseline,
+  refine excludes every package on import and an untouched export loses
+  the package block.
+- Refine re-applies its config and package defaults on import, so a
+  snapshot that carries include edits refine would reverse is not an
+  untouched-export parity case (backlog item
+  `inspectah-scan-tarball-and-refine-export-disagree-on-defaults`).
+- `inspectah build`'s extractor refuses an unmanaged link whose target is
+  absolute or holds `..` (backlog item
+  `inspectah-build-rejects-tarballs-with-unmanaged-symlinks`); extract an
+  export without links.
+- An aggregate's merged `ownership.paths` is empty until the convergence
+  spec merges it, so an aggregate exercises only detections and delivery,
+  never a recorded path's cause.

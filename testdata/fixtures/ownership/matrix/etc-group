@@ -1,0 +1,12 @@
+root:x:0:
+named:x:25:
+postgres:x:26:
+tmpgrp:x:982:
+refsvc:x:983:
+appsvc:x:985:
+appgrp:x:990:appsvc
+app:x:991:
+batchgrp:x:993:
+appuser:x:1001:
+appweird:x:1005:
+localgrp:x:1050:

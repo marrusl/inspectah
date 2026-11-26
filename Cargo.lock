@@ -1069,6 +1069,7 @@ name = "inspectah-refine"
 version = "0.9.0-beta.8"
 dependencies = [
  "flate2",
+ "inspectah-collect",
  "inspectah-core",
  "inspectah-pipeline",
  "rustix",

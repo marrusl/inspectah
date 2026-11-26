@@ -1,0 +1,13 @@
+root:x:0:0:root:/root:/bin/bash
+named:x:25:25:Named:/var/named:/sbin/nologin
+postgres:x:26:26:PostgreSQL:/var/lib/pgsql:/bin/bash
+appsvc:x:985:985::/var/lib/appsvc:/sbin/nologin
+batchsvc:x:986:993::/var/lib/batchsvc:/sbin/nologin
+svclocal:x:987:1050::/var/lib/svclocal:/sbin/nologin
+svcdir:x:988:60001::/var/lib/svcdir:/sbin/nologin
+nogrpsvc:x:989:5555::/var/lib/nogrpsvc:/sbin/nologin
+appwork:x:984:990::/var/lib/appwork:/sbin/nologin
+refsvc:x:983:983::/var/lib/refsvc:/sbin/nologin
+tmpsvc:x:982:982::/var/lib/tmpsvc:/sbin/nologin
+appuser:x:1001:1001::/home/appuser:/bin/bash
+appweird:x:1005:1005::/home/app weird:/bin/bash
