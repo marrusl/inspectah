@@ -25,7 +25,8 @@ use inspectah_core::types::ownership::{
     TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
+    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
+    is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::users::LocalUserDelivery;
 
@@ -323,12 +324,26 @@ pub struct SysusersOverride {
     pub groups: BTreeSet<AccountName>,
 }
 
+/// Whether a `/var` line provisions its directory or only proposes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarLineKind {
+    /// The export provisions the directory: an active `d` line. Its
+    /// accounts are planned, guarded and reported like any subject's.
+    Provision,
+    /// The export cannot tell whether the base creates the directory
+    /// (`Unresolved`): a commented `#d` line the operator may uncomment.
+    /// Its subjects resolve by the same rules, but it plans no account,
+    /// no guard and no row, because nothing in the build acts on it.
+    Advisory,
+}
+
 /// The owner, group and mode of one `inspectah-var.conf` line, for a
-/// `/var` directory the export provisions.
+/// `/var` directory the export provisions or proposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VarLine {
     /// The directory as the scan recorded it; the renderer proves it.
     pub path: String,
+    pub kind: VarLineKind,
     /// The line's mode, special bits included.
     pub mode: Mode,
     pub owner: Subject,
@@ -422,7 +437,8 @@ pub struct OwnershipPlan {
     pub guards: Vec<NumericGuard>,
     /// Package-declared accounts with an unpinned id, one per file.
     pub overrides: Vec<SysusersOverride>,
-    /// Owner and group fields for `inspectah-var.conf`.
+    /// Mode, owner and group for each `inspectah-var.conf` line, active
+    /// and advisory.
     pub var_lines: Vec<VarLine>,
     /// Rows not tied to one planned path; a planned path's own rows are
     /// its `notes`.
@@ -446,6 +462,7 @@ enum Carried<'a> {
 }
 
 /// A system user's entry in the accounts block, before ordering.
+#[derive(Clone)]
 struct PlannedSystemUser {
     uid: u32,
     primary_group: AccountName,
@@ -464,6 +481,16 @@ struct Resolver<'a> {
     /// Every custom group the section lists, and every listed user's own
     /// same-named primary group.
     local_groups: BTreeSet<&'a str>,
+    create_groups: BTreeMap<AccountName, u32>,
+    create_users: BTreeMap<AccountName, PlannedSystemUser>,
+    guards: BTreeSet<NumericGuard>,
+    overrides: BTreeMap<String, SysusersOverride>,
+    rows: Vec<NoticeRow>,
+}
+
+/// Everything resolving a subject may add to the plan, saved so an
+/// advisory line can resolve its subjects and leave no trace.
+struct Decisions {
     create_groups: BTreeMap<AccountName, u32>,
     create_users: BTreeMap<AccountName, PlannedSystemUser>,
     guards: BTreeSet<NumericGuard>,
@@ -607,6 +634,24 @@ impl<'a> Resolver<'a> {
             overrides: BTreeMap::new(),
             rows: Vec::new(),
         }
+    }
+
+    fn checkpoint(&self) -> Decisions {
+        Decisions {
+            create_groups: self.create_groups.clone(),
+            create_users: self.create_users.clone(),
+            guards: self.guards.clone(),
+            overrides: self.overrides.clone(),
+            rows: self.rows.clone(),
+        }
+    }
+
+    fn rollback(&mut self, saved: Decisions) {
+        self.create_groups = saved.create_groups;
+        self.create_users = saved.create_users;
+        self.guards = saved.guards;
+        self.overrides = saved.overrides;
+        self.rows = saved.rows;
     }
 
     fn row(&mut self, row: NoticeRow) {
@@ -1055,8 +1100,8 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// One line per `/var` directory the export provisions, in
-    /// `storage.var_directories` order (§ 5.6).
+    /// One line per `/var` directory the export provisions or proposes,
+    /// in `storage.var_directories` order (§ 5.6); the renderer sorts.
     fn var_lines(&mut self, snap: &InspectionSnapshot) -> Vec<VarLine> {
         let Some(storage) = &snap.storage else {
             return Vec::new();
@@ -1067,46 +1112,64 @@ impl<'a> Resolver<'a> {
             .iter()
             .zip(effective_var_backing(snap))
         {
-            if !matches!(outcome.outcome, EffectiveBacking::Provision { .. }) {
-                continue;
-            }
-            let line = match &dir.ownership {
-                Ownership::Recorded { owner, group, mode } => {
-                    let owner = self.resolve(Namespace::User, owner);
-                    let group = self.resolve(Namespace::Group, group);
-                    let (bits, special, _) =
-                        image_bits(PlannedKind::Directory, *mode, &owner, &group);
-                    VarLine {
-                        path: dir.path.clone(),
-                        mode: mode_of(bits | special.bits()),
-                        owner,
-                        group,
-                        create_only: false,
-                    }
-                }
-                Ownership::Unknown { .. } => VarLine {
-                    path: dir.path.clone(),
-                    mode: mode_of(UNKNOWN_DIR_MODE),
-                    owner: Subject::Fallback(FallbackCause::StatFailed),
-                    group: Subject::Fallback(FallbackCause::StatFailed),
-                    create_only: true,
-                },
+            let kind = match outcome.outcome {
+                EffectiveBacking::Provision { .. } => VarLineKind::Provision,
+                EffectiveBacking::Unresolved { .. } => VarLineKind::Advisory,
+                EffectiveBacking::Carried => continue,
             };
-            for (namespace, subject) in [
-                (Namespace::User, &line.owner),
-                (Namespace::Group, &line.group),
-            ] {
-                if let Subject::Fallback(cause) = subject {
-                    self.row(NoticeRow::VarFallback {
-                        path: line.path.clone(),
-                        namespace,
-                        cause: cause.clone(),
-                    });
-                }
+            let saved = (kind == VarLineKind::Advisory).then(|| self.checkpoint());
+            let line = self.var_line(dir, kind);
+            match saved {
+                Some(saved) => self.rollback(saved),
+                None => self.var_fallback_rows(&line),
             }
             lines.push(line);
         }
         lines
+    }
+
+    /// The line's mode and subjects: recorded ownership through the
+    /// resolver and § 5.4's bits, or the create-only fallback.
+    fn var_line(&mut self, dir: &VarDirectory, kind: VarLineKind) -> VarLine {
+        match &dir.ownership {
+            Ownership::Recorded { owner, group, mode } => {
+                let owner = self.resolve(Namespace::User, owner);
+                let group = self.resolve(Namespace::Group, group);
+                let (bits, special, _) = image_bits(PlannedKind::Directory, *mode, &owner, &group);
+                VarLine {
+                    path: dir.path.clone(),
+                    kind,
+                    mode: mode_of(bits | special.bits()),
+                    owner,
+                    group,
+                    create_only: false,
+                }
+            }
+            Ownership::Unknown { .. } => VarLine {
+                path: dir.path.clone(),
+                kind,
+                mode: mode_of(UNKNOWN_DIR_MODE),
+                owner: Subject::Fallback(FallbackCause::StatFailed),
+                group: Subject::Fallback(FallbackCause::StatFailed),
+                create_only: true,
+            },
+        }
+    }
+
+    /// A `VarFallback` row for each subject of `line` that falls back.
+    fn var_fallback_rows(&mut self, line: &VarLine) {
+        for (namespace, subject) in [
+            (Namespace::User, &line.owner),
+            (Namespace::Group, &line.group),
+        ] {
+            if let Subject::Fallback(cause) = subject {
+                self.row(NoticeRow::VarFallback {
+                    path: line.path.clone(),
+                    namespace,
+                    cause: cause.clone(),
+                });
+            }
+        }
     }
 }
 
@@ -1252,7 +1315,7 @@ mod tests {
         AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, ModeClamp, PathRecord,
         TmpfilesLine, UserLookup,
     };
-    use inspectah_core::types::storage::{StorageSection, VarDirectory};
+    use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
     use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
     use serde_json::json;
 
@@ -2678,5 +2741,92 @@ mod tests {
             namespace: Namespace::User,
             cause: FallbackCause::StatFailed,
         }));
+    }
+
+    /// § 5.6: an `Unresolved` directory gets an advisory line whose
+    /// subjects resolve by the same rules, but it plans no account, no
+    /// guard and no row.
+    #[test]
+    fn advisory_var_lines_plan_nothing() {
+        let mut host = Host::new()
+            .system_user("appsvc", 985, named("appsvc", 985))
+            .system_group("appsvc", 985)
+            .host_user(
+                "jdoe",
+                1_234_567,
+                named("jdoe", 1_234_567),
+                AccountSource::Directory,
+            )
+            .host_group("jdoe", 1_234_567, AccountSource::Directory);
+        let unresolved = |path: &str, ownership: Ownership| VarDirectory {
+            path: path.into(),
+            backing: Some(VarDirBacking::RpmOwned {
+                package: "vendor-dirs".into(),
+            }),
+            ownership,
+        };
+        host.snap.storage = Some(StorageSection {
+            var_directories: vec![
+                unresolved(
+                    "/var/lib/app",
+                    recorded(named("appsvc", 985), named("appsvc", 985), 0o750),
+                ),
+                unresolved(
+                    "/var/lib/dirsvc",
+                    recorded(named("jdoe", 1_234_567), named("jdoe", 1_234_567), 0o750),
+                ),
+                unresolved("/var/lib/unread", unknown()),
+            ],
+            ..Default::default()
+        });
+        let plan = host.plan();
+        let fields: Vec<(&str, VarLineKind, String, String, String, bool)> = plan
+            .var_lines
+            .iter()
+            .map(|l| {
+                (
+                    l.path.as_str(),
+                    l.kind,
+                    l.mode.to_string(),
+                    l.owner.tmpfiles_field(),
+                    l.group.tmpfiles_field(),
+                    l.create_only,
+                )
+            })
+            .collect();
+        let advisory = VarLineKind::Advisory;
+        assert_eq!(
+            fields,
+            vec![
+                (
+                    "/var/lib/app",
+                    advisory,
+                    "0750".into(),
+                    "appsvc".into(),
+                    "appsvc".into(),
+                    false
+                ),
+                (
+                    "/var/lib/dirsvc",
+                    advisory,
+                    "0750".into(),
+                    "1234567".into(),
+                    "1234567".into(),
+                    false
+                ),
+                (
+                    "/var/lib/unread",
+                    advisory,
+                    "0700".into(),
+                    "root".into(),
+                    "root".into(),
+                    true
+                ),
+            ]
+        );
+        assert!(plan.create.is_empty(), "{:?}", plan.create);
+        assert!(plan.guards.is_empty(), "{:?}", plan.guards);
+        assert!(plan.overrides.is_empty(), "{:?}", plan.overrides);
+        assert!(plan.rows.is_empty(), "{:?}", plan.rows);
     }
 }

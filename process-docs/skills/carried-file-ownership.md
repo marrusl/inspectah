@@ -143,7 +143,8 @@ right after the users block, from the plan alone:
 `/usr/lib/tmpfiles.d/inspectah-var.conf`, never as image content: bootc
 unpacks `/var` content at install only, while a `d` line sets owner and
 mode on every boot. `var_conf` (`render/containerfile.rs`) writes one line
-per provisioned directory from the plan's `var_lines`, and nothing else:
+per provisioned or unresolved directory from the plan's `var_lines`, and
+nothing else:
 
 - **Sorted by path**, so a kept parent precedes its leaf
   (`/var/lib/pgsql` before `/var/lib/pgsql/data`). The plan keeps scan
@@ -159,11 +160,13 @@ per provisioned directory from the plan's `var_lines`, and nothing else:
   each field only when the line creates the directory, so a fresh install
   gets `0700 root:root` and an existing directory keeps its owner. It is
   never a `RUN mkdir`, and its fallback is a `VarFallback` row.
-- **`Unresolved` stays out of the plan.** The export does not provision
-  such a directory, so the plan creates no account for it; its commented
-  `#d` line takes fields from `resolve_tmpfiles_ownership`, which names an
-  account only when the users block or a carried package's scriptlets
-  create it, and writes `root` otherwise.
+- **`Unresolved` lines are advisory.** The export cannot tell whether the
+  base creates such a directory, so its line is a commented `#d` the
+  operator may uncomment. It is still a plan line (`VarLineKind::Advisory`)
+  resolved by the same subject and mode code, but the resolver rolls back
+  everything resolving it added: no account to create, no guard, no
+  override, no row. Nothing in the build acts on it, so nothing may be
+  planned for it. There is no second resolver.
 
 ## Where the notice reads
 

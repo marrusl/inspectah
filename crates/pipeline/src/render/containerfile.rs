@@ -21,7 +21,6 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
-use inspectah_core::types::ownership::{AccountRef, Mode, Ownership};
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::repo::parse_repo_sections;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
@@ -39,18 +38,17 @@ use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
     Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, PlannedPath,
-    Subject, SystemAccount, SysusersOverride, VarLine,
+    Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
-    BareWord, CopyToken, ExportPath, ExportToken, double_quoted_word_refusal, is_shell_operand,
+    BareWord, CopyToken, ExportPath, double_quoted_word_refusal, is_shell_operand,
     is_valid_tuned_profile, operand_refusal, sanitize_shell_value, shell_operand_refusal,
 };
 use super::unit_plan::{
     GeneratedSource, OmissionReason, declined_line, generated_unit_name, is_package_installable,
     manual_follow_up_line, plan_units, systemctl_lines, unit_state_lines,
 };
-use super::users::ContainerfileUserPlan;
 use super::var_dirs::{EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing};
 
 /// Human-readable label for a `DegradationReason`.
@@ -276,7 +274,7 @@ fn render_containerfile_inner(
 
     // 12b. /var directory provisioning (tmpfiles.d)
     let tmpfiles_staged = var_conf(snap, &ownership).is_some();
-    lines.extend(var_dir_section_lines(snap, tmpfiles_staged));
+    lines.extend(var_dir_section_lines(snap, &ownership, tmpfiles_staged));
 
     // 13. Epilogue
     lines.extend(tmpfiles_lines());
@@ -2497,42 +2495,15 @@ enum PackageAccounts {
     Unproved,
 }
 
-/// Collect system account names provided by replicated RPMs.
+/// The system accounts the packages named in `packages` provide.
 ///
-/// Builds a map from account name to providing package name. Uses two sources:
-/// 1. `KNOWN_PACKAGE_ACCOUNTS` — static mapping for packages whose account
-///    names differ from the package name.
-/// 2. Direct identity — if the package name itself is an account name (e.g.,
-///    `redis` creates `redis`), the direct match in `resolve_tmpfiles_ownership`
-///    still works via the returned `replicated_rpms` set.
-///
-/// Returns `(rpm_accounts, replicated_rpms)`:
+/// Builds a map from account name to providing package name from
+/// `KNOWN_PACKAGE_ACCOUNTS`, for packages whose account names differ from
+/// the package name. Returns `(rpm_accounts, replicated_rpms)`:
 /// - `rpm_accounts`: account name -> package name (from the static mapping)
-/// - `replicated_rpms`: set of package names (for direct-match fallback),
-///   leaving out every `PackageAccounts::Unproved` package so that match
-///   cannot name an account the package does not prove
-pub(crate) fn collect_rpm_provided_accounts(
-    snap: &InspectionSnapshot,
-) -> (
-    std::collections::HashMap<String, String>,
-    std::collections::HashSet<String>,
-) {
-    let replicated: std::collections::HashSet<String> = snap
-        .rpm
-        .as_ref()
-        .map(|rpm| {
-            rpm.packages_added
-                .iter()
-                .filter(|p| p.disposition.is_included())
-                .map(|p| p.name.clone())
-                .collect()
-        })
-        .unwrap_or_default();
-    rpm_provided_accounts(replicated)
-}
-
-/// [`collect_rpm_provided_accounts`] over the package names in `packages`
-/// instead of the carried ones.
+/// - `replicated_rpms`: `packages` for a direct package-name==account-name
+///   match, leaving out every `PackageAccounts::Unproved` package so that
+///   match cannot name an account the package does not prove
 pub(crate) fn rpm_provided_accounts(
     packages: std::collections::HashSet<String>,
 ) -> (
@@ -2558,150 +2529,6 @@ pub(crate) fn rpm_provided_accounts(
     (accounts, replicated)
 }
 
-/// Owner and group fields for the commented `#d` line of an `Unresolved`
-/// directory.
-///
-/// A provisioned directory's line takes its fields from the ownership
-/// plan (§ 5.6). An `Unresolved` one is not provisioned: the plan has no
-/// line for it and creates no account for it, because the base may create
-/// the directory and its owner itself. Its line is inert until the
-/// operator uncomments it, and names an account only when the image is
-/// sure to have it.
-///
-/// Resolution order (first match wins):
-/// 1. Root (UID 0) -> `root root`
-/// 2. Account materialized via useradd -> name; its group by name only
-///    when the users plan guarantees that group, else the numeric gid
-/// 3. Account created by a replicated RPM -> name (uses
-///    KNOWN_PACKAGE_ACCOUNTS mapping for package!=account cases, plus
-///    direct package-name==account-name match as fallback); its group by
-///    name only when it is the account's own same-named group or the
-///    users plan guarantees it, else the numeric gid
-/// 4. Anything else -> `root root`, the fallback
-fn resolve_tmpfiles_ownership(
-    owner: &AccountRef,
-    group: &AccountRef,
-    users_plan: &ContainerfileUserPlan,
-    rpm_accounts: &std::collections::HashMap<String, String>,
-    replicated_rpms: &std::collections::HashSet<String>,
-) -> (ExportToken, ExportToken) {
-    let uid = owner.id();
-    let gid = group.id();
-    let root = || {
-        (
-            known_token(DEFAULT_VAR_DIR_OWNER),
-            known_token(DEFAULT_VAR_DIR_OWNER),
-        )
-    };
-
-    // Case 1: root
-    if uid == 0 {
-        return root();
-    }
-
-    // The two names come off the scanned host and reach a tmpfiles.d
-    // field, and nothing upstream checks either. A name the allowlist
-    // refuses is treated as a name the scan never captured, which routes
-    // it to the fallback.
-    let owner_name = proved_account_name(Some(owner.stat_name()));
-    let group_name = proved_account_name(Some(group.stat_name()));
-
-    // tmpfiles rejects a line naming a group the image lacks, so a group
-    // is named only when the image is sure to have it with the host's
-    // gid: a group line guarantees both or stops the build.
-    let plan_guarantees_group = !group_name.is_empty()
-        && users_plan
-            .guaranteed_gid(group_name)
-            .is_some_and(|image| image == gid);
-
-    // Case 2: materialized user (being created by useradd in this Containerfile)
-    if !owner_name.is_empty() && users_plan.creates_user(owner_name) {
-        // The user exists because the plan creates it; its group exists
-        // only when a group line guarantees it. Any other group, and one
-        // whose guaranteed gid differs from the host's, is written as the
-        // host's gid.
-        let group = if plan_guarantees_group {
-            known_token(group_name)
-        } else {
-            numeric_token(gid)
-        };
-        return (known_token(owner_name), group);
-    }
-
-    // Case 3: RPM-provided user (package scriptlets create the account)
-    // Check the package-account mapping first (handles postgres->postgresql-server etc.),
-    // then fall back to direct package-name==account-name match (handles redis->redis etc.)
-    if !owner_name.is_empty() {
-        let providing_package = rpm_accounts
-            .get(owner_name)
-            .map(|s| s.as_str())
-            .or_else(|| {
-                if replicated_rpms.contains(owner_name) {
-                    Some(owner_name)
-                } else {
-                    None
-                }
-            });
-
-        if providing_package.is_some() {
-            // The package proves the account and the group it creates with
-            // it, the account's own name; both are written by name and get
-            // the ids the image's package gives them. Any other group the
-            // host recorded is one the package is not known to create, so
-            // it is named only when a group line guarantees it, else
-            // written as the host's gid.
-            let group = if group_name == owner_name || plan_guarantees_group {
-                known_token(group_name)
-            } else {
-                numeric_token(gid)
-            };
-            return (known_token(owner_name), group);
-        }
-    }
-
-    // Case 4: no account the image is sure to have, the fallback
-    root()
-}
-
-/// An account name the export may write, or `""` when the scan captured
-/// none and when the one it captured is not a name this will write.
-///
-/// A refusal is deliberately indistinguishable from an absence here:
-/// both mean the renderer has no usable name and both route to the same
-/// fallback, so neither needs a branch of its own.
-fn proved_account_name(name: Option<&str>) -> &str {
-    match name {
-        Some(name) if ExportToken::parse(name).is_ok() => name,
-        _ => "",
-    }
-}
-
-/// A field this module produced rather than read off a host.
-///
-/// Module constants and decimal ids are allowlist-clean by construction,
-/// so this is the one place an `ExportToken` is built without a caller
-/// handling a refusal.
-fn known_token(value: &str) -> ExportToken {
-    ExportToken::parse(value).expect("a module constant or a proved name passes the allowlist")
-}
-
-/// A recorded mode as a tmpfiles.d field: four octal digits.
-fn mode_token(mode: Mode) -> ExportToken {
-    known_token(&mode.to_string())
-}
-
-/// A numeric uid or gid as a tmpfiles.d field.
-fn numeric_token(id: u32) -> ExportToken {
-    ExportToken::parse(&id.to_string()).expect("decimal digits pass the allowlist")
-}
-
-/// Mode and ownership for the commented `#d` line of an `Unresolved`
-/// directory whose own mode the scan did not capture. The line is inert
-/// until the user uncomments it, and these are tmpfiles.d's own
-/// defaults for a directory.
-const DEFAULT_VAR_DIR_MODE: &str = "0755";
-const DEFAULT_VAR_DIR_OWNER: &str = "root";
-
 /// The comment that precedes a provisioned directory whose source-host
 /// creator this export does not carry.
 /// `creator` is host-sourced in every case the caller can reach: a
@@ -2722,11 +2549,11 @@ fn lost_creator_comment(path: &ExportPath, creator: &str) -> String {
 /// only when the line creates the directory (systemd `v252`, § 12 Q6).
 const CREATE_ONLY: &str = ":";
 
-/// The active `d` line for a provisioned directory, from its plan line
-/// (§ 5.6).
+/// The `d` entry of a `/var` line, from the plan (§ 5.6): active for a
+/// provisioned directory, commented for an advisory one.
 ///
 /// Every field is a proved type: the path an [`ExportPath`], the mode a
-/// [`Mode`], and the owner and group a `root`, a validated account name
+/// `Mode`, and the owner and group a `root`, a validated account name
 /// or a number ([`Subject::tmpfiles_field`]). tmpfiles.d records are
 /// newline-separated and their fields whitespace-separated, so an
 /// unproved value in any field could end the record. A create-only line
@@ -2739,30 +2566,6 @@ fn var_dir_line(path: &ExportPath, line: &VarLine) -> String {
         line.mode,
         line.owner.tmpfiles_field(),
         line.group.tmpfiles_field()
-    )
-}
-
-/// The tmpfiles.d `d` entry an `Unresolved` directory's commented line
-/// carries.
-///
-/// Every operand is a proved type for the same reason: tmpfiles.d
-/// records are newline-separated and their fields whitespace-separated,
-/// so an unproved value in *any* of the four ends the record and starts
-/// a directive of its own that systemd applies at boot. Proving only the
-/// path would have left the other three carrying the defect the path was
-/// fixed for.
-fn tmpfiles_dir_line(
-    path: &ExportPath,
-    mode: &ExportToken,
-    owner: &ExportToken,
-    group: &ExportToken,
-) -> String {
-    format!(
-        "d {} {} {} {} -",
-        path.as_str(),
-        mode.as_str(),
-        owner.as_str(),
-        group.as_str()
     )
 }
 
@@ -2787,39 +2590,22 @@ fn refused_field_comment(path: &str, reason: &str) -> String {
 }
 
 /// The two-line FIXME an `Unresolved` directory renders: an imperative
-/// instruction naming the cause (§ 5.6), then the `d` line to uncomment.
+/// instruction naming the cause (§ 5.6), then the plan's advisory `d`
+/// line to uncomment.
 ///
 /// Both `inspectah-var.conf` and the Containerfile's Storage block carry
 /// it, so the wording is produced in one place.
 ///
-/// `path` and the three fields beside it are proved, not escaped: the
-/// commented `d` line exists to be uncommented, so it has to be a line
-/// that is safe once the `#` comes off. A refused mode takes the same
-/// answer it takes on an active line, an instruction rather than a
-/// substituted default, because a default mode here would be a guess
-/// the operator could not tell from a reading. `d` is still needed for
-/// the mode and ownership the line carries.
+/// `path` and the line's fields are proved, not escaped: the commented
+/// `d` line exists to be uncommented, so it has to be a line that is safe
+/// once the `#` comes off.
 fn unresolved_fixme_lines(
-    d: &inspectah_core::types::storage::VarDirectory,
     path: &ExportPath,
+    line: &VarLine,
     creator: &str,
     reason: UnresolvedReason,
-    users_plan: &ContainerfileUserPlan,
-    rpm_accounts: &std::collections::HashMap<String, String>,
-    replicated_rpms: &std::collections::HashSet<String>,
 ) -> Vec<String> {
-    let (mode, owner, group) = match &d.ownership {
-        Ownership::Recorded { owner, group, mode } => {
-            let (owner, group) =
-                resolve_tmpfiles_ownership(owner, group, users_plan, rpm_accounts, replicated_rpms);
-            (mode_token(*mode), owner, group)
-        }
-        Ownership::Unknown { .. } => (
-            known_token(DEFAULT_VAR_DIR_MODE),
-            known_token(DEFAULT_VAR_DIR_OWNER),
-            known_token(DEFAULT_VAR_DIR_OWNER),
-        ),
-    };
+    debug_assert_eq!(line.kind, VarLineKind::Advisory);
     vec![
         format!(
             "# FIXME: confirm the base image creates {}; on the host {} created it and {}; \
@@ -2828,7 +2614,7 @@ fn unresolved_fixme_lines(
             super::language_packages::sanitize_for_comment(creator),
             reason.reason_text()
         ),
-        format!("#{}", tmpfiles_dir_line(path, &mode, &owner, &group)),
+        format!("#{}", var_dir_line(path, line)),
     ]
 }
 
@@ -2851,13 +2637,7 @@ pub(crate) fn render_tmpfiles_conf(snap: &InspectionSnapshot) -> Option<String> 
 /// [`render_tmpfiles_conf`] for a render that already holds its plan.
 fn var_conf(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
     let storage = snap.storage.as_ref()?;
-    let users_plan = ContainerfileUserPlan::from_snapshot(snap);
-    let (rpm_accounts, replicated_rpms) = collect_rpm_provided_accounts(snap);
-    let var_lines: std::collections::HashMap<&str, &VarLine> = plan
-        .var_lines
-        .iter()
-        .map(|line| (line.path.as_str(), line))
-        .collect();
+    let var_lines = var_lines_by_path(plan);
     let mut lines = Vec::new();
 
     for (d, outcome) in var_dirs_by_path(storage, snap) {
@@ -2874,6 +2654,7 @@ fn var_conf(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
                 let line = var_lines
                     .get(d.path.as_str())
                     .expect("the plan has a line for every provisioned directory");
+                debug_assert_eq!(line.kind, VarLineKind::Provision);
                 lines.push(var_dir_line(&path, line));
             }
             EffectiveBacking::Unresolved { creator, reason } => {
@@ -2881,15 +2662,10 @@ fn var_conf(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
                     lines.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
                     continue;
                 };
-                lines.extend(unresolved_fixme_lines(
-                    d,
-                    &path,
-                    creator,
-                    *reason,
-                    &users_plan,
-                    &rpm_accounts,
-                    &replicated_rpms,
-                ));
+                let line = var_lines
+                    .get(d.path.as_str())
+                    .expect("the plan has a line for every unresolved directory");
+                lines.extend(unresolved_fixme_lines(&path, line, creator, *reason));
             }
         }
     }
@@ -2899,6 +2675,14 @@ fn var_conf(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
     }
 
     Some(super::comment::join_lines(&lines) + "\n")
+}
+
+/// The plan's `/var` lines by directory path.
+fn var_lines_by_path(plan: &OwnershipPlan) -> std::collections::HashMap<&str, &VarLine> {
+    plan.var_lines
+        .iter()
+        .map(|line| (line.path.as_str(), line))
+        .collect()
 }
 
 /// Every `/var` directory with its verdict, sorted by path (§ 5.6), so a
@@ -2920,14 +2704,17 @@ fn var_dirs_by_path<'a>(
     dirs
 }
 
-fn var_dir_section_lines(snap: &InspectionSnapshot, tmpfiles_staged: bool) -> Vec<String> {
+fn var_dir_section_lines(
+    snap: &InspectionSnapshot,
+    plan: &OwnershipPlan,
+    tmpfiles_staged: bool,
+) -> Vec<String> {
     let storage = match &snap.storage {
         Some(s) => s,
         None => return Vec::new(),
     };
 
-    let users_plan = ContainerfileUserPlan::from_snapshot(snap);
-    let (rpm_accounts, replicated_rpms) = collect_rpm_provided_accounts(snap);
+    let var_lines = var_lines_by_path(plan);
     let mut body = Vec::new();
 
     if tmpfiles_staged {
@@ -2945,15 +2732,10 @@ fn var_dir_section_lines(snap: &InspectionSnapshot, tmpfiles_staged: bool) -> Ve
                 body.push(refused_field_comment(&d.path, REFUSED_PATH_REASON));
                 continue;
             };
-            body.extend(unresolved_fixme_lines(
-                d,
-                &path,
-                creator,
-                *reason,
-                &users_plan,
-                &rpm_accounts,
-                &replicated_rpms,
-            ));
+            let line = var_lines
+                .get(d.path.as_str())
+                .expect("the plan has a line for every unresolved directory");
+            body.extend(unresolved_fixme_lines(&path, line, creator, *reason));
         }
     }
 
@@ -7892,7 +7674,7 @@ RUN dnf install -y \
         // No rpm section: the owner can be neither placed nor ruled out.
         let content = render_tmpfiles_conf(&snap).expect("unresolved produces a FIXME");
         assert!(content.contains("# FIXME: confirm the base image creates /var/log;"));
-        assert!(content.contains("#d /var/log 0755 root root -"));
+        assert!(content.contains("#d /var/log :0700 :root :root -"));
         assert!(!content.lines().any(|l| l.starts_with("d /var/log")));
 
         // A baseline naming the owner proves the base creates it.
@@ -8407,7 +8189,7 @@ RUN dnf install -y \
         // Neither unit is a config entry or RPM-owned: unresolved.
         let content = render_tmpfiles_conf(&snap).expect("should produce content");
         for path in ["/var/log", "/var/cache"] {
-            assert!(content.contains(&format!("#d {path} 0755 root root -")));
+            assert!(content.contains(&format!("#d {path} :0700 :root :root -")));
             assert!(
                 !content
                     .lines()
@@ -8437,124 +8219,6 @@ RUN dnf install -y \
         let content = render_tmpfiles_conf(&snap).expect("should produce content");
         assert!(!content.contains("/var/log"), "carried dir excluded");
         assert!(!content.contains("/var/cache"), "carried dir excluded");
-    }
-
-    // --- Unresolved commented-line ownership tests ---
-
-    /// Helper: build a snapshot with specific packages and an `Unresolved`
-    /// var directory owned by the given user (its creator's package is
-    /// neither carried nor ruled out), then render tmpfiles.d and return
-    /// the output.
-    fn tmpfiles_for_owner_and_packages(
-        owner_name: &str,
-        group_name: &str,
-        uid: u32,
-        gid: u32,
-        packages: &[&str],
-    ) -> Option<String> {
-        let mut snap = InspectionSnapshot::new();
-        snap.rpm = Some(RpmSection {
-            packages_added: packages
-                .iter()
-                .map(|n| PackageEntry {
-                    name: n.to_string(),
-                    arch: "x86_64".into(),
-                    state: PackageState::Added,
-                    source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
-                    ..Default::default()
-                })
-                .collect(),
-            ..Default::default()
-        });
-        snap.storage = Some(StorageSection {
-            var_directories: vec![VarDirectory {
-                backing: Some(VarDirBacking::RpmOwned {
-                    package: "vendor-dirs".into(),
-                }),
-                ..var_dir_with_mode(
-                    "/var/lib/testdir",
-                    "0755",
-                    uid,
-                    gid,
-                    Some(owner_name),
-                    Some(group_name),
-                )
-            }],
-            ..Default::default()
-        });
-        render_tmpfiles_conf(&snap)
-    }
-
-    #[test]
-    fn tmpfiles_ownership_mapped_account_postgres() {
-        // postgres account is created by postgresql-server, not a package called "postgres"
-        let content =
-            tmpfiles_for_owner_and_packages("postgres", "postgres", 26, 26, &["postgresql-server"])
-                .expect("should produce tmpfiles content");
-        assert!(
-            content.contains("#d /var/lib/testdir 0755 postgres postgres -"),
-            "must use symbolic name 'postgres', got: {content}"
-        );
-    }
-
-    #[test]
-    fn tmpfiles_ownership_mapped_account_named() {
-        // named account is created by bind
-        let content = tmpfiles_for_owner_and_packages("named", "named", 25, 25, &["bind"])
-            .expect("should produce tmpfiles content");
-        assert!(
-            content.contains("#d /var/lib/testdir 0755 named named -"),
-            "must use symbolic name 'named', got: {content}"
-        );
-    }
-
-    #[test]
-    fn tmpfiles_ownership_mapped_account_mysql_via_mariadb() {
-        // mysql account can come from mariadb-server
-        let content =
-            tmpfiles_for_owner_and_packages("mysql", "mysql", 27, 27, &["mariadb-server"])
-                .expect("should produce tmpfiles content");
-        assert!(
-            content.contains("#d /var/lib/testdir 0755 mysql mysql -"),
-            "must use symbolic name 'mysql', got: {content}"
-        );
-    }
-
-    #[test]
-    fn tmpfiles_ownership_direct_match_still_works() {
-        // nginx package creates nginx account — direct name==package match
-        let content = tmpfiles_for_owner_and_packages("nginx", "nginx", 997, 995, &["nginx"])
-            .expect("should produce tmpfiles content");
-        assert!(
-            content.contains("#d /var/lib/testdir 0755 nginx nginx -"),
-            "direct match must use symbolic name, got: {content}"
-        );
-    }
-
-    #[test]
-    fn tmpfiles_ownership_unknown_account_falls_back() {
-        // myapp is not in any mapping and not a package name: the fallback
-        let content = tmpfiles_for_owner_and_packages("myapp", "myapp", 5000, 5000, &["httpd"])
-            .expect("should produce tmpfiles content");
-        assert!(
-            content.contains("#d /var/lib/testdir 0755 root root -"),
-            "an account the image is not sure to have falls back to root, got: {content}"
-        );
-    }
-
-    #[test]
-    fn tmpfiles_ownership_package_present_account_not_mapped() {
-        // Package "custom-daemon" is replicated but not in the mapping, and the
-        // owner "customd" doesn't match the package name — safe fallthrough
-        let content =
-            tmpfiles_for_owner_and_packages("customd", "customd", 4999, 4999, &["custom-daemon"])
-                .expect("should produce tmpfiles content");
-        assert!(
-            content.contains("#d /var/lib/testdir 0755 root root -"),
-            "an unmapped account falls back to root, got: {content}"
-        );
     }
 
     // --- Not carried block -------------------------------------------------
@@ -10703,6 +10367,24 @@ mod var_line_tests {
             self
         }
 
+        /// A directory whose creator the export can neither place nor
+        /// rule out: no base set is known for its package.
+        fn unresolved(mut self, path: &str, ownership: Ownership) -> Self {
+            self.snap
+                .storage
+                .as_mut()
+                .expect("storage section")
+                .var_directories
+                .push(VarDirectory {
+                    path: path.into(),
+                    backing: Some(VarDirBacking::RpmOwned {
+                        package: "vendor-dirs".into(),
+                    }),
+                    ownership,
+                });
+            self
+        }
+
         fn conf(&self) -> String {
             render_tmpfiles_conf(&self.snap).expect("the fragment has lines")
         }
@@ -10784,5 +10466,78 @@ mod var_line_tests {
             "d /var/lib/appuser 0750 appuser appuser -\n\
              d /var/lib/dirsvc 0750 1234567 1234567 -\n"
         );
+    }
+
+    /// Ruling 2 with T10: an `Unknown` kept parent listed after its leaf
+    /// still comes first, both lines create-only, each with fallback
+    /// rows, and nothing becomes a `RUN mkdir`.
+    #[test]
+    fn unknown_parent_and_leaf_parent_first() {
+        let host = Host::new()
+            .var("/var/lib/pgsql/data", unknown())
+            .var("/var/lib/pgsql", unknown());
+        assert_eq!(
+            host.conf(),
+            "d /var/lib/pgsql :0700 :root :root -\n\
+             d /var/lib/pgsql/data :0700 :root :root -\n"
+        );
+        let rows = host.plan().rows;
+        for path in ["/var/lib/pgsql", "/var/lib/pgsql/data"] {
+            for namespace in [Namespace::User, Namespace::Group] {
+                assert!(
+                    rows.contains(&NoticeRow::VarFallback {
+                        path: path.into(),
+                        namespace,
+                        cause: FallbackCause::StatFailed,
+                    }),
+                    "no {namespace:?} row for {path}: {rows:?}"
+                );
+            }
+        }
+        let output = host.render();
+        assert!(!output.contains("RUN mkdir"), "{output}");
+    }
+
+    /// An advisory line takes its fields from the plan like an active
+    /// one: a system account by name, a directory account by number, and
+    /// a group that falls back loses its group bits. It is commented in
+    /// both artifacts and plans no account.
+    #[test]
+    fn advisory_lines_share_the_plan() {
+        let host = Host::new()
+            .account("appsvc", 985, AccountSource::LocalFiles)
+            .account("jdoe", 1_234_567, AccountSource::Directory)
+            .unresolved("/var/lib/dirsvc", recorded("jdoe", 1_234_567, 0o750))
+            .unresolved("/var/lib/app", recorded("appsvc", 985, 0o750))
+            .unresolved(
+                "/var/lib/grp",
+                Ownership::Recorded {
+                    owner: named("appsvc", 985),
+                    group: named("nobody-here", 4242),
+                    mode: Mode::new(0o755).expect("valid mode"),
+                },
+            );
+        let commented: Vec<String> = host
+            .conf()
+            .lines()
+            .filter(|l| l.starts_with("#d "))
+            .map(String::from)
+            .collect();
+        assert_eq!(
+            commented,
+            vec![
+                "#d /var/lib/app 0750 appsvc appsvc -",
+                "#d /var/lib/dirsvc 0750 1234567 1234567 -",
+                "#d /var/lib/grp 0705 appsvc root -",
+            ]
+        );
+        let output = host.render();
+        assert!(
+            !output.lines().any(|l| l.starts_with("d ")),
+            "an advisory line is never active: {output}"
+        );
+        let plan = host.plan();
+        assert!(plan.create.is_empty(), "{:?}", plan.create);
+        assert!(plan.guards.is_empty(), "{:?}", plan.guards);
     }
 }

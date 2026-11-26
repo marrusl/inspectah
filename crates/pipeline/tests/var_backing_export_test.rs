@@ -1027,7 +1027,7 @@ fn unresolved_renders_a_fixme_and_no_active_line() {
         "FIXME missing: {conf}"
     );
     assert!(
-        conf.contains("#d /var/lib/vendor 0755 root root -"),
+        conf.contains("#d /var/lib/vendor :0700 :root :root -"),
         "commented entry missing: {conf}"
     );
     assert!(
@@ -1046,7 +1046,7 @@ fn unresolved_renders_a_fixme_and_no_active_line() {
     assert!(
         rendered
             .containerfile
-            .contains("#d /var/lib/vendor 0755 root root -"),
+            .contains("#d /var/lib/vendor :0700 :root :root -"),
         "Storage block commented entry missing: {}",
         rendered.containerfile
     );
@@ -1096,7 +1096,7 @@ fn unresolved_renders_a_fixme_and_no_active_line() {
         ),
         "FIXME missing: {conf}"
     );
-    assert!(conf.contains("#d /var/lib/appone/cache 0755 root root -"));
+    assert!(conf.contains("#d /var/lib/appone/cache :0700 :root :root -"));
     assert!(!conf.lines().any(|l| l.starts_with("d /var/lib/appone")));
 
     // (c) RpmOwned with the package excluded and no baseline -> BaseUnknown
@@ -1347,7 +1347,7 @@ fn absent_sections_follow_the_table_rather_than_panicking() {
         "/var/lib/owned",
     ] {
         assert!(
-            conf.contains(&format!("#d {path} 0755 root root -")),
+            conf.contains(&format!("#d {path} :0700 :root :root -")),
             "commented entry for {path} missing: {conf}"
         );
         assert!(

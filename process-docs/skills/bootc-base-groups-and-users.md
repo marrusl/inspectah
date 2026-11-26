@@ -115,8 +115,8 @@ directory` (no `/var/spool/mail`) and exits 0. That is noise, not a failure.
 
 ## Every group keeps the host's gid, or the build stops
 
-The export writes some ownership by number (`resolve_tmpfiles_ownership`
-falls back to the host's numeric gid for an account it cannot vouch for).
+The export writes some ownership by number (the ownership block places
+provisioned and directory accounts by number, behind guards).
 If the image gave a group another gid, membership in it would grant nothing
 on that directory and nothing in the build would say so. So each group line
 succeeds only when the image has the name with the host's gid, or has
@@ -132,6 +132,12 @@ and gids the check needs on each user (`primary_group`, `group_gids`), from
 any gid range; never infer a group name from a gid range.
 
 ## A tmpfiles.d line names only groups the image is sure to have
+
+The export's own `/var` lines no longer decide this here: they take their
+owner and group from the ownership plan (`carried-file-ownership.md`,
+"`/var` lines"). What follows still holds for the tmpfiles owner notice
+(`render/tmpfiles_accounts.rs`), which reads `KNOWN_PACKAGE_ACCOUNTS`
+through `rpm_provided_accounts`.
 
 `systemd-tmpfiles` rejects a line whose owner or group it cannot resolve,
 so the directory is never made. Proving the owner does not prove the group the
@@ -162,13 +168,8 @@ account is unproved. List it as `PackageAccounts::Unproved`, which removes
 it from that match: `tomcat`, `grafana` (the vendor RPM allows another
 account name), and `mongodb-server` and `prometheus` (no verified RPM).
 
-Name a group in a tmpfiles.d line only when it is that same-named package
-group or `ContainerfileUserPlan::guaranteed_gid` returns the host's gid for
-it; otherwise write the host's numeric gid, which the group-identity rule
-above keeps meaningful. A group the scan recorded no name for is written by
-gid too, never as the owner's name. Ask the plan; do not re-derive which
-groups exist from the snapshot, and do not assume a base group from its
-name.
+Ask the plan; do not re-derive which groups exist from the snapshot, and
+do not assume a base group from its name.
 
 ## The `Image` blueprint leaves out the gid of each user the image creates
 
