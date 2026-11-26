@@ -300,11 +300,13 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   `# file: /etc/<name>` and `getcap -r` (libcap 2.48 and 2.69) prints
   `<path> cap_net_raw=ep`, and the snapshot's `acl` and `capabilities`
   name exactly those paths with no gap.
-- **`Unknown` ownership is not reachable as root on these hosts.** Only
-  a FUSE mount without `allow_other` made `stat` fail for root. Under
-  `/etc` it degrades the config section and the directory is neither
-  carried nor recorded; `getfacl` exits 1 there and the scan records a
-  gap for `/etc`. Under `/opt` the scan stops in the unmanaged bundler's
+- **On RHEL 9.8, no `stat` failure as root reached the plan** (measured
+  2026-11-26; RHEL 10.2 not tried). The only way found to make `stat`
+  fail for root was a FUSE mount without `allow_other`. Under `/etc` it
+  degraded the config section, and the directory was neither carried nor
+  recorded; `getfacl` exited 1 there and the scan recorded a gap for
+  `/etc`. Under `/opt` the scan stopped in the unmanaged bundler's
   credential check (`could not be checked for credentials before
-  copying it (permission denied); re-run the scan`) before any export
-  is written.
+  copying it (permission denied); re-run the scan`) before writing any
+  export. So the `Unknown` fallback was not seen in a built image; the
+  contract matrix's T4 row and `t4_unknown_falls_back` cover it.
