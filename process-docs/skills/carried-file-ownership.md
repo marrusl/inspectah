@@ -24,9 +24,15 @@ The plan covers exactly what the render carries:
   fragment whose content the snapshot lacks, an unmanaged one, reads
   the scan's recorded lines in `ownership.tmpfiles_accounts`: the render
   never reads payloads, because a refine session imported from a bare
-  snapshot has none and the two export paths must plan alike. A
-  fragment counts only when the include set holds it, or it is an
-  included unmanaged link whose target the include set holds;
+  snapshot has none and the two export paths must plan alike. The
+  fragments themselves come from the include set alone
+  (`carried_fragments`): staged writes in a tmpfiles.d directory,
+  carried unmanaged `/usr/local/lib/tmpfiles.d/*.conf` items, and
+  included unmanaged links there resolved one hop to a carried target.
+  Recorded lines are a content source, never the discovery source: the
+  scan records nothing for a fragment whose lines name no account, so
+  discovering from them misses a fragment an edit gave its first
+  account;
 - the `/var` directories whose effective backing is `Provision`, as
   `var_lines`.
 

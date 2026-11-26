@@ -25,11 +25,11 @@ use inspectah_core::types::ownership::{
     TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
+    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::users::LocalUserDelivery;
 
-use super::configtree::{StagedFileKind, staged_writes, unmanaged_file_withheld};
+use super::configtree::{StagedFileKind, StagedWrites, staged_writes, unmanaged_file_withheld};
 use super::safety::{AccountName, ExportPath};
 use super::unmanaged::UnmanagedDestination;
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
@@ -992,42 +992,29 @@ impl<'a> Resolver<'a> {
     }
 
     /// The accounts each carried tmpfiles.d fragment's lines name, each
-    /// placed like any subject (§ 5.7). A fragment whose content the
-    /// render writes is read from that content, edits included; the
-    /// scan's recorded lines stand in only for a carried fragment whose
-    /// content the snapshot lacks, an unmanaged one. A fragment the
-    /// render does not carry adds nothing.
+    /// placed like any subject (§ 5.7). The fragments come from the
+    /// include set ([`carried_fragments`]); a fragment whose content the
+    /// render writes is read from that content, edits included, and the
+    /// scan's recorded lines stand in only for one whose content the
+    /// snapshot lacks, an unmanaged one. A fragment the render does not
+    /// carry adds nothing, whatever the scan recorded for it.
     fn tmpfiles_accounts(&mut self, snap: &InspectionSnapshot, carried: &BTreeSet<Destination>) {
         let staged = staged_writes(snap);
-        let staged_lines = |dest: &Destination| {
-            staged
-                .writes
-                .get(dest)
-                .map(|write| TmpfilesLine::from_content(&write.content))
-        };
-        let mut fragments: BTreeMap<Destination, Vec<TmpfilesLine>> = BTreeMap::new();
-        for dest in staged.writes.keys() {
-            if CARRIED_TMPFILES_DIRS
-                .iter()
-                .any(|dir| is_tmpfiles_fragment_in(dest.as_str(), dir))
-                && let Some(lines) = staged_lines(dest)
-            {
-                fragments.insert(dest.clone(), lines);
-            }
-        }
         let recorded = self.section.map(|s| &s.tmpfiles_accounts);
-        for (fragment, lines) in recorded.into_iter().flatten() {
-            if fragments.contains_key(fragment) {
-                continue;
-            }
-            let lines = match carried_fragment(snap, fragment, carried) {
-                None => continue,
-                // A link to content the render writes reads that content.
-                Some(Some(target)) => staged_lines(&target).unwrap_or_else(|| lines.clone()),
-                Some(None) => lines.clone(),
-            };
-            fragments.insert(fragment.clone(), lines);
-        }
+        let fragments: Vec<(Destination, Vec<TmpfilesLine>)> =
+            carried_fragments(snap, &staged, carried)
+                .into_iter()
+                .map(|(fragment, source)| {
+                    let lines = match staged.writes.get(&source) {
+                        Some(write) => TmpfilesLine::from_content(&write.content),
+                        None => recorded
+                            .and_then(|r| r.get(&fragment))
+                            .cloned()
+                            .unwrap_or_default(),
+                    };
+                    (fragment, lines)
+                })
+                .collect();
 
         for (fragment, lines) in fragments {
             for line in lines {
@@ -1116,32 +1103,55 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// Whether the render carries the tmpfiles.d fragment at `fragment`:
-/// `Some(None)` when the include set holds it (a staged write or an
-/// included unmanaged file), `Some(Some(target))` when it is an included
-/// unmanaged link whose target the include set holds, so systemd reads
-/// the target's lines at the link's path, and `None` otherwise.
-fn carried_fragment(
+/// Every tmpfiles.d fragment the render carries, keyed by the path
+/// systemd reads it at, with the path its content is at: the same path,
+/// or a link's carried target. Discovery is the include set alone, so a
+/// fragment counts whether or not the scan recorded lines for it:
+///
+/// - a staged write in a tmpfiles.d directory the render writes to;
+/// - an included unmanaged fragment under `/usr/local/lib/tmpfiles.d/`
+///   that the include set holds;
+/// - an included, not withheld unmanaged link there whose target,
+///   resolved one hop as the scan resolves it, the include set holds.
+///   A link whose target the render does not carry reads nothing at boot.
+fn carried_fragments(
     snap: &InspectionSnapshot,
-    fragment: &Destination,
+    staged: &StagedWrites<'_>,
     carried: &BTreeSet<Destination>,
-) -> Option<Option<Destination>> {
-    if carried.contains(fragment) {
-        return Some(None);
-    }
-    snap.unmanaged_files
+) -> BTreeMap<Destination, Destination> {
+    let mut fragments: BTreeMap<Destination, Destination> = staged
+        .writes
+        .keys()
+        .filter(|dest| {
+            CARRIED_TMPFILES_DIRS
+                .iter()
+                .any(|dir| is_tmpfiles_fragment_in(dest.as_str(), dir))
+        })
+        .map(|dest| (dest.clone(), dest.clone()))
+        .collect();
+    let unmanaged = snap
+        .unmanaged_files
         .iter()
         .flat_map(|s| &s.items)
-        .filter(|f| {
-            f.file_type == FileType::Symlink
-                && f.disposition.is_included()
-                && unmanaged_file_withheld(f).is_none()
-        })
-        .filter(|f| Destination::new(&f.path).is_ok_and(|d| d == *fragment))
-        .filter_map(|f| resolve_link_target(&f.path, &f.link_target))
-        .filter_map(|target| Destination::new(&target).ok())
-        .find(|target| carried.contains(target))
-        .map(Some)
+        .filter(|f| is_tmpfiles_fragment_in(&f.path, USR_LOCAL_TMPFILES_PREFIX));
+    for file in unmanaged {
+        let Ok(fragment) = Destination::new(&file.path) else {
+            continue;
+        };
+        let source = if file.file_type == FileType::Symlink {
+            if !file.disposition.is_included() || unmanaged_file_withheld(file).is_some() {
+                continue;
+            }
+            resolve_link_target(&file.path, &file.link_target)
+                .and_then(|target| Destination::new(&target).ok())
+        } else {
+            Some(fragment.clone())
+        };
+        if let Some(source) = source.filter(|s| carried.contains(s)) {
+            fragments.entry(fragment).or_insert(source);
+        }
+    }
+    fragments
 }
 
 /// The fail-closed mode of a path whose ownership is not known.
@@ -2407,6 +2417,46 @@ mod tests {
         };
         assert_eq!(host(true).create, appsvc_accounts());
         assert!(host(false).create.is_empty());
+    }
+
+    /// A fragment link to a staged target is found from the include set,
+    /// not from the scan's recorded lines, and planned from the content
+    /// the render writes at the target. An edit that adds an account
+    /// plans it even though the scan recorded nothing for the link; an
+    /// edit that removes the only account plans nothing even though the
+    /// scan recorded one.
+    #[test]
+    fn linked_staged_fragment_plans_from_edited_target() {
+        const LINK: &str = "/usr/local/lib/tmpfiles.d/app.conf";
+        const TARGET: &str = "/etc/app-tmpfiles.conf";
+        let host = |recorded_lines: &[(&str, Option<&str>, Option<&str>)], content: &str| {
+            let mut host = Host::new()
+                .system_user("appsvc", 985, named("appgrp", 990))
+                .system_group("appgrp", 990)
+                .unmanaged_item(LINK, FileType::Symlink)
+                .record(LINK, PathRecord::Symlink)
+                .config(TARGET, recorded(root(), root(), 0o644));
+            if !recorded_lines.is_empty() {
+                host = host.tmpfiles(LINK, recorded_lines);
+            }
+            host.snap.unmanaged_files.as_mut().expect("unmanaged").items[0].link_target =
+                TARGET.into();
+            host.snap.config.as_mut().expect("config").files[0].content = content.into();
+            host.plan()
+        };
+
+        // Scanned with numeric fields only, so nothing was recorded; the
+        // edit names `appsvc:appgrp`.
+        let added = host(&[], "d /run/appsvc 0750 appsvc appgrp -\n");
+        assert_eq!(added.create, appsvc_accounts());
+
+        // Scanned naming `appsvc:appgrp`; the edit leaves numbers only.
+        let removed = host(
+            &[("/run/appsvc", Some("appsvc"), Some("appgrp"))],
+            "d /run/appsvc 0750 985 990 -\n",
+        );
+        assert!(removed.create.is_empty(), "{:?}", removed.create);
+        assert!(removed.rows.is_empty(), "{:?}", removed.rows);
     }
 
     /// § 5.7's notice names each line: two lines naming one missing
