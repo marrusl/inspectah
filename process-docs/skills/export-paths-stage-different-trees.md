@@ -119,34 +119,50 @@ Two things the guard does **not** cover, deliberately:
   quadlet excluded in refine is not staged again through its config row.
   Any other loss of this kind still needs its own named-file test.
 
-## An unmanaged payload's mode crosses four writers
+## A staged file's mode crosses every writer
 
-`COPY` gives the image file the mode of its build-context copy, so an
-unmanaged payload's permission bits have to survive every hop, and until
-2026-11-23 they survived none past the first: every member packed 0644,
-which stripped exec bits from `/opt` scripts and made a 0600 `.env`
-world-readable. The mode is read once, from the host file, and then
-carried, never re-derived:
+`COPY` gives the image file the mode of its build-context copy, so every
+staged file's permission bits have to survive every hop, on both export
+paths. Until 2026-11-23 an unmanaged payload's survived none past the
+first, and until 2026-11-25 no carried `/etc` file's did: every member
+packed 0644, which stripped exec bits from `/opt` scripts and made a
+0600 `.env` or `sshd_config` world-readable. A mode is decided once and
+then carried, never re-derived:
 
-1. **Captured** by `bundle_unmanaged_files` (`render/unmanaged.rs`), which
-   sets the bundled copy's mode from the host file masked with
-   `PAYLOAD_MODE_BITS` (0o777: setuid, setgid and sticky dropped). The
-   file's mode in `ownership.paths` is not what ships; it is the walk's
-   `lstat` record.
+1. **Decided.** An unmanaged payload's by `bundle_unmanaged_files`
+   (`render/unmanaged.rs`), which sets the bundled copy's mode from the
+   host file masked with `PAYLOAD_MODE_BITS` (0o777: setuid, setgid and
+   sticky dropped); the file's mode in `ownership.paths` is the walk's
+   `lstat` record, not what ships. Every config-tree file's by
+   `write_config_tree` (`render/configtree.rs`), which stages each write
+   with `OwnershipPlan::staged_file_modes`: the plan's `mode & 0o777`
+   with `u+r` added (a rootless build cannot read a `0040` file; the
+   ownership block's `chmod` sets the real mode), or 0644 for generated
+   content the plan has no entry for. A host file the scan did not record
+   stages at 0600, never 0644. Both export paths call it, so both stage
+   the same modes.
 2. **Packed** by `create_tarball` (`render/tarball.rs`) from the on-disk
-   mode, for regular files under `unmanaged/` only
-   (`is_unmanaged_payload`, compared by component). Everything else the
-   render wrote packs 0644, so a restrictive umask never reaches `config/`.
+   mode, masked with `PAYLOAD_MODE_BITS`, for regular files under
+   `unmanaged/`, `config/` and `drop-ins/` (`is_staged_member`, compared
+   by component), every member owned by uid 0. Everything else packs
+   0644. **A writer that puts a file under `config/` or `drop-ins/` sets
+   its mode**, or the operator's umask reaches the image:
+   `write_tmpfiles_conf` sets 0644 on the `/var` fragment for this
+   reason.
 3. **Re-staged** by refine's `extract_payload_dirs_with_budget`
-   (`session.rs`), which sets the extracted copy to the member's mode, so
-   its re-pack through step 2 keeps it.
+   (`session.rs`), which sets an extracted payload to the member's mode,
+   so its re-pack through step 2 keeps it.
 4. **Applied** by `TarballExtractor::extract` (`build/extract.rs`), which
-   sets the build-context copy to the member's mode for the same paths.
+   sets every regular member's build-context copy to the member's mode,
+   masked the same way.
 
-A new writer of `unmanaged/` files carries the mode or the image gets the
-writer's umask. `unmanaged_files_keep_the_host_mode_on_both_export_paths`
-(`crates/cli/tests/unmanaged_redaction_test.rs`) checks every hop on both
-paths.
+Directories pack 0755; a planned directory's mode reaches the image only
+through the ownership block's `chmod`. Special bits are never staged.
+`unmanaged_files_keep_the_host_mode_on_both_export_paths`
+(`crates/cli/tests/unmanaged_redaction_test.rs`) checks every hop for
+payloads; the guard fixture's `0600` config file
+(`copy_source_exists_test.rs`) checks the config tree on both paths and
+through `inspectah build`'s extraction.
 
 Ownership crosses none of the four: every member packs as uid 0, and no
 `COPY` has `--chown`, so every payload is `root:root` in the image. Until

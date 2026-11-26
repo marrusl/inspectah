@@ -20,7 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::render::unmanaged::{PAYLOAD_MODE_BITS, is_unmanaged_payload};
+use crate::render::unmanaged::PAYLOAD_MODE_BITS;
 
 /// The kinds of archive entry an extractor will write. Everything else a
 /// tar header can name is refused by [`EntryKind::classify`].
@@ -471,7 +471,7 @@ impl TarballExtractor {
             }
 
             // Extract the entry to disk. No ancestor may be a symlink on
-            // disk: one aliasing `unmanaged` would let a payload's mode
+            // disk: one aliasing a directory would let a member's mode
             // land on a path outside it.
             let dest_rel = confined_rel(&stripped_str).map_err(|v| anyhow::anyhow!("{v}"))?;
             let cannot = || format!("cannot extract {path_str}");
@@ -490,12 +490,12 @@ impl TarballExtractor {
                         .open(&dest)
                         .with_context(cannot)?;
                     std::io::copy(&mut entry, &mut outfile)?;
-                    // `COPY` gives the image file this copy's mode, so an
-                    // unmanaged payload keeps the member's permission bits.
-                    if is_unmanaged_payload(dest_rel.as_path()) {
-                        let mode = entry.header().mode()? & PAYLOAD_MODE_BITS;
-                        outfile.set_permissions(std::fs::Permissions::from_mode(mode))?;
-                    }
+                    // `COPY` gives the image file this copy's mode, so
+                    // every member keeps its permission bits: the tarball
+                    // carries an unmanaged payload's host mode and each
+                    // carried file's planned mode.
+                    let mode = entry.header().mode()? & PAYLOAD_MODE_BITS;
+                    outfile.set_permissions(std::fs::Permissions::from_mode(mode))?;
 
                     // Post-extraction defense-in-depth: canonicalize destination
                     // and verify it remains under the extraction root.
@@ -989,39 +989,44 @@ mod tests {
         assert_victim_untouched(&out);
     }
 
+    /// Every regular member keeps its permission bits, special bits
+    /// dropped: `COPY` gives the image file the build-context copy's mode,
+    /// and the tarball stages each carried file with its planned mode
+    /// (T16, the CLI half).
     #[test]
-    fn an_unmanaged_payload_keeps_its_permission_bits_only() {
+    fn t16_extract_keeps_every_member_mode() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("out");
         let tarball = tmp.path().join("modes.tar.gz");
-        build_tarball(
-            &tarball,
-            &[
-                (
-                    "prefix/unmanaged/opt/run",
-                    tar::EntryType::Regular,
-                    "x",
-                    0o4755,
-                ),
-                (
-                    "prefix/config/etc/app.conf",
-                    tar::EntryType::Regular,
-                    "x",
-                    0o777,
-                ),
-            ],
-        );
+        let cases: &[(&str, u32, u32)] = &[
+            ("unmanaged/opt/run", 0o4755, 0o755),
+            ("config/etc/ssh/sshd_config", 0o600, 0o600),
+            ("config/etc/named.conf", 0o2640, 0o640),
+            (
+                "drop-ins/etc/systemd/system/a.service.d/x.conf",
+                0o640,
+                0o640,
+            ),
+            ("config/etc/sssd/sssd.conf", 0o400, 0o400),
+            ("Containerfile", 0o644, 0o644),
+        ];
+        let names: Vec<String> = cases.iter().map(|c| format!("prefix/{}", c.0)).collect();
+        let members: Vec<Member<'_>> = cases
+            .iter()
+            .zip(&names)
+            .map(|(&(_, mode, _), name)| (name.as_str(), tar::EntryType::Regular, "x", mode))
+            .collect();
+        build_tarball(&tarball, &members);
         TarballExtractor::new(out.clone())
             .extract(&tarball)
             .unwrap();
-        let mode = |rel: &str| {
-            std::fs::metadata(out.join(rel))
+        for (rel, _, expected) in cases {
+            let mode = std::fs::metadata(out.join(rel))
                 .unwrap()
                 .permissions()
-                .mode()
-        };
-        assert_eq!(mode("unmanaged/opt/run") & 0o7777, 0o755);
-        assert_ne!(mode("config/etc/app.conf") & 0o777, 0o777);
+                .mode();
+            assert_eq!(mode & 0o7777, *expected, "{rel}");
+        }
     }
 
     #[test]

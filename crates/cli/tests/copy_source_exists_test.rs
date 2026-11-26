@@ -288,6 +288,23 @@ fn assert_users_block_stages_nothing(path_label: &str, root: &Path) {
     );
 }
 
+/// The `0600` config file is staged at `0600` under `root`.
+fn assert_private_config_keeps_its_mode(path_label: &str, root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let staged = root
+        .join("config")
+        .join(PRIVATE_CONFIG.trim_start_matches('/'));
+    let mode = std::fs::metadata(&staged)
+        .unwrap_or_else(|e| panic!("{path_label}: {} is not staged: {e}", staged.display()))
+        .permissions()
+        .mode()
+        & 0o7777;
+    assert_eq!(
+        mode, PRIVATE_CONFIG_MODE,
+        "{path_label}: {PRIVATE_CONFIG} staged at {mode:04o}"
+    );
+}
+
 // ── The fixture ──────────────────────────────────────────────────────
 
 const QUADLET_DIR: &str = "/etc/containers/systemd";
@@ -300,6 +317,14 @@ const DROP_IN_CONTENT: &str = "[Service]\nLimitNOFILE=65535\n";
 
 const PLAIN_CONFIG: &str = "/etc/httpd/conf/httpd.conf";
 const PLAIN_CONFIG_CONTENT: &str = "ServerRoot \"/etc/httpd\"\n";
+
+/// A config file the host keeps at `0600`. `COPY` gives the image file
+/// its staged copy's mode, so each export path must stage it at `0600`
+/// for the image to keep it, and `inspectah build`'s extraction must
+/// keep the member's mode.
+const PRIVATE_CONFIG: &str = "/etc/httpd/conf/private.conf";
+const PRIVATE_CONFIG_CONTENT: &str = "Listen 8443\n";
+const PRIVATE_CONFIG_MODE: u32 = 0o600;
 
 /// An npm project under `/opt`: a lockfile plus its manifest is the
 /// high-confidence case, and the only one that renders an active
@@ -423,8 +448,10 @@ fn populated_host_mock(cache_dir: &Path) -> MockExecutor {
         .with_dir("/etc/systemd/system/httpd.service.d", vec!["limits.conf"])
         .with_file(DROP_IN, DROP_IN_CONTENT)
         .with_dir("/etc/httpd", vec!["conf"])
-        .with_dir("/etc/httpd/conf", vec!["httpd.conf"])
+        .with_dir("/etc/httpd/conf", vec!["httpd.conf", "private.conf"])
         .with_file(PLAIN_CONFIG, PLAIN_CONFIG_CONTENT)
+        .with_file(PRIVATE_CONFIG, PRIVATE_CONFIG_CONTENT)
+        .with_file_mode(PRIVATE_CONFIG, PRIVATE_CONFIG_MODE)
         // -- quadlets --------------------------------------------------
         .with_dir("/etc/containers", vec!["systemd"])
         .with_dir(QUADLET_DIR, vec!["webapp.container"])
@@ -609,6 +636,25 @@ fn the_fixture_populates_the_optional_export_directories() {
         "the collector must find the drop-in, got {drop_ins:?}"
     );
 
+    let private = snapshot
+        .config
+        .as_ref()
+        .and_then(|c| c.files.iter().find(|f| f.path == PRIVATE_CONFIG))
+        .expect("the collector must find the 0600 config file");
+    assert!(private.disposition.is_included(), "{private:?}");
+    let recorded = snapshot
+        .ownership
+        .as_ref()
+        .and_then(|o| o.host_ownership(PRIVATE_CONFIG));
+    assert!(
+        matches!(
+            recorded,
+            Some(inspectah_core::types::ownership::Ownership::Recorded { mode, .. })
+                if u32::from(mode.bits()) == PRIVATE_CONFIG_MODE
+        ),
+        "the scan records the file's 0600, or the mode guards hold vacuously: {recorded:?}"
+    );
+
     let manifests: Vec<&str> = snapshot
         .non_rpm_software
         .as_ref()
@@ -707,6 +753,18 @@ fn the_cli_scan_export_satisfies_every_copy_it_emits() {
     assert_every_copy_source_exists("CLI scan export", dir.path());
     assert_every_staged_file_is_copied("CLI scan export", dir.path());
     assert_users_block_stages_nothing("CLI scan export", dir.path());
+    assert_private_config_keeps_its_mode("CLI scan export", dir.path());
+
+    // The scan command packs the tree, and `inspectah build` extracts it
+    // into the build context.
+    let packed = tempfile::tempdir().expect("tempdir");
+    let tarball = packed.path().join("scan.tar.gz");
+    render::tarball::create_tarball(dir.path(), &tarball, "host").expect("the tarball packs");
+    let context = packed.path().join("context");
+    inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
+        .extract(&tarball)
+        .expect("the tarball extracts");
+    assert_private_config_keeps_its_mode("CLI scan export, build context", &context);
 }
 
 /// The refine web download. This is the path that stripped `quadlet/`
@@ -765,6 +823,7 @@ fn the_refine_web_export_satisfies_every_copy_it_emits() {
     assert_every_copy_source_exists("refine web export", &root);
     assert_every_staged_file_is_copied("refine web export", &root);
     assert_users_block_stages_nothing("refine web export", &root);
+    assert_private_config_keeps_its_mode("refine web export", &root);
     let containerfile = std::fs::read_to_string(root.join("Containerfile")).expect("read");
     assert!(
         containerfile.contains("--enablerepo=epel-cisco-openh264"),

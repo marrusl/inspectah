@@ -37,8 +37,8 @@ use super::configtree::{
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
-    Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, PlannedPath,
-    Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
+    Namespace, NoticeRow, NumericGuard, NumericVia, OWNER_READ, OwnershipPlan, PlannedKind,
+    PlannedPath, Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -3016,10 +3016,6 @@ const OWNERSHIP_COMMENT: [&str; 3] = [
 /// sets and `00700` clears them where `0700` would leave a base
 /// directory's `2700` in place. `Mode` itself stays four digits.
 const DIRECTORY_MODE_PREFIX: &str = "0";
-
-/// The owner bit a rootless build needs to read a staged file. A planned
-/// file without it is staged with `u+r` and given its mode by `chmod`.
-const OWNER_READ: u16 = 0o400;
 
 /// A subject's field in `chown -h <owner>:<group>`; `None` when the image
 /// gets `root` for it, which needs no `chown`.

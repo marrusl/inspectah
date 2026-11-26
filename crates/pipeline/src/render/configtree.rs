@@ -25,9 +25,11 @@ use inspectah_core::types::units::{UNIT_TYPE_SUFFIXES, UnitName};
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use super::ownership::OwnershipPlan;
 use super::safety::{BareWord, KernelArg, has_line_break_or_control, operator_kargs};
 use super::users::toml_string;
 use crate::build::extract::is_single_normal_component;
@@ -411,6 +413,11 @@ fn write_staged(path: &Path, content: &str) -> Result<(), RenderError> {
     std::fs::write(path, content).map_err(named)
 }
 
+/// The mode of a staged file the ownership plan has no entry for:
+/// content inspectah generates (cron units, the kargs file, the flatpak
+/// provisioning service), which no host mode governs.
+const GENERATED_FILE_MODE: u32 = 0o644;
+
 /// Writes the stager's decision under the export, and never over or
 /// through an entry it did not create under that exact spelling.
 ///
@@ -436,9 +443,15 @@ struct Stager {
 }
 
 impl Stager {
-    /// Write `content` at `root/rel`, creating `root` and the directories
-    /// below it.
-    fn write(&mut self, root: &Path, rel: &Path, content: &str) -> Result<(), RenderError> {
+    /// Write `content` at `root/rel` with permission bits `mode`, creating
+    /// `root` and the directories below it.
+    fn write(
+        &mut self,
+        root: &Path,
+        rel: &Path,
+        content: &str,
+        mode: u32,
+    ) -> Result<(), RenderError> {
         let path = root.join(rel);
         let named = |e: std::io::Error| {
             RenderError::Io(std::io::Error::new(
@@ -473,6 +486,9 @@ impl Stager {
             Err(e) => return Err(named(e)),
         };
         std::io::Write::write_all(&mut file, content.as_bytes()).map_err(named)?;
+        // Set, not created with: the umask would narrow a create mode.
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
+            .map_err(named)?;
         self.record(path.clone(), &path);
         Ok(())
     }
@@ -1317,11 +1333,19 @@ pub fn write_config_tree(
     // refuses is not written, and the Containerfile names it from
     // `unstaged_files`. A write that fails fails the export, and so does
     // a write the staging filesystem would put over another ([`Stager`]).
+    // Each file carries its planned mode, since `COPY` gives the image
+    // file the staged copy's mode (spec § 5.2); generated content, which
+    // the plan has no entry for, is 0644.
     let staged = staged_writes(snap);
+    let plan = OwnershipPlan::from_snapshot(snap);
+    let modes = plan.staged_file_modes();
     let mut stager = Stager::default();
     for (dest, write) in &staged.writes {
         let (root, rel) = write.source.staged_at(output_dir, dest);
-        stager.write(&root, &rel, &write.content)?;
+        let mode = modes
+            .get(dest.as_str())
+            .map_or(GENERATED_FILE_MODE, |m| u32::from(m.bits()));
+        stager.write(&root, &rel, &write.content, mode)?;
     }
 
     // The kernel boot files: the kargs file is an offer of the decision

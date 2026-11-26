@@ -68,6 +68,9 @@ const GROUP_BITS: u16 = 0o070;
 const WRITABLE_BY_OTHERS: u16 = 0o022;
 /// World-writable.
 const WORLD_WRITABLE: u16 = 0o002;
+/// The owner bit a rootless build needs to read a staged file. A planned
+/// file without it is staged with `u+r` and given its mode by `chmod`.
+pub(crate) const OWNER_READ: u16 = 0o400;
 const SETUID: u16 = 0o4000;
 const SETGID: u16 = 0o2000;
 const STICKY: u16 = 0o1000;
@@ -293,6 +296,13 @@ impl PlannedPath {
     pub fn image_mode(&self) -> Mode {
         mode_of(self.mode.bits() | self.special.bits())
     }
+}
+
+/// The mode a carried file is staged with: its permission bits, with
+/// `u+r` so a rootless build can read it. A special bit is never staged;
+/// the ownership block restores it after `chown`.
+fn staged_mode(mode: Mode) -> Mode {
+    mode_of((mode.bits() & PERMISSION_BITS) | OWNER_READ)
 }
 
 /// One account namespace.
@@ -538,6 +548,26 @@ impl OwnershipPlan {
         plan.overrides = resolver.overrides.into_values().collect();
         plan.rows = resolver.rows;
         plan
+    }
+
+    /// The mode each carried file is staged with, by image path: every
+    /// planned file, and every refused one, which no `chmod` can name.
+    /// A staged file with no entry is generated content.
+    pub fn staged_file_modes(&self) -> BTreeMap<&str, Mode> {
+        let planned = self
+            .paths
+            .iter()
+            .filter(|p| p.kind == PlannedKind::File)
+            .map(|p| (p.path.as_str(), staged_mode(p.mode)));
+        let refused = self.rows.iter().filter_map(|row| match row {
+            NoticeRow::RefusedPath {
+                path,
+                kind: PlannedKind::File,
+                mode,
+            } => Some((path.as_str(), staged_mode(*mode))),
+            _ => None,
+        });
+        planned.chain(refused).collect()
     }
 }
 

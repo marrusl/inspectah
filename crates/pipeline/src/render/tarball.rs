@@ -6,7 +6,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use regex::Regex;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::sync::LazyLock;
 use tar::Header;
 
@@ -49,6 +49,26 @@ fn output_stamp_at(hostname: &str, at: time::OffsetDateTime) -> String {
         at.minute(),
         at.second()
     )
+}
+
+/// The export directories whose files are written with the mode the image
+/// file gets: the config tree's two roots. Unmanaged payloads are the
+/// third ([`is_unmanaged_payload`]).
+const MODE_CARRYING_ROOTS: [&str; 2] = ["config", "drop-ins"];
+
+/// Whether `rel`, a path relative to the export root, is a file a writer
+/// staged with the image file's mode: an unmanaged payload, or a file
+/// below one of [`MODE_CARRYING_ROOTS`], compared by component.
+fn is_staged_member(rel: &Path) -> bool {
+    if is_unmanaged_payload(rel) {
+        return true;
+    }
+    let mut components = rel.components();
+    let in_root = matches!(
+        components.next(),
+        Some(Component::Normal(first)) if MODE_CARRYING_ROOTS.iter().any(|r| first == *r)
+    );
+    in_root && components.next().is_some() && components.all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// Create a gzipped tarball from source_dir with entries under prefix/.
@@ -96,18 +116,24 @@ pub fn create_tarball(
             continue;
         }
 
-        // An unmanaged payload keeps the host's permission bits, which
-        // the bundler gave its copy; everything else is written by the
-        // render and ships 0644.
+        // A staged file keeps the permission bits its writer gave it: the
+        // bundler an unmanaged payload's host mode, the config tree each
+        // carried file's planned mode. Everything else the render wrote
+        // ships 0644, so a restrictive umask never reaches the image.
         let mode = if meta.is_dir() {
             0o755
-        } else if meta.is_file() && is_unmanaged_payload(Path::new(&rel)) {
+        } else if meta.is_file() && is_staged_member(Path::new(&rel)) {
             meta.permissions().mode() & PAYLOAD_MODE_BITS
         } else {
             0o644
         };
         let mut header = Header::new_gnu();
         header.set_mode(mode);
+        // Every member is owned by uid 0, never a host id: a root operator
+        // running plain `tar x` would chown files to ids that mean other
+        // accounts on the workstation.
+        header.set_uid(0);
+        header.set_gid(0);
         header.set_mtime(
             meta.modified()
                 .ok()
@@ -270,12 +296,13 @@ mod tests {
         }
     }
 
-    /// An unmanaged payload's member keeps its copy's permission bits,
-    /// special bits dropped, and `inspectah build`'s extraction gives the
-    /// build-context file that mode; every other file packs 0644, a
-    /// sibling whose name only starts with `unmanaged` included.
+    /// A staged member (an unmanaged payload, a `config/` or `drop-ins/`
+    /// file) keeps its copy's permission bits, special bits dropped, and
+    /// `inspectah build`'s extraction gives the build-context file that
+    /// mode; every other file packs 0644, a sibling whose name only
+    /// starts with `unmanaged` included.
     #[test]
-    fn unmanaged_payloads_keep_their_permission_bits() {
+    fn staged_members_keep_their_permission_bits() {
         use crate::build::extract::TarballExtractor;
         use std::os::unix::fs::PermissionsExt;
         let cases: &[(&str, u32, u32)] = &[
@@ -283,8 +310,15 @@ mod tests {
             ("unmanaged/opt/app/bin/run.sh", 0o755, 0o755),
             ("unmanaged/opt/app/bin/tool", 0o4755, 0o755),
             ("unmanaged/opt/app/shared", 0o2770, 0o770),
-            ("config/etc/app.conf", 0o600, 0o644),
+            ("config/etc/app.conf", 0o600, 0o600),
+            ("config/etc/app/setgid.conf", 0o2640, 0o640),
+            (
+                "drop-ins/etc/systemd/system/a.service.d/x.conf",
+                0o640,
+                0o640,
+            ),
             ("unmanaged-notes.txt", 0o600, 0o644),
+            ("configuration.txt", 0o600, 0o644),
         ];
         let dir = TempDir::new().unwrap();
         let source = dir.path().join("output");
@@ -315,13 +349,384 @@ mod tests {
             .unwrap();
         for (rel, _, expected) in cases {
             assert_eq!(members[&format!("host/{rel}")], *expected, "{rel} member");
-            if rel.starts_with("unmanaged/") {
-                let on_disk = std::fs::metadata(context.join(rel))
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o7777;
-                assert_eq!(on_disk, *expected, "{rel} in the build context");
+            let on_disk = std::fs::metadata(context.join(rel))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(on_disk, *expected, "{rel} in the build context");
+        }
+    }
+
+    /// Carried files reach the build context with the ownership plan's
+    /// mode (spec § 5.2): `write_config_tree` stages each one with it,
+    /// `create_tarball` packs it as uid 0, and `inspectah build`'s
+    /// extraction keeps it.
+    mod staged_modes {
+        use super::*;
+        use crate::build::extract::TarballExtractor;
+        use crate::redaction::{RedactOptions, redact};
+        use crate::render::configtree::write_config_tree;
+        use inspectah_core::snapshot::InspectionSnapshot;
+        use inspectah_core::types::account_name::AccountName;
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection, ConfigShadow};
+        use inspectah_core::types::destination::Destination;
+        use inspectah_core::types::finding::FindingKind;
+        use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+        use inspectah_core::types::ownership::{
+            AccountRef, AccountSource, ClampReason, GroupLookup, HostGroup, Mode, ModeClamp,
+            Ownership, OwnershipSection, PathRecord,
+        };
+        use inspectah_core::types::rpm::{RepoFile, RpmSection};
+        use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+        use std::collections::BTreeMap;
+
+        fn account(name: &str, id: u32) -> AccountRef {
+            AccountRef::Named {
+                name: AccountName::parse(name).expect("valid account name"),
+                id,
+            }
+        }
+
+        fn root() -> AccountRef {
+            account("root", 0)
+        }
+
+        fn mode(bits: u16) -> Mode {
+            Mode::new(bits).expect("valid mode")
+        }
+
+        /// A hand-built host snapshot: each builder call adds the record
+        /// and the scan's ownership entry for it.
+        struct Host {
+            snap: InspectionSnapshot,
+        }
+
+        impl Host {
+            fn new() -> Self {
+                Self {
+                    snap: InspectionSnapshot {
+                        config: Some(ConfigSection::default()),
+                        rpm: Some(RpmSection::default()),
+                        units: Some(UnitSection::default()),
+                        unmanaged_files: Some(UnmanagedFileSection::default()),
+                        ownership: Some(OwnershipSection::default()),
+                        ..Default::default()
+                    },
+                }
+            }
+
+            fn section(&mut self) -> &mut OwnershipSection {
+                self.snap.ownership.as_mut().expect("ownership section")
+            }
+
+            /// The host's ownership of `path`, `group` a local system
+            /// group so it carries.
+            fn owned(
+                mut self,
+                path: &str,
+                group: &AccountRef,
+                bits: u16,
+                clamp: Option<u16>,
+            ) -> Self {
+                if let AccountRef::Named { name, id } = group
+                    && *id != 0
+                {
+                    self.section().groups.insert(
+                        name.clone(),
+                        GroupLookup::Found(HostGroup {
+                            gid: *id,
+                            source: AccountSource::LocalFiles,
+                            declared_by: None,
+                        }),
+                    );
+                }
+                let host = Ownership::Recorded {
+                    owner: root(),
+                    group: group.clone(),
+                    mode: mode(bits),
+                };
+                let clamp = clamp.map(|c| ModeClamp {
+                    mode: mode(c),
+                    reason: ClampReason::WorldWritableUnderEtc,
+                });
+                self.section().paths.insert(
+                    Destination::new(path).expect("valid destination"),
+                    PathRecord::File { host, clamp },
+                );
+                self
+            }
+
+            fn entry(
+                mut self,
+                path: &str,
+                content: &str,
+                shadowed_by: Option<ConfigShadow>,
+            ) -> Self {
+                let disposition = if shadowed_by.is_some() {
+                    FindingKind::excluded()
+                } else {
+                    FindingKind::included()
+                };
+                self.snap
+                    .config
+                    .as_mut()
+                    .expect("config")
+                    .files
+                    .push(ConfigFileEntry {
+                        path: path.into(),
+                        content: content.into(),
+                        disposition,
+                        shadowed_by,
+                        ..Default::default()
+                    });
+                self
+            }
+
+            fn config(self, path: &str, group: &AccountRef, bits: u16) -> Self {
+                self.entry(path, "x = 1\n", None)
+                    .owned(path, group, bits, None)
+            }
+
+            fn repo(mut self, path: &str, bits: u16) -> Self {
+                self.snap
+                    .rpm
+                    .as_mut()
+                    .expect("rpm")
+                    .repo_files
+                    .push(RepoFile {
+                        path: path.into(),
+                        content: "[custom]\nbaseurl=https://repo.example.com/\n".into(),
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                self.owned(path, &root(), bits, None)
+            }
+
+            fn drop_in(mut self, path: &str, bits: u16) -> Self {
+                self.snap
+                    .units
+                    .as_mut()
+                    .expect("units")
+                    .drop_ins
+                    .push(SystemdDropIn {
+                        unit: "httpd.service".into(),
+                        path: path.into(),
+                        content: "[Service]\nLimitNOFILE=65536\n".into(),
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                self.owned(path, &root(), bits, None)
+            }
+
+            fn unmanaged(mut self, path: &str, bits: u16) -> Self {
+                self.snap
+                    .unmanaged_files
+                    .as_mut()
+                    .expect("unmanaged")
+                    .items
+                    .push(UnmanagedFile {
+                        path: path.into(),
+                        file_type: FileType::DataFile,
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                self.owned(path, &root(), bits, None)
+            }
+        }
+
+        /// Stage `snap` as the scan export does, with each unmanaged
+        /// payload at the mode the bundler gives its copy, pack it, and
+        /// extract it as `inspectah build` does. Every regular file's
+        /// (member mode, member uid, build-context mode), by path below
+        /// the export root.
+        fn export(
+            snap: &InspectionSnapshot,
+            payloads: &[(&str, u32)],
+        ) -> BTreeMap<String, (u32, u64, u32)> {
+            let dir = TempDir::new().unwrap();
+            let out = dir.path().join("out");
+            write_config_tree(snap, &out).expect("the config tree stages");
+            for (path, bits) in payloads {
+                let copy = out.join("unmanaged").join(path.trim_start_matches('/'));
+                std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                std::fs::write(&copy, "payload").unwrap();
+                std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(*bits)).unwrap();
+            }
+            let tarball = dir.path().join("export.tar.gz");
+            create_tarball(&out, &tarball, "host").unwrap();
+            let context = dir.path().join("context");
+            TarballExtractor::new(context.clone())
+                .extract(&tarball)
+                .unwrap();
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(&tarball).unwrap(),
+            ));
+            archive
+                .entries()
+                .unwrap()
+                .map(|e| e.unwrap())
+                .filter(|e| e.header().entry_type() == tar::EntryType::Regular)
+                .map(|e| {
+                    let name = e.path().unwrap().display().to_string();
+                    let rel = name
+                        .strip_prefix("host/")
+                        .expect("under the prefix")
+                        .to_string();
+                    let on_disk = std::fs::metadata(context.join(&rel))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o7777;
+                    let member = (
+                        e.header().mode().unwrap(),
+                        e.header().uid().unwrap(),
+                        on_disk,
+                    );
+                    (rel, member)
+                })
+                .collect()
+        }
+
+        /// T1, T3, T8, T9, T22, T23, T27 and T30, staged halves: the
+        /// member and the build-context copy hold the plan's mode, owned
+        /// by uid 0. A file with no owner read bit gets `u+r` (T30); a
+        /// generated file keeps `0644`; an unrecorded host file fails
+        /// closed at `0600`.
+        #[test]
+        fn carried_files_stage_with_the_planned_mode() {
+            let named = account("named", 25);
+            let app = account("app", 990);
+            let mut host = Host::new()
+                // T1
+                .config("/etc/named.conf", &named, 0o640)
+                // T3: a modified RPM config file
+                .config("/etc/ssh/sshd_config", &root(), 0o600)
+                // T8: clamped under /etc, carried elsewhere
+                .entry("/etc/foo.conf", "x = 1\n", None)
+                .owned("/etc/foo.conf", &root(), 0o666, Some(0o664))
+                .unmanaged("/opt/foo", 0o666)
+                // T9: redacted below
+                .entry("/etc/app.conf", "password = Sup3rS3cretValue!\n", None)
+                .owned("/etc/app.conf", &app, 0o640, None)
+                // T22: an RPM-owned custom repository file, no config twin
+                .repo("/etc/yum.repos.d/custom.repo", 0o640)
+                // T23: a drop-in its config entry shadows, and a config
+                // entry a repository shadows
+                .entry(
+                    "/etc/systemd/system/httpd.service.d/limits.conf",
+                    "[Service]\n",
+                    Some(ConfigShadow::Units),
+                )
+                .drop_in("/etc/systemd/system/httpd.service.d/limits.conf", 0o640)
+                .entry(
+                    "/etc/yum.repos.d/shadowed.repo",
+                    "[shadowed]\n",
+                    Some(ConfigShadow::Repositories),
+                )
+                .repo("/etc/yum.repos.d/shadowed.repo", 0o640)
+                // T27
+                .config("/etc/sssd/sssd.conf", &root(), 0o400)
+                .config("/etc/sssd/conf.d/a.conf", &root(), 0o600)
+                // T30
+                .config("/etc/app/group-only.conf", &app, 0o040)
+                // An unrecorded host file
+                .entry("/etc/unrecorded.conf", "x = 1\n", None);
+            if let Some(config) = host.snap.config.as_mut()
+                && let Some(sshd) = config
+                    .files
+                    .iter_mut()
+                    .find(|f| f.path == "/etc/ssh/sshd_config")
+            {
+                sshd.kind = inspectah_core::types::config::ConfigFileKind::RpmOwnedModified;
+                sshd.package = Some("openssh-server".into());
+            }
+            redact(&mut host.snap, &RedactOptions::default());
+            let app_conf = host
+                .snap
+                .config
+                .as_ref()
+                .and_then(|c| c.files.iter().find(|f| f.path == "/etc/app.conf"))
+                .expect("app.conf");
+            assert!(
+                !app_conf.content.contains("Sup3rS3cretValue!"),
+                "T9 needs a redacted file: {}",
+                app_conf.content
+            );
+
+            let members = export(&host.snap, &[("/opt/foo", 0o666)]);
+            let cases: &[(&str, u32)] = &[
+                ("config/etc/named.conf", 0o640),
+                ("config/etc/ssh/sshd_config", 0o600),
+                ("config/etc/foo.conf", 0o664),
+                ("unmanaged/opt/foo", 0o666),
+                ("config/etc/app.conf", 0o640),
+                ("config/etc/yum.repos.d/custom.repo", 0o640),
+                (
+                    "drop-ins/etc/systemd/system/httpd.service.d/limits.conf",
+                    0o640,
+                ),
+                ("config/etc/yum.repos.d/shadowed.repo", 0o640),
+                ("config/etc/sssd/sssd.conf", 0o400),
+                ("config/etc/sssd/conf.d/a.conf", 0o600),
+                ("config/etc/app/group-only.conf", 0o440),
+                ("config/etc/unrecorded.conf", 0o600),
+            ];
+            for (rel, expected) in cases {
+                let (member, uid, on_disk) = members
+                    .get(*rel)
+                    .unwrap_or_else(|| panic!("{rel} is not staged: {members:#?}"));
+                assert_eq!(
+                    (*member, *on_disk),
+                    (*expected, *expected),
+                    "{rel}: member, build context"
+                );
+                assert_eq!(*uid, 0, "{rel} member owner");
+            }
+        }
+
+        /// A generated file (a cron unit) has no plan entry and keeps
+        /// `0644`, and the tarball's directories stay `0755`.
+        #[test]
+        fn generated_files_and_directories_keep_their_defaults() {
+            use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
+            let mut host = Host::new().config("/etc/named.conf", &account("named", 25), 0o640);
+            host.snap.scheduled_tasks = Some(ScheduledTaskSection {
+                generated_timer_units: vec![GeneratedTimerUnit {
+                    name: "backup".into(),
+                    timer_content: "[Timer]\nOnCalendar=daily\n".into(),
+                    service_content: "[Service]\nExecStart=/usr/bin/true\n".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let members = export(&host.snap, &[]);
+            for rel in [
+                "config/etc/systemd/system/backup.timer",
+                "config/etc/systemd/system/backup.service",
+            ] {
+                let (member, _, on_disk) = members[rel];
+                assert_eq!((member, on_disk), (0o644, 0o644), "{rel}");
+            }
+
+            let dir = TempDir::new().unwrap();
+            let out = dir.path().join("out");
+            write_config_tree(&host.snap, &out).unwrap();
+            let tarball = dir.path().join("export.tar.gz");
+            create_tarball(&out, &tarball, "host").unwrap();
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(
+                std::fs::File::open(&tarball).unwrap(),
+            ));
+            for entry in archive.entries().unwrap().map(|e| e.unwrap()) {
+                if entry.header().entry_type() == tar::EntryType::Directory {
+                    assert_eq!(
+                        entry.header().mode().unwrap(),
+                        0o755,
+                        "{}",
+                        entry.path().unwrap().display()
+                    );
+                }
             }
         }
     }

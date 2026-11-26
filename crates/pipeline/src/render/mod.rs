@@ -49,6 +49,7 @@ pub mod unmanaged_owners;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::{RenderContext, RenderError};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 /// Write all 8 output artifacts to the given directory.
@@ -59,6 +60,8 @@ use std::path::Path;
 /// fragment to be, relative to the output directory.
 const VAR_TMPFILES_DIR: &str = "config/usr/lib/tmpfiles.d";
 const VAR_TMPFILES_FILE: &str = "inspectah-var.conf";
+/// The fragment's mode in the image: generated content.
+const VAR_TMPFILES_MODE: u32 = 0o644;
 
 /// Stage the `/var` provisioning fragment, when the snapshot produces one.
 ///
@@ -79,7 +82,11 @@ pub fn write_tmpfiles_conf(
     };
     let dir = output_dir.join(VAR_TMPFILES_DIR);
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join(VAR_TMPFILES_FILE), content)?;
+    let file = dir.join(VAR_TMPFILES_FILE);
+    std::fs::write(&file, content)?;
+    // Under `config/`, so the tarball packs this file's own mode: set it,
+    // or a restrictive umask reaches the image.
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(VAR_TMPFILES_MODE))?;
     Ok(())
 }
 
