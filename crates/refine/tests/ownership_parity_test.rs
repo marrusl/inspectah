@@ -6,12 +6,18 @@
 //! `inspectah refine <tarball>` does (`from_tarball`, then the tarball
 //! path set so the export reads the payloads), and exported untouched.
 //! The two tarballs agree on the Containerfile, every staged mode and
-//! the `ownership` section, and § 0's switch is unchanged. An aggregate
+//! the `ownership` section, and § 0's switch is unchanged; the warnings
+//! the export returns carry the ownership notice and § 5.8's
+//! after-deployment text once (T19's refine half). An aggregate
 //! has no host to bundle from, so its CLI side renders the snapshot and
 //! its refine side imports the same tarball.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use inspectah_pipeline::export_warning::ExportWarning;
+use inspectah_pipeline::render::ownership::OwnershipPlan;
+use inspectah_pipeline::render::ownership_notice::after_deployment_notice;
 
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::traits::renderer::RenderContext;
@@ -22,10 +28,7 @@ use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
 #[path = "../../pipeline/tests/ownership_support/mod.rs"]
 mod ownership_support;
 
-use ownership_support::{Built, matrix_snapshots};
-
-/// Every regular member: mode (permission and special bits) and bytes.
-type Members = BTreeMap<String, (u32, Vec<u8>)>;
+use ownership_support::{AFTER_DEPLOYMENT_ITEMS, Built, Members, matrix_snapshots, members};
 
 /// The CLI tarball of `built`, under `dir`.
 fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
@@ -43,36 +46,18 @@ fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
     tarball
 }
 
-/// `tarball` imported into a refine session and exported untouched.
-fn refine_tarball(tarball: &Path, dir: &Path) -> PathBuf {
+/// `tarball` imported into a refine session and exported untouched, with
+/// the warnings the export returns.
+fn refine_tarball(tarball: &Path, dir: &Path) -> (PathBuf, Vec<ExportWarning>) {
     let mut session = inspectah_refine::tarball::from_tarball(tarball).expect("the import");
     session.set_tarball_path(tarball.to_path_buf());
     let export = dir.join("export.tar.gz");
-    session
+    let warnings = session
         .export_plan(session.generation())
         .expect("the generation matches")
         .render(&export)
         .expect("the export writes");
-    export
-}
-
-fn members(tarball: &Path) -> Members {
-    let file = std::fs::File::open(tarball).expect("the tarball opens");
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    let mut out = BTreeMap::new();
-    for entry in archive.entries().expect("entries") {
-        let mut entry = entry.expect("entry");
-        if entry.header().entry_type() != tar::EntryType::Regular {
-            continue;
-        }
-        let raw = entry.path().expect("path").to_string_lossy().to_string();
-        let path = raw.split_once('/').map_or(raw.clone(), |(_, p)| p.into());
-        let mode = entry.header().mode().expect("mode") & 0o7777;
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
-        out.insert(path, (mode, bytes));
-    }
-    out
+    (export, warnings)
 }
 
 /// The staged tree's modes: every member under `config/`, `drop-ins/`
@@ -93,13 +78,15 @@ fn snapshot_json(members: &Members) -> serde_json::Value {
     serde_json::from_slice(&members["inspection-snapshot.json"].1).expect("the snapshot parses")
 }
 
-/// The matrix snapshot T12 does not hold: it carries refine include
-/// edits (an RPM-modified config and the SSSD files excluded), and refine
-/// re-applies its tier defaults to config includes on import
-/// (`normalize_config_defaults`), so an untouched export of it includes
-/// them again. That is the backlog item
-/// `inspectah-scan-tarball-and-refine-export-disagree-on-defaults`, not
-/// ownership's parity; the matrix's T29 row reads this snapshot.
+/// The matrix snapshot whose Containerfile and staged modes T12 does not
+/// compare: it carries refine include edits (an RPM-modified config and
+/// the SSSD files excluded), and refine re-applies its tier defaults to
+/// config includes on import (`normalize_config_defaults`), so an
+/// untouched export of it carries those files again. That is the backlog
+/// item `inspectah-scan-tarball-and-refine-export-disagree-on-defaults`,
+/// not ownership's parity. Its `ownership` section, § 0's switch and the
+/// export's warnings are still compared; the matrix's T29 row reads this
+/// snapshot.
 const REDEFAULTED: &str = "main-edited";
 
 fn containerfile(members: &Members) -> String {
@@ -112,26 +99,34 @@ fn containerfile(members: &Members) -> String {
 fn ownership_parity_every_matrix_snapshot() {
     for built in matrix_snapshots() {
         let name = built.name;
-        if name == REDEFAULTED {
-            continue;
-        }
-
         let dir = tempfile::tempdir().expect("tempdir");
         let tarball = cli_tarball(&built, dir.path());
         let cli = members(&tarball);
-        let refine = members(&refine_tarball(&tarball, dir.path()));
+        let (export, warnings) = refine_tarball(&tarball, dir.path());
+        let refine = members(&export);
+
+        if name != REDEFAULTED {
+            assert_eq!(
+                containerfile(&refine),
+                containerfile(&cli),
+                "{name}: the Containerfiles differ"
+            );
+            assert_eq!(
+                staged_modes(&refine),
+                staged_modes(&cli),
+                "{name}: the staged modes differ"
+            );
+            let notice = OwnershipPlan::from_snapshot(&built.snapshot)
+                .export_notice()
+                .expect("every matrix plan has notes");
+            assert_eq!(
+                warnings.iter().filter(|w| **w == notice).count(),
+                1,
+                "{name}: the ownership notice: {warnings:?}"
+            );
+        }
 
         let (cli_snap, refine_snap) = (snapshot_json(&cli), snapshot_json(&refine));
-        assert_eq!(
-            containerfile(&refine),
-            containerfile(&cli),
-            "{name}: the Containerfiles differ"
-        );
-        assert_eq!(
-            staged_modes(&refine),
-            staged_modes(&cli),
-            "{name}: the staged modes differ"
-        );
         assert!(cli_snap["ownership"].is_object(), "{name}: no ownership");
         assert_eq!(
             refine_snap["ownership"], cli_snap["ownership"],
@@ -152,6 +147,21 @@ fn ownership_parity_every_matrix_snapshot() {
             .expect("json"),
             "{name}: § 0's value is the snapshot's"
         );
+
+        // T19, refine half: the returned warnings carry the
+        // after-deployment text once, all four items.
+        assert_eq!(
+            warnings
+                .iter()
+                .filter(|w| **w == after_deployment_notice())
+                .count(),
+            1,
+            "{name}: {warnings:?}"
+        );
+        let text: String = warnings.iter().map(|w| format!("{}\n", w.text())).collect();
+        for item in AFTER_DEPLOYMENT_ITEMS {
+            assert_eq!(text.matches(item).count(), 1, "{name}: {item:?}");
+        }
     }
 }
 
@@ -164,9 +174,7 @@ fn ownership_parity_refine_download_keeps_0600() {
         .find(|b| b.name == "main")
         .expect("the main snapshot");
     let dir = tempfile::tempdir().expect("tempdir");
-    let export = members(&refine_tarball(
-        &cli_tarball(&built, dir.path()),
-        dir.path(),
-    ));
+    let (export, _) = refine_tarball(&cli_tarball(&built, dir.path()), dir.path());
+    let export = members(&export);
     assert_eq!(export["config/etc/ssh/sshd_config"].0, 0o600);
 }

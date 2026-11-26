@@ -28,7 +28,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::Command;
 
 use inspectah_core::machine_state::ScreenedExecutor;
@@ -62,22 +61,13 @@ const PACKAGES_HEADER: &str = "# === Packages (";
 const USERS_HEADER: &str = "# === Users and Groups ===";
 /// The audit report's notice that a preserved hash is in an image layer.
 const HASH_NOTICE: &str = "written into an image layer";
-/// One phrase of each of § 5.8's four after-deployment items, free of
-/// characters a report escapes.
-const AFTER_DEPLOYMENT_ITEMS: [&str; 4] = [
-    "takes no later image change to it",
-    "stop following the image on any host with a modified or added file",
-    "is reverted at the next boot",
-    "Read-only on a deployed host, so the image is the only place to change them",
-];
-
 /// One rendered export and everything the rows read from it.
 struct Export {
     snap: InspectionSnapshot,
     plan: OwnershipPlan,
     containerfile: String,
     /// Regular members under the top-level directory: mode and bytes.
-    members: BTreeMap<String, (u32, Vec<u8>)>,
+    members: Members,
     var_conf: String,
     kickstart: String,
     blueprint: String,
@@ -118,27 +108,6 @@ fn export(built: &Built) -> Export {
         tarball,
         _dir: dir,
     }
-}
-
-/// Every regular member of `tarball`, by its path under the top-level
-/// directory, with its permission and special bits and content.
-fn members(tarball: &Path) -> BTreeMap<String, (u32, Vec<u8>)> {
-    let file = fs::File::open(tarball).expect("open tarball");
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-    let mut out = BTreeMap::new();
-    for entry in archive.entries().expect("entries") {
-        let mut entry = entry.expect("entry");
-        if entry.header().entry_type() != tar::EntryType::Regular {
-            continue;
-        }
-        let raw = entry.path().expect("path").to_string_lossy().to_string();
-        let path = raw.split_once('/').map_or(raw.clone(), |(_, p)| p.into());
-        let mode = entry.header().mode().expect("mode") & 0o7777;
-        let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
-        out.insert(path, (mode, bytes));
-    }
-    out
 }
 
 impl Export {
@@ -623,13 +592,14 @@ fn t7(m: &Matrix) {
     let e = m.main();
     // Stripped with rows: world-writable, owner fallback, group-writable
     // under a delivered local user, a refused local user.
-    for path in [
-        "/opt/t7/world",
-        "/opt/t7/fallback",
-        "/opt/t7/local-groupw",
-        "/opt/t7/refused",
+    for (path, staged) in [
+        ("/opt/t7/world", 0o777),
+        ("/opt/t7/fallback", 0o755),
+        ("/opt/t7/local-groupw", 0o775),
+        ("/opt/t7/refused", 0o755),
     ] {
         assert!(e.planned(path).special.is_empty(), "{path}");
+        assert_eq!(e.mode(&format!("unmanaged{path}")), staged, "{path}");
         assert_eq!(e.chmod(path), None, "{path}");
         assert!(
             e.rows(path).iter().any(|r| r.contains("setuid dropped")),
@@ -1066,8 +1036,10 @@ fn t18(m: &Matrix) {
     );
 }
 
-/// T19: the audit report, the HTML report and the export warnings each
-/// carry the after-deployment text once, all four items.
+/// T19: the audit report, the HTML report and the export warnings the
+/// plan builds each carry the after-deployment text once, all four
+/// items. The warnings an actual refine export returns are checked in the
+/// refine crate's `ownership_parity_test`.
 fn t19(m: &Matrix) {
     let e = m.main();
     let warnings: String = e
@@ -1327,10 +1299,15 @@ fn t31(m: &Matrix) {
         .map(|g| g.root.as_str())
         .collect();
     assert_eq!(roots, ["/opt"]);
+    let notice = detection_rows(&e.audit);
     assert!(
-        e.audit
-            .contains(&format!("- file capability: `{CAPABILITY_PATH}`"))
+        notice.contains(&format!("- file capability: `{CAPABILITY_PATH}`")),
+        "{notice:?}"
     );
+    for root in ["/etc", "/opt", "/usr/local"] {
+        let row = format!("- the ACL check could not run on `{root}`: `getfacl is not installed`");
+        assert!(notice.contains(&row), "{row}: {notice:?}");
+    }
 
     let fleet = m.get("aggregate");
     let section = fleet.snap.ownership.as_ref().expect("aggregate section");
@@ -1339,12 +1316,37 @@ fn t31(m: &Matrix) {
     for gap in &section.acl.gaps {
         assert_eq!(gap.host.as_deref(), Some("matrix-host"), "{gap:?}");
     }
+    // The notice names the first host's finding and the second host's
+    // gaps, each with its host.
+    let notice = detection_rows(&fleet.audit);
     assert!(
-        fleet.audit.contains(&format!("`{ACL_PATH}`")),
-        "{}",
-        fleet.audit
+        notice.contains(&format!("- ACL: `{ACL_PATH}`")),
+        "{notice:?}"
     );
-    assert!(fleet.audit.contains("matrix-host"), "{}", fleet.audit);
+    for root in ["/etc", "/opt", "/usr/local"] {
+        let row = format!(
+            "- the ACL check could not run on `{root}` on host `matrix-host`: \
+             `getfacl is not installed`"
+        );
+        assert!(notice.contains(&row), "{row}: {notice:?}");
+    }
+    let row = "- the file capability check could not run on `/opt` on host `matrix-host`: \
+               `getcap exited 1: getcap: /opt/t31: Permission denied`";
+    assert!(notice.iter().any(|r| r == row), "{row}: {notice:?}");
+}
+
+/// The rows of the ownership notice's ACL and capability group.
+fn detection_rows(audit: &str) -> Vec<String> {
+    let start = audit
+        .find("### ACLs and File Capabilities Not Carried")
+        .unwrap_or_else(|| panic!("no detection group:\n{audit}"));
+    let body = &audit[start..];
+    let end = body[1..].find("\n#").map_or(body.len(), |i| i + 1);
+    body[..end]
+        .lines()
+        .filter(|l| l.starts_with("- "))
+        .map(str::to_string)
+        .collect()
 }
 
 /// T32: directory special bits.

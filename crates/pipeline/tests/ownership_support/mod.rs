@@ -14,7 +14,7 @@
 //! pipeline's `ownership_contract_test` and, through `#[path]`, by the
 //! refine crate's `ownership_parity_test`, so it imports only crates both
 //! test targets have: `inspectah-core`, `inspectah-collect`,
-//! `inspectah-pipeline` and `tempfile`.
+//! `inspectah-pipeline`, `tempfile`, `tar`, `flate2` and `serde_json`.
 
 // Each test target that includes this module uses a different subset of it.
 #![allow(dead_code)]
@@ -1094,4 +1094,37 @@ pub fn set_user(snap: &mut InspectionSnapshot, name: &str, field: &str, value: s
         .find(|u| u["name"] == name)
         .unwrap_or_else(|| panic!("no user {name}"));
     user[field] = value;
+}
+
+/// One phrase of each of § 5.8's four after-deployment items, free of
+/// characters a report escapes.
+pub const AFTER_DEPLOYMENT_ITEMS: [&str; 4] = [
+    "takes no later image change to it",
+    "stop following the image on any host with a modified or added file",
+    "is reverted at the next boot",
+    "Read-only on a deployed host, so the image is the only place to change them",
+];
+
+/// Every regular member of an export tarball, by its path under the
+/// top-level directory: permission and special bits, and bytes.
+pub type Members = BTreeMap<String, (u32, Vec<u8>)>;
+
+/// The regular members of `tarball`.
+pub fn members(tarball: &Path) -> Members {
+    let file = std::fs::File::open(tarball).expect("open tarball");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut out = BTreeMap::new();
+    for entry in archive.entries().expect("entries") {
+        let mut entry = entry.expect("entry");
+        if entry.header().entry_type() != tar::EntryType::Regular {
+            continue;
+        }
+        let raw = entry.path().expect("path").to_string_lossy().to_string();
+        let path = raw.split_once('/').map_or(raw.clone(), |(_, p)| p.into());
+        let mode = entry.header().mode().expect("mode") & 0o7777;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
+        out.insert(path, (mode, bytes));
+    }
+    out
 }
