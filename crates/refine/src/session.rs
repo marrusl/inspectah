@@ -20,7 +20,7 @@ use inspectah_pipeline::render::containerfile::{
 };
 use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
-use inspectah_pipeline::render::unmanaged::{PAYLOAD_MODE_BITS, is_unmanaged_payload};
+use inspectah_pipeline::render::unmanaged::PayloadModes;
 
 use crate::aggregate::variant_ops::{self, VariantProjectionState};
 use crate::baseline_summary::{BaselineSummary, derive_baseline_summary};
@@ -4394,6 +4394,9 @@ fn extract_payload_dirs_with_budget(
         crate::tarball::stream_error(&probe, e, |e| RefineError::TarballError(e.to_string()))
     };
 
+    // The mode each extracted payload is staged with.
+    let modes = PayloadModes::of(snap);
+
     // Build set of included unmanaged paths for filtering.
     // Tarball stores paths relative to the root (no leading slash).
     let included_unmanaged: HashSet<String> = snap
@@ -4573,10 +4576,12 @@ fn extract_payload_dirs_with_budget(
                     }
                 })?;
                 // The packer ships an unmanaged payload with this copy's
-                // permission bits, which are the member's.
-                if is_unmanaged_payload(dest_rel.as_path()) {
+                // permission bits: the plan's for this export, which may
+                // narrow the member's, never widen it.
+                if let Ok(image_path) = dest_rel.as_path().strip_prefix(UNMANAGED_DIR) {
                     use std::os::unix::fs::PermissionsExt;
-                    let mode = entry.header().mode().map_err(tar_error)? & PAYLOAD_MODE_BITS;
+                    let member = entry.header().mode().map_err(tar_error)?;
+                    let mode = modes.mode(&image_path.to_string_lossy(), member);
                     outfile
                         .set_permissions(std::fs::Permissions::from_mode(mode))
                         .map_err(confined_io)?;

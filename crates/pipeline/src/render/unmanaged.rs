@@ -21,6 +21,7 @@ use crate::redaction::engine::{
 
 use super::configtree::{unmanaged_file_withheld, validate_path};
 use super::language_packages::sanitize_for_comment;
+use super::ownership::OwnershipPlan;
 use super::safety::{CopyToken, has_line_break_or_control};
 
 /// The export directory unmanaged payloads ship under, which every
@@ -33,6 +34,38 @@ pub const UNMANAGED_DIR: &str = "unmanaged";
 /// all carry them. Setuid, setgid and sticky are dropped: a file no
 /// package installs does not gain privilege in the image unreviewed.
 pub const PAYLOAD_MODE_BITS: u32 = 0o777;
+
+/// The mode each unmanaged payload is staged with, by image path: the
+/// ownership plan's (spec § 5.2), which already holds § 5.4's fallback
+/// narrowing, with `u+r` so a rootless build can read it. Both export
+/// paths ask this: the bundler when it copies a payload from the host,
+/// and refine when it re-extracts one from the scan tarball, so a mode
+/// the plan narrows is never staged wider.
+pub struct PayloadModes(BTreeMap<String, u32>);
+
+impl PayloadModes {
+    /// The plan's staged modes for `snap`.
+    pub fn of(snap: &InspectionSnapshot) -> Self {
+        let plan = OwnershipPlan::from_snapshot(snap);
+        Self(
+            plan.staged_file_modes()
+                .into_iter()
+                .map(|(path, mode)| (path.to_owned(), u32::from(mode.bits())))
+                .collect(),
+        )
+    }
+
+    /// The mode to stage the payload at image path `path` (the leading
+    /// `/` optional) with. A payload the plan does not cover, a `/srv`
+    /// finding that no `COPY` carries, keeps `unplanned`, the mode its
+    /// copy would otherwise get, masked with [`PAYLOAD_MODE_BITS`].
+    pub fn mode(&self, path: &str, unplanned: u32) -> u32 {
+        Destination::new(&format!("/{}", path.trim_start_matches('/')))
+            .ok()
+            .and_then(|dest| self.0.get(dest.as_str()).copied())
+            .unwrap_or(unplanned & PAYLOAD_MODE_BITS)
+    }
+}
 
 /// Whether `rel`, a path relative to an export root, is an unmanaged
 /// payload: [`UNMANAGED_DIR`] followed by at least one more component,
@@ -770,6 +803,7 @@ pub fn bundle_unmanaged_files(
 
     let redacting = !matches!(snap.redaction_state, Some(RedactionState::Raw));
     let twins = twins_by_key(snap);
+    let modes = PayloadModes::of(snap);
     let Some(section) = snap.unmanaged_files.as_mut() else {
         return Ok(());
     };
@@ -865,14 +899,15 @@ pub fn bundle_unmanaged_files(
                 member.as_str()
             ),
         }
-        // The mode `COPY` gives the image file, an executable bit included.
-        let mode = std::fs::metadata(&source)
+        // The mode `COPY` gives the image file: the plan's, an executable
+        // bit included and § 5.4's narrowing applied.
+        let host_mode = std::fs::metadata(&source)
             .with_context(|| format!("failed to read the mode of {}", item.path))?
             .permissions()
             .mode();
         std::fs::set_permissions(
             &dest,
-            std::fs::Permissions::from_mode(mode & PAYLOAD_MODE_BITS),
+            std::fs::Permissions::from_mode(modes.mode(&item.path, host_mode)),
         )
         .with_context(|| format!("failed to set the mode of {}", item.path))?;
     }
@@ -884,7 +919,11 @@ pub fn bundle_unmanaged_files(
 mod tests {
     use super::*;
     use inspectah_core::types::FindingKind;
+    use inspectah_core::types::account_name::AccountName;
     use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::ownership::{
+        AccountRef, Mode, Ownership, OwnershipSection, PathRecord,
+    };
 
     fn test_snapshot_with_unmanaged(items: Vec<UnmanagedFile>) -> InspectionSnapshot {
         let total_size = items.iter().map(|f| f.size).sum();
@@ -1548,6 +1587,30 @@ mod tests {
         }
     }
 
+    /// Record `path`'s host ownership in `snap`, as the scan's walk does.
+    fn record_host(snap: &mut InspectionSnapshot, path: &str, host: Ownership) {
+        snap.ownership
+            .get_or_insert_with(OwnershipSection::default)
+            .paths
+            .insert(
+                Destination::new(path).expect("a destination"),
+                PathRecord::File { host, clamp: None },
+            );
+    }
+
+    /// `root:root` at `bits`, recorded.
+    fn root_owned(bits: u16) -> Ownership {
+        let root = AccountRef::Named {
+            name: AccountName::parse("root").expect("a name"),
+            id: 0,
+        };
+        Ownership::Recorded {
+            owner: root.clone(),
+            group: root,
+            mode: Mode::new(bits).expect("a mode"),
+        }
+    }
+
     fn link(path: &str, target: &str) -> UnmanagedFile {
         UnmanagedFile {
             link_target: target.into(),
@@ -1915,6 +1978,7 @@ mod tests {
                 .map(|(p, _)| payload(p, FileType::DataFile))
                 .collect(),
         );
+        record_host(&mut snap, "/opt/app/start.sh", root_owned(0o750));
         let render = tempfile::tempdir().unwrap();
         bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate).expect("bundles");
 
@@ -1973,31 +2037,87 @@ mod tests {
         );
     }
 
-    /// A bundled payload keeps the host's permission bits, redacted or
-    /// not, and drops setuid, setgid and sticky.
+    /// Path, content, host mode, recorded ownership (`None`: not
+    /// recorded), staged mode.
+    type PlannedCase<'a> = (&'a str, &'a [u8], u32, Option<Ownership>, u32);
+
+    /// The bundle stages each payload at the ownership plan's mode (spec
+    /// § 5.2): a recorded mode keeps its permission bits with special
+    /// bits dropped, a group that falls back clears the group bits, a
+    /// file whose ownership is `Unknown` or not recorded fails closed at
+    /// 0600.
     #[test]
-    fn bundling_keeps_permission_bits_and_drops_special_bits() {
+    fn bundling_stages_the_planned_mode() {
         use inspectah_core::machine_state::ScreenedExecutor;
         use std::os::unix::fs::PermissionsExt;
-        let files: &[(&str, &[u8], u32, u32)] = &[
+        let orphan_group = |bits: u16| match root_owned(bits) {
+            Ownership::Recorded { owner, mode, .. } => Ownership::Recorded {
+                owner,
+                group: AccountRef::Unnamed {
+                    id: 4242,
+                    host_name: None,
+                },
+                mode,
+            },
+            other => other,
+        };
+        let unknown = Ownership::Unknown {
+            reason: "Permission denied (os error 13)".into(),
+        };
+        let files: Vec<PlannedCase<'_>> = vec![
             (
                 "/opt/app/.env",
                 b"API_TOKEN=supersecretvalue123\n",
                 0o600,
+                Some(root_owned(0o600)),
                 0o600,
             ),
             (
                 "/opt/app/run.sh",
                 b"#!/bin/sh\nexec /opt/app/run\n",
                 0o755,
+                Some(root_owned(0o755)),
                 0o755,
             ),
-            ("/opt/app/tool", ELF, 0o4755, 0o755),
-            ("/opt/app/shared.ini", b"[a]\nb = 1\n", 0o3664, 0o664),
+            (
+                "/opt/app/tool",
+                ELF,
+                0o4755,
+                Some(root_owned(0o4755)),
+                0o755,
+            ),
+            (
+                "/opt/app/shared.ini",
+                b"[a]\nb = 1\n",
+                0o3664,
+                Some(root_owned(0o3664)),
+                0o664,
+            ),
+            (
+                "/opt/app/group.ini",
+                b"[a]\nb = 2\n",
+                0o660,
+                Some(orphan_group(0o660)),
+                0o600,
+            ),
+            (
+                "/opt/app/unknown.ini",
+                b"[a]\nb = 3\n",
+                0o644,
+                Some(unknown),
+                0o600,
+            ),
+            (
+                "/opt/app/unrecorded.ini",
+                b"[a]\nb = 4\n",
+                0o755,
+                None,
+                0o600,
+            ),
         ];
-        let contents: Vec<(&str, &[u8])> = files.iter().map(|(p, b, _, _)| (*p, *b)).collect();
+        let contents: Vec<(&str, &[u8])> = files.iter().map(|(p, b, ..)| (*p, *b)).collect();
         let (root, host) = bundle_host(&contents);
-        for (path, _, mode, _) in files {
+        for (path, _, mode, ..) in &files {
             std::fs::set_permissions(
                 root.path().join(&path[1..]),
                 std::fs::Permissions::from_mode(*mode),
@@ -2008,16 +2128,21 @@ mod tests {
         let mut snap = test_snapshot_with_unmanaged(
             files
                 .iter()
-                .map(|(p, _, _, _)| payload(p, FileType::DataFile))
+                .map(|(p, ..)| payload(p, FileType::DataFile))
                 .collect(),
         );
+        for (path, _, _, record, _) in &files {
+            if let Some(host) = record {
+                record_host(&mut snap, path, host.clone());
+            }
+        }
         let render = tempfile::tempdir().unwrap();
         bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate).expect("bundles");
         assert_eq!(
             redaction_of(&snap, "/opt/app/.env"),
             PayloadRedaction::Redacted
         );
-        for (path, _, _, expected) in files {
+        for (path, _, _, _, expected) in &files {
             let mode = std::fs::metadata(render.path().join(UNMANAGED_DIR).join(&path[1..]))
                 .unwrap()
                 .permissions()

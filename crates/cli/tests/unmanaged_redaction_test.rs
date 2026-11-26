@@ -3,9 +3,7 @@
 //! collectors, bundled with `--include-unmanaged`'s bundler, rendered,
 //! packed, and exported again by refine.
 
-use crate::sysctl_hosts::{
-    SysctlHost, bundled_export, export_session, reload, scan_exec, scan_exec_raw,
-};
+use crate::sysctl_hosts::{SysctlHost, bundled_export, export_session, pkg_source, reload};
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::containers::ContainersInspector;
@@ -76,9 +74,10 @@ fn host_with(mut host: SysctlHost, files: &[(&str, Vec<u8>)]) -> (MockExecutor, 
     (host.build(), root)
 }
 
-/// The scan with `--include-unmanaged`: the collectors that read these
-/// files, redaction (none when `raw`, as `--no-redaction` runs), then
-/// the unmanaged walk through the read gate.
+/// The scan with `--include-unmanaged`, in `scan.rs`'s order: the
+/// collectors that read these files, validation, redaction (none when
+/// `raw`, as `--no-redaction` runs), then the unmanaged walk through the
+/// read gate into the same ownership recorder, then the ownership pass.
 fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> InspectionSnapshot {
     let mut inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
@@ -87,20 +86,41 @@ fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> Inspe
         Box::new(ContainersInspector::new()),
     ];
     inspectors.extend(extra);
-    let mut snap = if raw {
-        scan_exec_raw(exec, inspectors)
-    } else {
-        scan_exec(exec, inspectors)
-    };
     let gate = inspectah_core::machine_state::ScreenedExecutor::new(exec);
+    let accounts = inspectah_collect::accounts::index_host_accounts(&gate);
+    let ownership = inspectah_core::ownership_recorder::OwnershipRecorder::new();
+    let collected = inspectah_pipeline::collect::collect_shared(
+        &pkg_source(),
+        &gate,
+        &inspectors,
+        None,
+        &inspectah_core::traits::progress::NullProgress,
+        &std::sync::atomic::AtomicBool::new(false),
+        &accounts,
+        &ownership,
+    );
+    let mut snap = inspectah_pipeline::validate::validate(collected)
+        .expect("the snapshot validates")
+        .state
+        .snapshot;
+    if raw {
+        snap.sensitive_snapshot = true;
+        snap.redaction_state = Some(inspectah_core::types::redaction::RedactionState::Raw);
+    } else {
+        inspectah_pipeline::redaction::redact(
+            &mut snap,
+            &inspectah_pipeline::redaction::RedactOptions::default(),
+        );
+    }
     snap.unmanaged_files = Some(inspectah_collect::inspectors::nonrpm::scan_unmanaged_files(
         &gate,
-        &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        &ownership,
         &[],
         &[],
     ));
     // As the scan does: the walk runs after redaction.
     inspectah_pipeline::redaction::engine::redact_unmanaged_link_targets(&mut snap);
+    inspectah_pipeline::collect::finish_ownership(&mut snap, &gate, &accounts, ownership);
     reload(&snap)
 }
 
@@ -125,7 +145,15 @@ fn export_with(
     raw: bool,
     extra: Vec<Box<dyn Inspector>>,
 ) -> Exported {
-    let mut snap = scan(exec, raw, extra);
+    export_snapshot(scan(exec, raw, extra), exec, root)
+}
+
+/// [`export`] of a snapshot already scanned.
+fn export_snapshot(
+    mut snap: InspectionSnapshot,
+    exec: &MockExecutor,
+    root: &std::path::Path,
+) -> Exported {
     let scan_tree = bundled_export(&mut snap, exec, root);
     let packed = tempfile::tempdir().unwrap();
     let tarball = packed.path().join("scan.tar.gz");
@@ -1405,28 +1433,57 @@ fn disk_mode(path: &std::path::Path) -> Option<u32> {
         .map(|m| m.permissions().mode() & 0o7777)
 }
 
-/// Unmanaged files keep the host's permission bits through the bundle,
-/// the scan tarball, refine's export and `inspectah build`'s extraction,
-/// which is the build context `COPY` reads its mode from: the redacted
-/// 0600 `.env` file stays 0600, the 0755 script keeps its exec bits, a
-/// 0644 file stays 0644, and a withheld 0600 file ships nowhere.
+/// A file whose group is an id the host has no name for: the group falls
+/// back to `root`, so the plan clears its group bits.
+const ORPHAN_GROUP_PATH: &str = "/opt/myapp/shared.conf";
+const ORPHAN_GID: u32 = 4242;
+/// A file the snapshot has no ownership record for: the plan fails it
+/// closed.
+const UNRECORDED_PATH: &str = "/opt/myapp/unrecorded.conf";
+
+/// Unmanaged files reach the build context at the ownership plan's mode
+/// through the bundle, the scan tarball, refine's export and `inspectah
+/// build`'s extraction, which is the build context `COPY` reads its mode
+/// from: the redacted 0600 `.env` file stays 0600, the 0755 script keeps
+/// its exec bits, a 0644 file stays 0644, a 0660 file whose group falls
+/// back stages 0600, a file with no ownership record stages 0600 whatever
+/// its host mode, and a withheld 0600 file ships nowhere.
 #[test]
-fn unmanaged_files_keep_the_host_mode_on_both_export_paths() {
+fn unmanaged_files_stage_the_planned_mode_on_both_export_paths() {
     use std::os::unix::fs::PermissionsExt;
     let mut latin1 = b"# caf\xe9\nAPI_TOKEN=".to_vec();
     latin1.extend_from_slice(TOKEN.as_bytes());
-    let planted: [(&str, Vec<u8>, u32); 4] = [
-        (ENV_PATH, env_file().into_bytes(), 0o600),
-        (SCRIPT_PATH, SCRIPT.as_bytes().to_vec(), 0o755),
-        (PLAIN_PATH, PLAIN.as_bytes().to_vec(), 0o644),
-        (LATIN1_ENV, latin1, 0o600),
+    // Path, content, host mode, staged mode (`None`: withheld).
+    let planted: [(&str, Vec<u8>, u32, Option<u32>); 6] = [
+        (ENV_PATH, env_file().into_bytes(), 0o600, Some(0o600)),
+        (SCRIPT_PATH, SCRIPT.as_bytes().to_vec(), 0o755, Some(0o755)),
+        (PLAIN_PATH, PLAIN.as_bytes().to_vec(), 0o644, Some(0o644)),
+        (LATIN1_ENV, latin1, 0o600, None),
+        (
+            ORPHAN_GROUP_PATH,
+            PLAIN.as_bytes().to_vec(),
+            0o660,
+            Some(0o600),
+        ),
+        (
+            UNRECORDED_PATH,
+            PLAIN.as_bytes().to_vec(),
+            0o755,
+            Some(0o600),
+        ),
     ];
     let files: Vec<(&str, Vec<u8>)> = planted
         .iter()
-        .map(|(p, bytes, _)| (*p, bytes.clone()))
+        .map(|(p, bytes, ..)| (*p, bytes.clone()))
         .collect();
     let (exec, root) = host_of(&files);
-    for (path, _, mode) in &planted {
+    let exec = planted
+        .iter()
+        .fold(exec, |exec, (path, _, mode, _)| {
+            exec.with_file_mode(path, *mode)
+        })
+        .with_owner(ORPHAN_GROUP_PATH, 0, ORPHAN_GID);
+    for (path, _, mode, _) in &planted {
         std::fs::set_permissions(
             root.path().join(&path[1..]),
             std::fs::Permissions::from_mode(*mode),
@@ -1438,7 +1495,18 @@ fn unmanaged_files_keep_the_host_mode_on_both_export_paths() {
         scan_tree,
         session,
         _packed,
-    } = export(&exec, root.path(), false);
+    } = {
+        let mut snap = scan(&exec, false, Vec::new());
+        let unrecorded = inspectah_core::types::destination::Destination::new(UNRECORDED_PATH)
+            .expect("a destination");
+        snap.ownership
+            .as_mut()
+            .expect("an ownership section")
+            .paths
+            .remove(&unrecorded)
+            .expect("the scan recorded it");
+        export_snapshot(snap, &exec, root.path())
+    };
     let state = |path: &str| {
         snap.unmanaged_files
             .as_ref()
@@ -1454,6 +1522,24 @@ fn unmanaged_files_keep_the_host_mode_on_both_export_paths() {
         state(LATIN1_ENV),
         PayloadRedaction::Withheld(UncheckedPayload::NotUtf8)
     );
+    let recorded = |path: &str| {
+        snap.ownership
+            .as_ref()
+            .and_then(|o| o.host_ownership(path))
+            .cloned()
+    };
+    assert!(
+        matches!(
+            recorded(ORPHAN_GROUP_PATH),
+            Some(inspectah_core::types::ownership::Ownership::Recorded {
+                group: inspectah_core::types::ownership::AccountRef::Unnamed { id: ORPHAN_GID, .. },
+                ..
+            })
+        ),
+        "{:?}",
+        recorded(ORPHAN_GROUP_PATH)
+    );
+    assert_eq!(recorded(UNRECORDED_PATH), None);
 
     let scan_tarball = _packed.path().join("scan.tar.gz");
     let work = tempfile::tempdir().unwrap();
@@ -1481,7 +1567,7 @@ fn unmanaged_files_keep_the_host_mode_on_both_export_paths() {
                 "{via}: no `{copy}` in:\n{containerfile}"
             );
         }
-        for (path, _, _) in &planted {
+        for (path, ..) in &planted {
             let rel = format!("unmanaged/{}", &path[1..]);
             table.push((
                 *path,
@@ -1505,13 +1591,65 @@ fn unmanaged_files_keep_the_host_mode_on_both_export_paths() {
         })
         .collect();
     for (path, via, bundle, member, context) in &table {
-        let host = planted.iter().find(|(p, _, _)| p == path).unwrap().2;
-        let expected = (*path != LATIN1_ENV).then_some(host);
+        let expected = planted.iter().find(|(p, ..)| p == path).unwrap().3;
         assert_eq!(
             (*bundle, *member, *context),
             (expected, expected, expected),
             "{path} via {via}:\n{}",
             shown.join("\n")
         );
+    }
+}
+
+/// Refine stages a re-extracted payload at its own plan's mode, not the
+/// scan tarball member's: a tarball whose member is wider than the plan
+/// (one packed before payloads took the plan's mode) still exports the
+/// narrowed mode, and a recorded mode the plan keeps is kept.
+#[test]
+fn refine_narrows_a_payload_the_scan_tarball_carries_wider() {
+    use std::os::unix::fs::PermissionsExt;
+    let planted: [(&str, u32, u32); 2] = [
+        (ORPHAN_GROUP_PATH, 0o660, 0o600),
+        (PLAIN_PATH, 0o644, 0o644),
+    ];
+    let files: Vec<(&str, Vec<u8>)> = planted
+        .iter()
+        .map(|(p, ..)| (*p, PLAIN.as_bytes().to_vec()))
+        .collect();
+    let (exec, root) = host_of(&files);
+    let exec = planted
+        .iter()
+        .fold(exec, |exec, (path, mode, _)| {
+            exec.with_file_mode(path, *mode)
+        })
+        .with_owner(ORPHAN_GROUP_PATH, 0, ORPHAN_GID);
+    let mut snap = scan(&exec, false, Vec::new());
+    let scan_tree = bundled_export(&mut snap, &exec, root.path());
+    for (path, host, _) in &planted {
+        std::fs::set_permissions(
+            scan_tree.path().join("unmanaged").join(&path[1..]),
+            std::fs::Permissions::from_mode(*host),
+        )
+        .unwrap();
+    }
+    let work = tempfile::tempdir().unwrap();
+    let scan_tarball = work.path().join("scan.tar.gz");
+    inspectah_pipeline::render::tarball::create_tarball(scan_tree.path(), &scan_tarball, "host")
+        .expect("the scan tarball packs");
+    let scan_members = unmanaged_member_modes(&scan_tarball);
+    assert_eq!(scan_members.get(ORPHAN_GROUP_PATH), Some(&0o660));
+
+    let mut session =
+        inspectah_refine::tarball::from_tarball(&scan_tarball).expect("refine opens it");
+    session.set_tarball_path(scan_tarball);
+    let refine_tarball = work.path().join("export.tar.gz");
+    session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&refine_tarball)
+        .expect("the export writes");
+    let members = unmanaged_member_modes(&refine_tarball);
+    for (path, _, expected) in &planted {
+        assert_eq!(members.get(*path), Some(expected), "{path}: {members:?}");
     }
 }

@@ -392,7 +392,8 @@ fn ok(stdout: &str) -> ExecResult {
     }
 }
 
-fn pkg_source() -> SourceSystem {
+/// The package-based RHEL 9.4 source every scan here runs against.
+pub fn pkg_source() -> SourceSystem {
     SourceSystem::PackageBased {
         os_release: OsRelease {
             name: "Red Hat Enterprise Linux".into(),

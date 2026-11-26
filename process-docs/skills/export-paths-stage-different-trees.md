@@ -129,18 +129,19 @@ packed 0644, which stripped exec bits from `/opt` scripts and made a
 0600 `.env` or `sshd_config` world-readable. A mode is decided once and
 then carried, never re-derived:
 
-1. **Decided.** An unmanaged payload's by `bundle_unmanaged_files`
-   (`render/unmanaged.rs`), which sets the bundled copy's mode from the
-   host file masked with `PAYLOAD_MODE_BITS` (0o777: setuid, setgid and
-   sticky dropped); the file's mode in `ownership.paths` is the walk's
-   `lstat` record, not what ships. Every config-tree file's by
-   `write_config_tree` (`render/configtree.rs`), which stages each write
-   with `OwnershipPlan::staged_file_modes`: the plan's `mode & 0o777`
-   with `u+r` added (a rootless build cannot read a `0040` file; the
-   ownership block's `chmod` sets the real mode), or 0644 for generated
-   content the plan has no entry for. A host file the scan did not record
-   stages at 0600, never 0644. Both export paths call it, so both stage
-   the same modes.
+1. **Decided** by the ownership plan, `OwnershipPlan::staged_file_modes`:
+   the plan's `mode & 0o777`, which already holds the clamp and the
+   fallback narrowing (a group that falls back loses its group bits; a
+   path recorded `Unknown` or not recorded is 0600), with `u+r` added (a
+   rootless build cannot read a `0040` file; the ownership block's
+   `chmod` sets the real mode). `write_config_tree`
+   (`render/configtree.rs`) stages each config-tree write with it, or
+   0644 for generated content the plan has no entry for.
+   `bundle_unmanaged_files` (`render/unmanaged.rs`) stages each payload
+   copied from the host with it through `PayloadModes`; a payload the
+   plan does not cover (a `/srv` finding, which no `COPY` carries) keeps
+   its host mode masked with `PAYLOAD_MODE_BITS`. The host file's own
+   mode is never what ships when the plan has an answer.
 2. **Packed** by `create_tarball` (`render/tarball.rs`) from the on-disk
    mode, masked with `PAYLOAD_MODE_BITS`, for regular files under
    `unmanaged/`, `config/` and `drop-ins/` (`is_staged_member`, compared
@@ -150,28 +151,34 @@ then carried, never re-derived:
    `write_tmpfiles_conf` sets 0644 on the `/var` fragment for this
    reason.
 3. **Re-staged** by refine's `extract_payload_dirs_with_budget`
-   (`session.rs`), which sets an extracted payload to the member's mode,
-   so its re-pack through step 2 keeps it.
+   (`session.rs`), which sets an extracted payload to its own plan's mode
+   (`PayloadModes` over the projected snapshot), not the scan tarball
+   member's, so a member packed wider than the plan is narrowed and its
+   re-pack through step 2 keeps that.
 4. **Applied** by `TarballExtractor::extract` (`build/extract.rs`), which
    sets every regular member's build-context copy to the member's mode,
    masked the same way.
 
 Directories pack 0755; a planned directory's mode reaches the image only
 through the ownership block's `chmod`. Special bits are never staged.
-`unmanaged_files_keep_the_host_mode_on_both_export_paths`
-(`crates/cli/tests/unmanaged_redaction_test.rs`) checks every hop for
-payloads; the guard fixture's `0600` config file
+`unmanaged_files_stage_the_planned_mode_on_both_export_paths` and
+`refine_narrows_a_payload_the_scan_tarball_carries_wider`
+(`crates/cli/tests/unmanaged_redaction_test.rs`) check every hop for
+payloads, a group fallback and an unrecorded file included; the guard fixture's `0600` config file
 (`copy_source_exists_test.rs`) checks the config tree on both paths and
 through `inspectah build`'s extraction.
 
-Ownership crosses none of the four: every member packs as uid 0, and no
-`COPY` has `--chown`, so every payload is `root:root` in the image. Until
-ownership is carried, `render/unmanaged_owners.rs` names each carried
-regular file whose record in `ownership.paths` has an owner or group id
-that is not 0, or a mode with setuid, setgid or sticky; a file recorded
-`Unknown`, or not recorded, is not named. The files are named in the
-audit report's Software section, with a count in the Containerfile's unmanaged block and on the
-scan's stderr. The Containerfile's count takes its files from
+Ownership crosses none of the four hops: every member packs as uid 0,
+and no `COPY` has `--chown`, so a `COPY` lands every payload `root:root`.
+Owner, group and special bits reach the image afterwards, through the
+ownership block's `chown -h` and `chmod` after the users block, from the
+same plan (skill `carried-file-ownership`). `render/unmanaged_owners.rs`
+still names each carried regular file whose record in `ownership.paths`
+has an owner or group id that is not 0, or a mode with setuid, setgid or
+sticky, as a loss: in the audit report's Software section, with a count
+in the Containerfile's unmanaged block and on the scan's stderr. Since
+the ownership block landed that notice reports losses that no longer
+happen, and it is owed removal under this section's own rule below. The Containerfile's count takes its files from
 `unmanaged::copied_files`, the grouped `COPY` decisions the renderer
 emits, never a per-file path check: a refused `COPY` carries nothing,
 and a directory `COPY` carries a file whose own path would be refused,
