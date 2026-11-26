@@ -28,7 +28,7 @@ Local user delivery: Provisioning. The kickstart and blueprint fragments create 
 
 ### Storage
 
-#### /var Directories (5)
+#### /var Directories (6)
 
 As the export resolves them. The Storage advisory lists them as found on the host.
 
@@ -38,6 +38,7 @@ As the export resolves them. The Storage advisory lists them as found on the hos
 | `/var/lib/shared/cache` | unbacked on host | provisioned |
 | `/var/lib/svcsys` | unbacked on host | provisioned |
 | `/var/lib/plain` | unbacked on host | provisioned |
+| `/var/lib/orphan` | unbacked on host | provisioned |
 | `/var/lib/unread` | unbacked on host | provisioned |
 
 ### Advisories
@@ -46,6 +47,7 @@ As the export resolves them. The Storage advisory lists them as found on the hos
 - ℹ **/var/lib/shared/cache** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 - ℹ **/var/lib/svcsys** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 - ℹ **/var/lib/plain** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **/var/lib/orphan** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 - ℹ **/var/lib/unread** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 
 ## Software & Files

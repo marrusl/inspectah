@@ -1619,8 +1619,9 @@ pub const VAR_SUMMARY_ID: &str = "var_directories";
 
 /// Ownership a carried directory has to depart from to earn a row of
 /// its own (§ 6.6); anything else collapses into the summary.
-const DEFAULT_VAR_DIR_MODE: &str = "0755";
-const DEFAULT_VAR_DIR_OWNER: &str = "root";
+const DEFAULT_VAR_DIR_MODE: u16 = 0o755;
+/// The uid and gid of `root`, the default `/var` directory owner.
+const ROOT_ID: u32 = 0;
 
 /// Rationale on a `Provision` directory nothing on the host declares.
 /// `Provision { lost: Some(_) }` names the creator it lost instead.
@@ -1805,31 +1806,31 @@ fn export_outcome(vd: &RefVarDirectory) -> &'static str {
     }
 }
 
-/// `<mode> <owner>:<group>`, or `None` when the collector recorded none
-/// of the three.
+/// `<mode> <owner>:<group>` with each name as `stat` prints it (`UNKNOWN`
+/// for an id the host has no name for), or `None` when the scan could
+/// not read the directory.
 fn ownership_detail(vd: &RefVarDirectory) -> Option<String> {
-    match (&vd.mode, &vd.owner_name, &vd.group_name) {
-        (Some(mode), Some(owner), Some(group)) => Some(format!("{mode} {owner}:{group}")),
-        _ => None,
+    match &vd.ownership {
+        Ownership::Recorded { owner, group, mode } => Some(format!(
+            "{mode} {}:{}",
+            owner.stat_name(),
+            group.stat_name()
+        )),
+        Ownership::Unknown { .. } => None,
     }
 }
 
 /// Whether a carried directory's ownership or mode is worth a row of
 /// its own: the image will not reproduce it from the default (§ 6.6).
+/// Owner and group are compared by id, so an id the host has no name for
+/// departs like any other non-root owner.
 fn departs_from_default_ownership(vd: &RefVarDirectory) -> bool {
-    let non_default_mode = vd
-        .mode
-        .as_deref()
-        .is_some_and(|m| m != DEFAULT_VAR_DIR_MODE);
-    let non_root_owner = vd
-        .owner_name
-        .as_deref()
-        .is_some_and(|o| o != DEFAULT_VAR_DIR_OWNER)
-        || vd
-            .group_name
-            .as_deref()
-            .is_some_and(|g| g != DEFAULT_VAR_DIR_OWNER);
-    non_default_mode || non_root_owner
+    match &vd.ownership {
+        Ownership::Recorded { owner, group, mode } => {
+            mode.bits() != DEFAULT_VAR_DIR_MODE || owner.id() != ROOT_ID || group.id() != ROOT_ID
+        }
+        Ownership::Unknown { .. } => false,
+    }
 }
 
 /// An advisory row for a directory the export cannot report as backed.
@@ -2027,12 +2028,24 @@ mod tests {
             }
         }
 
-        fn carried(path: &str, mode: Option<&str>, owner: Option<&str>) -> RefVarDirectory {
+        /// A carried directory with `owner` (name and id) as owner and
+        /// group and `mode`, or `Unknown` when `None`.
+        fn carried(path: &str, recorded: Option<(u16, &str, u32)>) -> RefVarDirectory {
+            use inspectah_core::accounts::account_ref;
+            use inspectah_core::types::ownership::Mode;
+            let ownership = match recorded {
+                Some((mode, name, id)) => Ownership::Recorded {
+                    owner: account_ref(id, Some(name.into())),
+                    group: account_ref(id, Some(name.into())),
+                    mode: Mode::new(mode).expect("valid mode"),
+                },
+                None => Ownership::Unknown {
+                    reason: "not read".into(),
+                },
+            };
             RefVarDirectory {
                 path: path.into(),
-                mode: mode.map(Into::into),
-                owner_name: owner.map(Into::into),
-                group_name: owner.map(Into::into),
+                ownership,
                 source: Some(VarDirBacking::RpmOwned {
                     package: "appone".into(),
                 }),
@@ -2049,8 +2062,7 @@ mod tests {
         fn a_non_default_directory_shows_only_ownership() {
             let section = web_storage_section(&storage_with(vec![carried(
                 "/var/lib/appone/cache",
-                Some("0750"),
-                Some("appone"),
+                Some((0o750, "appone", 1001)),
             )]));
             let item = section
                 .items
@@ -2071,8 +2083,8 @@ mod tests {
         #[test]
         fn a_default_directory_collapses_into_the_summary() {
             let section = web_storage_section(&storage_with(vec![
-                carried("/var/lib/missing", None, None),
-                carried("/var/log/plain", Some("0755"), Some("root")),
+                carried("/var/lib/missing", None),
+                carried("/var/log/plain", Some((0o755, "root", 0))),
             ]));
             assert!(
                 !section
@@ -2097,6 +2109,80 @@ mod tests {
                      backed: creator carried by this export"
                 )
             );
+        }
+
+        /// A carried `0755` directory owned by an id the host has no name
+        /// for, as the storage collector records it from `stat`, keeps its
+        /// own row: the owner departs from root by id, and the row prints
+        /// the names as `stat` did, `UNKNOWN`.
+        #[test]
+        fn a_carried_directory_with_an_orphan_owner_keeps_its_row() {
+            use inspectah_collect::executor::mock::MockExecutor;
+            use inspectah_collect::inspectors::storage::StorageInspector;
+            use inspectah_core::machine_state::ScreenedExecutor;
+            use inspectah_core::traits::executor::ExecResult;
+            use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError};
+            use inspectah_core::traits::progress::NullProgress;
+            use inspectah_core::types::completeness::SectionData;
+            use inspectah_core::types::rpm::RpmSection;
+            use inspectah_core::types::system::SourceSystem;
+
+            const DIR: &str = "/var/lib/orphan";
+            let ok = |stdout: &str| ExecResult {
+                stdout: stdout.into(),
+                exit_code: 0,
+                ..Default::default()
+            };
+            let exec = MockExecutor::new()
+                .with_file("/etc/fstab", "")
+                .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
+                .with_command(
+                    "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
+                    ok(&format!("{DIR}\n")),
+                )
+                .with_command(
+                    &format!("stat -c %04a %u %g %U %G {DIR}"),
+                    ok("0755 5000 5000 UNKNOWN UNKNOWN\n"),
+                )
+                .with_command_prefix("rpm --query --all ", ok(&format!("{DIR}\n")))
+                .with_command_prefix(&format!("rpm --query --file {DIR} "), ok("orphanpkg\n"));
+            let source = SourceSystem::PackageBased {
+                os_release: Default::default(),
+            };
+            let ctx = InspectionContext {
+                source_system: &source,
+                executor: &ScreenedExecutor::new(&exec),
+                rpm_state: None,
+                baseline_data: None,
+                accounts: &inspectah_core::accounts::HostAccounts::empty(),
+                ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+            };
+            let output = match StorageInspector::new().inspect(&ctx, &NullProgress) {
+                Ok(output) => output,
+                Err(InspectorError::Degraded { partial, .. }) => *partial,
+                Err(e) => panic!("storage inspector failed: {e}"),
+            };
+            let SectionData::Storage(storage) = output.section else {
+                panic!("expected the storage section");
+            };
+            let mut snap = InspectionSnapshot::new();
+            snap.storage = Some(storage);
+            // The base image carries the package that creates the directory.
+            snap.rpm = Some(RpmSection {
+                baseline_package_names: Some(vec!["orphanpkg".into()]),
+                ..Default::default()
+            });
+
+            let section =
+                web_storage_section(&inspectah_refine::projection::project_ref_storage(&snap));
+            let item = section
+                .items
+                .iter()
+                .find(|i| i.id == DIR)
+                .unwrap_or_else(|| {
+                    panic!("the directory should keep its row: {:?}", section.items)
+                });
+            assert_eq!(item.detail.as_deref(), Some("0755 UNKNOWN:UNKNOWN"));
         }
     }
 
@@ -2881,6 +2967,43 @@ mod tests {
         assert_eq!(etc_items.len(), 1);
         assert_eq!(etc_items[0]["include"], false);
         assert_eq!(etc_items[0]["provenance"]["mutability"], true);
+    }
+
+    /// A symlink's record holds no ownership by design (§ 3.2), so its
+    /// provenance reads `(0, 0, "")` like an unread file, not the link's
+    /// own `stat`.
+    #[test]
+    fn an_unmanaged_symlink_has_no_owner_in_its_provenance() {
+        use inspectah_core::types::destination::Destination;
+        use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+        use inspectah_core::types::ownership::{OwnershipSection, PathRecord};
+
+        const LINK: &str = "/opt/app/current";
+        let mut snap = InspectionSnapshot::new();
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: LINK.into(),
+                file_type: FileType::Symlink,
+                link_target: "v2".into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let mut ownership = OwnershipSection::default();
+        ownership.paths.insert(
+            Destination::new(LINK).expect("valid path"),
+            PathRecord::Symlink,
+        );
+        snap.ownership = Some(ownership);
+
+        let json =
+            serde_json::to_value(build_web_view(&RefineSession::new(snap))).expect("serialize");
+        let item = &json["unmanaged_files"][0]["items"][0];
+        assert_eq!(item["path"], LINK);
+        assert_eq!(item["provenance"]["uid"], 0);
+        assert_eq!(item["provenance"]["gid"], 0);
+        assert_eq!(item["provenance"]["permissions"], "");
     }
 
     #[test]

@@ -46,6 +46,10 @@ pub enum AccountRef {
     },
 }
 
+/// The name `stat` prints for `%U` or `%G` when the host has no name
+/// for the id.
+pub const STAT_NO_NAME: &str = "UNKNOWN";
+
 impl AccountRef {
     /// The host's numeric id for the account.
     pub fn id(&self) -> u32 {
@@ -61,6 +65,13 @@ impl AccountRef {
             Self::Named { name, .. } => Some(name.as_str()),
             Self::Unnamed { host_name, .. } => host_name.as_deref(),
         }
+    }
+
+    /// The name as `stat` prints it: the host's name, or [`STAT_NO_NAME`]
+    /// when the host has none. For text that shows what the host had,
+    /// never for a name the export writes as an account.
+    pub fn stat_name(&self) -> &str {
+        self.host_name().unwrap_or(STAT_NO_NAME)
     }
 }
 

@@ -10,8 +10,8 @@ use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{
     AccountRef, AccountSource, ClampReason, Detection, DetectionGap, GroupLookup, HostGroup,
-    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
-    SysusersFile, SysusersFileName, SysusersId, UserLookup,
+    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, STAT_NO_NAME,
+    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId, UserLookup,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -352,6 +352,11 @@ fn account_and_path_accessors() {
     for (account, id, host_name) in accounts {
         assert_eq!(account.id(), id, "{account:?}");
         assert_eq!(account.host_name(), host_name, "{account:?}");
+        assert_eq!(
+            account.stat_name(),
+            host_name.unwrap_or(STAT_NO_NAME),
+            "{account:?}"
+        );
     }
 
     let file = recorded(named("appsvc", 1001), named("root", 0), 0o750);

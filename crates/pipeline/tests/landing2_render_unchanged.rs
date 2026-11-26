@@ -9,6 +9,12 @@
 //! `UnmanagedFile.provenance` and `VarDirectory` itself. The insta
 //! snapshots were recorded from the tree before those fields were removed.
 //!
+//! The unmanaged payloads are bundled from a host root holding them with
+//! their host modes, as the scan's export path does, so the tarball's
+//! `unmanaged/` members and modes are compared too. One `/var` directory
+//! is owned by an id the host has no name for, which `stat` prints as
+//! `UNKNOWN`.
+//!
 //! The host departs from `0755 root:root` only at leaves: its one `/var`
 //! parent is `0755 root:root`, which both the old and the new dedup drop.
 
@@ -33,6 +39,7 @@ use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::collect::{collect_shared, finish_ownership};
 use inspectah_pipeline::render::render_all;
 use inspectah_pipeline::render::tarball::create_tarball;
+use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
 
 /// One unmanaged file: path, uid, gid and mode as the host has them.
 struct HostFile {
@@ -89,6 +96,7 @@ const VAR_LIB: &[(&str, Option<&str>)] = &[
     ),
     ("/var/lib/svcsys", Some("0700 985 985 svcsys svcsys")),
     ("/var/lib/plain", Some("0755 0 0 root root")),
+    ("/var/lib/orphan", Some("0700 5000 5000 UNKNOWN UNKNOWN")),
     ("/var/lib/unread", None),
 ];
 
@@ -228,8 +236,13 @@ fn members_and_modes(tarball: &Path) -> String {
         .join("\n")
 }
 
+/// The `id` of the report's `<script>` element that holds snapshot data
+/// as JSON rather than bundled code.
+const REPORT_DATA_ID: &str = "id=\"report-filter-data\"";
+
 /// The HTML report without the bodies of its `<script>` and `<style>`
-/// elements, which hold the bundled assets and no snapshot data.
+/// elements, which hold the bundled assets, except the report data
+/// element, which holds snapshot-derived JSON and is kept.
 fn html_without_assets(html: &str) -> String {
     let mut out = String::new();
     let mut rest = html;
@@ -242,26 +255,54 @@ fn html_without_assets(html: &str) -> String {
         let close = format!("</{}>", &tag[1..]);
         let body = rest[start..].find('>').expect("tag closes") + start + 1;
         let end = rest[body..].find(&close).expect("element closes") + body;
-        out.push_str(&rest[..body]);
+        let keep = rest[start..body].contains(REPORT_DATA_ID);
+        out.push_str(&rest[..if keep { end } else { body }]);
         rest = &rest[end..];
     }
     out.push_str(rest);
     out
 }
 
-/// Renders the export and returns the files the comparison reads, by
-/// snapshot name.
-fn rendered(snap: &InspectionSnapshot) -> Vec<(&'static str, String)> {
+/// A host root holding each unmanaged file's content with its host mode,
+/// for the bundler to copy from as the scan does from `/`.
+fn host_root() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().expect("host root");
+    for f in UNMANAGED {
+        let path = root.path().join(f.path.trim_start_matches('/'));
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, CONTENT).expect("write payload");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(f.mode)).expect("set mode");
+    }
+    root
+}
+
+/// Bundles the unmanaged payloads and renders the export, in the order
+/// the scan's export path runs them, and returns the files the comparison
+/// reads, by snapshot name.
+fn rendered(snap: &InspectionSnapshot, exec: &MockExecutor) -> Vec<(&'static str, String)> {
+    let mut snap = snap.clone();
+    let root = host_root();
     let work = tempfile::tempdir().expect("tempdir");
     let out = work.path().join("export");
-    render_all(snap, &RenderContext { target: None }, &out).expect("render");
+    bundle_unmanaged_files(&mut snap, &out, root.path(), &ScreenedExecutor::new(exec))
+        .expect("bundle");
+    render_all(&snap, &RenderContext { target: None }, &out).expect("render");
     let read = |name: &str| std::fs::read_to_string(out.join(name)).expect(name);
     let tarball = work.path().join("export.tar.gz");
     create_tarball(&out, &tarball, "export").expect("tarball");
+    let members = members_and_modes(&tarball);
+    for f in UNMANAGED {
+        let member = format!("export/unmanaged{}", f.path);
+        assert!(
+            members.lines().any(|l| l.ends_with(&format!(" {member}"))),
+            "{member} is bundled: {members}"
+        );
+    }
     vec![
         ("containerfile", read("Containerfile")),
         ("var_conf", read(VAR_CONF)),
-        ("tarball_members", members_and_modes(&tarball)),
+        ("tarball_members", members),
         ("audit_report", read("audit-report.md")),
         (
             "html_report",
@@ -275,8 +316,9 @@ const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
 
 #[test]
 fn landing2_render_unchanged() {
-    let mut snap = collected(&host());
-    for (name, text) in rendered(&snap) {
+    let exec = host();
+    let mut snap = collected(&exec);
+    for (name, text) in rendered(&snap, &exec) {
         insta::assert_snapshot!(name, text);
     }
 
@@ -285,7 +327,7 @@ fn landing2_render_unchanged() {
         .as_mut()
         .expect("users section")
         .local_user_delivery = LocalUserDelivery::Image;
-    for (name, text) in rendered(&snap) {
+    for (name, text) in rendered(&snap, &exec) {
         if matches!(name, "containerfile" | "var_conf") {
             insta::assert_snapshot!(format!("image_delivery_{name}"), text);
         }

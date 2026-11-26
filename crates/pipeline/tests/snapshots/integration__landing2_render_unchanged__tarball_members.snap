@@ -17,3 +17,11 @@ expression: text
 0644 export/inspection-snapshot.json
 0644 export/kickstart-suggestion.ks
 0644 export/secrets-review.md
+0755 export/unmanaged/
+0755 export/unmanaged/opt/
+0755 export/unmanaged/opt/app/
+0644 export/unmanaged/opt/app/README
+0640 export/unmanaged/opt/app/app.conf
+0755 export/unmanaged/opt/app/helper
+0750 export/unmanaged/opt/app/run.sh
+0600 export/unmanaged/opt/app/spool.db

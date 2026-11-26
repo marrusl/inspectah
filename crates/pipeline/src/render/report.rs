@@ -694,9 +694,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                 })
                 .map(|d| {
                     let (mode, owner_name, group_name) = match &d.ownership {
-                        Ownership::Recorded { owner, group, mode } => {
-                            (Some(mode.to_string()), owner.host_name(), group.host_name())
-                        }
+                        Ownership::Recorded { owner, group, mode } => (
+                            Some(mode.to_string()),
+                            Some(owner.stat_name()),
+                            Some(group.stat_name()),
+                        ),
                         Ownership::Unknown { .. } => (None, None, None),
                     };
                     Value::from_serialize(serde_json::json!({

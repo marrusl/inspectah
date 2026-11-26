@@ -3,7 +3,6 @@ use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigCategory;
-use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::selinux::{FcontextRule, ModuleOrigin};
 use inspectah_core::types::units::{UnitName, UnitState};
@@ -562,19 +561,9 @@ pub fn project_ref_storage(snap: &InspectionSnapshot) -> RefStorage {
         .zip(outcomes)
         .map(|(d, outcome)| {
             debug_assert_eq!(d.path, outcome.path);
-            let (mode, owner_name, group_name) = match &d.ownership {
-                Ownership::Recorded { owner, group, mode } => (
-                    Some(mode.to_string()),
-                    owner.host_name().map(String::from),
-                    group.host_name().map(String::from),
-                ),
-                Ownership::Unknown { .. } => (None, None, None),
-            };
             RefVarDirectory {
                 path: d.path.clone(),
-                mode,
-                owner_name,
-                group_name,
+                ownership: d.ownership.clone(),
                 source: outcome.source,
                 outcome: outcome.outcome,
             }
@@ -2272,7 +2261,7 @@ mod tests {
     // ── project_ref_storage tests ──────────────────────────────────
 
     use inspectah_core::accounts::account_ref;
-    use inspectah_core::types::ownership::Mode;
+    use inspectah_core::types::ownership::{Mode, Ownership};
     use inspectah_core::types::storage::{
         CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, VarDirectory,
     };
@@ -2435,14 +2424,9 @@ mod tests {
 
         assert_eq!(result.var_directories.len(), 1);
         assert_eq!(result.var_directories[0].path, "/var/lib/pgsql");
-        assert_eq!(result.var_directories[0].mode.as_deref(), Some("0700"));
         assert_eq!(
-            result.var_directories[0].owner_name.as_deref(),
-            Some("postgres")
-        );
-        assert_eq!(
-            result.var_directories[0].group_name.as_deref(),
-            Some("postgres")
+            result.var_directories[0].ownership,
+            snap.storage.as_ref().expect("storage").var_directories[0].ownership
         );
     }
 

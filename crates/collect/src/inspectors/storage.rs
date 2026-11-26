@@ -8,7 +8,7 @@ use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::finding::AdvisoryType;
-use inspectah_core::types::ownership::{AccountRef, Mode, Ownership};
+use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, STAT_NO_NAME};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::storage::{
     CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, UnbackedVarAdvisory,
@@ -239,10 +239,6 @@ const BASE_VAR_PARENT_MODE: u16 = 0o755;
 
 /// The uid and gid of `root`.
 const ROOT_ID: u32 = 0;
-
-/// The name `stat` prints for `%U` or `%G` when the host has no name for
-/// the id.
-const STAT_NO_NAME: &str = "UNKNOWN";
 
 /// Whether `ownership` is `0755 root:root`, which a parent directory may
 /// be dropped for.
@@ -1413,6 +1409,30 @@ mod tests {
         );
         assert_eq!(warnings.len(), 1, "one warning, for the unread parent");
         assert!(warnings[0].message.contains("/var/cache/unread"));
+    }
+
+    /// A `stat` line whose id does not parse is a failed read, `Unknown`,
+    /// not a root-owned directory: the export falls back as for any
+    /// unread directory rather than writing a `d` line from a guess.
+    #[test]
+    fn a_stat_line_with_an_unparsable_id_is_unknown() {
+        for line in ["0755 abc 0 root root\n", "0755 0 -1 root root\n"] {
+            let exec = var_host(
+                "/var/lib/odd\n",
+                "",
+                "",
+                &[("/var/lib/odd", grep_success(line))],
+            );
+            let (dirs, _) = discover_var_directories(&exec);
+            assert!(
+                matches!(
+                    var_ownership(&dirs, "/var/lib/odd"),
+                    Ownership::Unknown { .. }
+                ),
+                "{line:?}: {:?}",
+                var_ownership(&dirs, "/var/lib/odd")
+            );
+        }
     }
 
     #[test]

@@ -9,3 +9,5 @@ d /var/lib/shared/cache 0770 1001 1002 -
 # account 'svcsys' not guaranteed in image
 d /var/lib/svcsys 0700 985 985 -
 d /var/lib/plain 0755 root root -
+# account 'UNKNOWN' not guaranteed in image
+d /var/lib/orphan 0700 5000 5000 -

@@ -2628,9 +2628,11 @@ fn resolve_tmpfiles_ownership(
     // either. A name the allowlist refuses is treated as a name the
     // scan never captured, which routes it to the numeric fallback the
     // later cases already use: the same ownership, written the way this
-    // function already writes it when `stat` reported no name.
-    let owner_name = proved_account_name(owner.host_name());
-    let group_name = proved_account_name(group.host_name());
+    // function already writes it when `stat` reported no name. An id the
+    // host has no name for reads as `stat` printed it, `UNKNOWN`, so the
+    // comment names it as it always did.
+    let owner_name = proved_account_name(Some(owner.stat_name()));
+    let group_name = proved_account_name(Some(group.stat_name()));
 
     // tmpfiles rejects a line naming a group the image lacks, so a group
     // is named only when the image is sure to have it with the host's
@@ -7611,11 +7613,14 @@ RUN dnf install -y \
 
     #[test]
     fn tmpfiles_conf_no_name_uses_numeric_no_comment() {
+        // A name the export will not write is no name: an id the host has
+        // no name for reads as `stat`'s `UNKNOWN` and is commented, as the
+        // landing2 render test shows.
         let mut snap = InspectionSnapshot::new();
         snap.storage = Some(StorageSection {
             var_directories: vec![VarDirectory {
                 path: "/var/lib/thing".into(),
-                ownership: stat_ownership("0755", 999, 999, None, None),
+                ownership: stat_ownership("0755", 999, 999, Some("bad name"), Some("bad name")),
                 backing: Some(VarDirBacking::Unbacked),
             }],
             ..Default::default()

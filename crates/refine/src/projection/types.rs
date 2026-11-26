@@ -8,6 +8,7 @@ use crate::types::{
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
+use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::rpm::{VersionChange, VersionChangeDirection};
 use inspectah_core::types::storage::VarDirBacking;
 use inspectah_core::types::units::{
@@ -689,9 +690,8 @@ pub struct RefLvmVolume {
 #[derive(Debug, Clone)]
 pub struct RefVarDirectory {
     pub path: String,
-    pub mode: Option<String>,
-    pub owner_name: Option<String>,
-    pub group_name: Option<String>,
+    /// Owner, group and mode as the scan recorded them.
+    pub ownership: Ownership,
     /// What created the directory on the source host, as collected.
     pub source: Option<VarDirBacking>,
     /// What the export can say about that creator reaching the image
