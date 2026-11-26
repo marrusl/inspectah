@@ -430,6 +430,11 @@ pub enum NoticeRow {
     /// A carried tmpfiles.d line names an account that falls back.
     TmpfilesFallback {
         file: Destination,
+        /// The line's place among the fragment's lines that name an
+        /// account, in [`TmpfilesLine::from_content`] order, which the
+        /// scan's recorded `tmpfiles_accounts` lines keep: with `file`,
+        /// the line's identity, since two lines can act on one path.
+        line: usize,
         /// The path the line acts on.
         path: String,
         namespace: Namespace,
@@ -618,14 +623,12 @@ impl OwnershipPlan {
             })
             .collect();
         // A tmpfiles.d line naming a missing user and a missing group is
-        // two rows and one line, by its fragment and the path it acts on.
-        let tmpfiles_fallbacks: BTreeSet<(&str, &str)> = self
+        // two rows and one line, by its fragment and its place there.
+        let tmpfiles_fallbacks: BTreeSet<(&str, usize)> = self
             .rows
             .iter()
             .filter_map(|r| match r {
-                NoticeRow::TmpfilesFallback { file, path, .. } => {
-                    Some((file.as_str(), path.as_str()))
-                }
+                NoticeRow::TmpfilesFallback { file, line, .. } => Some((file.as_str(), *line)),
                 _ => None,
             })
             .collect();
@@ -1271,7 +1274,7 @@ impl<'a> Resolver<'a> {
                 .collect();
 
         for (fragment, lines) in fragments {
-            for line in lines {
+            for (index, line) in lines.into_iter().enumerate() {
                 let names = line
                     .user
                     .iter()
@@ -1281,6 +1284,7 @@ impl<'a> Resolver<'a> {
                     match self.resolve_name(namespace, name, None) {
                         Subject::Fallback(cause) => self.row(NoticeRow::TmpfilesFallback {
                             file: fragment.clone(),
+                            line: index,
                             path: line.path.clone(),
                             namespace,
                             name: name.clone(),
@@ -2629,6 +2633,7 @@ mod tests {
         }));
         assert!(plan.rows.contains(&NoticeRow::TmpfilesFallback {
             file: dest("/etc/tmpfiles.d/ghost.conf"),
+            line: 0,
             path: "/var/lib/ghost".into(),
             namespace: Namespace::User,
             name: name("ghost"),
@@ -2791,6 +2796,45 @@ mod tests {
             })
             .collect();
         assert_eq!(paths, vec!["/var/lib/ghost", "/var/log/ghost"]);
+    }
+
+    /// The notice counts tmpfiles.d lines, not rows and not paths: two
+    /// lines on one path naming two missing users are two lines, and one
+    /// line naming a missing user and a missing group is one.
+    #[test]
+    fn notice_counts_tmpfiles_lines_by_identity() {
+        let mut host = Host::new().config(
+            "/etc/tmpfiles.d/ghost.conf",
+            recorded(root(), root(), 0o644),
+        );
+        host.snap.config.as_mut().expect("config").files[0].content = "\
+            d /run/app 0750 ghost1 - -\n\
+            z /run/app 0750 ghost2 - -\n\
+            d /run/both 0750 ghost3 ghostgrp -\n"
+            .into();
+        for user in ["ghost1", "ghost2", "ghost3"] {
+            host.section()
+                .users
+                .insert(name(user), UserLookup::NotFound);
+        }
+        host.section()
+            .groups
+            .insert(name("ghostgrp"), GroupLookup::NotFound);
+        let plan = host.plan();
+        let rows = plan
+            .rows
+            .iter()
+            .filter(|r| matches!(r, NoticeRow::TmpfilesFallback { .. }))
+            .count();
+        assert_eq!(rows, 4, "{:?}", plan.rows);
+        let notice = plan.export_notice().expect("a notice");
+        assert!(
+            notice
+                .text()
+                .contains("3 tmpfiles.d lines naming an account that falls back to root"),
+            "{}",
+            notice.text()
+        );
     }
 
     /// A staged fragment is planned from the content the render writes,
@@ -3090,8 +3134,9 @@ mod tests {
             notes,
         };
         const FRAGMENT: &str = "/etc/tmpfiles.d/app.conf";
-        let tmpfiles_fallback = |namespace, n: &str| NoticeRow::TmpfilesFallback {
+        let tmpfiles_fallback = |line, namespace, n: &str| NoticeRow::TmpfilesFallback {
             file: Destination::new(FRAGMENT).expect("path"),
+            line,
             path: "/run/app".into(),
             namespace,
             name: name(n),
@@ -3125,8 +3170,8 @@ mod tests {
                     why: Uncreatable::PrimaryGroupUnnamed,
                 },
                 // One line naming a missing user and a missing group.
-                tmpfiles_fallback(Namespace::User, "ghost"),
-                tmpfiles_fallback(Namespace::Group, "ghostgrp"),
+                tmpfiles_fallback(0, Namespace::User, "ghost"),
+                tmpfiles_fallback(0, Namespace::Group, "ghostgrp"),
                 // One directory account a path and a line both name.
                 NoticeRow::DirectoryAccount {
                     namespace: Namespace::User,
