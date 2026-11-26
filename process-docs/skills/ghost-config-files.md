@@ -409,9 +409,10 @@ image raises without it, and adds no warning of its own.
 
 ## Other files the branch reaches
 
-- `sssd.conf` and `conf.d/*.conf`: carried; the Containerfile adds
-  `RUN chmod 0600` after the `COPY`, because SSSD refuses any other mode
-  and `COPY` gives the build context's. A `*_authtok` value is redacted
+- `sssd.conf` and `conf.d/*.conf`: carried with their host mode, like
+  every config file (skill `carried-file-ownership`); there is no fixed
+  `chmod 0600`, since a mode SSSD started with on the host is one it
+  accepts, and a `0400` `sssd.conf` stays `0400`. A `*_authtok` value is redacted
   whole: SSSD's INI value is the rest of the line, spaces, tabs and
   quotes included, and a password spelled like an NSS word (`files`) is
   still a password. The SSSD pattern sets `filter_nss_pam_tokens:

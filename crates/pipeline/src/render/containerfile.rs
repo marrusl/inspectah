@@ -32,12 +32,15 @@ use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 
 use super::comment::escape_comment_text;
 use super::configtree::{
-    Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites, UnstagedWhy, is_staged,
-    staged_count, staged_unit_file, staged_writes, unstaged_files, validate_path,
+    Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, UnstagedWhy, is_staged, staged_count,
+    staged_unit_file, staged_writes, unstaged_files, validate_path,
 };
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
-use super::ownership::{OwnershipPlan, SystemAccount, SysusersOverride};
+use super::ownership::{
+    Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, PlannedPath,
+    Subject, SystemAccount, SysusersOverride,
+};
 use super::repoless::PackageRoute;
 use super::safety::{
     BareWord, CopyToken, ExportPath, ExportToken, double_quoted_word_refusal, is_shell_operand,
@@ -246,6 +249,10 @@ fn render_containerfile_inner(
         );
     }
     lines.extend(super::users::render_containerfile_users(snap));
+
+    // 8b. Ownership: after every COPY and every account the image gets,
+    //     so each `chown` names an account that exists (spec § 5.3).
+    lines.extend(ownership_section_lines(&ownership));
 
     // 9. Kernel/boot
     if is_degraded(&snap.completeness, InspectorId::KernelBoot) {
@@ -1737,7 +1744,6 @@ fn config_section_lines(
                 )),
             }
         }
-        cfg_body.extend(sssd_mode_lines(&staged_writes(snap)));
         cfg_body.extend(super::tmpfiles_accounts::containerfile_lines(snap));
         lines.extend(section("Configuration Files", cfg_body));
     }
@@ -1773,47 +1779,6 @@ fn config_section_lines(
     // authselect profile: after the COPY, so a custom profile is in place
     lines.extend(super::authselect::authselect_lines(snap));
 
-    lines
-}
-
-/// SSSD's main configuration file.
-const SSSD_CONF_PATH: &str = "/etc/sssd/sssd.conf";
-
-/// The directory SSSD reads `*.conf` snippets from after `sssd.conf`.
-const SSSD_CONF_D: &str = "/etc/sssd/conf.d/";
-
-/// What SSSD reads from [`SSSD_CONF_D`].
-const SSSD_SNIPPET_SUFFIX: &str = ".conf";
-
-/// Why the SSSD `chmod` lines are there.
-const SSSD_MODE_COMMENT: &str =
-    "# sssd reads its configuration only from root-owned files of mode 0600";
-
-/// `chmod` lines that give the staged SSSD configuration the mode SSSD
-/// requires. `COPY` gives a file the build context's mode, and SSSD
-/// refuses to start on a `sssd.conf` or `conf.d` snippet that is not
-/// `0600`, which on an identity-joined host means no one can log in.
-/// The host's mode is not recorded per file, and SSSD accepts only this
-/// one, so it is written as a constant. No host value reaches the lines.
-fn sssd_mode_lines(staged: &StagedWrites<'_>) -> Vec<String> {
-    let mut run = Vec::new();
-    if is_staged(staged, SSSD_CONF_PATH) {
-        run.push(format!("RUN chmod 0600 {SSSD_CONF_PATH}"));
-    }
-    if staged.writes.keys().any(|dest| {
-        dest.as_str()
-            .strip_prefix(SSSD_CONF_D)
-            .is_some_and(|name| name.ends_with(SSSD_SNIPPET_SUFFIX) && !name.contains('/'))
-    }) {
-        run.push(format!(
-            "RUN chmod 0600 {SSSD_CONF_D}*{SSSD_SNIPPET_SUFFIX}"
-        ));
-    }
-    if run.is_empty() {
-        return run;
-    }
-    let mut lines = vec![String::new(), SSSD_MODE_COMMENT.to_string()];
-    lines.extend(run);
     lines
 }
 
@@ -3242,6 +3207,214 @@ fn sysusers_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     commands.extend(plan.overrides.iter().map(sysusers_override_command));
     body.extend(run_chain(commands));
     section("System Account Declarations", body)
+}
+
+// --- Ownership block (spec § 5.3, § 5.5) ---
+
+/// Why the guards are there, when every numeric account is provisioned.
+const GUARD_COMMENT_PROVISIONING: [&str; 3] = [
+    "# Accounts created at install, at the source host's ids. Files below are",
+    "# owned by number; the build stops if the image uses an id or a name",
+    "# differently.",
+];
+
+/// Why the guards are there, when every numeric account is a directory's.
+const GUARD_COMMENT_DIRECTORY: [&str; 3] = [
+    "# Accounts a directory service serves, at the source host's ids. Files",
+    "# below are owned by number; the build stops if the image uses an id or a",
+    "# name differently.",
+];
+
+/// Why the guards are there, when numeric accounts come from both.
+const GUARD_COMMENT_MIXED: [&str; 3] = [
+    "# Accounts created at install or served by a directory, at the source",
+    "# host's ids. Files below are owned by number; the build stops if the image",
+    "# uses an id or a name differently.",
+];
+
+/// Why the ownership `RUN` is there, and why it is the place to fix it.
+const OWNERSHIP_COMMENT: [&str; 3] = [
+    "# Owner, group and special bits from the source host. Fix ownership here",
+    "# and rebuild: on a deployed host a chown freezes an /etc file against",
+    "# every later image, and /opt and /usr/local are read-only.",
+];
+
+/// The owner bit a rootless build needs to read a staged file. A planned
+/// file without it is staged with `u+r` and given its mode by `chmod`.
+const OWNER_READ: u16 = 0o400;
+
+/// A subject's field in `chown -h <owner>:<group>`; `None` when the image
+/// gets `root` for it, which needs no `chown`.
+fn chown_field(subject: &Subject) -> Option<String> {
+    match subject {
+        Subject::Root | Subject::Fallback(_) => None,
+        Subject::ByName(name) => Some(name.as_str().to_string()),
+        Subject::ByNumber { id, .. } => Some(id.to_string()),
+    }
+}
+
+/// Whether the ownership block writes the path's mode with `chmod`: every
+/// directory, which the tarball stages at `0755`, and a file whose mode
+/// the staged tree cannot carry, a special bit (restored after `chown`,
+/// which clears setuid and setgid) or no owner read bit.
+fn needs_chmod(path: &PlannedPath) -> bool {
+    match path.kind {
+        PlannedKind::Directory => true,
+        PlannedKind::File => !path.special.is_empty() || path.mode.bits() & OWNER_READ == 0,
+    }
+}
+
+/// `items` grouped by key, each group in the order its first item comes,
+/// each group's paths in item order.
+fn group_paths<'a, K: PartialEq>(
+    items: impl Iterator<Item = (K, &'a str)>,
+) -> Vec<(K, Vec<&'a str>)> {
+    let mut groups: Vec<(K, Vec<&'a str>)> = Vec::new();
+    for (key, path) in items {
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, paths)) => paths.push(path),
+            None => groups.push((key, vec![path])),
+        }
+    }
+    groups
+}
+
+/// The two checks of one numeric subject: the id is not another
+/// account's, and the name is not at another id. `AccountName` refuses an
+/// all-digit name, so `getent <db> <id>` cannot mean a name.
+fn guard_commands(guard: &NumericGuard) -> [ShellCommand; 2] {
+    let (id, name) = (guard.id, guard.name.as_str());
+    let (db, id_kind, label) = match guard.namespace {
+        Namespace::User => ("passwd", "uid", name.to_string()),
+        Namespace::Group => ("group", "gid", format!("group {name}")),
+    };
+    let whose = match guard.via {
+        NumericVia::Provisioning => "created at install",
+        NumericVia::Directory => "served by a directory",
+    };
+    let account = match guard.namespace {
+        Namespace::User => "user",
+        Namespace::Group => "group",
+    };
+    [
+        vec![
+            format!(
+                "if getent {db} {id} >/dev/null && [ \"$(getent {db} {id} | cut -d: -f1)\" != {name} ]; then \\"
+            ),
+            format!(
+                "      echo \"inspectah: {id_kind} {id} ({label}, {whose}) is taken in the image\" >&2; exit 1; fi"
+            ),
+        ],
+        vec![
+            format!(
+                "if getent {db} {name} >/dev/null && [ \"$(getent {db} {name} | cut -d: -f3)\" != {id} ]; then \\"
+            ),
+            format!(
+                "      echo \"inspectah: the image already has {account} {name} at another {id_kind}\" >&2; exit 1; fi"
+            ),
+        ],
+    ]
+}
+
+/// The guards' comment, by how the numeric accounts come to exist.
+fn guard_comment(guards: &[NumericGuard]) -> [&'static str; 3] {
+    let provisioned = guards.iter().any(|g| g.via == NumericVia::Provisioning);
+    let directory = guards.iter().any(|g| g.via == NumericVia::Directory);
+    match (provisioned, directory) {
+        (true, true) => GUARD_COMMENT_MIXED,
+        (false, true) => GUARD_COMMENT_DIRECTORY,
+        _ => GUARD_COMMENT_PROVISIONING,
+    }
+}
+
+/// The ownership block, after the users block: one `RUN` of guards for
+/// the numeric owners, then one `RUN` that refuses any `chmod` operand
+/// that is a link in the image, `chown -h` grouped by owner and group,
+/// directory `chmod`, then `chmod` for the file modes the staged tree
+/// cannot carry. Every line comes from the plan; a path the token set
+/// refuses is a `# FIXME:`.
+fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
+    let mut body = Vec::new();
+
+    if !plan.guards.is_empty() {
+        body.extend(guard_comment(&plan.guards).map(str::to_string));
+        body.extend(run_chain(
+            plan.guards.iter().flat_map(guard_commands).collect(),
+        ));
+    }
+
+    let chowns = group_paths(plan.paths.iter().filter_map(|p| {
+        let (owner, group) = (chown_field(&p.owner), chown_field(&p.group));
+        if owner.is_none() && group.is_none() {
+            return None;
+        }
+        let root = || "root".to_string();
+        let pair = format!(
+            "{}:{}",
+            owner.unwrap_or_else(root),
+            group.unwrap_or_else(root)
+        );
+        Some((pair, p.path.as_str()))
+    }));
+    let chmod_of = |kind: PlannedKind| {
+        group_paths(
+            plan.paths
+                .iter()
+                .filter(|p| p.kind == kind && needs_chmod(p))
+                .map(|p| (p.image_mode(), p.path.as_str())),
+        )
+    };
+    let chmods: Vec<_> = chmod_of(PlannedKind::Directory)
+        .into_iter()
+        .chain(chmod_of(PlannedKind::File))
+        .collect();
+    let chmod_operands: Vec<&str> = plan
+        .paths
+        .iter()
+        .filter(|p| needs_chmod(p))
+        .map(|p| p.path.as_str())
+        .collect();
+
+    let mut commands: Vec<ShellCommand> = Vec::new();
+    // `chmod` has no `-h`, so a link in the image stops the build rather
+    // than redirect it; `chown -h` acts on a link itself.
+    if !chmod_operands.is_empty() {
+        commands.push(vec![
+            format!("for p in {}; do \\", chmod_operands.join(" ")),
+            "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
+                .to_string(),
+            "    done".to_string(),
+        ]);
+    }
+    commands.extend(
+        chowns
+            .into_iter()
+            .map(|(pair, paths)| vec![format!("chown -h {pair} {}", paths.join(" "))]),
+    );
+    commands.extend(
+        chmods
+            .into_iter()
+            .map(|(mode, paths)| vec![format!("chmod {mode} {}", paths.join(" "))]),
+    );
+    if !commands.is_empty() {
+        body.extend(OWNERSHIP_COMMENT.map(str::to_string));
+        body.extend(run_chain(commands));
+    }
+
+    for row in &plan.rows {
+        if let NoticeRow::RefusedPath { path, kind, .. } = row {
+            let kind = match kind {
+                PlannedKind::File => "file",
+                PlannedKind::Directory => "directory",
+            };
+            body.push(format!(
+                "# FIXME: {kind} {} keeps root:root: the path cannot be named in a chown or chmod, so its owner, group and special bits are not carried",
+                language_packages::sanitize_for_comment(path.as_str())
+            ));
+        }
+    }
+
+    section("Ownership", body)
 }
 
 fn validate_lines() -> Vec<String> {
@@ -9799,5 +9972,726 @@ mod account_block_tests {
         );
         assert!(!output.contains("app svc"), "{output}");
         assert!(!output.contains("reboot"), "{output}");
+    }
+
+    /// The ownership block (spec § 5.3, § 5.5): every line from the plan.
+    mod ownership_block_tests {
+        use super::*;
+        use crate::render::ownership::{
+            Namespace, NumericGuard, NumericVia, PlannedKind, PlannedPath, SpecialBits, Subject,
+        };
+        use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+        use inspectah_core::types::users::LocalUserDelivery;
+        use serde_json::json;
+
+        /// The comment the ownership `RUN` opens with.
+        const OWNERSHIP_MARKER: &str = "# Owner, group and special bits from the source host.";
+        /// The comment the provisioned guards' `RUN` opens with.
+        const GUARD_MARKER: &str = "# Accounts created at install, at the source host's ids.";
+
+        fn root() -> AccountRef {
+            named("root", 0)
+        }
+
+        impl Host {
+            fn unmanaged_entry(&mut self, path: &str, file_type: FileType) {
+                self.snap
+                    .unmanaged_files
+                    .get_or_insert_with(UnmanagedFileSection::default)
+                    .items
+                    .push(UnmanagedFile {
+                        path: path.into(),
+                        file_type,
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+            }
+
+            /// An included unmanaged file recorded at `bits`, owned
+            /// `owner:group`.
+            fn unmanaged(
+                mut self,
+                path: &str,
+                owner: AccountRef,
+                group: AccountRef,
+                bits: u16,
+            ) -> Self {
+                self.unmanaged_entry(path, FileType::DataFile);
+                let host = Ownership::Recorded {
+                    owner,
+                    group,
+                    mode: Mode::new(bits).expect("valid mode"),
+                };
+                self.section().paths.insert(
+                    Destination::new(path).expect("valid destination"),
+                    PathRecord::File { host, clamp: None },
+                );
+                self
+            }
+
+            /// An included unmanaged symlink, recorded as one.
+            fn unmanaged_link(mut self, path: &str) -> Self {
+                self.unmanaged_entry(path, FileType::Symlink);
+                self.section().paths.insert(
+                    Destination::new(path).expect("valid destination"),
+                    PathRecord::Symlink,
+                );
+                self
+            }
+
+            /// A local user in the users section, with its own group, and
+            /// the host entries the scan records for both.
+            fn local_user(mut self, user: &str, uid: u32, gid: u32) -> Self {
+                self.snap
+                    .users_groups
+                    .as_mut()
+                    .expect("users section")
+                    .users
+                    .push(json!({
+                        "name": user, "uid": uid, "gid": gid,
+                        "home": format!("/home/{user}"), "shell": "/bin/bash",
+                        "primary_group": user, "group_gids": {user: gid},
+                        "supplementary_groups": []
+                    }));
+                self.user(
+                    user,
+                    uid,
+                    named(user, gid),
+                    &format!("/home/{user}"),
+                    "/bin/bash",
+                )
+                .group(user, gid)
+            }
+
+            fn delivery(mut self, delivery: LocalUserDelivery) -> Self {
+                self.snap
+                    .users_groups
+                    .as_mut()
+                    .expect("users section")
+                    .local_user_delivery = delivery;
+                self
+            }
+        }
+
+        /// The rendered ownership `RUN`, its lines as written.
+        fn ownership_run(output: &str) -> Vec<&str> {
+            run_after(output, OWNERSHIP_MARKER)
+        }
+
+        /// The rendered guard `RUN`, its lines as written.
+        fn guard_run(output: &str) -> Vec<&str> {
+            run_after(output, GUARD_MARKER)
+        }
+
+        /// Where `needle` starts in `lines`.
+        fn position(lines: &[&str], needle: &str) -> usize {
+            lines
+                .iter()
+                .position(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("{needle:?} is not in:\n{}", lines.join("\n")))
+        }
+
+        /// What every ownership render holds: each `chown` is `chown -h`,
+        /// and no `chown` or `chmod` operand ends in `/`, which would
+        /// resolve a link.
+        fn assert_operands(output: &str) {
+            for line in output.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                let Some(at) = line.find("chown").or_else(|| line.find("chmod ")) else {
+                    continue;
+                };
+                let command = &line[at..];
+                if command.starts_with("chown") {
+                    assert!(
+                        command.starts_with("chown -h "),
+                        "a chown without -h: {line:?}\n{output}"
+                    );
+                }
+                for word in command.trim_end_matches(" \\").split_whitespace().skip(2) {
+                    assert!(!word.ends_with('/'), "operand {word:?} ends in /: {line:?}");
+                }
+            }
+        }
+
+        fn render(host: &Host) -> String {
+            let output = host.render();
+            assert_operands(&output);
+            output
+        }
+
+        #[test]
+        fn t1_chown_named() {
+            let output = render(&t1_t2_host());
+            let run = ownership_run(&output);
+            assert!(
+                run.contains(&" && chown -h root:named /etc/named.conf \\")
+                    || run.contains(&" && chown -h root:named /etc/named.conf"),
+                "{}",
+                run.join("\n")
+            );
+            // 0640 has the owner read bit and no special bit: the staged
+            // tree carries it, and no chmod names the file.
+            assert!(
+                !run.iter()
+                    .any(|l| l.contains("chmod") && l.contains("/etc/named.conf")),
+                "{}",
+                run.join("\n")
+            );
+        }
+
+        #[test]
+        fn t2_directory_chown_chmod() {
+            let output = render(&t1_t2_host());
+            let run = ownership_run(&output);
+            let chown = position(
+                &run,
+                "chown -h appsvc:appsvc /etc/appsvc /etc/appsvc/secret.conf",
+            );
+            let chmod = position(&run, "chmod 0750 /etc/appsvc");
+            assert!(chown < chmod, "{}", run.join("\n"));
+            // The directory is a chmod operand, so the link refusal names it.
+            assert_eq!(
+                run[0],
+                "RUN for p in /etc/appsvc; do \\",
+                "{}",
+                run.join("\n")
+            );
+            assert!(
+                run.contains(
+                    &"      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
+                ),
+                "{}",
+                run.join("\n")
+            );
+            // The block comes after the config COPY that stages the files.
+            let copy = output.find("COPY config/etc/ /etc/").expect("config COPY");
+            let block = output.find(OWNERSHIP_MARKER).expect("ownership block");
+            assert!(copy < block, "{output}");
+            assert!(
+                output.contains(
+                    "# Owner, group and special bits from the source host. Fix ownership here\n\
+                     # and rebuild: on a deployed host a chown freezes an /etc file against\n\
+                     # every later image, and /opt and /usr/local are read-only.\n\
+                     RUN for p in"
+                ),
+                "the block comment:\n{output}"
+            );
+        }
+
+        #[test]
+        fn t5_orphan() {
+            let output = render(
+                &Host::new()
+                    .unmanaged(
+                        "/opt/app/bin/tool",
+                        AccountRef::Unnamed {
+                            id: 4242,
+                            host_name: None,
+                        },
+                        named("appgrp", 990),
+                        0o4750,
+                    )
+                    .group("appgrp", 990),
+            );
+            let run = ownership_run(&output);
+            assert!(
+                run.iter()
+                    .any(|l| l.ends_with("chown -h root:appgrp /opt/app/bin/tool")),
+                "{}",
+                run.join("\n")
+            );
+            // The owner falls back, so setuid is cleared: 0750 keeps the
+            // owner read bit and needs no chmod.
+            assert!(!output.contains("chmod 4750"), "{output}");
+            assert!(
+                !run.iter().any(|l| l.contains("chmod")),
+                "{}",
+                run.join("\n")
+            );
+        }
+
+        #[test]
+        fn t6_setuid_after_chown() {
+            let output = render(
+                &Host::new()
+                    .unmanaged(
+                        "/opt/app/bin/helper",
+                        named("appsvc", 985),
+                        named("appgrp", 990),
+                        0o4750,
+                    )
+                    .group("appgrp", 990)
+                    .user(
+                        "appsvc",
+                        985,
+                        named("appgrp", 990),
+                        "/var/lib/appsvc",
+                        "/sbin/nologin",
+                    ),
+            );
+            let run = ownership_run(&output);
+            let chown = position(&run, "chown -h appsvc:appgrp /opt/app/bin/helper");
+            let chmod = position(&run, "chmod 4750 /opt/app/bin/helper");
+            assert!(chown < chmod, "chown clears setuid:\n{}", run.join("\n"));
+            assert_eq!(run[0], "RUN for p in /opt/app/bin/helper; do \\");
+        }
+
+        #[test]
+        fn t15_numeric_with_guards() {
+            let host = || {
+                Host::new().local_user("appuser", 1001, 1001).unmanaged(
+                    "/opt/tools/report.sh",
+                    named("appuser", 1001),
+                    named("appuser", 1001),
+                    0o755,
+                )
+            };
+
+            let output = render(&host());
+            let run = ownership_run(&output);
+            assert!(
+                run.iter()
+                    .any(|l| l.ends_with("chown -h 1001:1001 /opt/tools/report.sh")),
+                "{}",
+                run.join("\n")
+            );
+            let guards = guard_run(&output);
+            assert_eq!(
+                guards,
+                vec![
+                    "RUN if getent passwd 1001 >/dev/null && [ \"$(getent passwd 1001 | cut -d: -f1)\" != appuser ]; then \\",
+                    "      echo \"inspectah: uid 1001 (appuser, created at install) is taken in the image\" >&2; exit 1; fi \\",
+                    " && if getent passwd appuser >/dev/null && [ \"$(getent passwd appuser | cut -d: -f3)\" != 1001 ]; then \\",
+                    "      echo \"inspectah: the image already has user appuser at another uid\" >&2; exit 1; fi \\",
+                    " && if getent group 1001 >/dev/null && [ \"$(getent group 1001 | cut -d: -f1)\" != appuser ]; then \\",
+                    "      echo \"inspectah: gid 1001 (group appuser, created at install) is taken in the image\" >&2; exit 1; fi \\",
+                    " && if getent group appuser >/dev/null && [ \"$(getent group appuser | cut -d: -f3)\" != 1001 ]; then \\",
+                    "      echo \"inspectah: the image already has group appuser at another gid\" >&2; exit 1; fi",
+                ]
+            );
+            assert!(
+                output.contains(
+                    "# Accounts created at install, at the source host's ids. Files below are\n\
+                     # owned by number; the build stops if the image uses an id or a name\n\
+                     # differently.\n\
+                     RUN if getent passwd 1001"
+                ),
+                "the guard comment:\n{output}"
+            );
+            let guard = output.find(GUARD_MARKER).expect("guards");
+            let block = output.find(OWNERSHIP_MARKER).expect("ownership block");
+            assert!(guard < block, "the guards open the block:\n{output}");
+
+            let output = render(&host().delivery(LocalUserDelivery::Image));
+            let run = ownership_run(&output);
+            assert!(
+                run.iter()
+                    .any(|l| l.ends_with("chown -h appuser:appuser /opt/tools/report.sh")),
+                "{}",
+                run.join("\n")
+            );
+            assert!(!output.contains(GUARD_MARKER), "{output}");
+            assert!(!output.contains("getent passwd 1001"), "{output}");
+            // The users block creates the account before any chown names it.
+            let users = output
+                .find("# === Users and Groups ===")
+                .unwrap_or_else(|| panic!("the users block is rendered:\n{output}"));
+            let block = output.find(OWNERSHIP_MARKER).expect("ownership block");
+            assert!(users < block, "{output}");
+        }
+
+        #[test]
+        fn t20_no_link_operand() {
+            let output = render(
+                &Host::new()
+                    .unmanaged_link("/opt/app/crontab-link")
+                    .unmanaged_link("/opt/app/lib-link")
+                    .unmanaged_link("/opt/app/dangling")
+                    .unmanaged(
+                        "/opt/app/data",
+                        named("appsvc", 985),
+                        named("appsvc", 985),
+                        0o640,
+                    )
+                    .group("appsvc", 985)
+                    .user(
+                        "appsvc",
+                        985,
+                        named("appsvc", 985),
+                        "/var/lib/appsvc",
+                        "/sbin/nologin",
+                    ),
+            );
+            for link in [
+                "/opt/app/crontab-link",
+                "/opt/app/lib-link",
+                "/opt/app/dangling",
+            ] {
+                assert!(
+                    !output.lines().any(|l| (l.contains("chown")
+                        || l.contains("chmod")
+                        || l.contains("for p in"))
+                        && l.contains(link)),
+                    "{link} is an operand:\n{output}"
+                );
+            }
+            assert!(
+                output.contains("chown -h appsvc:appsvc /opt/app/data"),
+                "{output}"
+            );
+        }
+
+        #[test]
+        fn t21_link_refusal_names_directory() {
+            // The host's /etc/named is a link to a 0750 root:named
+            // directory; the scan records the directory at the link's path.
+            let output = render(
+                &Host::new()
+                    .config(
+                        "/etc/named/zones.conf",
+                        "zone x {};\n",
+                        root(),
+                        named("named", 25),
+                        0o640,
+                    )
+                    .dir("/etc/named", root(), named("named", 25), 0o750)
+                    .group("named", 25),
+            );
+            let run = ownership_run(&output);
+            assert_eq!(
+                run[0],
+                "RUN for p in /etc/named; do \\",
+                "{}",
+                run.join("\n")
+            );
+            let chown = position(&run, "chown -h root:named /etc/named /etc/named/zones.conf");
+            let chmod = position(&run, "chmod 0750 /etc/named");
+            assert!(0 < chown && chown < chmod, "{}", run.join("\n"));
+        }
+
+        #[test]
+        fn t26_directory_guard() {
+            let output = render(
+                &Host::new()
+                    .unmanaged("/opt/x", named("jdoe", 1_234_567), root(), 0o640)
+                    .user_declared(
+                        "jdoe",
+                        1_234_567,
+                        named("staff", 50),
+                        "/home/jdoe",
+                        "/bin/bash",
+                        None,
+                        AccountSource::Directory,
+                    ),
+            );
+            assert!(output.contains("chown -h 1234567:root /opt/x"), "{output}");
+            let guards = run_after(&output, "# Accounts a directory service serves");
+            assert_eq!(
+                guards,
+                vec![
+                    "RUN if getent passwd 1234567 >/dev/null && [ \"$(getent passwd 1234567 | cut -d: -f1)\" != jdoe ]; then \\",
+                    "      echo \"inspectah: uid 1234567 (jdoe, served by a directory) is taken in the image\" >&2; exit 1; fi \\",
+                    " && if getent passwd jdoe >/dev/null && [ \"$(getent passwd jdoe | cut -d: -f3)\" != 1234567 ]; then \\",
+                    "      echo \"inspectah: the image already has user jdoe at another uid\" >&2; exit 1; fi",
+                ]
+            );
+            assert!(!output.contains("useradd"), "never created:\n{output}");
+            assert!(
+                !output.contains(GUARD_MARKER),
+                "not created at install:\n{output}"
+            );
+        }
+
+        #[test]
+        fn t27_sssd_no_chmod_0600() {
+            let host = Host::new()
+                .config("/etc/sssd/sssd.conf", "[sssd]\n", root(), root(), 0o400)
+                .config("/etc/sssd/conf.d/a.conf", "[pam]\n", root(), root(), 0o600);
+            let plan = host.plan();
+            let mode_of = |p: &str| {
+                plan.paths
+                    .iter()
+                    .find(|x| x.path.as_str() == p)
+                    .unwrap_or_else(|| panic!("{p} is planned"))
+                    .image_mode()
+                    .bits()
+            };
+            assert_eq!(mode_of("/etc/sssd/sssd.conf"), 0o400);
+            assert_eq!(mode_of("/etc/sssd/conf.d/a.conf"), 0o600);
+            let output = render(&host);
+            assert!(!output.contains("chmod 0600"), "{output}");
+            assert!(
+                !output
+                    .lines()
+                    .any(|l| l.contains("sssd") && (l.contains("chmod") || l.contains("chown"))),
+                "{output}"
+            );
+            assert!(!output.contains("sssd reads its configuration"), "{output}");
+        }
+
+        #[test]
+        fn t28_guards_only_numeric() {
+            let output = render(
+                &Host::new()
+                    .local_user("appuser", 1001, 1001)
+                    .group("named", 25)
+                    .unmanaged("/opt/a", named("appuser", 1001), named("named", 25), 0o640)
+                    .unmanaged(
+                        "/opt/b",
+                        AccountRef::Unnamed {
+                            id: 4242,
+                            host_name: None,
+                        },
+                        named("appuser", 1001),
+                        0o640,
+                    ),
+            );
+            assert!(output.contains("chown -h 1001:named /opt/a"), "{output}");
+            assert!(output.contains("chown -h root:1001 /opt/b"), "{output}");
+            let guards = guard_run(&output).join("\n");
+            for checked in [
+                "getent passwd 1001 ",
+                "getent passwd appuser ",
+                "getent group 1001 ",
+                "getent group appuser ",
+            ] {
+                assert!(
+                    guards.contains(checked),
+                    "{checked:?} is checked:\n{guards}"
+                );
+            }
+            for unchecked in ["named", "4242", " 25 "] {
+                assert!(
+                    !guards.contains(unchecked),
+                    "{unchecked:?} is guarded:\n{guards}"
+                );
+            }
+        }
+
+        #[test]
+        fn t30_no_owner_read_bit() {
+            let output = render(
+                &Host::new()
+                    .config("/etc/app/key", "k\n", root(), named("named", 25), 0o040)
+                    .group("named", 25),
+            );
+            let run = ownership_run(&output);
+            let chown = position(&run, "chown -h root:named /etc/app/key");
+            let chmod = position(&run, "chmod 0040 /etc/app/key");
+            assert!(chown < chmod, "{}", run.join("\n"));
+            assert_eq!(run[0], "RUN for p in /etc/app/key; do \\");
+        }
+
+        #[test]
+        fn t32_directory_bits() {
+            let output = render(
+                &Host::new()
+                    .unmanaged("/opt/shared/a", root(), root(), 0o644)
+                    .dir("/opt/shared", root(), named("appgrp", 990), 0o2775)
+                    .unmanaged("/opt/drop/b", root(), root(), 0o644)
+                    .dir("/opt/drop", root(), root(), 0o1777)
+                    .unmanaged("/opt/lost/c", root(), root(), 0o644)
+                    .dir(
+                        "/opt/lost",
+                        root(),
+                        AccountRef::Unnamed {
+                            id: 5555,
+                            host_name: None,
+                        },
+                        0o2770,
+                    )
+                    .group("appgrp", 990),
+            );
+            let run = ownership_run(&output);
+            let joined = run.join("\n");
+            assert_eq!(
+                run[0], "RUN for p in /opt/drop /opt/lost /opt/shared; do \\",
+                "{joined}"
+            );
+            let chown = position(&run, "chown -h root:appgrp /opt/shared");
+            assert!(chown < position(&run, "chmod 2775 /opt/shared"), "{joined}");
+            assert!(chown < position(&run, "chmod 1777 /opt/drop"), "{joined}");
+            // The group falls back: setgid and the group bits go.
+            assert!(chown < position(&run, "chmod 0700 /opt/lost"), "{joined}");
+            assert!(!joined.contains("2770"), "{joined}");
+            // A root:root file needs no chown, and a fallback to root is
+            // the same: neither gets a line.
+            assert!(!joined.contains("chown -h root:root"), "{joined}");
+        }
+
+        #[test]
+        fn t33_name_check_rendered() {
+            let mut host = Host::new().local_user("appuser", 1001, 1001).unmanaged(
+                "/opt/tools/report.sh",
+                named("appuser", 1001),
+                named("appuser", 1001),
+                0o750,
+            );
+            // A carried package that creates `appuser` at its own id.
+            host.snap
+                .rpm
+                .as_mut()
+                .expect("rpm")
+                .packages_added
+                .push(PackageEntry {
+                    name: "appuser-tools".into(),
+                    arch: "x86_64".into(),
+                    state: PackageState::Added,
+                    source_repo: "custom".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            let output = render(&host);
+            let guards = guard_run(&output);
+            assert!(
+                guards.contains(
+                    &" && if getent passwd appuser >/dev/null && [ \"$(getent passwd appuser | cut -d: -f3)\" != 1001 ]; then \\"
+                ),
+                "{}",
+                guards.join("\n")
+            );
+            // The guards run after the packages that could create it.
+            let install = output.find("dnf install").expect("packages are installed");
+            let guard = output.find(GUARD_MARKER).expect("guards");
+            assert!(install < guard, "{output}");
+        }
+
+        /// A path the token set refuses is named only in a `# FIXME:`,
+        /// through `sanitize_for_comment`.
+        #[test]
+        fn refused_path_fixme() {
+            let output = render(
+                &Host::new()
+                    .unmanaged(
+                        "/opt/it's/x",
+                        named("appsvc", 985),
+                        named("appsvc", 985),
+                        0o640,
+                    )
+                    .group("appsvc", 985)
+                    .user(
+                        "appsvc",
+                        985,
+                        named("appsvc", 985),
+                        "/var/lib/appsvc",
+                        "/sbin/nologin",
+                    ),
+            );
+            assert!(
+                output.lines().any(|l| l
+                    == "# FIXME: file /opt/it''s/x keeps root:root: the path cannot be named in a chown or chmod, so its owner, group and special bits are not carried"),
+                "{output}"
+            );
+            assert!(
+                !output.lines().any(|l| !l.starts_with('#')
+                    && (l.contains("chown") || l.contains("chmod"))
+                    && l.contains("it's")),
+                "{output}"
+            );
+        }
+
+        /// A plan with nothing to change renders no block.
+        #[test]
+        fn root_only_no_block() {
+            let output = render(&Host::new().config("/etc/app.conf", "x\n", root(), root(), 0o644));
+            assert!(!output.contains("# === Ownership ==="), "{output}");
+            assert!(!output.contains(OWNERSHIP_MARKER), "{output}");
+        }
+
+        /// Hand-built plans: lines group by owner and group and by mode in
+        /// path order, directories' chmod before files', and the refusal
+        /// lists every chmod operand once.
+        #[test]
+        fn grouping_from_the_plan() {
+            let path = |p: &str, kind, owner, group, bits: u16, special: u16| PlannedPath {
+                path: ExportPath::parse(p).expect("path"),
+                kind,
+                owner,
+                group,
+                mode: Mode::new(bits).expect("mode"),
+                special: SpecialBits::of(Mode::new(special).expect("mode")),
+                notes: Vec::new(),
+            };
+            let by = |n: &str| Subject::ByName(name(n));
+            let plan = OwnershipPlan {
+                paths: vec![
+                    path(
+                        "/etc/a",
+                        PlannedKind::Directory,
+                        by("svc"),
+                        by("svc"),
+                        0o750,
+                        0,
+                    ),
+                    path(
+                        "/etc/a/f",
+                        PlannedKind::File,
+                        by("svc"),
+                        by("svc"),
+                        0o640,
+                        0,
+                    ),
+                    path(
+                        "/etc/b",
+                        PlannedKind::Directory,
+                        Subject::Root,
+                        Subject::Root,
+                        0o750,
+                        0,
+                    ),
+                    path(
+                        "/opt/h",
+                        PlannedKind::File,
+                        by("svc"),
+                        by("grp"),
+                        0o750,
+                        0o4000,
+                    ),
+                    path(
+                        "/opt/n",
+                        PlannedKind::File,
+                        Subject::ByNumber {
+                            id: 1001,
+                            name: name("u"),
+                            via: NumericVia::Provisioning,
+                        },
+                        Subject::Root,
+                        0o040,
+                        0,
+                    ),
+                ],
+                guards: vec![NumericGuard {
+                    namespace: Namespace::User,
+                    id: 1001,
+                    name: name("u"),
+                    via: NumericVia::Provisioning,
+                }],
+                ..Default::default()
+            };
+            let body = ownership_section_lines(&plan);
+            let run = run_after_lines(&body, OWNERSHIP_MARKER);
+            assert_eq!(
+                run,
+                vec![
+                    "RUN for p in /etc/a /etc/b /opt/h /opt/n; do \\",
+                    "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
+                    "    done \\",
+                    " && chown -h svc:svc /etc/a /etc/a/f \\",
+                    " && chown -h svc:grp /opt/h \\",
+                    " && chown -h 1001:root /opt/n \\",
+                    " && chmod 0750 /etc/a /etc/b \\",
+                    " && chmod 4750 /opt/h \\",
+                    " && chmod 0040 /opt/n",
+                ]
+            );
+            assert_eq!(body[0], "# === Ownership ===");
+        }
+
+        fn run_after_lines(body: &[String], marker: &str) -> Vec<String> {
+            let joined = body.join("\n");
+            run_after(&joined, marker)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        }
     }
 }

@@ -80,8 +80,9 @@ fn sssd_host() -> SysctlHost {
 
 /// `sssd.conf` is a `%ghost` `%config` file of `sssd-common`, so rpm
 /// never verified it; the scan collects it as a modified owned config,
-/// redacted, and both exports copy it and give it mode 0600. The
-/// `%ghost` machine-id is never collected.
+/// redacted, and both exports copy it. Its mode is the host's, carried
+/// by the staged tree like every config file's, never a fixed `chmod`.
+/// The `%ghost` machine-id is never collected.
 #[test]
 fn a_ghost_sssd_conf_is_carried_with_its_mode_on_both_export_paths() {
     let snap = scan(sssd_host());
@@ -116,18 +117,14 @@ fn a_ghost_sssd_conf_is_carried_with_its_mode_on_both_export_paths() {
         );
 
         let cf = containerfile(tree.path());
-        let copy = cf
-            .find("COPY config/etc/ /etc/")
-            .unwrap_or_else(|| panic!("{path}: the config tree is copied:\n{cf}"));
-        let main = cf
-            .find("RUN chmod 0600 /etc/sssd/sssd.conf\n")
-            .unwrap_or_else(|| panic!("{path}: sssd.conf gets mode 0600:\n{cf}"));
-        let snippets = cf
-            .find("RUN chmod 0600 /etc/sssd/conf.d/*.conf\n")
-            .unwrap_or_else(|| panic!("{path}: conf.d snippets get mode 0600:\n{cf}"));
         assert!(
-            copy < main && copy < snippets,
-            "{path}: chmod after the COPY"
+            cf.contains("COPY config/etc/ /etc/"),
+            "{path}: the config tree is copied:\n{cf}"
+        );
+        assert!(
+            !cf.lines()
+                .any(|l| l.contains("chmod") && l.contains("/etc/sssd")),
+            "{path}: no fixed SSSD mode:\n{cf}"
         );
     }
 }

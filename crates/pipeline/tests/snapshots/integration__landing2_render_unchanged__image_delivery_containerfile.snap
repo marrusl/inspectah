@@ -65,6 +65,18 @@ RUN grep -q '^appgrp:[^:]*:1002:' /etc/group || getent group appgrp | grep '^app
 RUN useradd -M -u 1001 -g appsvc -G appgrp -s '/bin/bash' -d '/opt/app' appsvc
 # appsvc's home, /opt/app, is not created by this image.
 
+# === Ownership ===
+# Owner, group and special bits from the source host. Fix ownership here
+# and rebuild: on a deployed host a chown freezes an /etc file against
+# every later image, and /opt and /usr/local are read-only.
+RUN for p in /opt/app/helper; do \
+      [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
+    done \
+ && chown -h root:appgrp /opt/app/app.conf \
+ && chown -h appsvc:appsvc /opt/app/run.sh \
+ && chown -h svcsys:svcsys /opt/app/spool.db \
+ && chmod 4755 /opt/app/helper
+
 # === /var directory provisioning ===
 # /var directories with known ownership/mode provisioned via tmpfiles.d
 COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf

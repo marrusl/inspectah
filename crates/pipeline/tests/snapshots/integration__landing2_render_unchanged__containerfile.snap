@@ -44,6 +44,33 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
 # group, or setuid, setgid or sticky, on the host. The image gets them as
 # root:root without those bits; audit-report.md lists each to fix by hand.
 COPY unmanaged/opt/app/ /opt/app/
+# === Ownership ===
+# Accounts created at install, at the source host's ids. Files below are
+# owned by number; the build stops if the image uses an id or a name
+# differently.
+RUN if getent passwd 1001 >/dev/null && [ "$(getent passwd 1001 | cut -d: -f1)" != appsvc ]; then \
+      echo "inspectah: uid 1001 (appsvc, created at install) is taken in the image" >&2; exit 1; fi \
+ && if getent passwd appsvc >/dev/null && [ "$(getent passwd appsvc | cut -d: -f3)" != 1001 ]; then \
+      echo "inspectah: the image already has user appsvc at another uid" >&2; exit 1; fi \
+ && if getent group 1001 >/dev/null && [ "$(getent group 1001 | cut -d: -f1)" != appsvc ]; then \
+      echo "inspectah: gid 1001 (group appsvc, created at install) is taken in the image" >&2; exit 1; fi \
+ && if getent group appsvc >/dev/null && [ "$(getent group appsvc | cut -d: -f3)" != 1001 ]; then \
+      echo "inspectah: the image already has group appsvc at another gid" >&2; exit 1; fi \
+ && if getent group 1002 >/dev/null && [ "$(getent group 1002 | cut -d: -f1)" != appgrp ]; then \
+      echo "inspectah: gid 1002 (group appgrp, created at install) is taken in the image" >&2; exit 1; fi \
+ && if getent group appgrp >/dev/null && [ "$(getent group appgrp | cut -d: -f3)" != 1002 ]; then \
+      echo "inspectah: the image already has group appgrp at another gid" >&2; exit 1; fi
+# Owner, group and special bits from the source host. Fix ownership here
+# and rebuild: on a deployed host a chown freezes an /etc file against
+# every later image, and /opt and /usr/local are read-only.
+RUN for p in /opt/app/helper; do \
+      [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
+    done \
+ && chown -h root:1002 /opt/app/app.conf \
+ && chown -h 1001:1001 /opt/app/run.sh \
+ && chown -h svcsys:svcsys /opt/app/spool.db \
+ && chmod 4755 /opt/app/helper
+
 # === /var directory provisioning ===
 # /var directories with known ownership/mode provisioned via tmpfiles.d
 COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf

@@ -103,6 +103,36 @@ ownership block restores after `chown`, which clears setuid and setgid.
   carries; setuid carries only when both subjects carry.
 - Every dropped bit is a `SpecialDropped` note with its reason.
 
+## The ownership block
+
+`ownership_section_lines` (`render/containerfile.rs`) renders the block
+right after the users block, from the plan alone:
+
+- **Guards first**, one `RUN`, two checks per `NumericGuard`: the id is
+  not another account's, and the name is not at another id. They sit
+  after the packages, so an account a package created at its own id is
+  caught.
+- **Then one `RUN`, in this order:** the link refusal, `chown -h` grouped
+  by owner and group, directory `chmod`, then file `chmod`.
+- **`chown` before `chmod`, always.** `chown` by root clears setuid and
+  setgid, so a special bit reaches the image only through a `chmod` after
+  the `chown`. Never stage it: the staged mode stays `& 0o777`.
+- **Every `chown` is `chown -h`.** It acts on a link itself, so a path
+  that is a link in the image but was not on the host cannot redirect
+  it. No operand ends in `/`, which would resolve a link (`Destination`
+  normalizes it away).
+- **`chmod` has no `-h`,** so every `chmod` operand is checked with
+  `[ ! -L "$p" ]` first and a link stops the build. The plan has no
+  symlink kind, so no carried link is ever an operand.
+- **What gets a `chmod`:** every planned directory (the tarball stages
+  directories at `0755`), and a file with a special bit or with no owner
+  read bit (staged with `u+r` so a rootless build can read it). Other
+  file modes come from the staged tree.
+- **No `chown` when both subjects are `root` in the image**, `Root` or a
+  fallback: the `COPY` already made them `root:root`.
+- A `RefusedPath` row is a `# FIXME:` through `sanitize_for_comment`;
+  no command names the path.
+
 ## Where the notice reads
 
 A path's own facts are its `notes` (fallback per subject, clamp,
