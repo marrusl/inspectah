@@ -71,6 +71,28 @@ fn is_staged_member(rel: &Path) -> bool {
     in_root && components.next().is_some() && components.all(|c| matches!(c, Component::Normal(_)))
 }
 
+/// The bytes of the regular file at `path`, whose metadata is `meta`. A
+/// staged copy can carry a mode with no owner read bit (a refused path
+/// keeps its exact mode, never a `u+r` no `chmod` would take back), which
+/// a packer not running as root cannot open: such a file is read under a
+/// temporary `u+r` and its mode put back before the member is written.
+fn read_member(path: &Path, meta: &std::fs::Metadata) -> std::io::Result<Vec<u8>> {
+    const OWNER_READ: u32 = 0o400;
+    match std::fs::read(path) {
+        Err(e)
+            if e.kind() == std::io::ErrorKind::PermissionDenied
+                && meta.permissions().mode() & OWNER_READ == 0 =>
+        {
+            let mode = meta.permissions().mode();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | OWNER_READ))?;
+            let data = std::fs::read(path);
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+            data
+        }
+        read => read,
+    }
+}
+
 /// Create a gzipped tarball from source_dir with entries under prefix/.
 ///
 /// Entries are sorted for deterministic output. Path safety is enforced:
@@ -117,9 +139,9 @@ pub fn create_tarball(
         }
 
         // A staged file keeps the permission bits its writer gave it: the
-        // bundler an unmanaged payload's host mode, the config tree each
-        // carried file's planned mode. Everything else the render wrote
-        // ships 0644, so a restrictive umask never reaches the image.
+        // ownership plan's staged mode, which the config tree, the bundler
+        // and refine's re-extraction all set. Everything else the render
+        // wrote ships 0644, so a restrictive umask never reaches the image.
         let mode = if meta.is_dir() {
             0o755
         } else if meta.is_file() && is_staged_member(Path::new(&rel)) {
@@ -160,7 +182,7 @@ pub fn create_tarball(
             tar.append_link(&mut header, &arcname, &target)?;
         } else {
             header.set_entry_type(tar::EntryType::Regular);
-            let data = std::fs::read(path)?;
+            let data = read_member(path, &meta)?;
             header.set_size(data.len() as u64);
             header.set_cksum();
             tar.append_data(&mut header, &arcname, &data[..])?;
@@ -590,7 +612,8 @@ mod tests {
 
         /// T1, T3, T8, T9, T22, T23, T27 and T30, staged halves: the
         /// member and the build-context copy hold the plan's mode, owned
-        /// by uid 0. A file with no owner read bit gets `u+r` (T30); a
+        /// by uid 0. A planned file with no owner read bit gets `u+r`
+        /// (T30), a refused one keeps its exact `0040` or `0000`; a
         /// generated file keeps `0644`; an unrecorded host file fails
         /// closed at `0600`.
         #[test]
@@ -630,6 +653,9 @@ mod tests {
                 .config("/etc/sssd/conf.d/a.conf", &root(), 0o600)
                 // T30
                 .config("/etc/app/group-only.conf", &app, 0o040)
+                // Refused paths no `chmod` can name: their exact mode
+                .config("/etc/app/key's.conf", &root(), 0o040)
+                .config("/etc/app/zero's.conf", &root(), 0o000)
                 // An unrecorded host file
                 .entry("/etc/unrecorded.conf", "x = 1\n", None);
             if let Some(config) = host.snap.config.as_mut()
@@ -671,6 +697,8 @@ mod tests {
                 ("config/etc/sssd/conf.d/a.conf", 0o600),
                 ("config/etc/app/group-only.conf", 0o440),
                 ("config/etc/unrecorded.conf", 0o600),
+                ("config/etc/app/key's.conf", 0o040),
+                ("config/etc/app/zero's.conf", 0o000),
             ];
             for (rel, expected) in cases {
                 let (member, uid, on_disk) = members

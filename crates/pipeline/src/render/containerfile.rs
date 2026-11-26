@@ -37,8 +37,8 @@ use super::configtree::{
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
-    Namespace, NoticeRow, NumericGuard, NumericVia, OWNER_READ, OwnershipPlan, PlannedKind,
-    PlannedPath, Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
+    Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, PlannedPath,
+    Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -3027,17 +3027,6 @@ fn chown_field(subject: &Subject) -> Option<String> {
     }
 }
 
-/// Whether the ownership block writes the path's mode with `chmod`: every
-/// directory, which the tarball stages at `0755`, and a file whose mode
-/// the staged tree cannot carry, a special bit (restored after `chown`,
-/// which clears setuid and setgid) or no owner read bit.
-fn needs_chmod(path: &PlannedPath) -> bool {
-    match path.kind {
-        PlannedKind::Directory => true,
-        PlannedKind::File => !path.special.is_empty() || path.mode.bits() & OWNER_READ == 0,
-    }
-}
-
 /// `items` grouped by key, each group in the order its first item comes,
 /// each group's paths in item order.
 fn group_paths<'a, K: PartialEq>(
@@ -3134,7 +3123,7 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         group_paths(
             plan.paths
                 .iter()
-                .filter(|p| p.kind == kind && needs_chmod(p))
+                .filter(|p| p.kind == kind && p.chmod_restores())
                 .map(|p| {
                     let mode = match kind {
                         PlannedKind::Directory => {
@@ -3153,7 +3142,7 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let chmod_operands: Vec<&str> = plan
         .paths
         .iter()
-        .filter(|p| needs_chmod(p))
+        .filter(|p| p.chmod_restores())
         .map(|p| p.path.as_str())
         .collect();
 

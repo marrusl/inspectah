@@ -837,6 +837,91 @@ fn the_refine_web_export_satisfies_every_copy_it_emits() {
     );
 }
 
+// ── Refused paths keep their exact mode ──────────────────────────────
+
+/// Config files whose paths the ownership block cannot name: the
+/// apostrophe is a valid image path but no `chown` or `chmod` operand.
+/// Their modes have no owner read bit, which no `chmod` will restore, so
+/// each export must stage them exactly, never with a `u+r` (rule 1).
+const REFUSED_CONFIGS: [(&str, u32); 2] = [
+    ("/etc/app/key's.conf", 0o040),
+    ("/etc/app/zero's.conf", 0o000),
+];
+
+/// The refused configs' staged modes under `root`.
+fn assert_refused_configs_keep_their_mode(path_label: &str, root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    for (path, expected) in REFUSED_CONFIGS {
+        let staged = root.join("config").join(path.trim_start_matches('/'));
+        let mode = std::fs::metadata(&staged)
+            .unwrap_or_else(|e| panic!("{path_label}: {} is not staged: {e}", staged.display()))
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, expected, "{path_label}: {path} staged at {mode:04o}");
+    }
+    let containerfile = std::fs::read_to_string(root.join("Containerfile")).expect("read");
+    for (path, _) in REFUSED_CONFIGS {
+        // The comment sanitizer doubles the apostrophe, so match the
+        // path up to it.
+        let name = path.split('\'').next().expect("a path");
+        assert!(
+            containerfile
+                .lines()
+                .any(|l| l.starts_with("# FIXME: file") && l.contains(name)),
+            "{path_label}: no FIXME names {path}:\n{containerfile}"
+        );
+        assert!(
+            !containerfile
+                .lines()
+                .any(|l| !l.starts_with('#') && l.contains(name)),
+            "{path_label}: a command names {path}:\n{containerfile}"
+        );
+    }
+}
+
+/// T30's refused counterpart, on both export paths and through
+/// `inspectah build`'s extraction.
+#[test]
+fn refused_paths_keep_their_exact_mode_on_both_export_paths() {
+    let cache = tempfile::tempdir().expect("tempdir");
+    let exec = REFUSED_CONFIGS.iter().fold(
+        populated_host_mock(cache.path())
+            .with_dir_entry("/etc", "app")
+            .with_dir("/etc/app", vec!["key's.conf", "zero's.conf"]),
+        |exec, (path, mode)| {
+            exec.with_file(path, "Listen 8443\n")
+                .with_file_mode(path, *mode)
+        },
+    );
+    let snapshot = scan_like(&exec);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let staged = dir.path().join("scan");
+    scan_export(&snapshot, &staged);
+    assert_refused_configs_keep_their_mode("CLI scan export", &staged);
+    let tarball = dir.path().join("scan.tar.gz");
+    render::tarball::create_tarball(&staged, &tarball, "host").expect("the tarball packs");
+    let context = dir.path().join("context");
+    inspectah_pipeline::build::extract::TarballExtractor::new(context.clone())
+        .extract(&tarball)
+        .expect("the tarball extracts");
+    assert_refused_configs_keep_their_mode("CLI scan export, build context", &context);
+
+    let mut session = RefineSession::new(snapshot);
+    session.set_tarball_path(tarball);
+    let export = dir.path().join("export.tar.gz");
+    session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&export)
+        .expect("the export writes");
+    let unpacked = dir.path().join("unpacked");
+    std::fs::create_dir_all(&unpacked).expect("mkdir");
+    let root = unpack(&export, &unpacked);
+    assert_refused_configs_keep_their_mode("refine web export", &root);
+}
+
 // ── A generated unit the stager withholds ────────────────────────────
 
 /// The populated host with a config entry under the flatpak provisioning

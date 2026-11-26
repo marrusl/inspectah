@@ -124,10 +124,14 @@ right after the users block, from the plan alone:
 - **`chmod` has no `-h`,** so every `chmod` operand is checked with
   `[ ! -L "$p" ]` first and a link stops the build. The plan has no
   symlink kind, so no carried link is ever an operand.
-- **What gets a `chmod`:** every planned directory (the tarball stages
-  directories at `0755`), and a file with a special bit or with no owner
-  read bit (staged with `u+r` so a rootless build can read it). Other
-  file modes come from the staged tree.
+- **What gets a `chmod`:** `PlannedPath::chmod_restores`, every planned
+  directory (the tarball stages directories at `0755`), and a file with
+  a special bit or with no owner read bit (staged with `u+r` so a
+  rootless build can read it). Other file modes come from the staged
+  tree. `staged_file_modes` adds `u+r` only where `chmod_restores`
+  holds, so the staged widening and the restoring `chmod` come from one
+  test. A `RefusedPath` file gets no `chmod`, so it stages at its exact
+  mode, `0040` and `0000` included: never a `u+r` nothing takes back.
 - **A directory `chmod` is five digits** (`00700`, `02775`): GNU `chmod`
   keeps a directory's setuid and setgid under a four-digit mode, so
   `chmod 0700` on a base directory at `2770` leaves `2700`. Files stay

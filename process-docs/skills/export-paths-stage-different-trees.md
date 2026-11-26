@@ -132,9 +132,11 @@ then carried, never re-derived:
 1. **Decided** by the ownership plan, `OwnershipPlan::staged_file_modes`:
    the plan's `mode & 0o777`, which already holds the clamp and the
    fallback narrowing (a group that falls back loses its group bits; a
-   path recorded `Unknown` or not recorded is 0600), with `u+r` added (a
-   rootless build cannot read a `0040` file; the ownership block's
-   `chmod` sets the real mode). `write_config_tree`
+   path recorded `Unknown` or not recorded is 0600). `u+r` is added (a
+   rootless build cannot read a `0040` file) only where
+   `PlannedPath::chmod_restores` holds, the same test the ownership
+   block renders its `chmod` from; a refused path, which no `chmod` can
+   name, stages at its exact mode, `0000` included. `write_config_tree`
    (`render/configtree.rs`) stages each config-tree write with it, or
    0644 for generated content the plan has no entry for.
    `bundle_unmanaged_files` (`render/unmanaged.rs`) stages each payload
@@ -145,8 +147,10 @@ then carried, never re-derived:
 2. **Packed** by `create_tarball` (`render/tarball.rs`) from the on-disk
    mode, masked with `PAYLOAD_MODE_BITS`, for regular files under
    `unmanaged/`, `config/` and `drop-ins/` (`is_staged_member`, compared
-   by component), every member owned by uid 0. Everything else packs
-   0644. **A writer that puts a file under `config/` or `drop-ins/` sets
+   by component), every member owned by uid 0. A staged file with no
+   owner read bit is read under a temporary `u+r` and its mode put back
+   (`read_member`), so a packer not running as root can pack it.
+   Everything else packs 0644. **A writer that puts a file under `config/` or `drop-ins/` sets
    its mode**, or the operator's umask reaches the image:
    `write_tmpfiles_conf` sets 0644 on the `/var` fragment for this
    reason.

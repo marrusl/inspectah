@@ -68,9 +68,10 @@ const GROUP_BITS: u16 = 0o070;
 const WRITABLE_BY_OTHERS: u16 = 0o022;
 /// World-writable.
 const WORLD_WRITABLE: u16 = 0o002;
-/// The owner bit a rootless build needs to read a staged file. A planned
-/// file without it is staged with `u+r` and given its mode by `chmod`.
-pub(crate) const OWNER_READ: u16 = 0o400;
+/// The owner bit a rootless build needs to read a staged file. A file
+/// without it is staged with `u+r` only when the ownership block's `chmod`
+/// restores its mode ([`PlannedPath::chmod_restores`]).
+const OWNER_READ: u16 = 0o400;
 const SETUID: u16 = 0o4000;
 const SETGID: u16 = 0o2000;
 const STICKY: u16 = 0o1000;
@@ -296,13 +297,35 @@ impl PlannedPath {
     pub fn image_mode(&self) -> Mode {
         mode_of(self.mode.bits() | self.special.bits())
     }
-}
 
-/// The mode a carried file is staged with: its permission bits, with
-/// `u+r` so a rootless build can read it. A special bit is never staged;
-/// the ownership block restores it after `chown`.
-fn staged_mode(mode: Mode) -> Mode {
-    mode_of((mode.bits() & PERMISSION_BITS) | OWNER_READ)
+    /// Whether the ownership block writes this path's [`image_mode`]
+    /// with `chmod`: every directory, which the tarball stages at `0755`,
+    /// and a file whose mode the staged tree cannot carry, a special bit
+    /// (restored after `chown`, which clears setuid and setgid) or no
+    /// owner read bit (staged with `u+r` so a rootless build can read
+    /// it). The block renders a `chmod` for exactly these paths, and
+    /// [`OwnershipPlan::staged_file_modes`] widens a staged mode only for
+    /// them, so the two cannot disagree.
+    ///
+    /// [`image_mode`]: Self::image_mode
+    pub fn chmod_restores(&self) -> bool {
+        match self.kind {
+            PlannedKind::Directory => true,
+            PlannedKind::File => !self.special.is_empty() || self.mode.bits() & OWNER_READ == 0,
+        }
+    }
+
+    /// The mode the file is staged with: its permission bits, with `u+r`
+    /// only when [`chmod_restores`](Self::chmod_restores) holds. A special
+    /// bit is never staged.
+    fn staged_mode(&self) -> Mode {
+        let bits = self.mode.bits() & PERMISSION_BITS;
+        if self.chmod_restores() {
+            mode_of(bits | OWNER_READ)
+        } else {
+            mode_of(bits)
+        }
+    }
 }
 
 /// One account namespace.
@@ -551,20 +574,22 @@ impl OwnershipPlan {
     }
 
     /// The mode each carried file is staged with, by image path: every
-    /// planned file, and every refused one, which no `chmod` can name.
-    /// A staged file with no entry is generated content.
+    /// planned file ([`PlannedPath::staged_mode`]), and every refused one
+    /// at its exact mode, since no `chmod` can name it to restore one a
+    /// staged `u+r` widened (rule 1). A staged file with no entry is
+    /// generated content.
     pub fn staged_file_modes(&self) -> BTreeMap<&str, Mode> {
         let planned = self
             .paths
             .iter()
             .filter(|p| p.kind == PlannedKind::File)
-            .map(|p| (p.path.as_str(), staged_mode(p.mode)));
+            .map(|p| (p.path.as_str(), p.staged_mode()));
         let refused = self.rows.iter().filter_map(|row| match row {
             NoticeRow::RefusedPath {
                 path,
                 kind: PlannedKind::File,
                 mode,
-            } => Some((path.as_str(), staged_mode(*mode))),
+            } => Some((path.as_str(), mode_of(mode.bits() & PERMISSION_BITS))),
             _ => None,
         });
         planned.chain(refused).collect()
@@ -1900,6 +1925,41 @@ mod tests {
         let foo = planned(&plan, "/opt/foo");
         assert_eq!(foo.image_mode(), mode(0o666));
         assert!(has_note(foo, &PathNote::WorldWritable));
+    }
+
+    /// A staged file gets `u+r` only where the ownership block's `chmod`
+    /// takes it back: a planned file with no owner read bit is staged
+    /// `0440` and restored; a refused path, which no `chmod` can name,
+    /// stages at its exact mode, `0040` and `0000` included (rule 1).
+    #[test]
+    fn staged_mode_widens_only_where_chmod_restores() {
+        let plan = Host::new()
+            .config("/etc/app/plain.conf", recorded(root(), root(), 0o040))
+            .config("/etc/app/key's.conf", recorded(root(), root(), 0o040))
+            .config("/etc/app/zero's.conf", recorded(root(), root(), 0o000))
+            .config("/etc/app/open.conf", recorded(root(), root(), 0o640))
+            .plan();
+        for p in ["/etc/app/key's.conf", "/etc/app/zero's.conf"] {
+            assert!(!is_planned(&plan, p), "{p} is refused");
+            assert!(
+                plan.rows.iter().any(
+                    |r| matches!(r, NoticeRow::RefusedPath { path, .. } if path.as_str() == p)
+                ),
+                "{p}: {:?}",
+                plan.rows
+            );
+        }
+        assert!(planned(&plan, "/etc/app/plain.conf").chmod_restores());
+        assert!(!planned(&plan, "/etc/app/open.conf").chmod_restores());
+        let modes = plan.staged_file_modes();
+        for (p, staged) in [
+            ("/etc/app/plain.conf", 0o440),
+            ("/etc/app/key's.conf", 0o040),
+            ("/etc/app/zero's.conf", 0o000),
+            ("/etc/app/open.conf", 0o640),
+        ] {
+            assert_eq!(modes.get(p), Some(&mode(staged)), "{p}");
+        }
     }
 
     const TMPFILES_LINE: &str = "d /var/lib/app 0750 appuser appuser -\n";
