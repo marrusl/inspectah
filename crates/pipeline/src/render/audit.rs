@@ -365,6 +365,9 @@ pub fn render_audit(snap: &InspectionSnapshot) -> String {
         }
     }
 
+    // Carried file ownership: every row the ownership plan reports.
+    lines.extend(super::ownership_notice::OwnershipNotice::from_snapshot(snap).markdown_lines());
+
     // Provisioning steps owed for the machine-state files left out.
     lines.extend(super::machine_state::provisioning_markdown(snap));
 
@@ -1541,8 +1544,6 @@ fn render_software_sections(snap: &InspectionSnapshot, lines: &mut Vec<String>) 
         lines.extend(var_srv.iter().map(|p| format!("- {}", md_code(p))));
         lines.push(String::new());
     }
-
-    lines.extend(super::unmanaged_owners::audit_lines(snap));
 }
 
 /// Render Secrets section (secrets, subscription).
@@ -2012,7 +2013,12 @@ mod tests {
         assert!(md.contains("symlink to `/var/srv`"), "{md}");
         assert!(md.contains("- `/srv/www/index.html`"), "{md}");
         assert!(!md.contains("excluded.html"), "{md}");
-        assert!(!md.contains("/opt/app/server"), "{md}");
+        let srv = md
+            .split("### Unmanaged Files under /srv")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("the /srv subsection");
+        assert!(!srv.contains("/opt/app/server"), "{md}");
 
         let opt_only = InspectionSnapshot {
             unmanaged_files: Some(UnmanagedFileSection {
@@ -2593,5 +2599,594 @@ mod tests {
         let refine_like = render_audit(&leaf_default);
         assert!(!not_carried_table(&scan).is_empty(), "{scan}");
         assert_eq!(not_carried_table(&refine_like), not_carried_table(&scan));
+    }
+
+    /// The ownership notice (spec § 5.8) on the audit report, the HTML
+    /// report and the export warnings, over one hand-built host holding
+    /// every kind of row.
+    mod ownership_notice {
+        use super::render_audit;
+        use crate::render::md_literal::md_code;
+        use crate::render::ownership::OwnershipPlan;
+        use crate::render::ownership_notice::export_warnings;
+        use inspectah_core::snapshot::InspectionSnapshot;
+        use inspectah_core::traits::renderer::RenderContext;
+        use inspectah_core::types::FindingKind;
+        use inspectah_core::types::account_name::AccountName;
+        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+        use inspectah_core::types::destination::Destination;
+        use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+        use inspectah_core::types::ownership::{
+            AccountRef, AccountSource, ClampReason, DetectionGap, GroupLookup, HostGroup, HostUser,
+            Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
+            SysusersFile, SysusersFileName, SysusersId, UserLookup,
+        };
+        use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+        use serde_json::json;
+
+        /// The four after-deployment items' labels, and a phrase from each.
+        const AFTER_DEPLOYMENT: [(&str, &str); 4] = [
+            ("/etc files.", "is the default every later image updates"),
+            ("/etc directories.", "stop following the image on any host"),
+            ("/var directories.", "is reverted at the next boot"),
+            (
+                "/opt and /usr/local.",
+                "the image is the only place to change them",
+            ),
+        ];
+
+        fn name(s: &str) -> AccountName {
+            AccountName::parse(s).expect("valid name")
+        }
+
+        fn named(s: &str, id: u32) -> AccountRef {
+            AccountRef::Named { name: name(s), id }
+        }
+
+        fn root() -> AccountRef {
+            named("root", 0)
+        }
+
+        fn recorded(owner: AccountRef, group: AccountRef, bits: u16) -> Ownership {
+            Ownership::Recorded {
+                owner,
+                group,
+                mode: Mode::new(bits).expect("mode"),
+            }
+        }
+
+        /// A local user as the users inspector records one.
+        fn local(user: &str, uid: u32, home: &str) -> serde_json::Value {
+            json!({
+                "name": user, "uid": uid, "gid": uid, "home": home, "shell": "/bin/bash",
+                "primary_group": user, "group_gids": {user: uid},
+                "supplementary_groups": [], "disposition": "included"
+            })
+        }
+
+        struct Host {
+            snap: InspectionSnapshot,
+        }
+
+        impl Host {
+            fn new() -> Self {
+                Self {
+                    snap: InspectionSnapshot {
+                        config: Some(ConfigSection::default()),
+                        unmanaged_files: Some(UnmanagedFileSection::default()),
+                        ownership: Some(OwnershipSection::default()),
+                        users_groups: Some(UserGroupSection::default()),
+                        ..Default::default()
+                    },
+                }
+            }
+
+            fn section(&mut self) -> &mut OwnershipSection {
+                self.snap.ownership.as_mut().expect("section")
+            }
+
+            fn config(mut self, path: &str, host: Ownership, clamp: Option<u16>) -> Self {
+                self.snap
+                    .config
+                    .as_mut()
+                    .expect("config")
+                    .files
+                    .push(ConfigFileEntry {
+                        path: path.into(),
+                        content: "x = 1\n".into(),
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                let clamp = clamp.map(|bits| ModeClamp {
+                    mode: Mode::new(bits).expect("mode"),
+                    reason: ClampReason::WorldWritableUnderEtc,
+                });
+                self.section().paths.insert(
+                    Destination::new(path).expect("path"),
+                    PathRecord::File { host, clamp },
+                );
+                self
+            }
+
+            fn unmanaged(mut self, path: &str, host: Ownership) -> Self {
+                self.snap
+                    .unmanaged_files
+                    .as_mut()
+                    .expect("unmanaged")
+                    .items
+                    .push(UnmanagedFile {
+                        path: path.into(),
+                        file_type: FileType::DataFile,
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                self.section().paths.insert(
+                    Destination::new(path).expect("path"),
+                    PathRecord::File { host, clamp: None },
+                );
+                self
+            }
+
+            fn user(
+                mut self,
+                user: &str,
+                uid: u32,
+                primary: AccountRef,
+                source: AccountSource,
+                declared_by: Option<SysusersDeclaration>,
+            ) -> Self {
+                self.section().users.insert(
+                    name(user),
+                    UserLookup::Found(HostUser {
+                        uid,
+                        primary_group: primary,
+                        home: format!("/var/lib/{user}"),
+                        shell: "/sbin/nologin".into(),
+                        source,
+                        declared_by,
+                    }),
+                );
+                self
+            }
+
+            fn group(
+                mut self,
+                group: &str,
+                gid: u32,
+                source: AccountSource,
+                declared_by: Option<SysusersDeclaration>,
+            ) -> Self {
+                self.section().groups.insert(
+                    name(group),
+                    GroupLookup::Found(HostGroup {
+                        gid,
+                        source,
+                        declared_by,
+                    }),
+                );
+                self
+            }
+
+            fn local_user(mut self, user: &str, uid: u32, home: &str) -> Self {
+                self.snap
+                    .users_groups
+                    .as_mut()
+                    .expect("users")
+                    .users
+                    .push(local(user, uid, home));
+                self.user(user, uid, named(user, uid), AccountSource::LocalFiles, None)
+                    .group(user, uid, AccountSource::LocalFiles, None)
+            }
+        }
+
+        fn unpinned(file: SysusersFile) -> Option<SysusersDeclaration> {
+            Some(SysusersDeclaration {
+                file,
+                id: SysusersId::Unpinned,
+            })
+        }
+
+        /// One host holding every kind of row the notice reports.
+        fn every_case() -> Host {
+            let appsvc = named("appsvc", 985);
+            let mut host = Host::new()
+                // A fallback: an owner the host has no name for.
+                .unmanaged(
+                    "/opt/app/orphan",
+                    recorded(
+                        AccountRef::Unnamed {
+                            id: 4242,
+                            host_name: None,
+                        },
+                        root(),
+                        0o640,
+                    ),
+                )
+                // A created account: `named`, whose group a package declares unpinned.
+                .config(
+                    "/etc/named.conf",
+                    recorded(root(), named("named", 25), 0o640),
+                    None,
+                )
+                .group("named", 25, AccountSource::LocalFiles, None)
+                // A system user the build creates, declared by a package file
+                // with no fixed id (an override), and its group declared by a
+                // file whose name the build cannot write.
+                .config(
+                    "/etc/appsvc.conf",
+                    recorded(appsvc.clone(), appsvc.clone(), 0o600),
+                    None,
+                )
+                .user(
+                    "appsvc",
+                    985,
+                    appsvc.clone(),
+                    AccountSource::LocalFiles,
+                    unpinned(SysusersFile::Named {
+                        name: SysusersFileName::parse("appsvc.conf").expect("file name"),
+                    }),
+                )
+                .group(
+                    "appsvc",
+                    985,
+                    AccountSource::LocalFiles,
+                    unpinned(SysusersFile::Refused {
+                        host_name: "x;y.conf".into(),
+                    }),
+                )
+                // A provisioned local user owning a file, and a setuid one.
+                .local_user("appuser", 1001, "/home/appuser")
+                .unmanaged(
+                    "/opt/tools/report.sh",
+                    recorded(named("appuser", 1001), named("appuser", 1001), 0o755),
+                )
+                .unmanaged(
+                    "/opt/tools/su",
+                    recorded(named("appuser", 1001), named("appuser", 1001), 0o4755),
+                )
+                // A directory account.
+                .user("ldapsvc", 50001, root(), AccountSource::Directory, None)
+                .unmanaged(
+                    "/opt/ldap/data",
+                    recorded(named("ldapsvc", 50001), root(), 0o640),
+                )
+                // A local user provisioning refuses (its home has a space).
+                .local_user("baduser", 1002, "/home/bad user")
+                .unmanaged(
+                    "/opt/bad/file",
+                    recorded(named("baduser", 1002), named("baduser", 1002), 0o640),
+                )
+                // A system user whose primary group has no name.
+                .user(
+                    "svc2",
+                    986,
+                    AccountRef::Unnamed {
+                        id: 7777,
+                        host_name: None,
+                    },
+                    AccountSource::LocalFiles,
+                    None,
+                )
+                .unmanaged(
+                    "/opt/svc2/file",
+                    recorded(named("svc2", 986), root(), 0o640),
+                )
+                // setuid: root-owned carried, system-owned carried, dropped on a
+                // world-writable mode.
+                .unmanaged("/opt/bin/appsu", recorded(appsvc.clone(), appsvc, 0o4750))
+                .unmanaged("/opt/bin/rootsu", recorded(root(), root(), 0o4755))
+                .unmanaged("/opt/bin/ws", recorded(root(), root(), 0o4777))
+                // World-writable: clamped under /etc, carried elsewhere.
+                .config(
+                    "/etc/foo.conf",
+                    recorded(root(), root(), 0o666),
+                    Some(0o664),
+                )
+                .unmanaged("/opt/foo", recorded(root(), root(), 0o666));
+            let section = host.section();
+            section.acl.paths.insert("/etc/acl.conf".into());
+            section.acl.gaps.push(DetectionGap {
+                root: "/opt".into(),
+                reason: "getfacl: not found".into(),
+                host: None,
+            });
+            section
+                .capabilities
+                .paths
+                .insert("/usr/local/bin/ping".into());
+            host
+        }
+
+        /// § 5.8's items, each by a phrase its row holds in the audit
+        /// report.
+        #[test]
+        fn notice_rows_cover_every_item() {
+            let md = render_audit(&every_case().snap);
+            let cases: &[(&str, &str)] = &[
+                (
+                    "fallback",
+                    "- `/opt/app/orphan` (file): host owner 4242, no name, group `root` (0), mode `0640`; owner falls back to root: the host has no name for id 4242; the image gets `root:root 0640`",
+                ),
+                ("created group", "- group `named`, gid 25"),
+                (
+                    "created user",
+                    "- user `appsvc`, uid 985, primary group `appsvc`, shell `/sbin/nologin`",
+                ),
+                (
+                    "provisioning account with uid and gid",
+                    "- user `appuser`, uid 1001, primary group `appuser`, gid 1001: provisioning must create it at these ids",
+                ),
+                (
+                    "directory account",
+                    "- user `ldapsvc`, uid 50001: a directory service serves it; files are owned by number",
+                ),
+                (
+                    "not delivered with gap",
+                    "- user `baduser`: refused for provisioning: the home directory is not a plain absolute path; paths falling back to root for it: `/opt/bad/file`",
+                ),
+                (
+                    "uncreatable",
+                    "- user `svc2`: its primary group has no name the export may write",
+                ),
+                (
+                    "override",
+                    "- `/etc/sysusers.d/appsvc.conf` pins user `appsvc`. It replaces the package's whole file as of the build; a host edit to it masks every later change to that file.",
+                ),
+                (
+                    "refused declaration",
+                    "- group `appsvc` is declared by `x;y.conf`, a file name the build cannot write, so no override pins it",
+                ),
+                (
+                    "setuid carried",
+                    "- `/opt/bin/rootsu` carried setuid as `root:root 4755`",
+                ),
+                (
+                    "setuid carried, numeric, with the warning",
+                    "- `/opt/tools/su` carried setuid as `1001:1001 4755`, recorded at scan as `appuser` and `appuser`. Warning: This file is setuid or setgid and owned by a number. The bit only does what the host intended if provisioning creates the account at that uid and gid; otherwise it runs as whoever holds that number. Confirm the fixed-id check (R11) on your install path.",
+                ),
+                (
+                    "setuid dropped",
+                    "- `/opt/bin/ws`: setuid dropped (host owner `root` (0), group `root` (0), mode `4777`): the mode is group- or world-writable",
+                ),
+                (
+                    "clamped",
+                    "- `/etc/foo.conf`: host mode `0666` narrowed to `0664` under /etc",
+                ),
+                (
+                    "world-writable carried",
+                    "- `/opt/foo`: carried world-writable at `0666`",
+                ),
+                ("ACL path", "- ACL: `/etc/acl.conf`"),
+                (
+                    "capability path",
+                    "- file capability: `/usr/local/bin/ping`",
+                ),
+                (
+                    "ACL gap",
+                    "- the ACL check could not run on `/opt`: `getfacl: not found`",
+                ),
+            ];
+            for (case, row) in cases {
+                assert!(md.contains(row), "{case}: missing {row:?}\n{md}");
+            }
+            assert!(md.contains("## Carried File Ownership"), "{md}");
+            // `Image` users and `preserve` hashes, on the other delivery.
+            let mut image = every_case();
+            let users = image.snap.users_groups.as_mut().expect("users");
+            users.local_user_delivery = LocalUserDelivery::Image;
+            users.users[0]["password_choice"] = json!("preserve");
+            users.users[0]["password_hash"] = json!("$6$salt$hash");
+            let md = render_audit(&image.snap);
+            for row in [
+                "- Local user delivery is Image: local users are in the image, which is not recommended for production.",
+                "- Password hashes kept with Preserve are in an image layer, where anyone who can pull the image can read them.",
+            ] {
+                assert!(md.contains(row), "image: missing {row:?}\n{md}");
+            }
+        }
+
+        /// § 5.5: carried setuid and setgid files are listed setuid-root
+        /// first, whatever their path order.
+        #[test]
+        fn setuid_listing_order() {
+            let md = render_audit(&every_case().snap);
+            let section = md
+                .split("### setuid and setgid Files")
+                .nth(1)
+                .expect("the setuid listing");
+            let at = |p: &str| section.find(p).unwrap_or_else(|| panic!("{p}: {section}"));
+            assert!(
+                at("`/opt/bin/rootsu` carried") < at("`/opt/bin/appsu` carried"),
+                "{section}"
+            );
+            assert!(
+                at("`/opt/bin/rootsu` carried") < at("`/opt/tools/su` carried"),
+                "{section}"
+            );
+        }
+
+        /// T19: the audit report, the HTML report and the export warnings
+        /// each say once how ownership behaves after deployment, all four
+        /// items.
+        #[test]
+        fn t19_after_deployment_text() {
+            let snap = every_case().snap;
+            let md = render_audit(&snap);
+            // The autoescape writes `/` as `&#x2f;`.
+            let html = crate::render::report::render_report(&snap, &RenderContext { target: None })
+                .replace("&#x2f;", "/");
+            let warnings: Vec<String> = export_warnings(&OwnershipPlan::from_snapshot(&snap))
+                .iter()
+                .map(|w| w.text().to_string())
+                .collect();
+            let warnings = warnings.join("\n");
+            for (surface, text) in [
+                ("audit", &md),
+                ("html", &html),
+                ("export warnings", &warnings),
+            ] {
+                for (label, phrase) in AFTER_DEPLOYMENT {
+                    assert_eq!(text.matches(label).count(), 1, "{surface}: {label}\n{text}");
+                    assert_eq!(
+                        text.matches(phrase).count(),
+                        1,
+                        "{surface}: {phrase}\n{text}"
+                    );
+                }
+                assert_eq!(
+                    text.matches("So a wrong owner or a fallback is fixed in the")
+                        .count(),
+                    1,
+                    "{surface}\n{text}"
+                );
+            }
+            // A plan with nothing to report says nothing on any surface.
+            let quiet = Host::new()
+                .config("/etc/plain.conf", recorded(root(), root(), 0o644), None)
+                .snap;
+            assert!(!render_audit(&quiet).contains("/etc directories."));
+            assert!(export_warnings(&OwnershipPlan::from_snapshot(&quiet)).is_empty());
+        }
+
+        /// § 5.8: host text is escaped on every report surface, and only
+        /// counts reach the Containerfile.
+        #[test]
+        fn host_text_escaped() {
+            const HOST_NAME: &str = "j<d&e\nx@ad";
+            const SYSUSERS: &str = "s<y&\nu.conf";
+            const PATH: &str = "/opt/a<b&c";
+            const ACL_PATH: &str = "/etc/acl<&\nfile";
+            let mut host = Host::new()
+                .unmanaged(
+                    "/opt/sssd/file",
+                    recorded(
+                        AccountRef::Unnamed {
+                            id: 70001,
+                            host_name: Some(HOST_NAME.into()),
+                        },
+                        root(),
+                        0o640,
+                    ),
+                )
+                .unmanaged(PATH, recorded(root(), root(), 0o644))
+                .config(
+                    "/etc/svc.conf",
+                    recorded(root(), named("svcgrp", 990), 0o640),
+                    None,
+                )
+                .group(
+                    "svcgrp",
+                    990,
+                    AccountSource::LocalFiles,
+                    unpinned(SysusersFile::Refused {
+                        host_name: SYSUSERS.into(),
+                    }),
+                );
+            host.section().acl.paths.insert(ACL_PATH.into());
+            let snap = host.snap;
+
+            let md = render_audit(&snap);
+            for value in [HOST_NAME, SYSUSERS, PATH, ACL_PATH] {
+                assert!(
+                    md.contains(&md_code(value)),
+                    "audit: {value:?} not in code\n{md}"
+                );
+            }
+            assert!(!md.contains("j<d&e\n"), "{md}");
+
+            let html = crate::render::report::render_report(&snap, &RenderContext { target: None });
+            let section = html
+                .split("Carried File Ownership")
+                .nth(1)
+                .expect("the HTML ownership section");
+            for raw in ["j<d", "s<y&", "acl<&", "/opt/a<b"] {
+                assert!(!section.contains(raw), "html: {raw:?} unescaped\n{section}");
+            }
+            for escaped in [
+                "j&lt;d&amp;e\\u{a}x@ad",
+                "s&lt;y&amp;\\u{a}u.conf",
+                "acl&lt;&amp;\\u{a}file",
+                "a&lt;b&amp;c",
+            ] {
+                assert!(
+                    section.contains(escaped),
+                    "html: {escaped:?} missing\n{section}"
+                );
+            }
+
+            let containerfile =
+                crate::render::containerfile::render_containerfile(&snap, None, None);
+            let counts: Vec<&str> = containerfile
+                .lines()
+                .filter(|l| l.starts_with("# Carried file ownership:"))
+                .collect();
+            assert_eq!(counts.len(), 1, "{containerfile}");
+            for value in ["j<d", "x@ad", "a<b&", "acl<&", "acl.conf"] {
+                assert!(!counts[0].contains(value), "{value}: {}", counts[0]);
+            }
+            // The refused path keeps § 5.3's own FIXME; the other host text
+            // never reaches the Containerfile.
+            for value in ["j<d", "x@ad", "s<y&", "u.conf", "acl<&"] {
+                assert!(!containerfile.contains(value), "{value}:\n{containerfile}");
+            }
+        }
+
+        /// T11: a tmpfiles.d line naming a local user provisioning creates
+        /// gets no tmpfiles notice, and the user is a required-accounts
+        /// row; under `Image` the users block creates it, and there is
+        /// neither.
+        #[test]
+        fn t11_no_tmpfiles_notice_for_delivered_user() {
+            let fragment = |mut host: Host| {
+                host.snap
+                    .config
+                    .as_mut()
+                    .expect("config")
+                    .files
+                    .push(ConfigFileEntry {
+                        path: "/etc/tmpfiles.d/app.conf".into(),
+                        content: "d /var/lib/app 0750 appuser appuser -\n".into(),
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                host.section().paths.insert(
+                    Destination::new("/etc/tmpfiles.d/app.conf").expect("path"),
+                    PathRecord::File {
+                        host: recorded(root(), root(), 0o644),
+                        clamp: None,
+                    },
+                );
+                host
+            };
+            let provisioning = fragment(Host::new().local_user("appuser", 1001, "/home/appuser"));
+            let md = render_audit(&provisioning.snap);
+            assert!(
+                !md.contains("tmpfiles.d Lines Naming Accounts the Image Lacks"),
+                "{md}"
+            );
+            assert!(
+                !md.contains("tmpfiles.d Lines Naming Accounts the Image Does Not Get"),
+                "{md}"
+            );
+            assert!(
+                md.contains("- user `appuser`, uid 1001, primary group `appuser`, gid 1001: provisioning must create it at these ids"),
+                "{md}"
+            );
+            assert!(
+                crate::render::tmpfiles_accounts::missing_owners(&provisioning.snap).is_empty()
+            );
+
+            let mut image = fragment(Host::new().local_user("appuser", 1001, "/home/appuser"));
+            image
+                .snap
+                .users_groups
+                .as_mut()
+                .expect("users")
+                .local_user_delivery = LocalUserDelivery::Image;
+            let md = render_audit(&image.snap);
+            assert!(!md.contains("tmpfiles.d Lines Naming Accounts"), "{md}");
+            assert!(!md.contains("provisioning must create it"), "{md}");
+            assert!(crate::render::tmpfiles_accounts::missing_owners(&image.snap).is_empty());
+        }
     }
 }

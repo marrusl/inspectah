@@ -134,6 +134,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/report/users.html"),
     ),
     (
+        "report/ownership.html",
+        include_str!("../../templates/report/ownership.html"),
+    ),
+    (
         "report/warnings.html",
         include_str!("../../templates/report/warnings.html"),
     ),
@@ -1093,6 +1097,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     };
     // The same plan-derived notice the Markdown audit states, said once.
     let preserved_hash_notice = preserved_hash_in_image(snap).then_some(PRESERVED_HASH_NOTICE);
+    // The ownership notice: the rows the Markdown audit lists, from the
+    // same plan (spec § 5.8). Host text arrives through `literal_text`
+    // and is escaped again by the autoescape.
+    let ownership_notice =
+        Value::from_serialize(super::ownership_notice::OwnershipNotice::from_snapshot(snap).html());
     let users_state = section_state(InspectorId::UsersGroups, &snap.completeness);
     let users_state_str = match users_state {
         SectionState::Normal => "normal",
@@ -1365,6 +1374,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         users_count,
         local_user_delivery,
         preserved_hash_notice,
+        ownership_notice,
         users_state => users_state_str,
         // Warnings (always rendered)
         warnings_list => warnings_list_val,

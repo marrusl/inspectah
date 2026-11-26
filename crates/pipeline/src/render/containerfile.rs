@@ -37,8 +37,8 @@ use super::configtree::{
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
-    Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, PlannedPath,
-    Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
+    Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, Subject,
+    SystemAccount, SysusersOverride, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -2435,100 +2435,6 @@ fn secrets_comment_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
 // --- /var directory provisioning ---
 
-/// Well-known RPM packages and the system accounts their scriptlets create.
-///
-/// Many RPM packages create system accounts whose names differ from the package
-/// name (e.g., `postgresql-server` creates `postgres`). This table maps package
-/// names to the accounts they provide so tmpfiles.d entries can use symbolic
-/// names instead of falling through to numeric UID:GID.
-///
-/// The table is intentionally conservative — only widely-deployed packages with
-/// stable account names are listed. Unknown packages fall through to the numeric
-/// path safely.
-///
-/// A `Creates` row means the package creates the account on every install.
-/// An account a scriptlet creates only under some condition that can leave
-/// it absent is not listed: `nfs-utils` creates the legacy `nfsnobody` only
-/// when uid 65534 is free, and every bootc base already has `nobody` there,
-/// so carrying it proves nothing. A package whose own same-named account is
-/// not proved by carrying it is listed as `Unproved`, which also stops the
-/// package-name==account-name match from naming it.
-const KNOWN_PACKAGE_ACCOUNTS: &[(&str, PackageAccounts)] = &[
-    ("postgresql-server", PackageAccounts::Creates(&["postgres"])),
-    ("bind", PackageAccounts::Creates(&["named"])),
-    ("mysql-server", PackageAccounts::Creates(&["mysql"])),
-    ("mariadb-server", PackageAccounts::Creates(&["mysql"])),
-    ("httpd", PackageAccounts::Creates(&["apache"])),
-    ("nginx", PackageAccounts::Creates(&["nginx"])),
-    ("redis", PackageAccounts::Creates(&["redis"])),
-    ("rabbitmq-server", PackageAccounts::Creates(&["rabbitmq"])),
-    (
-        "elasticsearch",
-        PackageAccounts::Creates(&["elasticsearch"]),
-    ),
-    ("dovecot", PackageAccounts::Creates(&["dovecot"])),
-    ("postfix", PackageAccounts::Creates(&["postfix"])),
-    ("chrony", PackageAccounts::Creates(&["chrony"])),
-    ("openssh-server", PackageAccounts::Creates(&["sshd"])),
-    ("rpcbind", PackageAccounts::Creates(&["rpc"])),
-    ("haproxy", PackageAccounts::Creates(&["haproxy"])),
-    ("squid", PackageAccounts::Creates(&["squid"])),
-    ("memcached", PackageAccounts::Creates(&["memcached"])),
-    // The tomcat scriptlets skip the account when uid 53 belongs to
-    // another one, and still succeed.
-    ("tomcat", PackageAccounts::Unproved),
-    // No verified RPM that creates `mongod` under this package name.
-    ("mongodb-server", PackageAccounts::Unproved),
-    // The vendor RPM lets the account name be configured.
-    ("grafana", PackageAccounts::Unproved),
-    // No verified RPM provider.
-    ("prometheus", PackageAccounts::Unproved),
-];
-
-/// What carrying a package proves about the accounts its scriptlets create.
-enum PackageAccounts {
-    /// The package creates these accounts, each with its same-named group,
-    /// on every install.
-    Creates(&'static [&'static str]),
-    /// Carrying the package proves no account, not even one with the
-    /// package's own name: an owner it might create is written by number.
-    Unproved,
-}
-
-/// The system accounts the packages named in `packages` provide.
-///
-/// Builds a map from account name to providing package name from
-/// `KNOWN_PACKAGE_ACCOUNTS`, for packages whose account names differ from
-/// the package name. Returns `(rpm_accounts, replicated_rpms)`:
-/// - `rpm_accounts`: account name -> package name (from the static mapping)
-/// - `replicated_rpms`: `packages` for a direct package-name==account-name
-///   match, leaving out every `PackageAccounts::Unproved` package so that
-///   match cannot name an account the package does not prove
-pub(crate) fn rpm_provided_accounts(
-    packages: std::collections::HashSet<String>,
-) -> (
-    std::collections::HashMap<String, String>,
-    std::collections::HashSet<String>,
-) {
-    let mut replicated = packages;
-    let mut accounts = std::collections::HashMap::new();
-    for (pkg, provides) in KNOWN_PACKAGE_ACCOUNTS {
-        match provides {
-            PackageAccounts::Creates(accts) if replicated.contains(*pkg) => {
-                for &acct in *accts {
-                    accounts.insert(acct.to_string(), pkg.to_string());
-                }
-            }
-            PackageAccounts::Creates(_) => {}
-            PackageAccounts::Unproved => {
-                replicated.remove(*pkg);
-            }
-        }
-    }
-
-    (accounts, replicated)
-}
-
 /// The comment that precedes a provisioned directory whose source-host
 /// creator this export does not carry.
 /// `creator` is host-sourced in every case the caller can reach: a
@@ -3098,6 +3004,8 @@ fn guard_comment(guards: &[NumericGuard]) -> [&'static str; 3] {
 /// refuses is a `# FIXME:`.
 fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let mut body = Vec::new();
+    // The notice's counts, one line; the audit report lists each row.
+    body.extend(plan.containerfile_counts_line());
 
     if !plan.guards.is_empty() {
         body.extend(guard_comment(&plan.guards).map(str::to_string));
@@ -10136,12 +10044,24 @@ mod account_block_tests {
             );
         }
 
-        /// A plan with nothing to change renders no block.
+        /// A plan with nothing to change renders no block: at most the
+        /// notice's counts line, here for the fixture's unrecorded repo
+        /// file.
         #[test]
         fn root_only_no_block() {
             let output = render(&Host::new().config("/etc/app.conf", "x\n", root(), root(), 0o644));
-            assert!(!output.contains("# === Ownership ==="), "{output}");
             assert!(!output.contains(OWNERSHIP_MARKER), "{output}");
+            let section: Vec<&str> = output
+                .split("# === Ownership ===\n")
+                .nth(1)
+                .map(|rest| rest.lines().take_while(|l| !l.is_empty()).collect())
+                .unwrap_or_default();
+            assert!(
+                section
+                    .iter()
+                    .all(|l| l.starts_with("# Carried file ownership: ")),
+                "{output}"
+            );
         }
 
         /// Hand-built plans: lines group by owner and group and by mode in

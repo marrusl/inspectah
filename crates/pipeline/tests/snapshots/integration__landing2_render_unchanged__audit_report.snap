@@ -50,20 +50,45 @@ As the export resolves them. The Storage advisory lists them as found on the hos
 - ℹ **/var/lib/orphan** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 - ℹ **/var/lib/unread** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 
-## Software & Files
+## Carried File Ownership
 
-### Unmanaged Files That Lose Their Owner or Special Bits (4)
+### Paths That Fall Back to root (2)
 
-These files are carried as root:root, without setuid, setgid or sticky, though the host gave them another owner or group, or one of those bits. Fix by hand any that need their original owner or bits, for example with RUN chown or RUN chmod after the COPY, once the account exists.
+- `/var/lib/orphan` (/var directory): host owner 5000, no name, group 5000, no name, mode `0700`; owner falls back to root: the host has no name for id 5000; group falls back to root: the host has no name for id 5000
+- `/var/lib/unread` (/var directory): the scan could not read its ownership; owner falls back to root: the scan could not read its ownership; group falls back to root: the scan could not read its ownership; its tmpfiles.d line applies only when it creates the directory
 
-| Path | Host owner | Host group | Host mode | Carried as |
-|------|------------|------------|-----------|------------|
-| `/opt/app/run.sh` | `appsvc` (1001) | `appsvc` (1001) | `0750` | `root:root` `0750` |
-| `/opt/app/app.conf` | `root` (0) | `appgrp` (1002) | `0640` | `root:root` `0640` |
-| `/opt/app/helper` | `root` (0) | `root` (0) | `4755` | `root:root` `0755` |
-| `/opt/app/spool.db` | 985 | 985 | `0600` | `root:root` `0600` |
+### Accounts Created at the Source Host's Ids (2)
 
-Directories are carried root-owned too. The scan does not record their owner or mode, so none is listed.
+The build creates each account below before packages, at the host's id, and stops if the image already uses that id.
+
+- group `svcsys`, gid 985
+- user `svcsys`, uid 985, primary group `svcsys`, shell `/sbin/nologin`
+
+### Accounts Provisioning Must Create, and Directory Accounts (3)
+
+- group `appgrp`, gid 1002: provisioning must create it at this id
+- user `appsvc`, uid 1001, primary group `appsvc`, gid 1001: provisioning must create it at these ids
+- group `appsvc`, gid 1001: provisioning must create it at this id
+
+### setuid and setgid Files (1)
+
+- `/opt/app/helper` carried setuid as `root:root 4755`
+
+### ACLs and File Capabilities Not Carried (2)
+
+No export carries an ACL or a file capability: set each one below in the Containerfile if the image needs it.
+
+- the ACL check could not run on `/opt`: `getfacl is not installed`
+- the file capability check could not run on `/opt`: `getcap is not installed`
+
+### After Deployment
+
+- **/etc files.** The image's ownership of an `/etc` file is the default every later image updates. A host where someone changes that file's owner, group or mode keeps its own copy, content included, and takes no later image change to it, with no warning. Copying the image default back (`cp -a /usr/etc/<file> /etc/<file>`) makes it follow the image again.
+- **/etc directories.** A directory's owner and mode stop following the image on any host with a modified or added file directly inside it: the merge copies the host's directory metadata over the image's.
+- **/var directories.** A host's change to the owner or mode of a directory a recorded `inspectah-var.conf` line names is reverted at the next boot. A create-only fallback line leaves an existing directory alone.
+- **/opt and /usr/local.** Read-only on a deployed host, so the image is the only place to change them.
+
+So a wrong owner or a fallback is fixed in the Containerfile and rebuilt before deployment, not with `chown` on hosts.
 
 ## Warnings
 

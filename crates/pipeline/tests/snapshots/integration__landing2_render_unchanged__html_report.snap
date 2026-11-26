@@ -626,6 +626,92 @@ expression: text
 
 
     
+      
+
+
+<div class="report-section">
+<details id="ownership">
+  <summary>
+    Carried File Ownership
+    
+      <span class="badge">(10)</span>
+    
+    
+  </summary>
+  
+    
+
+
+<h4>Paths That Fall Back to root (2)</h4>
+<ul class="ownership-rows">
+  
+  <li><code>&#x2f;var&#x2f;lib&#x2f;orphan</code> (&#x2f;var directory): host owner 5000, no name, group 5000, no name, mode <code>0700</code>; owner falls back to root: the host has no name for id 5000; group falls back to root: the host has no name for id 5000</li>
+  
+  <li><code>&#x2f;var&#x2f;lib&#x2f;unread</code> (&#x2f;var directory): the scan could not read its ownership; owner falls back to root: the scan could not read its ownership; group falls back to root: the scan could not read its ownership; its tmpfiles.d line applies only when it creates the directory</li>
+  
+</ul>
+
+<h4>Accounts Created at the Source Host&#x27;s Ids (2)</h4>
+<p>The build creates each account below before packages, at the host&#x27;s id, and stops if the image already uses that id.</p>
+<ul class="ownership-rows">
+  
+  <li>group <code>svcsys</code>, gid 985</li>
+  
+  <li>user <code>svcsys</code>, uid 985, primary group <code>svcsys</code>, shell <code>&#x2f;sbin&#x2f;nologin</code></li>
+  
+</ul>
+
+<h4>Accounts Provisioning Must Create, and Directory Accounts (3)</h4>
+<ul class="ownership-rows">
+  
+  <li>group <code>appgrp</code>, gid 1002: provisioning must create it at this id</li>
+  
+  <li>user <code>appsvc</code>, uid 1001, primary group <code>appsvc</code>, gid 1001: provisioning must create it at these ids</li>
+  
+  <li>group <code>appsvc</code>, gid 1001: provisioning must create it at this id</li>
+  
+</ul>
+
+<h4>setuid and setgid Files (1)</h4>
+<ul class="ownership-rows">
+  
+  <li><code>&#x2f;opt&#x2f;app&#x2f;helper</code> carried setuid as <code>root:root 4755</code></li>
+  
+</ul>
+
+<h4>ACLs and File Capabilities Not Carried (2)</h4>
+<p>No export carries an ACL or a file capability: set each one below in the Containerfile if the image needs it.</p>
+<ul class="ownership-rows">
+  
+  <li>the ACL check could not run on <code>&#x2f;opt</code>: <code>getfacl is not installed</code></li>
+  
+  <li>the file capability check could not run on <code>&#x2f;opt</code>: <code>getcap is not installed</code></li>
+  
+</ul>
+
+
+<h4>After Deployment</h4>
+<ul class="ownership-after-deployment">
+  
+  <li><strong>&#x2f;etc files.</strong> The image&#x27;s ownership of an <code>&#x2f;etc</code> file is the default every later image updates. A host where someone changes that file&#x27;s owner, group or mode keeps its own copy, content included, and takes no later image change to it, with no warning. Copying the image default back (<code>cp -a &#x2f;usr&#x2f;etc&#x2f;&lt;file&gt; &#x2f;etc&#x2f;&lt;file&gt;</code>) makes it follow the image again.</li>
+  
+  <li><strong>&#x2f;etc directories.</strong> A directory&#x27;s owner and mode stop following the image on any host with a modified or added file directly inside it: the merge copies the host&#x27;s directory metadata over the image&#x27;s.</li>
+  
+  <li><strong>&#x2f;var directories.</strong> A host&#x27;s change to the owner or mode of a directory a recorded <code>inspectah-var.conf</code> line names is reverted at the next boot. A create-only fallback line leaves an existing directory alone.</li>
+  
+  <li><strong>&#x2f;opt and &#x2f;usr&#x2f;local.</strong> Read-only on a deployed host, so the image is the only place to change them.</li>
+  
+</ul>
+<p>So a wrong owner or a fallback is fixed in the Containerfile and rebuilt before deployment, not with <code>chown</code> on hosts.</p>
+
+
+  
+</details>
+</div>
+
+    
+
+    
 
 
 <div class="report-section report-section--warning">

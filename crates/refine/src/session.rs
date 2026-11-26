@@ -5064,12 +5064,14 @@ pub fn render_refine_export(
         warnings.insert(after_rpm_va, notice);
     }
     // The ownership notice (§ 5.8), from the plan the Containerfile's
-    // ownership lines and the staged modes come from, follows it: also at
-    // most one.
-    if let Some(notice) =
-        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap).export_notice()
+    // ownership lines and the staged modes come from, follows it: its
+    // counts and the after-deployment text, two entries at most.
+    let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap);
+    for (i, notice) in inspectah_pipeline::render::ownership_notice::export_warnings(&plan)
+        .into_iter()
+        .enumerate()
     {
-        warnings.insert(after_redaction, notice);
+        warnings.insert(after_redaction + i, notice);
     }
 
     // 2e. Extract payload files from source tarball for unmanaged files

@@ -176,15 +176,8 @@ Ownership crosses none of the four hops: every member packs as uid 0,
 and no `COPY` has `--chown`, so a `COPY` lands every payload `root:root`.
 Owner, group and special bits reach the image afterwards, through the
 ownership block's `chown -h` and `chmod` after the users block, from the
-same plan (skill `carried-file-ownership`). `render/unmanaged_owners.rs`
-still names each carried regular file whose record in `ownership.paths`
-has an owner or group id that is not 0, or a mode with setuid, setgid or
-sticky, as a loss: in the audit report's Software section, with a count
-in the Containerfile's unmanaged block and on the scan's stderr. Since
-the ownership block landed that notice reports losses that no longer
-happen, and it is owed removal under this section's own rule below. The Containerfile's count takes its files from
-`unmanaged::copied_files`, the grouped `COPY` decisions the renderer
-emits, never a per-file path check: a refused `COPY` carries nothing,
+same plan (skill `carried-file-ownership`). The `COPY` decisions are
+grouped, never a per-file path check: a refused `COPY` carries nothing,
 and a directory `COPY` carries a file whose own path would be refused,
 along with anything else under it by path component. The "not copied"
 FIXMEs read the same decision (`unmanaged::is_copied`), so a FIXME is

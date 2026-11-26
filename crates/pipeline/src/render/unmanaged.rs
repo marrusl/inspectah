@@ -261,15 +261,6 @@ enum RegularCopy<'a> {
 }
 
 impl<'a> RegularCopy<'a> {
-    /// The directory's regular files, whether or not a `COPY` carries
-    /// them.
-    fn files(&self) -> Vec<&'a UnmanagedFile> {
-        match self {
-            Self::Directory(_, files) => files.clone(),
-            Self::Files(files) => files.iter().map(|(file, _)| *file).collect(),
-        }
-    }
-
     /// Whether an emitted `COPY` line carries `file`, a regular file or a
     /// symlink. A directory `COPY` is recursive, so it carries everything
     /// the bundler stages under the directory, by path component:
@@ -294,11 +285,9 @@ impl<'a> RegularCopy<'a> {
 
 /// Whether any `COPY` line among `copies` carries `file`: its own
 /// `COPY`, or a directory `COPY` of its directory or of an ancestor,
-/// whichever order the lines come in. The ownership count
-/// ([`copied_files`]), the "not copied" FIXMEs and the symlink `ln` lines
-/// all read this, so a file is counted exactly when no FIXME says it is
-/// not copied, and a symlink gets an `ln` line only when no `COPY`
-/// recreates it.
+/// whichever order the lines come in. The "not copied" FIXMEs and the
+/// symlink `ln` lines both read this, so a symlink gets an `ln` line only
+/// when no `COPY` recreates it.
 fn is_copied(copies: &[DirectoryCopy<'_>], file: &UnmanagedFile) -> bool {
     copies.iter().any(|d| d.regular.carries(file))
 }
@@ -352,22 +341,6 @@ fn directory_copies<'a>(included: &[&'a UnmanagedFile]) -> Vec<DirectoryCopy<'a>
         .collect()
 }
 
-/// The unmanaged files a `COPY` line of the Containerfile carries, by the
-/// decisions [`unmanaged_file_lines`] renders: a file's own `COPY`, or a
-/// directory `COPY` of it or of an ancestor. A file under `/srv`, or one
-/// no emitted `COPY` covers, reaches only the export archive.
-pub(crate) fn copied_files(snap: &InspectionSnapshot) -> Vec<&UnmanagedFile> {
-    let Some(section) = &snap.unmanaged_files else {
-        return Vec::new();
-    };
-    let copies = directory_copies(&rendered_files(section));
-    copies
-        .iter()
-        .flat_map(|d| d.regular.files())
-        .filter(|file| is_copied(&copies, file))
-        .collect()
-}
-
 /// Render Containerfile lines for unmanaged files.
 ///
 /// Groups files by parent directory for readability.
@@ -398,7 +371,6 @@ pub fn unmanaged_file_lines(snap: &InspectionSnapshot) -> Vec<String> {
             .push("# Credentials in some were replaced with REDACTED_* placeholders before".into());
         lines.push("# bundling: secrets-review.md says how to supply the real values.".into());
     }
-    lines.extend(super::unmanaged_owners::containerfile_lines(snap));
 
     // A refused path gets a FIXME only when no other `COPY` carries it:
     // a directory `COPY` of an ancestor carries a nested file whose own
@@ -1427,135 +1399,89 @@ mod tests {
     }
 
     /// A FIXME says a file, directory or symlink is not copied only when
-    /// no successful `COPY` carries it, by the same decision the ownership
-    /// count reads, so the two never disagree. A directory `COPY` carries
-    /// what lies under it by path component; a refused one carries nothing.
+    /// no successful `COPY` carries it. A directory `COPY` carries what
+    /// lies under it by path component; a refused one carries nothing.
     #[test]
     fn a_fixme_names_only_what_no_copy_carries() {
-        use inspectah_core::types::destination::Destination;
-        use inspectah_core::types::ownership::{
-            AccountRef, Mode, Ownership, OwnershipSection, PathRecord,
+        let file = |path: &str| UnmanagedFile {
+            path: path.into(),
+            disposition: FindingKind::included(),
+            ..Default::default()
         };
-        // Each item with its owner's uid and gid; `None` for a symlink.
-        type Owned = (UnmanagedFile, Option<u32>);
-        let file = |path: &str, uid: u32| {
-            let item = UnmanagedFile {
-                path: path.into(),
-                disposition: FindingKind::included(),
-                ..Default::default()
-            };
-            (item, Some(uid))
+        let link = |path: &str, target: &str| UnmanagedFile {
+            file_type: FileType::Symlink,
+            link_target: target.into(),
+            ..file(path)
         };
-        let link = |path: &str, target: &str| {
-            let item = UnmanagedFile {
-                file_type: FileType::Symlink,
-                link_target: target.into(),
-                ..file(path, 0).0
-            };
-            (item, None)
-        };
-        // (case, items, a substring of each FIXME expected, files counted)
-        let cases: Vec<(&str, Vec<Owned>, &[&str], usize)> = vec![
+        // (case, items, a substring of each FIXME expected)
+        let cases: Vec<(&str, Vec<UnmanagedFile>, &[&str])> = vec![
             (
                 "a nested file an ancestor directory COPY carries",
                 vec![
-                    file("/opt/app/a", 0),
-                    file("/opt/app/b", 0),
-                    file("/opt/app/sub/config file", 1001),
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    file("/opt/app/sub/config file"),
                 ],
                 &[],
-                1,
             ),
             (
                 "a nested directory an ancestor directory COPY carries",
                 vec![
-                    file("/opt/app/a", 0),
-                    file("/opt/app/b", 0),
-                    file("/opt/app/my dir/x", 1001),
-                    file("/opt/app/my dir/y", 1001),
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    file("/opt/app/my dir/x"),
+                    file("/opt/app/my dir/y"),
                 ],
                 &[],
-                2,
             ),
             (
                 "a refused ancestor carries nothing nested",
                 vec![
-                    file("/opt/my app/a", 0),
-                    file("/opt/my app/b", 0),
-                    file("/opt/my app/sub/config file", 1001),
+                    file("/opt/my app/a"),
+                    file("/opt/my app/b"),
+                    file("/opt/my app/sub/config file"),
                 ],
                 &[
                     "files under /opt/my app not copied",
                     "file /opt/my app/sub/config file not copied",
                 ],
-                0,
             ),
             (
                 "a sibling sharing the directory's name prefix",
                 vec![
-                    file("/opt/app/a", 0),
-                    file("/opt/app/b", 0),
-                    file("/opt/app2/config file", 1001),
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    file("/opt/app2/config file"),
                 ],
                 &["file /opt/app2/config file not copied"],
-                0,
             ),
             (
                 "a path that climbs out of the directory",
                 vec![
-                    file("/opt/app/a", 0),
-                    file("/opt/app/b", 0),
-                    file("/opt/app/../x", 1001),
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
+                    file("/opt/app/../x"),
                 ],
                 &["file /opt/app/../x not copied"],
-                0,
             ),
             (
                 "a refused symlink an ancestor directory COPY carries",
                 vec![
-                    file("/opt/app/a", 0),
-                    file("/opt/app/b", 0),
+                    file("/opt/app/a"),
+                    file("/opt/app/b"),
                     link("/opt/app/sub/current", "v1\nv2"),
                 ],
                 &[],
-                0,
             ),
             (
                 "a refused symlink no COPY carries",
-                vec![file("/opt/app/a", 0), link("/opt/app/current", "v1\nv2")],
+                vec![file("/opt/app/a"), link("/opt/app/current", "v1\nv2")],
                 &["symlink /opt/app/current -> "],
-                0,
             ),
         ];
         let mut wrong = Vec::new();
-        for (name, items, fixmes, counted) in cases {
-            let mut ownership = OwnershipSection::default();
-            for (item, uid) in &items {
-                let record = match *uid {
-                    Some(id) => PathRecord::File {
-                        host: Ownership::Recorded {
-                            owner: AccountRef::Unnamed {
-                                id,
-                                host_name: None,
-                            },
-                            group: AccountRef::Unnamed {
-                                id,
-                                host_name: None,
-                            },
-                            mode: Mode::new(0o644).expect("valid mode"),
-                        },
-                        clamp: None,
-                    },
-                    None => PathRecord::Symlink,
-                };
-                if let Ok(dest) = Destination::new(&item.path) {
-                    ownership.paths.insert(dest, record);
-                }
-            }
-            let mut snap =
-                test_snapshot_with_unmanaged(items.into_iter().map(|(item, _)| item).collect());
-            snap.ownership = Some(ownership);
-            let lines = unmanaged_file_lines(&snap);
+        for (name, items, fixmes) in cases {
+            let lines = unmanaged_file_lines(&test_snapshot_with_unmanaged(items));
             let got: Vec<&String> = lines.iter().filter(|l| l.starts_with("# FIXME:")).collect();
             if got.len() != fixmes.len()
                 || !fixmes
@@ -1563,16 +1489,6 @@ mod tests {
                     .all(|want| got.iter().any(|l| l.contains(want)))
             {
                 wrong.push(format!("{name}: FIXMEs {got:#?}"));
-            }
-            let count = lines
-                .iter()
-                .find_map(|l| {
-                    l.strip_prefix("# ")?
-                        .split_once(" of the files the COPY lines")
-                })
-                .map(|(n, _)| n.to_string());
-            if count != (counted > 0).then(|| counted.to_string()) {
-                wrong.push(format!("{name}: count {count:?}, want {counted}"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

@@ -20,13 +20,13 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::ownership::{
-    AccountRef, AccountSource, ClampReason, GroupLookup, HostUser, Mode, ModeClamp, Ownership,
-    OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
-    TmpfilesLine, UserLookup,
+    AccountRef, AccountSource, ClampReason, Detection, GroupLookup, HostUser, Mode, ModeClamp,
+    Ownership, OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName,
+    SysusersId, TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
-    ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
-    is_tmpfiles_fragment_in,
+    ETC_TMPFILES_PREFIX, TmpfilesEntry, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX,
+    VarDirectory, is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::users::LocalUserDelivery;
 
@@ -76,6 +76,9 @@ const OWNER_READ: u16 = 0o400;
 const SETUID: u16 = 0o4000;
 const SETGID: u16 = 0o2000;
 const STICKY: u16 = 0o1000;
+
+/// The report every ownership count points at.
+const AUDIT_REPORT: &str = "audit-report.md";
 
 /// The mode a file falls back to when its ownership is not known.
 const UNKNOWN_FILE_MODE: u16 = 0o600;
@@ -316,6 +319,11 @@ impl PlannedPath {
         }
     }
 
+    /// A regular file the image gets setuid or setgid on.
+    pub fn is_special_file(&self) -> bool {
+        self.kind == PlannedKind::File && (self.special.setuid() || self.special.setgid())
+    }
+
     /// The mode the file is staged with: its permission bits, with `u+r`
     /// only when [`chmod_restores`](Self::chmod_restores) holds. A special
     /// bit is never staged.
@@ -441,6 +449,16 @@ pub enum NoticeRow {
         name: AccountName,
         cause: FallbackCause,
     },
+    /// A carried tmpfiles.d line names, in its user or group field, a
+    /// name the export may not write: the image cannot be given it.
+    TmpfilesRefusedName {
+        file: Destination,
+        /// The path the line acts on.
+        path: String,
+        namespace: Namespace,
+        /// The field as the fragment wrote it.
+        host_name: String,
+    },
     /// A carried tmpfiles.d line names a directory account: carried as
     /// written, and skipped at boot if the directory is not reachable.
     TmpfilesDirectoryAccount {
@@ -482,6 +500,22 @@ pub struct OwnershipPlan {
     /// Rows not tied to one planned path; a planned path's own rows are
     /// its `notes`.
     pub rows: Vec<NoticeRow>,
+    /// Paths with a POSIX ACL, which no export carries, and where the
+    /// check could not run: the scan's whole finding, not only carried
+    /// paths (spec § 4.6).
+    pub acl: Detection,
+    /// Paths with a file capability, as [`acl`](Self::acl).
+    pub capabilities: Detection,
+    /// Set when local user delivery is `Image` and the section lists
+    /// local users: the users block puts them in the image.
+    pub image_users: Option<ImageUsers>,
+}
+
+/// Local users the users block writes into the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageUsers {
+    /// A password hash kept with `preserve` is in an image layer.
+    pub preserved_hash: bool,
 }
 
 /// `bits` as a [`Mode`]. Every caller passes bits already masked to
@@ -576,6 +610,17 @@ impl OwnershipPlan {
         plan.guards = resolver.guards.into_iter().collect();
         plan.overrides = resolver.overrides.into_values().collect();
         plan.rows = resolver.rows;
+        if let Some(section) = resolver.section {
+            plan.acl = section.acl.clone();
+            plan.capabilities = section.capabilities.clone();
+        }
+        let has_local_users = snap
+            .users_groups
+            .as_ref()
+            .is_some_and(|ug| !ug.users.is_empty());
+        plan.image_users = (resolver.image && has_local_users).then(|| ImageUsers {
+            preserved_hash: resolver.users_block.writes_preserved_hash(),
+        });
         plan
     }
 
@@ -603,10 +648,36 @@ impl OwnershipPlan {
 
     /// The export's ownership notice, built from this plan: one
     /// [`ExportWarning::notice`] counting each kind of fact the notice
-    /// reports (§ 5.8), in that section's order, or `None` when the plan
-    /// reports nothing. Counts only, so no host text reaches it. The
-    /// refine download sends it in `x-export-warnings`.
+    /// reports (§ 5.8), in that section's order, pointing at the audit
+    /// report that lists them, or `None` when the plan reports nothing.
+    /// Counts only, so no host text reaches it. The refine download sends
+    /// it in `x-export-warnings` and `inspectah scan` prints it on stderr.
     pub fn export_notice(&self) -> Option<ExportWarning> {
+        let clauses = self.notice_clauses();
+        (!clauses.is_empty()).then(|| {
+            ExportWarning::notice(format!(
+                "Carried file ownership: {}. See {AUDIT_REPORT}.",
+                clauses.join("; ")
+            ))
+        })
+    }
+
+    /// The Containerfile's one comment line with the notice's counts,
+    /// pointing at the audit report; `None` when the plan reports
+    /// nothing. Counts only, so no host text reaches the Containerfile.
+    pub fn containerfile_counts_line(&self) -> Option<String> {
+        let clauses = self.notice_clauses();
+        (!clauses.is_empty()).then(|| {
+            format!(
+                "# Carried file ownership: {}; {AUDIT_REPORT} lists each.",
+                clauses.join("; ")
+            )
+        })
+    }
+
+    /// One count per kind of fact the notice reports, in § 5.8's order,
+    /// leaving out the kinds with none.
+    fn notice_clauses(&self) -> Vec<String> {
         let notes = |pick: fn(&PathNote) -> bool| {
             self.paths
                 .iter()
@@ -647,11 +718,8 @@ impl OwnershipPlan {
                 _ => None,
             })
             .collect();
-        let special_carried = self
-            .paths
-            .iter()
-            .filter(|p| p.special.setuid() || p.special.setgid())
-            .count();
+        let special_carried = self.paths.iter().filter(|p| p.is_special_file()).count();
+        let detection_gaps = self.acl.gaps.len() + self.capabilities.gaps.len();
 
         let counts = [
             (
@@ -734,15 +802,39 @@ impl OwnershipPlan {
                 "path kept root:root because no chown or chmod can name it",
                 "paths kept root:root because no chown or chmod can name them",
             ),
+            (
+                rows(|r| matches!(r, NoticeRow::TmpfilesRefusedName { .. })),
+                "tmpfiles.d account name the export cannot write",
+                "tmpfiles.d account names the export cannot write",
+            ),
+            (
+                self.acl.paths.len(),
+                "path with an ACL not carried",
+                "paths with an ACL not carried",
+            ),
+            (
+                self.capabilities.paths.len(),
+                "path with a file capability not carried",
+                "paths with a file capability not carried",
+            ),
+            (
+                detection_gaps,
+                "root where the ACL or capability check could not run",
+                "roots where the ACL or capability check could not run",
+            ),
         ];
-        let clauses: Vec<String> = counts
+        let mut clauses: Vec<String> = counts
             .into_iter()
             .filter(|(n, ..)| *n > 0)
             .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
             .collect();
-        (!clauses.is_empty()).then(|| {
-            ExportWarning::notice(format!("Carried file ownership: {}.", clauses.join("; ")))
-        })
+        if let Some(users) = self.image_users {
+            clauses.push("local users in the image, not recommended for production".into());
+            if users.preserved_hash {
+                clauses.push("password hashes in an image layer".into());
+            }
+        }
+        clauses
     }
 }
 
@@ -1258,12 +1350,23 @@ impl<'a> Resolver<'a> {
     fn tmpfiles_accounts(&mut self, snap: &InspectionSnapshot, carried: &BTreeSet<Destination>) {
         let staged = staged_writes(snap);
         let recorded = self.section.map(|s| &s.tmpfiles_accounts);
+        let mut refused = Vec::new();
         let fragments: Vec<(Destination, Vec<TmpfilesLine>)> =
             carried_fragments(snap, &staged, carried)
                 .into_iter()
                 .map(|(fragment, source)| {
                     let lines = match staged.writes.get(&source) {
-                        Some(write) => TmpfilesLine::from_content(&write.content),
+                        Some(write) => {
+                            refused.extend(
+                                refused_names(&write.content)
+                                    .into_iter()
+                                    .map(|(path, ns, name)| (fragment.clone(), path, ns, name)),
+                            );
+                            TmpfilesLine::from_content(&write.content)
+                        }
+                        // The scan records only the names it accepts, so
+                        // a refused one in an unmanaged fragment is not
+                        // known here.
                         None => recorded
                             .and_then(|r| r.get(&fragment))
                             .cloned()
@@ -1272,6 +1375,14 @@ impl<'a> Resolver<'a> {
                     (fragment, lines)
                 })
                 .collect();
+        for (file, path, namespace, host_name) in refused {
+            self.row(NoticeRow::TmpfilesRefusedName {
+                file,
+                path,
+                namespace,
+                host_name,
+            });
+        }
 
         for (fragment, lines) in fragments {
             for (index, line) in lines.into_iter().enumerate() {
@@ -1428,6 +1539,32 @@ fn carried_fragments(
         }
     }
     fragments
+}
+
+/// The user and group fields of `content`'s lines that name an account
+/// [`AccountName`] refuses, with the path each line acts on. `-`, a
+/// number and a `%` specifier name no account, so none is refused.
+fn refused_names(content: &str) -> Vec<(String, Namespace, String)> {
+    let refused = |field: &Option<String>| {
+        field
+            .as_deref()
+            .filter(|f| {
+                *f != "-"
+                    && !f.bytes().all(|b| b.is_ascii_digit())
+                    && !f.contains('%')
+                    && AccountName::parse(f).is_err()
+            })
+            .map(str::to_string)
+    };
+    content
+        .lines()
+        .filter_map(TmpfilesEntry::parse)
+        .flat_map(|entry| {
+            let user = refused(&entry.user).map(|n| (entry.path.clone(), Namespace::User, n));
+            let group = refused(&entry.group).map(|n| (entry.path.clone(), Namespace::Group, n));
+            user.into_iter().chain(group)
+        })
+        .collect()
 }
 
 /// The fail-closed mode of a path whose ownership is not known.
@@ -3198,7 +3335,8 @@ mod tests {
              1 tmpfiles.d line naming an account that falls back to root; \
              2 accounts created at the source host's ids; \
              1 directory account placed by number; \
-             1 system user the build cannot create; 1 world-writable path carried."
+             1 system user the build cannot create; 1 world-writable path carried. \
+             See audit-report.md."
         );
     }
 }

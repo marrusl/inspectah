@@ -1,13 +1,15 @@
-//! A carried tmpfiles.d line naming a local account the image does not
-//! create is named in the Containerfile and the audit report, on both
-//! export paths, in the scan's HTML audit report (the refine export
-//! writes none), and in refine's decision data.
+//! A carried tmpfiles.d line naming an account the image cannot get is
+//! named in the Containerfile and the audit report, on both export
+//! paths, in the scan's HTML audit report (the refine export writes
+//! none), and in refine's decision data.
 //!
 //! `systemd-tmpfiles` skips a line whose user it cannot resolve and
 //! `systemd-tmpfiles-setup` counts that as success, so the directory is
-//! silently missing on a deployed host. Local users are delivered at
-//! provisioning by default, so on the default path this is every local
-//! account a carried fragment names.
+//! silently missing on a deployed host. The ownership plan gives the
+//! image every account it can (spec § 5.7): a local user provisioning
+//! or the users block delivers, a system account the accounts block
+//! creates. What is named is what it cannot: a name the host did not
+//! know, a local user neither delivers, a name the export may not write.
 
 use crate::sysctl_hosts::{SysctlHost, export_session, render_export, scan_with, session};
 use inspectah_collect::inspectors::config::ConfigInspector;
@@ -21,53 +23,52 @@ use inspectah_refine::types::RefinementOp;
 
 const FRAGMENT: &str = "/etc/tmpfiles.d/appone.conf";
 
-/// The local account's line, one naming a base-image account, one naming
-/// a system account the scan does not record, and one by number.
+/// A delivered local account's line, one naming root, one a system
+/// account the build creates, one by number, and one naming an account
+/// the host did not know.
 const FRAGMENT_CONTENT: &str = "d /var/lib/appone/cache 0750 appuser appgroup 30d\n\
                                 d /var/lib/appone/run 0755 root root -\n\
                                 d /var/lib/appone/web 0755 apache apache -\n\
-                                d /var/lib/appone/spool 0750 1001 1001 -\n";
+                                d /var/lib/appone/spool 0750 1001 1001 -\n\
+                                d /var/lib/appone/ghost 0750 ghost - -\n";
 
-/// The Containerfile line that names the local account's line.
+/// The host's account files for [`scanned_host`].
+const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\n\
+                      apache:x:48:48:Apache:/usr/share/httpd:/sbin/nologin\n\
+                      appuser:x:1001:1001::/home/appuser:/bin/bash\n";
+const GROUP: &str = "root:x:0:\napache:x:48:\nappgroup:x:1001:\n";
+
+/// The Containerfile line that names the unknown account's line.
 const CONTAINERFILE_ROW: &str =
-    "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/cache needs user appuser, group appgroup";
+    "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/ghost needs user ghost";
 /// The audit report row that names it.
-const AUDIT_ROW: &str = "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/cache` needs \
-                         user `appuser`, group `appgroup`";
+const AUDIT_ROW: &str = "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/ghost` needs \
+                         user `ghost`";
 /// Present wherever any line is named.
 const NOTICE_MARKER: &str = "tmpfiles.d lines name an account";
 const AUDIT_HEADING: &str = "#### tmpfiles.d Lines Naming Accounts the Image Lacks";
 /// The HTML audit report's heading and row for the same line.
 const HTML_HEADING: &str = "tmpfiles.d Lines Naming Accounts the Image Lacks";
 const HTML_ROW: &str = "<li><code>/etc/tmpfiles.d/appone.conf</code>: \
-                        <code>/var/lib/appone/cache</code> needs user <code>appuser</code>, \
-                        group <code>appgroup</code></li>";
+                        <code>/var/lib/appone/ghost</code> needs user <code>ghost</code></li>";
 /// What the operator does about a named line, in the Containerfile.
-const CONTAINERFILE_REMEDY: &str = "# Create each missing user or group (useradd in refine) or provision it, so\n\
-     # its line can run. Otherwise systemd-tmpfiles skips the line, and\n\
-     # systemd-tmpfiles-setup.service still reports success.\n";
+const CONTAINERFILE_REMEDY: &str = "# Add each missing user or group to the base image or the Containerfile, or\n\
+     # edit the line to name an account the image has. Otherwise systemd-tmpfiles\n\
+     # skips the line, and systemd-tmpfiles-setup.service still reports success.\n";
 /// The same, in the audit report.
-const AUDIT_REMEDY: &str = "Create each missing user or group (useradd in refine) or \
-                            provision it, so its line can run. Otherwise systemd-tmpfiles \
-                            skips the line, and systemd-tmpfiles-setup.service still \
-                            reports success.";
+const AUDIT_REMEDY: &str = "Add each missing user or group to the base image or the \
+                            Containerfile, or edit the line to name an account the image \
+                            has. Otherwise systemd-tmpfiles skips the line, and \
+                            systemd-tmpfiles-setup.service still reports success.";
 
 fn scanned_host() -> InspectionSnapshot {
-    scan_host(
-        FRAGMENT_CONTENT,
-        "root:x:0:0:root:/root:/bin/bash\n\
-         apache:x:48:48:Apache:/usr/share/httpd:/sbin/nologin\n\
-         appuser:x:1001:1001::/home/appuser:/bin/bash\n",
-        "root:x:0:\napache:x:48:\nappgroup:x:1001:\n",
-    )
+    scan_host(FRAGMENT_CONTENT, PASSWD, GROUP)
 }
 
-/// A host carrying `fragment` at [`FRAGMENT`], with these account files.
+/// A host carrying `fragment` at [`FRAGMENT`], with these account files,
+/// which NSS enumerates.
 fn scan_host(fragment: &str, passwd: &str, group: &str) -> InspectionSnapshot {
-    let host = SysctlHost::new()
-        .file(FRAGMENT, fragment)
-        .file("/etc/passwd", passwd)
-        .file("/etc/group", group);
+    let host = with_accounts(SysctlHost::new().file(FRAGMENT, fragment), passwd, group);
     scan_with(
         host,
         vec![
@@ -78,6 +79,14 @@ fn scan_host(fragment: &str, passwd: &str, group: &str) -> InspectionSnapshot {
     )
 }
 
+/// `host` with these account files, enumerated by `getent` too.
+fn with_accounts(host: SysctlHost, passwd: &str, group: &str) -> SysctlHost {
+    host.file("/etc/passwd", passwd)
+        .file("/etc/group", group)
+        .command("getent passwd", 0, passwd, "")
+        .command("getent group", 0, group, "")
+}
+
 /// The export's own `/var` provisioning fragment.
 const VAR_TMPFILES: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
 
@@ -86,38 +95,36 @@ const VAR_TMPFILES: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
 /// The storage inspector runs too, so the directory's backing comes from
 /// the collector and its provisioning from the export.
 fn scan_quoted_backing_host() -> InspectionSnapshot {
-    let host = SysctlHost::new()
-        .file(
+    let host = with_accounts(
+        SysctlHost::new().file(
             FRAGMENT,
             "d \"/var/lib/appone/cache\" 0750 appuser appgroup -\n",
-        )
-        .file(
-            "/etc/passwd",
-            "root:x:0:0:root:/root:/bin/bash\n\
-             appuser:x:1001:1001::/home/appuser:/bin/bash\n",
-        )
-        .file("/etc/group", "root:x:0:\nappgroup:x:1001:\n")
-        .file("/etc/fstab", "")
-        .command("findmnt --json", 0, r#"{"filesystems":[]}"#, "")
-        .command(
-            "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
-            0,
-            "/var/lib/appone\n/var/lib/appone/cache\n",
-            "",
-        )
-        // A plain parent, which the image already reproduces.
-        .command(
-            "stat -c %04a %u %g %U %G /var/lib/appone",
-            0,
-            "0755 0 0 root root\n",
-            "",
-        )
-        .command(
-            "stat -c %04a %u %g %U %G /var/lib/appone/cache",
-            0,
-            "0750 1001 1001 appuser appgroup\n",
-            "",
-        );
+        ),
+        "root:x:0:0:root:/root:/bin/bash\n\
+         appuser:x:1001:1001::/home/appuser:/bin/bash\n",
+        "root:x:0:\nappgroup:x:1001:\n",
+    )
+    .file("/etc/fstab", "")
+    .command("findmnt --json", 0, r#"{"filesystems":[]}"#, "")
+    .command(
+        "find /var/lib -mindepth 1 -maxdepth 2 -type d ! -empty",
+        0,
+        "/var/lib/appone\n/var/lib/appone/cache\n",
+        "",
+    )
+    // A plain parent, which the image already reproduces.
+    .command(
+        "stat -c %04a %u %g %U %G /var/lib/appone",
+        0,
+        "0755 0 0 root root\n",
+        "",
+    )
+    .command(
+        "stat -c %04a %u %g %U %G /var/lib/appone/cache",
+        0,
+        "0750 1001 1001 appuser appgroup\n",
+        "",
+    );
     scan_with(
         host,
         vec![
@@ -227,48 +234,74 @@ fn the_fragment_is_carried() {
     );
 }
 
-#[test]
-fn a_skipped_user_is_named_on_both_export_paths() {
-    let snap = scanned_host();
-    let scan = render_export(&snap);
-    let refine = export_session(&session(&snap));
-    for (label, root) in [
-        ("scan export", scan.path()),
-        ("refine export", refine.path()),
-    ] {
-        let containerfile = read(root, "Containerfile");
+/// The rows every surface names for `snap`, checked on both export paths
+/// and in the scan's HTML report: `containerfile_rows`, `audit_rows`,
+/// `html_rows` in that order, each with its heading or remedy exactly
+/// when there is a row.
+fn assert_named(
+    snap: &InspectionSnapshot,
+    containerfile_rows: &[&str],
+    audit_rows: &[&str],
+    html_rows: &[&str],
+) {
+    for (label, root) in both_exports(snap, false) {
+        let containerfile = read(root.path(), "Containerfile");
         assert_eq!(
             named_rows(&containerfile, "#   "),
-            vec![CONTAINERFILE_ROW],
-            "{label}: only the local account's line is named:\n{containerfile}"
-        );
-        assert!(
-            containerfile.contains(CONTAINERFILE_REMEDY),
+            containerfile_rows,
             "{label}:\n{containerfile}"
         );
-        let audit = read(root, "audit-report.md");
-        assert!(
-            audit.contains(&format!("{AUDIT_HEADING} (1)")),
+        assert_eq!(
+            containerfile.contains(CONTAINERFILE_REMEDY),
+            !containerfile_rows.is_empty(),
+            "{label}:\n{containerfile}"
+        );
+        let audit = read(root.path(), "audit-report.md");
+        let heading = format!("{AUDIT_HEADING} ({})", audit_rows.len());
+        assert_eq!(
+            audit.contains(&heading),
+            !audit_rows.is_empty(),
             "{label}:\n{audit}"
         );
         assert_eq!(
-            named_rows(&audit, "- "),
-            vec![AUDIT_ROW],
-            "{label}: only the local account's line is named:\n{audit}"
+            named_rows(&audit, "- `/etc/tmpfiles.d/"),
+            audit_rows,
+            "{label}:\n{audit}"
         );
     }
-    let html = collapsed(&read(scan.path(), "audit-report.html"));
-    assert!(html.contains(&format!("{HTML_HEADING} (1)")), "{html}");
-    assert!(html.contains(HTML_ROW), "{html}");
-    assert!(html.contains(AUDIT_REMEDY), "{html}");
-    assert_eq!(html.matches("<code>/var/lib/appone/").count(), 1, "{html}");
+    let html = collapsed(&read(render_export(snap).path(), "audit-report.html"));
+    assert_eq!(
+        html.contains(&format!("{HTML_HEADING} ({})", html_rows.len())),
+        !html_rows.is_empty(),
+        "{html}"
+    );
+    for row in html_rows {
+        assert!(html.contains(row), "{row}\n{html}");
+    }
+}
+
+/// Of a delivered local user, root, a system account, a number and a
+/// name the host did not know, only the last is named. The delivered
+/// user is a required-accounts row and the system account one the build
+/// creates, both in the ownership notice (spec § 5.7, T11).
+#[test]
+fn only_an_account_the_image_cannot_get_is_named_on_both_export_paths() {
+    let snap = scanned_host();
+    assert_named(&snap, &[CONTAINERFILE_ROW], &[AUDIT_ROW], &[HTML_ROW]);
+    let audit = read(render_export(&snap).path(), "audit-report.md");
+    assert!(audit.contains(AUDIT_REMEDY), "{audit}");
+    for row in [
+        "- user `appuser`, uid 1001, primary group `appgroup`, gid 1001: provisioning must \
+         create it at these ids",
+        "- user `apache`, uid 48, primary group `apache`, shell `/sbin/nologin`",
+        "- line in `/etc/tmpfiles.d/appone.conf` for `/var/lib/appone/ghost`: user `ghost` is \
+         not in the image: the host did not know the account `ghost`",
+    ] {
+        assert!(audit.contains(row), "{row}\n{audit}");
+    }
     assert_eq!(
         refine_rows(&snap),
-        vec![row(
-            "/var/lib/appone/cache",
-            Some("appuser"),
-            Some("appgroup")
-        )]
+        vec![row("/var/lib/appone/ghost", Some("ghost"), None)]
     );
 }
 
@@ -277,57 +310,81 @@ fn a_skipped_user_is_named_on_both_export_paths() {
 /// owner systemd resolves, in every place the notice appears.
 #[test]
 fn a_quoted_line_is_named_with_the_owner_systemd_reads() {
-    let fragment = "d \"/var/lib/appone/cache dir\" 0750 appuser appgroup 30d\n\
-                    d /var/lib/appone/x\\x20y 0750 'appuser' - -\n";
-    let snap = scan_host(
-        fragment,
-        "root:x:0:0:root:/root:/bin/bash\n\
-         appuser:x:1001:1001::/home/appuser:/bin/bash\n",
-        "root:x:0:\nappgroup:x:1001:\n",
-    );
+    let fragment = "d \"/var/lib/appone/cache dir\" 0750 ghost ghostgrp 30d\n\
+                    d /var/lib/appone/x\\x20y 0750 'ghost' - -\n";
+    let snap = scan_host(fragment, PASSWD, GROUP);
     assert_eq!(
         refine_rows(&snap),
         vec![
-            row(
-                "/var/lib/appone/cache dir",
-                Some("appuser"),
-                Some("appgroup")
-            ),
-            row("/var/lib/appone/x y", Some("appuser"), None),
+            row("/var/lib/appone/cache dir", Some("ghost"), Some("ghostgrp")),
+            row("/var/lib/appone/x y", Some("ghost"), None),
         ]
     );
-    for (label, root) in both_exports(&snap, false) {
-        let containerfile = read(root.path(), "Containerfile");
-        assert_eq!(
-            named_rows(&containerfile, "#   "),
-            vec![
-                "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/cache dir needs user appuser, \
-                 group appgroup",
-                "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/x y needs user appuser",
-            ],
-            "{label}:\n{containerfile}"
-        );
-        let audit = read(root.path(), "audit-report.md");
-        assert!(
-            audit.contains(&format!("{AUDIT_HEADING} (2)")),
-            "{label}:\n{audit}"
-        );
-        assert!(
-            audit.contains("`/var/lib/appone/cache dir` needs user `appuser`, group `appgroup`"),
-            "{label}:\n{audit}"
-        );
-    }
-    let html = collapsed(&read(render_export(&snap).path(), "audit-report.html"));
-    assert!(html.contains(&format!("{HTML_HEADING} (2)")), "{html}");
-    assert!(
-        html.contains("<code>/var/lib/appone/x y</code> needs user <code>appuser</code></li>"),
-        "{html}"
+    assert_named(
+        &snap,
+        &[
+            "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/cache dir needs user ghost, \
+             group ghostgrp",
+            "#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/x y needs user ghost",
+        ],
+        &[
+            "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/cache dir` needs user `ghost`, \
+             group `ghostgrp`",
+            "- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/x y` needs user `ghost`",
+        ],
+        &[
+            "<code>/var/lib/appone/cache dir</code> needs user <code>ghost</code>, group \
+             <code>ghostgrp</code></li>",
+            "<code>/var/lib/appone/x y</code> needs user <code>ghost</code></li>",
+        ],
     );
 }
 
+/// A local user provisioning refuses, here for a home holding a space,
+/// is delivered by neither path, so its line is named (spec § 5.7).
+#[test]
+fn a_local_user_neither_path_delivers_is_named() {
+    let snap = scan_host(
+        "d /var/lib/appone/cache 0750 appuser - -\n",
+        "root:x:0:0:root:/root:/bin/bash\n\
+         appuser:x:1001:1001::/home/app user:/bin/bash\n",
+        "root:x:0:\nappuser:x:1001:\n",
+    );
+    assert_named(
+        &snap,
+        &["#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/cache needs user appuser"],
+        &["- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/cache` needs user `appuser`"],
+        &["<code>/var/lib/appone/cache</code> needs user <code>appuser</code></li>"],
+    );
+}
+
+/// A user or group field the export may not write as an account name
+/// is named as the fragment wrote it.
+#[test]
+fn a_name_the_export_refuses_is_named() {
+    let snap = scan_host("d /var/lib/appone/bad 0750 -bad - -\n", PASSWD, GROUP);
+    assert_eq!(
+        refine_rows(&snap),
+        vec![row("/var/lib/appone/bad", Some("-bad"), None)]
+    );
+    assert_named(
+        &snap,
+        &["#   /etc/tmpfiles.d/appone.conf: /var/lib/appone/bad needs user -bad"],
+        &["- `/etc/tmpfiles.d/appone.conf`: `/var/lib/appone/bad` needs user `-bad`"],
+        &["<code>/var/lib/appone/bad</code> needs user <code>-bad</code></li>"],
+    );
+}
+
+/// The users block creates a local user under `Image`, so its line is
+/// not named on either path.
 #[test]
 fn a_user_the_image_creates_is_not_named_on_either_export_path() {
-    for (label, root) in both_exports(&scanned_host(), true) {
+    let snap = scan_host(
+        "d /var/lib/appone/cache 0750 appuser appgroup 30d\n",
+        PASSWD,
+        GROUP,
+    );
+    for (label, root) in both_exports(&snap, true) {
         let containerfile = read(root.path(), "Containerfile");
         assert!(
             containerfile.contains("RUN useradd -M -u 1001 -g appgroup"),
@@ -341,11 +398,11 @@ fn a_user_the_image_creates_is_not_named_on_either_export_path() {
         assert!(!audit.contains(AUDIT_HEADING), "{label}:\n{audit}");
     }
     let html = read(
-        render_export(&with_image_delivery(scanned_host())).path(),
+        render_export(&with_image_delivery(snap.clone())).path(),
         "audit-report.html",
     );
     assert!(!html.contains(HTML_HEADING));
-    assert!(refine_rows(&with_image_delivery(scanned_host())).is_empty());
+    assert!(refine_rows(&with_image_delivery(snap)).is_empty());
 }
 
 /// A quoted path holds whitespace, so splitting on whitespace alone reads
@@ -375,40 +432,24 @@ fn a_quoted_path_never_names_a_misread_owner_on_either_export_path() {
     }
 }
 
-/// `redis` in the target baseline creates the `redis` account in the
-/// image, so a host `redis` account the image does not create is not missing there, even
-/// though the package is not in `packages_added`.
+/// A system account a line names, `apache` here, is created by the
+/// accounts block at the host's id whether or not a package would create
+/// it, so its line is not named (spec § 5.7).
 #[test]
-fn an_account_a_base_image_package_creates_is_not_named_on_either_export_path() {
-    let host = || {
-        scan_host(
-            "d /var/lib/appone/redis 0750 redis redis -\n",
-            "root:x:0:0:root:/root:/bin/bash\n\
-             redis:x:1001:1001:Redis:/var/lib/redis:/sbin/nologin\n",
-            "root:x:0:\nredis:x:1001:\n",
-        )
-    };
-    let mut in_baseline = host();
-    let rpm = in_baseline.rpm.as_mut().expect("rpm section");
-    assert!(
-        !rpm.packages_added.iter().any(|p| p.name == "redis"),
-        "the fixture proves nothing if redis is carried"
+fn a_system_account_the_build_creates_is_not_named_on_either_export_path() {
+    let snap = scan_host(
+        "d /var/lib/appone/web 0755 apache apache -\n",
+        PASSWD,
+        GROUP,
     );
-    rpm.baseline_package_names = Some(vec!["redis".into()]);
-
-    // Without the baseline the account is named, so the baseline is
-    // what suppresses it.
-    for (snap, named) in [(host(), true), (in_baseline, false)] {
-        for (label, root) in both_exports(&snap, false) {
-            let containerfile = read(root.path(), "Containerfile");
-            assert_eq!(
-                containerfile.contains(NOTICE_MARKER),
-                named,
-                "{label}:\n{containerfile}"
-            );
-            let audit = read(root.path(), "audit-report.md");
-            assert_eq!(audit.contains(AUDIT_HEADING), named, "{label}:\n{audit}");
-        }
+    assert_named(&snap, &[], &[], &[]);
+    assert!(refine_rows(&snap).is_empty());
+    for (label, root) in both_exports(&snap, false) {
+        let containerfile = read(root.path(), "Containerfile");
+        assert!(
+            containerfile.contains("useradd -r -M -u 48 -g apache"),
+            "{label}: the accounts block creates apache:\n{containerfile}"
+        );
     }
 }
 
@@ -416,43 +457,22 @@ fn an_account_a_base_image_package_creates_is_not_named_on_either_export_path() 
 /// skipped, not that a path is never created.
 #[test]
 fn an_adjust_only_line_gets_operation_neutral_wording_on_both_export_paths() {
-    let snap = scan_host(
-        "z /var/lib/appone/cache 0750 appuser appgroup -\n",
-        "root:x:0:0:root:/root:/bin/bash\n\
-         appuser:x:1001:1001::/home/appuser:/bin/bash\n",
-        "root:x:0:\nappgroup:x:1001:\n",
-    );
+    let snap = scan_host("z /var/lib/appone/ghost 0750 ghost - -\n", PASSWD, GROUP);
+    assert_named(&snap, &[CONTAINERFILE_ROW], &[AUDIT_ROW], &[HTML_ROW]);
     for (label, root) in both_exports(&snap, false) {
-        let containerfile = read(root.path(), "Containerfile");
-        assert_eq!(
-            named_rows(&containerfile, "#   "),
-            vec![CONTAINERFILE_ROW],
-            "{label}:\n{containerfile}"
-        );
-        assert!(
-            containerfile.contains(CONTAINERFILE_REMEDY),
-            "{label}:\n{containerfile}"
-        );
-        let audit = read(root.path(), "audit-report.md");
-        assert_eq!(
-            named_rows(&audit, "- "),
-            vec![AUDIT_ROW],
-            "{label}:\n{audit}"
-        );
-        assert!(audit.contains(AUDIT_REMEDY), "{label}:\n{audit}");
-        for text in [&containerfile, &audit] {
+        for file in ["Containerfile", "audit-report.md"] {
+            let text = read(root.path(), file);
             assert!(!text.contains("not be created"), "{label}:\n{text}");
         }
     }
 }
 
 /// The notice changes what is named, never what is provisioned. A line
-/// quoting its path, whose accounts the image does not create, is skipped by systemd
-/// on the deployed host, so the export still provisions the directory
-/// itself, and names the line too. Its `/var` line names the local
-/// accounts, which provisioning creates before first boot (spec § 5.6).
+/// quoting its path and naming a local user provisioning creates is not
+/// named, and the export still provisions the directory with the user by
+/// name, which provisioning creates before first boot (spec § 5.6).
 #[test]
-fn a_quoted_line_with_skipped_owners_keeps_the_directory_provisioned() {
+fn a_quoted_line_naming_a_delivered_user_keeps_the_directory_provisioned() {
     let snap = scan_quoted_backing_host();
     let dirs = &snap
         .storage
@@ -464,19 +484,11 @@ fn a_quoted_line_with_skipped_owners_keeps_the_directory_provisioned() {
         vec!["/var/lib/appone/cache"],
         "the fixture proves nothing unless the directory is discovered"
     );
-    assert_eq!(
-        refine_rows(&snap),
-        vec![row(
-            "/var/lib/appone/cache",
-            Some("appuser"),
-            Some("appgroup")
-        )]
-    );
+    assert!(refine_rows(&snap).is_empty());
     for (label, root) in both_exports(&snap, false) {
         let containerfile = read(root.path(), "Containerfile");
-        assert_eq!(
-            named_rows(&containerfile, "#   "),
-            vec![CONTAINERFILE_ROW],
+        assert!(
+            named_rows(&containerfile, "#   ").is_empty(),
             "{label}:\n{containerfile}"
         );
         let var_conf = read(root.path(), VAR_TMPFILES);

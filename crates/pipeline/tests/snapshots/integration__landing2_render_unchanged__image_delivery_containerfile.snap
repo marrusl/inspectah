@@ -40,9 +40,6 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
 # === Unmanaged files (no package manager provenance) ===
 # These files were copied directly from the source host. They have
 # no upstream update path and must be manually maintained.
-# 4 of the files the COPY lines below carry had a non-root owner or
-# group, or setuid, setgid or sticky, on the host. The image gets them as
-# root:root without those bits; audit-report.md lists each to fix by hand.
 COPY unmanaged/opt/app/ /opt/app/
 # === Users and Groups ===
 # Local user delivery is set to Image: every local user is created here too.
@@ -66,6 +63,7 @@ RUN useradd -M -u 1001 -g appsvc -G appgrp -s '/bin/bash' -d '/opt/app' appsvc
 # appsvc's home, /opt/app, is not created by this image.
 
 # === Ownership ===
+# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 1 setuid or setgid file carried; 2 roots where the ACL or capability check could not run; local users in the image, not recommended for production; audit-report.md lists each.
 # Owner, group and special bits from the source host. Fix ownership here
 # and rebuild: on a deployed host a chown freezes an /etc file against
 # every later image, and /opt and /usr/local are read-only.

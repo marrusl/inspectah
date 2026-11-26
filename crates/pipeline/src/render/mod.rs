@@ -21,6 +21,7 @@ pub mod kickstart;
 pub mod machine_state;
 pub mod md_literal;
 pub mod ownership;
+pub mod ownership_notice;
 pub mod readme;
 pub mod report;
 pub mod safety;
@@ -45,7 +46,6 @@ pub mod repo_owned;
 pub mod repoless;
 pub mod rpm_verify;
 pub mod unmanaged;
-pub mod unmanaged_owners;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::{RenderContext, RenderError};

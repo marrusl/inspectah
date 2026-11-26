@@ -1,0 +1,1073 @@
+//! The ownership notice (spec § 5.8): every row the [`OwnershipPlan`]
+//! reports, in the audit report and the HTML report, with how carried
+//! ownership behaves after deployment said once on each.
+//!
+//! Every row comes from the plan; the snapshot supplies only the host
+//! owner, group and mode a fallback or dropped-bit row quotes. A row is a
+//! list of [`Span`]s: fixed text, and code, which is where every piece of
+//! host text goes. Each surface escapes code its own way: the audit report
+//! through [`md_code`], the HTML report through [`literal_text`] and
+//! MiniJinja's autoescape. The export warnings and the Containerfile get
+//! counts only ([`OwnershipPlan::export_notice`],
+//! [`OwnershipPlan::containerfile_counts_line`]), plus the
+//! after-deployment text in the export warnings, which is fixed.
+
+use std::collections::BTreeSet;
+
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::ownership::{AccountRef, Detection, Ownership};
+use serde::Serialize;
+
+use super::md_literal::{literal_text, md_code};
+use super::ownership::{
+    FallbackCause, Namespace, NoticeRow, NumericVia, OwnershipPlan, PathNote, PlannedKind,
+    PlannedPath, SpecialBits, SpecialDrop, Subject, SystemAccount, Uncreatable,
+};
+use super::users::DeliveryGap;
+use crate::export_warning::ExportWarning;
+
+/// The audit report's heading for the notice, and the HTML section's
+/// title.
+pub const NOTICE_TITLE: &str = "Carried File Ownership";
+
+/// The warning on a setuid or setgid file kept under a number
+/// provisioning places (§ 5.5).
+const PROVISIONING_SPECIAL_WARNING: &str = "This file is setuid or setgid and owned by a \
+     number. The bit only does what the host intended if provisioning creates the account \
+     at that uid and gid; otherwise it runs as whoever holds that number. Confirm the \
+     fixed-id check (R11) on your install path.";
+
+/// The warning on a setuid or setgid file kept under a number a directory
+/// service serves (§ 5.5).
+const DIRECTORY_SPECIAL_WARNING: &str = "This file is setuid or setgid and owned by a \
+     number a directory service serves. The bit only does what the host intended if the \
+     directory serves that account at that uid and gid on every host that boots this \
+     image; otherwise it runs as whoever holds that number.";
+
+/// How carried ownership behaves after deployment (§ 5.8), one item per
+/// kind of path: its label, then its text. Backticks mark code.
+const AFTER_DEPLOYMENT: [(&str, &str); 4] = [
+    (
+        "/etc files.",
+        "The image's ownership of an `/etc` file is the default every later image \
+         updates. A host where someone changes that file's owner, group or mode keeps its \
+         own copy, content included, and takes no later image change to it, with no \
+         warning. Copying the image default back (`cp -a /usr/etc/<file> /etc/<file>`) \
+         makes it follow the image again.",
+    ),
+    (
+        "/etc directories.",
+        "A directory's owner and mode stop following the image on any host with a \
+         modified or added file directly inside it: the merge copies the host's directory \
+         metadata over the image's.",
+    ),
+    (
+        "/var directories.",
+        "A host's change to the owner or mode of a directory a recorded \
+         `inspectah-var.conf` line names is reverted at the next boot. A create-only \
+         fallback line leaves an existing directory alone.",
+    ),
+    (
+        "/opt and /usr/local.",
+        "Read-only on a deployed host, so the image is the only place to change them.",
+    ),
+];
+
+/// What follows the four items.
+const AFTER_DEPLOYMENT_CLOSING: &str = "So a wrong owner or a fallback is fixed in the \
+     Containerfile and rebuilt before deployment, not with `chown` on hosts.";
+
+/// The after-deployment list's heading.
+const AFTER_DEPLOYMENT_TITLE: &str = "After Deployment";
+
+/// One piece of a row: fixed text, or code. Host text is only ever code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Span {
+    Text(String),
+    Code(String),
+}
+
+/// One row of the notice.
+pub type Row = Vec<Span>;
+
+/// One kind of fact the notice reports, with its rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeGroup {
+    pub title: &'static str,
+    /// What the rows have in common, when the title does not say it.
+    pub lead: Option<&'static str>,
+    pub rows: Vec<Row>,
+}
+
+/// The ownership notice: each kind of fact the plan reports, in § 5.8's
+/// order, leaving out the kinds with none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnershipNotice {
+    pub groups: Vec<NoticeGroup>,
+}
+
+/// A span as the HTML report's template reads it: code already through
+/// [`literal_text`], and both escaped again by the autoescape.
+#[derive(Serialize)]
+struct HtmlSpan {
+    text: String,
+    code: bool,
+}
+
+#[derive(Serialize)]
+struct HtmlGroup {
+    title: &'static str,
+    lead: Option<&'static str>,
+    rows: Vec<Vec<HtmlSpan>>,
+}
+
+#[derive(Serialize)]
+struct HtmlItem {
+    title: &'static str,
+    row: Vec<HtmlSpan>,
+}
+
+/// What the HTML report's ownership section renders.
+#[derive(Serialize)]
+pub struct HtmlNotice {
+    groups: Vec<HtmlGroup>,
+    after: Vec<HtmlItem>,
+    closing: Vec<HtmlSpan>,
+    row_count: usize,
+}
+
+fn text(s: impl Into<String>) -> Span {
+    Span::Text(s.into())
+}
+
+fn code(s: impl Into<String>) -> Span {
+    Span::Code(s.into())
+}
+
+/// Fixed text with backticks marking code. Never host text.
+fn fixed(s: &str) -> Row {
+    s.split('`')
+        .enumerate()
+        .filter(|(_, part)| !part.is_empty())
+        .map(|(i, part)| if i % 2 == 0 { text(part) } else { code(part) })
+        .collect()
+}
+
+impl OwnershipNotice {
+    /// The notice for `plan`, the plan of `snap`.
+    pub fn of(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Self {
+        let host = HostRecords { snap };
+        let groups = [
+            fallback_paths(plan, &host),
+            tmpfiles_lines(plan),
+            created_accounts(plan),
+            required_accounts(plan),
+            not_delivered(plan),
+            uncreatable(plan),
+            sysusers(plan),
+            special_files(plan, &host),
+            world_writable(plan),
+            detections(plan),
+            image_users(plan),
+        ];
+        Self {
+            groups: groups.into_iter().filter(|g| !g.rows.is_empty()).collect(),
+        }
+    }
+
+    /// The notice for `snap`'s own plan.
+    pub fn from_snapshot(snap: &InspectionSnapshot) -> Self {
+        Self::of(snap, &OwnershipPlan::from_snapshot(snap))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    /// Every row, across groups.
+    pub fn row_count(&self) -> usize {
+        self.groups.iter().map(|g| g.rows.len()).sum()
+    }
+
+    /// The audit report's section; empty when the plan reports nothing.
+    pub fn markdown_lines(&self) -> Vec<String> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let mut lines = vec![format!("## {NOTICE_TITLE}"), String::new()];
+        for group in &self.groups {
+            lines.push(format!("### {} ({})", group.title, group.rows.len()));
+            lines.push(String::new());
+            if let Some(lead) = group.lead {
+                lines.push(lead.to_string());
+                lines.push(String::new());
+            }
+            lines.extend(group.rows.iter().map(|r| format!("- {}", markdown(r))));
+            lines.push(String::new());
+        }
+        lines.push(format!("### {AFTER_DEPLOYMENT_TITLE}"));
+        lines.push(String::new());
+        for (label, body) in AFTER_DEPLOYMENT {
+            lines.push(format!("- **{label}** {}", markdown(&fixed(body))));
+        }
+        lines.push(String::new());
+        lines.push(markdown(&fixed(AFTER_DEPLOYMENT_CLOSING)));
+        lines.push(String::new());
+        lines
+    }
+
+    /// The HTML report's section data; `None` when the plan reports
+    /// nothing.
+    pub fn html(&self) -> Option<HtmlNotice> {
+        if self.is_empty() {
+            return None;
+        }
+        Some(HtmlNotice {
+            groups: self
+                .groups
+                .iter()
+                .map(|g| HtmlGroup {
+                    title: g.title,
+                    lead: g.lead,
+                    rows: g.rows.iter().map(html_row).collect(),
+                })
+                .collect(),
+            after: AFTER_DEPLOYMENT
+                .iter()
+                .map(|(label, body)| HtmlItem {
+                    title: label,
+                    row: html_row(&fixed(body)),
+                })
+                .collect(),
+            closing: html_row(&fixed(AFTER_DEPLOYMENT_CLOSING)),
+            row_count: self.row_count(),
+        })
+    }
+}
+
+/// The export warnings' after-deployment entry: the four items and the
+/// closing, as plain text. Fixed text only.
+pub fn after_deployment_notice() -> ExportWarning {
+    let items: Vec<String> = AFTER_DEPLOYMENT
+        .iter()
+        .map(|(label, body)| format!("{label} {}", plain(&fixed(body))))
+        .collect();
+    ExportWarning::notice(format!(
+        "Carried file ownership after deployment: {} {}",
+        items.join(" "),
+        plain(&fixed(AFTER_DEPLOYMENT_CLOSING))
+    ))
+}
+
+/// The ownership entries of an export's warnings: the counts, then the
+/// after-deployment text; empty when the plan reports nothing.
+pub fn export_warnings(plan: &OwnershipPlan) -> Vec<ExportWarning> {
+    match plan.export_notice() {
+        Some(counts) => vec![counts, after_deployment_notice()],
+        None => Vec::new(),
+    }
+}
+
+fn markdown(row: &Row) -> String {
+    row.iter()
+        .map(|span| match span {
+            Span::Text(t) => t.clone(),
+            Span::Code(c) => md_code(c),
+        })
+        .collect()
+}
+
+fn plain(row: &Row) -> String {
+    row.iter()
+        .map(|span| match span {
+            Span::Text(t) | Span::Code(t) => t.as_str(),
+        })
+        .collect()
+}
+
+fn html_row(row: &Row) -> Vec<HtmlSpan> {
+    row.iter()
+        .map(|span| match span {
+            Span::Text(t) => HtmlSpan {
+                text: t.clone(),
+                code: false,
+            },
+            Span::Code(c) => HtmlSpan {
+                text: literal_text(c),
+                code: true,
+            },
+        })
+        .collect()
+}
+
+/// The host records a row quotes.
+struct HostRecords<'a> {
+    snap: &'a InspectionSnapshot,
+}
+
+impl HostRecords<'_> {
+    /// The scan's record for a carried path.
+    fn path(&self, path: &str) -> Option<&Ownership> {
+        self.snap.ownership.as_ref()?.host_ownership(path)
+    }
+
+    /// The scan's record for a `/var` directory.
+    fn var_dir(&self, path: &str) -> Option<&Ownership> {
+        self.snap
+            .storage
+            .as_ref()?
+            .var_directories
+            .iter()
+            .find(|d| d.path == path)
+            .map(|d| &d.ownership)
+    }
+}
+
+/// `owner appsvc (985), group named (25), mode 0640`, or why there is
+/// none.
+fn host_spans(host: Option<&Ownership>) -> Row {
+    match host {
+        Some(Ownership::Recorded { owner, group, mode }) => {
+            let mut row = vec![text("host owner ")];
+            row.extend(account_spans(owner));
+            row.push(text(", group "));
+            row.extend(account_spans(group));
+            row.push(text(", mode "));
+            row.push(code(mode.to_string()));
+            row
+        }
+        Some(Ownership::Unknown { .. }) => vec![text("the scan could not read its ownership")],
+        None => vec![text("no host ownership recorded")],
+    }
+}
+
+fn account_spans(account: &AccountRef) -> Row {
+    match account {
+        AccountRef::Named { name, id } => vec![code(name.as_str()), text(format!(" ({id})"))],
+        AccountRef::Unnamed {
+            id,
+            host_name: Some(host_name),
+        } => vec![text(format!("{id}, host name ")), code(host_name.as_str())],
+        AccountRef::Unnamed {
+            id,
+            host_name: None,
+        } => vec![text(format!("{id}, no name"))],
+    }
+}
+
+fn namespace_word(namespace: Namespace) -> &'static str {
+    match namespace {
+        Namespace::User => "user",
+        Namespace::Group => "group",
+    }
+}
+
+fn subject_word(namespace: Namespace) -> &'static str {
+    match namespace {
+        Namespace::User => "owner",
+        Namespace::Group => "group",
+    }
+}
+
+fn kind_word(kind: PlannedKind) -> &'static str {
+    match kind {
+        PlannedKind::File => "file",
+        PlannedKind::Directory => "directory",
+    }
+}
+
+/// The image's field for a subject: a name, a number, or `root`.
+fn subject_field(subject: &Subject) -> String {
+    match subject {
+        Subject::Root | Subject::Fallback(_) => "root".to_string(),
+        Subject::ByName(name) => name.as_str().to_string(),
+        Subject::ByNumber { id, .. } => id.to_string(),
+    }
+}
+
+fn gap_spans(gap: &DeliveryGap) -> Row {
+    match gap {
+        DeliveryGap::Refused(why) => vec![text(format!("refused for provisioning: {why}"))],
+        DeliveryGap::Excluded => vec![text("excluded from the aggregate")],
+        DeliveryGap::NoFixedId => vec![text("no fixed id")],
+    }
+}
+
+fn uncreatable_spans(why: &Uncreatable) -> Row {
+    match why {
+        Uncreatable::PrimaryGroupUnnamed => {
+            vec![text("its primary group has no name the export may write")]
+        }
+        Uncreatable::PrimaryGroupLocal(group) => vec![
+            text("its primary group "),
+            code(group.as_str()),
+            text(" is a local group, created after the accounts block"),
+        ],
+        Uncreatable::PrimaryGroupDirectory(group) => vec![
+            text("its primary group "),
+            code(group.as_str()),
+            text(" is served by a directory and never created"),
+        ],
+    }
+}
+
+/// Why a subject falls back to `root`.
+fn cause_spans(cause: &FallbackCause) -> Row {
+    match cause {
+        FallbackCause::StatFailed => vec![text("the scan could not read its ownership")],
+        FallbackCause::NotRecorded => vec![text("the scan recorded no ownership for it")],
+        FallbackCause::OrphanId(id) => vec![text(format!("the host has no name for id {id}"))],
+        FallbackCause::InvalidName(host_name) => vec![
+            text("the host name "),
+            code(host_name.as_str()),
+            text(" is not one the export may write"),
+        ],
+        FallbackCause::NotDelivered { name, why } => {
+            let mut row = vec![
+                text("local account "),
+                code(name.as_str()),
+                text(" is not delivered: "),
+            ];
+            row.extend(gap_spans(why));
+            row
+        }
+        FallbackCause::Uncreatable { name, why } => {
+            let mut row = vec![
+                text("system user "),
+                code(name.as_str()),
+                text(" cannot be created: "),
+            ];
+            row.extend(uncreatable_spans(why));
+            row
+        }
+        FallbackCause::NotFound(name) => vec![
+            text("the host did not know the account "),
+            code(name.as_str()),
+        ],
+    }
+}
+
+fn special_words(bits: SpecialBits) -> String {
+    let words: Vec<&str> = [
+        (bits.setuid(), "setuid"),
+        (bits.setgid(), "setgid"),
+        (bits.sticky(), "sticky"),
+    ]
+    .into_iter()
+    .filter_map(|(on, word)| on.then_some(word))
+    .collect();
+    words.join(" and ")
+}
+
+fn fallback_paths(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
+    let mut rows = Vec::new();
+    for path in &plan.paths {
+        let falls_back: Vec<(Namespace, &FallbackCause)> = path
+            .notes
+            .iter()
+            .filter_map(|n| match n {
+                PathNote::Fallback { namespace, cause } => Some((*namespace, cause)),
+                _ => None,
+            })
+            .collect();
+        if falls_back.is_empty() {
+            continue;
+        }
+        let mut row = vec![
+            code(path.path.as_str()),
+            text(format!(" ({}): ", kind_word(path.kind))),
+        ];
+        row.extend(host_spans(host.path(path.path.as_str())));
+        for (namespace, cause) in falls_back {
+            row.push(text(format!(
+                "; {} falls back to root: ",
+                subject_word(namespace)
+            )));
+            row.extend(cause_spans(cause));
+        }
+        row.push(text("; the image gets "));
+        row.push(code(format!(
+            "{}:{} {}",
+            subject_field(&path.owner),
+            subject_field(&path.group),
+            path.image_mode()
+        )));
+        rows.push(row);
+    }
+    for r in &plan.rows {
+        if let NoticeRow::RefusedPath { path, kind, mode } = r {
+            let mut row = vec![
+                code(path.as_str()),
+                text(format!(" ({}): ", kind_word(*kind))),
+            ];
+            row.extend(host_spans(host.path(path.as_str())));
+            row.push(text("; kept "));
+            row.push(code(format!("root:root {mode}")));
+            row.push(text(": no chown or chmod can name the path"));
+            rows.push(row);
+        }
+    }
+    // A `/var` directory with two fallback subjects is one row.
+    let mut var_dirs: Vec<&str> = Vec::new();
+    for r in &plan.rows {
+        if let NoticeRow::VarFallback { path, .. } = r
+            && !var_dirs.contains(&path.as_str())
+        {
+            var_dirs.push(path);
+        }
+    }
+    for dir in var_dirs {
+        let mut row = vec![code(dir), text(" (/var directory): ")];
+        row.extend(host_spans(host.var_dir(dir)));
+        for r in &plan.rows {
+            if let NoticeRow::VarFallback {
+                path,
+                namespace,
+                cause,
+            } = r
+                && path == dir
+            {
+                row.push(text(format!(
+                    "; {} falls back to root: ",
+                    subject_word(*namespace)
+                )));
+                row.extend(cause_spans(cause));
+            }
+        }
+        let create_only = plan
+            .var_lines
+            .iter()
+            .any(|l| l.path == dir && l.create_only);
+        if create_only {
+            row.push(text(
+                "; its tmpfiles.d line applies only when it creates the directory",
+            ));
+        }
+        rows.push(row);
+    }
+    NoticeGroup {
+        title: "Paths That Fall Back to root",
+        lead: None,
+        rows,
+    }
+}
+
+fn tmpfiles_lines(plan: &OwnershipPlan) -> NoticeGroup {
+    let rows = plan
+        .rows
+        .iter()
+        .filter_map(|r| match r {
+            NoticeRow::TmpfilesFallback {
+                file,
+                path,
+                namespace,
+                name,
+                cause,
+                ..
+            } => {
+                let mut row = vec![
+                    text("line in "),
+                    code(file.as_str()),
+                    text(" for "),
+                    code(path.as_str()),
+                    text(format!(": {} ", namespace_word(*namespace))),
+                    code(name.as_str()),
+                    text(" is not in the image: "),
+                ];
+                row.extend(cause_spans(cause));
+                Some(row)
+            }
+            NoticeRow::TmpfilesRefusedName {
+                file,
+                path,
+                namespace,
+                host_name,
+            } => Some(vec![
+                text("line in "),
+                code(file.as_str()),
+                text(" for "),
+                code(path.as_str()),
+                text(format!(": {} ", namespace_word(*namespace))),
+                code(host_name.as_str()),
+                text(" is not a name the export may write"),
+            ]),
+            _ => None,
+        })
+        .collect();
+    NoticeGroup {
+        title: "tmpfiles.d Lines Naming Accounts the Image Does Not Get",
+        lead: Some(
+            "systemd-tmpfiles skips each line below at boot, and \
+             systemd-tmpfiles-setup.service still reports success.",
+        ),
+        rows,
+    }
+}
+
+fn created_accounts(plan: &OwnershipPlan) -> NoticeGroup {
+    let rows = plan
+        .create
+        .iter()
+        .map(|account| match account {
+            SystemAccount::Group { name, gid } => {
+                vec![
+                    text("group "),
+                    code(name.as_str()),
+                    text(format!(", gid {gid}")),
+                ]
+            }
+            SystemAccount::User {
+                name,
+                uid,
+                primary_group,
+                shell,
+                ..
+            } => vec![
+                text("user "),
+                code(name.as_str()),
+                text(format!(", uid {uid}, primary group ")),
+                code(primary_group.as_str()),
+                text(", shell "),
+                code(shell.as_str()),
+            ],
+        })
+        .collect();
+    NoticeGroup {
+        title: "Accounts Created at the Source Host's Ids",
+        lead: Some(
+            "The build creates each account below before packages, at the host's id, and \
+             stops if the image already uses that id.",
+        ),
+        rows,
+    }
+}
+
+fn required_accounts(plan: &OwnershipPlan) -> NoticeGroup {
+    let mut rows = Vec::new();
+    for r in &plan.rows {
+        match r {
+            NoticeRow::ProvisioningUser {
+                name,
+                uid,
+                primary_group,
+                gid,
+            } => {
+                let mut row = vec![
+                    text("user "),
+                    code(name.as_str()),
+                    text(format!(", uid {uid}, ")),
+                ];
+                match (primary_group, gid) {
+                    (Some(group), Some(gid)) => {
+                        row.push(text("primary group "));
+                        row.push(code(group.as_str()));
+                        row.push(text(format!(", gid {gid}")));
+                    }
+                    (Some(group), None) => {
+                        row.push(text("primary group "));
+                        row.push(code(group.as_str()));
+                        row.push(text(", no fixed gid"));
+                    }
+                    (None, _) => row.push(text("primary group not recorded")),
+                }
+                row.push(text(": provisioning must create it at these ids"));
+                rows.push(row);
+            }
+            NoticeRow::ProvisioningGroup { name, gid } => rows.push(vec![
+                text("group "),
+                code(name.as_str()),
+                text(format!(
+                    ", gid {gid}: provisioning must create it at this id"
+                )),
+            ]),
+            _ => {}
+        }
+    }
+    let mut seen: BTreeSet<(Namespace, &str)> = BTreeSet::new();
+    for r in &plan.rows {
+        if let NoticeRow::DirectoryAccount {
+            namespace,
+            name,
+            id,
+        } = r
+            && seen.insert((*namespace, name.as_str()))
+        {
+            let id_word = match namespace {
+                Namespace::User => "uid",
+                Namespace::Group => "gid",
+            };
+            rows.push(vec![
+                text(format!("{} ", namespace_word(*namespace))),
+                code(name.as_str()),
+                text(format!(
+                    ", {id_word} {id}: a directory service serves it; files are owned by number"
+                )),
+            ]);
+        }
+    }
+    for r in &plan.rows {
+        if let NoticeRow::TmpfilesDirectoryAccount {
+            file,
+            path,
+            namespace,
+            name,
+        } = r
+        {
+            rows.push(vec![
+                text("line in "),
+                code(file.as_str()),
+                text(" for "),
+                code(path.as_str()),
+                text(format!(": directory {} ", namespace_word(*namespace))),
+                code(name.as_str()),
+                text(
+                    " is carried as written, and skipped at boot if the directory service \
+                     is not reachable yet",
+                ),
+            ]);
+        }
+    }
+    NoticeGroup {
+        title: "Accounts Provisioning Must Create, and Directory Accounts",
+        lead: None,
+        rows,
+    }
+}
+
+fn not_delivered(plan: &OwnershipPlan) -> NoticeGroup {
+    let rows = plan
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let NoticeRow::NotDelivered {
+                namespace,
+                name,
+                why,
+            } = r
+            else {
+                return None;
+            };
+            let mut row = vec![
+                text(format!("{} ", namespace_word(*namespace))),
+                code(name.as_str()),
+                text(": "),
+            ];
+            row.extend(gap_spans(why));
+            let fell_back: Vec<&PlannedPath> = plan
+                .paths
+                .iter()
+                .filter(|p| {
+                    p.notes.iter().any(|note| {
+                        matches!(
+                            note,
+                            PathNote::Fallback {
+                                namespace: ns,
+                                cause: FallbackCause::NotDelivered { name: who, .. },
+                            } if ns == namespace && who == name
+                        )
+                    })
+                })
+                .collect();
+            if !fell_back.is_empty() {
+                row.push(text("; paths falling back to root for it: "));
+                for (i, p) in fell_back.into_iter().enumerate() {
+                    if i > 0 {
+                        row.push(text(", "));
+                    }
+                    row.push(code(p.path.as_str()));
+                }
+            }
+            Some(row)
+        })
+        .collect();
+    NoticeGroup {
+        title: "Local Accounts Neither Provisioning Nor the Image Delivers",
+        lead: None,
+        rows,
+    }
+}
+
+fn uncreatable(plan: &OwnershipPlan) -> NoticeGroup {
+    let rows = plan
+        .rows
+        .iter()
+        .filter_map(|r| match r {
+            NoticeRow::Uncreatable { name, why } => {
+                let mut row = vec![text("user "), code(name.as_str()), text(": ")];
+                row.extend(uncreatable_spans(why));
+                Some(row)
+            }
+            _ => None,
+        })
+        .collect();
+    NoticeGroup {
+        title: "System Users the Build Cannot Create",
+        lead: None,
+        rows,
+    }
+}
+
+fn sysusers(plan: &OwnershipPlan) -> NoticeGroup {
+    let mut rows: Vec<Row> = plan
+        .overrides
+        .iter()
+        .map(|o| {
+            let mut row = vec![
+                code(format!("/etc/sysusers.d/{}", o.file.as_str())),
+                text(" pins "),
+            ];
+            let accounts = o
+                .users
+                .iter()
+                .map(|n| ("user ", n))
+                .chain(o.groups.iter().map(|n| ("group ", n)));
+            for (i, (word, name)) in accounts.enumerate() {
+                if i > 0 {
+                    row.push(text(", "));
+                }
+                row.push(text(word));
+                row.push(code(name.as_str()));
+            }
+            row.push(text(
+                ". It replaces the package's whole file as of the build; a host edit to it \
+                 masks every later change to that file.",
+            ));
+            row
+        })
+        .collect();
+    rows.extend(plan.rows.iter().filter_map(|r| match r {
+        NoticeRow::RefusedSysusersFile {
+            host_name,
+            namespace,
+            name,
+        } => Some(vec![
+            text(format!("{} ", namespace_word(*namespace))),
+            code(name.as_str()),
+            text(" is declared by "),
+            code(host_name.as_str()),
+            text(
+                ", a file name the build cannot write, so no override pins it: its id is \
+                 not pinned on hosts that lack the account.",
+            ),
+        ]),
+        _ => None,
+    }));
+    NoticeGroup {
+        title: "sysusers.d Overrides",
+        lead: None,
+        rows,
+    }
+}
+
+/// Carried setuid and setgid files, setuid-root first, then the dropped
+/// special bits (§ 5.5).
+fn special_files(plan: &OwnershipPlan, host: &HostRecords<'_>) -> NoticeGroup {
+    let mut carried: Vec<&PlannedPath> =
+        plan.paths.iter().filter(|p| p.is_special_file()).collect();
+    carried.sort_by_key(|p| !(p.special.setuid() && p.owner == Subject::Root));
+    let mut rows = Vec::new();
+    for p in carried {
+        let mut row = vec![
+            code(p.path.as_str()),
+            text(format!(" carried {} as ", special_words(p.special))),
+            code(format!(
+                "{}:{} {}",
+                subject_field(&p.owner),
+                subject_field(&p.group),
+                p.image_mode()
+            )),
+        ];
+        let recorded: Vec<&str> = [&p.owner, &p.group]
+            .into_iter()
+            .filter_map(|s| match s {
+                Subject::ByNumber { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        if !recorded.is_empty() {
+            row.push(text(", recorded at scan as "));
+            for (i, name) in recorded.into_iter().enumerate() {
+                if i > 0 {
+                    row.push(text(" and "));
+                }
+                row.push(code(name));
+            }
+        }
+        for note in &p.notes {
+            if let PathNote::NumericSpecial { via } = note {
+                let warning = match via {
+                    NumericVia::Provisioning => PROVISIONING_SPECIAL_WARNING,
+                    NumericVia::Directory => DIRECTORY_SPECIAL_WARNING,
+                };
+                row.push(text(format!(". Warning: {warning}")));
+            }
+        }
+        rows.push(row);
+    }
+    for p in &plan.paths {
+        for note in &p.notes {
+            if let PathNote::SpecialDropped { bits, why } = note {
+                let mut row = vec![
+                    code(p.path.as_str()),
+                    text(format!(": {} dropped (", special_words(*bits))),
+                ];
+                row.extend(host_spans(host.path(p.path.as_str())));
+                row.push(text(match why {
+                    SpecialDrop::SubjectFallback => "): the owner or group falls back to root",
+                    SpecialDrop::Writable => "): the mode is group- or world-writable",
+                }));
+                rows.push(row);
+            }
+        }
+    }
+    NoticeGroup {
+        title: "setuid and setgid Files",
+        lead: None,
+        rows,
+    }
+}
+
+fn world_writable(plan: &OwnershipPlan) -> NoticeGroup {
+    let mut rows = Vec::new();
+    for p in &plan.paths {
+        for note in &p.notes {
+            match note {
+                PathNote::Clamped { host, .. } => rows.push(vec![
+                    code(p.path.as_str()),
+                    text(": host mode "),
+                    code(host.to_string()),
+                    text(" narrowed to "),
+                    code(p.image_mode().to_string()),
+                    text(" under /etc"),
+                ]),
+                PathNote::WorldWritable => rows.push(vec![
+                    code(p.path.as_str()),
+                    text(": carried world-writable at "),
+                    code(p.image_mode().to_string()),
+                ]),
+                _ => {}
+            }
+        }
+    }
+    NoticeGroup {
+        title: "World-Writable Paths",
+        lead: None,
+        rows,
+    }
+}
+
+fn detection_rows(rows: &mut Vec<Row>, detection: &Detection, found: &str, check: &str) {
+    rows.extend(
+        detection
+            .paths
+            .iter()
+            .map(|p| vec![text(format!("{found}: ")), code(p.as_str())]),
+    );
+    for gap in &detection.gaps {
+        let mut row = vec![
+            text(format!("the {check} check could not run on ")),
+            code(gap.root.as_str()),
+        ];
+        if let Some(h) = &gap.host {
+            row.push(text(" on host "));
+            row.push(code(h.as_str()));
+        }
+        row.push(text(": "));
+        row.push(code(gap.reason.as_str()));
+        rows.push(row);
+    }
+}
+
+fn detections(plan: &OwnershipPlan) -> NoticeGroup {
+    let mut rows = Vec::new();
+    detection_rows(&mut rows, &plan.acl, "ACL", "ACL");
+    detection_rows(
+        &mut rows,
+        &plan.capabilities,
+        "file capability",
+        "file capability",
+    );
+    NoticeGroup {
+        title: "ACLs and File Capabilities Not Carried",
+        lead: Some(
+            "No export carries an ACL or a file capability: set each one below in the \
+             Containerfile if the image needs it.",
+        ),
+        rows,
+    }
+}
+
+fn image_users(plan: &OwnershipPlan) -> NoticeGroup {
+    let mut rows = Vec::new();
+    if let Some(users) = plan.image_users {
+        rows.push(fixed(
+            "Local user delivery is Image: local users are in the image, which is not \
+             recommended for production.",
+        ));
+        if users.preserved_hash {
+            rows.push(fixed(
+                "Password hashes kept with Preserve are in an image layer, where anyone who \
+                 can pull the image can read them.",
+            ));
+        }
+    }
+    NoticeGroup {
+        title: "Local Users in the Image",
+        lead: None,
+        rows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export_warning::ExportWarningKind;
+    use crate::render::ownership::PlannedPath;
+    use crate::render::safety::ExportPath;
+    use inspectah_core::types::ownership::Mode;
+
+    /// The export warnings carry the plan's counts, then the
+    /// after-deployment text as plain text, both notices; a plan with
+    /// nothing to report adds neither.
+    #[test]
+    fn export_warnings_carry_counts_then_after_deployment() {
+        assert!(export_warnings(&OwnershipPlan::default()).is_empty());
+        let plan = OwnershipPlan {
+            paths: vec![PlannedPath {
+                path: ExportPath::parse("/opt/foo").expect("path"),
+                kind: PlannedKind::File,
+                owner: Subject::Root,
+                group: Subject::Root,
+                mode: Mode::new(0o666).expect("mode"),
+                special: SpecialBits::default(),
+                notes: vec![PathNote::WorldWritable],
+            }],
+            ..OwnershipPlan::default()
+        };
+        let warnings = export_warnings(&plan);
+        let texts: Vec<&str> = warnings.iter().map(ExportWarning::text).collect();
+        assert_eq!(
+            texts[0],
+            "Carried file ownership: 1 world-writable path carried. See audit-report.md."
+        );
+        assert!(
+            texts[1].starts_with(
+                "Carried file ownership after deployment: /etc files. The image's ownership"
+            ),
+            "{}",
+            texts[1]
+        );
+        assert!(
+            texts[1].ends_with("not with chown on hosts."),
+            "{}",
+            texts[1]
+        );
+        assert!(!texts[1].contains('`'), "{}", texts[1]);
+        assert_eq!(texts.len(), 2);
+        assert!(
+            warnings
+                .iter()
+                .all(|w| w.kind() == ExportWarningKind::Notice)
+        );
+    }
+}

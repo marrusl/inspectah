@@ -6,38 +6,28 @@
 //! one) silently does not happen on a deployed host. The export does not
 //! change such a line; it names it, in the Containerfile next to the
 //! config `COPY` and in both audit reports, and refine carries the same
-//! rows, so the operator can create the account or provision it.
+//! rows, so the operator can give the image the account.
 //!
-//! An account is named only when the export is sure the image lacks it:
-//! the scan recorded it as a local (non-system) account on the host, the
-//! users block does not create it, and no carried or base-image package
-//! is known to create it. A name the scan did not record is a system
-//! account the base or a package may provide, which the export cannot
-//! check, so it is not named. A numeric id and `-` are never named:
-//! tmpfiles resolves neither.
-//!
-//! Lines are read through the shared [`TmpfilesEntry`] parser, which
-//! unquotes and unescapes fields as systemd does, so a quoted path holding
-//! a space is one field and the owner is the field systemd resolves.
+//! The ownership plan places every account a carried line names (spec
+//! § 5.7): a local account provisioning or the users block delivers, a
+//! system account the accounts block creates, and a directory account
+//! carried by name need no row here. What is left is named: a system
+//! user the build cannot create, a name the host did not know, a local
+//! account neither delivers, and a name the export may not write.
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::storage::{TmpfilesEntry, is_tmpfiles_fragment_in};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
 
-use super::configtree::staged_writes;
-use super::containerfile::rpm_provided_accounts;
 use super::language_packages::sanitize_for_comment;
 use super::md_literal::md_code;
-use super::ownership::CARRIED_TMPFILES_DIRS;
-use super::users::ContainerfileUserPlan;
+use super::ownership::{FallbackCause, Namespace, NoticeRow, OwnershipPlan};
 
 /// What the operator does about a named line, one Containerfile comment
 /// line each. The audit reports join them into one paragraph.
 const REMEDY: [&str; 3] = [
-    "Create each missing user or group (useradd in refine) or provision it, so",
-    "its line can run. Otherwise systemd-tmpfiles skips the line, and",
-    "systemd-tmpfiles-setup.service still reports success.",
+    "Add each missing user or group to the base image or the Containerfile, or",
+    "edit the line to name an account the image has. Otherwise systemd-tmpfiles",
+    "skips the line, and systemd-tmpfiles-setup.service still reports success.",
 ];
 
 /// [`REMEDY`] as one paragraph, for the audit reports and refine's view.
@@ -66,130 +56,82 @@ impl MissingOwner {
         let group = self.group.as_deref().map(|g| format!("group {}", name(g)));
         user.into_iter().chain(group).collect::<Vec<_>>().join(", ")
     }
-}
 
-/// The accounts the export knows the image will have, and the local host
-/// accounts it knows the image will not have unless something creates
-/// them.
-struct ImageAccounts {
-    plan: ContainerfileUserPlan,
-    package_accounts: HashMap<String, String>,
-    replicated_packages: HashSet<String>,
-    host_users: HashSet<String>,
-    host_groups: HashSet<String>,
-}
-
-impl ImageAccounts {
-    fn of(snap: &InspectionSnapshot) -> Self {
-        // The carried packages and the base image's own, which create
-        // their accounts in the image whether or not they are carried.
-        let packages = snap
-            .rpm
-            .as_ref()
-            .map(|rpm| {
-                let carried = rpm
-                    .packages_added
-                    .iter()
-                    .filter(|p| p.disposition.is_included())
-                    .map(|p| p.name.clone());
-                let base = rpm.baseline_package_names.iter().flatten().cloned();
-                carried.chain(base).collect()
-            })
-            .unwrap_or_default();
-        let (package_accounts, replicated_packages) = rpm_provided_accounts(packages);
-        let names = |rows: &[serde_json::Value]| -> HashSet<String> {
-            rows.iter()
-                .filter_map(|r| r.get("name").and_then(|n| n.as_str()))
-                .map(str::to_string)
-                .collect()
-        };
-        let (host_users, host_groups) = snap
-            .users_groups
-            .as_ref()
-            .map(|ug| (names(&ug.users), names(&ug.groups)))
-            .unwrap_or_default();
-        Self {
-            plan: ContainerfileUserPlan::from_snapshot(snap),
-            package_accounts,
-            replicated_packages,
-            host_users,
-            host_groups,
+    fn set(&mut self, namespace: Namespace, name: &str) {
+        match namespace {
+            Namespace::User => self.user = Some(name.to_string()),
+            Namespace::Group => self.group = Some(name.to_string()),
         }
     }
-
-    /// A carried or base-image package is known to create the account
-    /// `name`.
-    fn package_creates(&self, name: &str) -> bool {
-        self.package_accounts.contains_key(name) || self.replicated_packages.contains(name)
-    }
-
-    /// `field` is a user the image lacks.
-    fn missing_user<'a>(&self, field: Option<&'a str>) -> Option<&'a str> {
-        let name = named_account(field)?;
-        (self.host_users.contains(name)
-            && !self.plan.creates_user(name)
-            && !self.package_creates(name))
-        .then_some(name)
-    }
-
-    /// `field` is a group the image lacks.
-    fn missing_group<'a>(&self, field: Option<&'a str>) -> Option<&'a str> {
-        let name = named_account(field)?;
-        (self.host_groups.contains(name)
-            && self.plan.guaranteed_gid(name).is_none()
-            && !self.package_creates(name))
-        .then_some(name)
-    }
 }
 
-/// The account a user or group field names, or `None` for an absent
-/// field, `-`, a numeric id, and a `%` specifier, none of which is a name
-/// the image has to hold.
-fn named_account(field: Option<&str>) -> Option<&str> {
-    let field = field?;
-    let is_numeric = field.chars().all(|c| c.is_ascii_digit());
-    (field != "-" && !is_numeric && !field.contains('%')).then_some(field)
+/// Whether a line naming an account that falls back for `cause` is named
+/// here. A name the scan did not record may be one the base provides,
+/// which the export cannot check, so it is not.
+fn is_named(cause: &FallbackCause) -> bool {
+    matches!(
+        cause,
+        FallbackCause::Uncreatable { .. }
+            | FallbackCause::NotFound(_)
+            | FallbackCause::NotDelivered { .. }
+    )
 }
 
-/// Whether the image's systemd reads `dest` as a tmpfiles.d fragment.
-fn is_tmpfiles_fragment(dest: &str) -> bool {
-    CARRIED_TMPFILES_DIRS
-        .iter()
-        .any(|dir| is_tmpfiles_fragment_in(dest, dir))
-}
+/// One line's identity: its fragment, its place there (none for a
+/// refused name, which the plan records by path), and the path it acts
+/// on.
+type LineKey = (String, Option<usize>, String);
 
 /// Every carried tmpfiles.d line whose user or group the image lacks, in
-/// file order then line order.
+/// file order, from `snap`'s ownership plan.
 pub fn missing_owners(snap: &InspectionSnapshot) -> Vec<MissingOwner> {
-    let staged = staged_writes(snap);
-    let fragments: Vec<_> = staged
-        .writes
-        .iter()
-        .filter(|(dest, _)| is_tmpfiles_fragment(dest.as_str()))
-        .collect();
-    if fragments.is_empty() {
-        return Vec::new();
-    }
-    let accounts = ImageAccounts::of(snap);
-    let mut out = Vec::new();
-    for (dest, write) in fragments {
-        for line in write.content.lines() {
-            let Some(entry) = TmpfilesEntry::parse(line) else {
-                continue;
-            };
-            let user = accounts.missing_user(entry.user.as_deref());
-            let group = accounts.missing_group(entry.group.as_deref());
-            if user.is_none() && group.is_none() {
-                continue;
+    missing_owners_in(&OwnershipPlan::from_snapshot(snap))
+}
+
+/// [`missing_owners`] from a plan already built: one entry per line,
+/// identified by its fragment and its place there, or, for a name the
+/// export may not write, by its fragment and path.
+pub fn missing_owners_in(plan: &OwnershipPlan) -> Vec<MissingOwner> {
+    let mut out: Vec<(LineKey, MissingOwner)> = Vec::new();
+    let mut add = |file: &str, line: Option<usize>, path: &str, ns: Namespace, name: &str| {
+        let key = (file.to_string(), line, path.to_string());
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, entry)) => entry.set(ns, name),
+            None => {
+                let mut entry = MissingOwner {
+                    file: file.to_string(),
+                    path: path.to_string(),
+                    user: None,
+                    group: None,
+                };
+                entry.set(ns, name);
+                out.push((key, entry));
             }
-            out.push(MissingOwner {
-                file: dest.as_str().to_string(),
-                path: entry.path,
-                user: user.map(str::to_string),
-                group: group.map(str::to_string),
-            });
+        }
+    };
+    for row in &plan.rows {
+        match row {
+            NoticeRow::TmpfilesFallback {
+                file,
+                line,
+                path,
+                namespace,
+                name,
+                cause,
+            } if is_named(cause) => {
+                add(file.as_str(), Some(*line), path, *namespace, name.as_str())
+            }
+            NoticeRow::TmpfilesRefusedName {
+                file,
+                path,
+                namespace,
+                host_name,
+            } => add(file.as_str(), None, path, *namespace, host_name),
+            _ => {}
         }
     }
+    let mut out: Vec<MissingOwner> = out.into_iter().map(|(_, entry)| entry).collect();
+    out.sort_by(|a, b| a.file.cmp(&b.file));
     out
 }
 
@@ -245,38 +187,4 @@ pub(crate) fn audit_lines(snap: &InspectionSnapshot) -> Vec<String> {
     lines.push(remedy_text());
     lines.push(String::new());
     lines
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_name_is_an_account() {
-        for (field, named) in [
-            (None, None),
-            (Some("-"), None),
-            (Some("0"), None),
-            (Some("1001"), None),
-            (Some("%U"), None),
-            (Some("appuser"), Some("appuser")),
-            (Some("app1"), Some("app1")),
-        ] {
-            assert_eq!(named_account(field), named, "{field:?}");
-        }
-    }
-
-    #[test]
-    fn only_a_top_level_conf_is_a_fragment() {
-        for (dest, fragment) in [
-            ("/etc/tmpfiles.d/appone.conf", true),
-            ("/usr/lib/tmpfiles.d/appone.conf", true),
-            ("/etc/tmpfiles.d/appone.conf.rpmsave", false),
-            ("/etc/tmpfiles.d/sub/appone.conf", false),
-            ("/run/tmpfiles.d/appone.conf", false),
-            ("/etc/appone.conf", false),
-        ] {
-            assert_eq!(is_tmpfiles_fragment(dest), fragment, "{dest}");
-        }
-    }
 }

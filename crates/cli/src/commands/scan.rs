@@ -1018,7 +1018,12 @@ fn print_export_notices(
     {
         let _ = writeln!(stderr, "{notice}");
     }
-    if let Some(notice) = inspectah_pipeline::render::unmanaged_owners::ownership_notice(snapshot) {
+    // The ownership notice's counts, from the plan the export renders
+    // (spec § 5.8); the audit report lists each row.
+    if let Some(notice) =
+        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snapshot)
+            .export_notice()
+    {
         let _ = writeln!(stderr, "{notice}");
     }
     // The machine-state notice follows: enum text and a count.
@@ -2411,12 +2416,13 @@ VARIANT_ID="workstation"
         }
     }
 
-    /// A tarball scan names on stderr, after the summary, the carried
-    /// unmanaged files that lose their owner or special bits, by count,
-    /// right after the unmanaged redaction notice; with no such file it
-    /// prints no ownership line. The scan passes these lines its stderr.
+    /// `scan_stderr_count`: a tarball scan prints, after the summary and
+    /// right after the unmanaged redaction notice, the ownership plan's
+    /// notice count, pointing at the audit report (spec § 5.8); with
+    /// nothing to report it prints no ownership line. The scan passes
+    /// these lines its stderr.
     #[test]
-    fn the_ownership_notice_follows_the_redaction_notice() {
+    fn scan_stderr_count() {
         use inspectah_core::types::destination::Destination;
         use inspectah_core::types::finding::FindingKind;
         use inspectah_core::types::nonrpm::{
@@ -2465,10 +2471,12 @@ VARIANT_ID="workstation"
             snap
         };
         let redacted = "Notice: 1 unmanaged file redacted before bundling; see secrets-review.md.";
+        // A uid the host has no name for falls back to root, owner and
+        // group, so each such file is one path.
         let owners = |n: &str| {
             format!(
-                "Notice: {n} carried as root:root without the host's owner, group or \
-                 setuid, setgid or sticky bits; see audit-report.md."
+                "Notice: Carried file ownership: {n} falling back to root for an owner \
+                 or group. See audit-report.md."
             )
         };
         let cases: Vec<(
@@ -2483,7 +2491,7 @@ VARIANT_ID="workstation"
                     file("/opt/app/run", 1001, PayloadRedaction::default()),
                     file("/opt/app/README", 0, PayloadRedaction::default()),
                 ]),
-                vec![redacted.into(), owners("2 unmanaged files are")],
+                vec![redacted.into(), owners("2 paths")],
             ),
             (
                 "one qualifies, none redacted",
@@ -2492,7 +2500,7 @@ VARIANT_ID="workstation"
                     1001,
                     PayloadRedaction::default(),
                 )]),
-                vec![owners("1 unmanaged file is")],
+                vec![owners("1 path")],
             ),
             (
                 "none qualifies, one redacted",

@@ -840,14 +840,29 @@ fn out_of_class_packages_are_in_neither_not_carried_list() {
 
 // ── The export's not-carried notice ──────────────────────────────────
 
-/// The warnings an export of `session` returns.
-pub(crate) fn export_warnings(session: &RefineSession) -> Vec<ExportWarning> {
+/// Every warning an export of `session` returns.
+fn all_export_warnings(session: &RefineSession) -> Vec<ExportWarning> {
     let dir = tempfile::tempdir().expect("tempdir");
     session
         .export_plan(session.generation())
         .expect("the generation matches")
         .render(&dir.path().join("export.tar.gz"))
         .expect("the export writes")
+}
+
+/// The warnings an export of `session` returns, without the ownership
+/// entries: these fixtures record no ACL or capability tools, so every
+/// export carries the ownership notice's gaps, which the pipeline's
+/// notice tests cover.
+pub(crate) fn export_warnings(session: &RefineSession) -> Vec<ExportWarning> {
+    let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
+        &session.snapshot_projected(),
+    );
+    let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(&plan);
+    all_export_warnings(session)
+        .into_iter()
+        .filter(|w| !ownership.contains(w))
+        .collect()
 }
 
 /// The fixture as refine opens it: as collected, and as the scan tarball
@@ -938,6 +953,15 @@ fn the_notice_leads_a_failure_from_the_same_export() {
             None,
         )
         .expect("the export writes");
+        // The ownership entries come between the two; their own tests
+        // cover them.
+        let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(
+            &inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(&projected),
+        );
+        let warnings: Vec<ExportWarning> = warnings
+            .into_iter()
+            .filter(|w| !ownership.contains(w))
+            .collect();
 
         let kinds: Vec<ExportWarningKind> = warnings.iter().map(ExportWarning::kind).collect();
         assert_eq!(
@@ -1456,14 +1480,15 @@ fn the_fleet_export_notices_the_unit_owners_its_merge_drops() {
         inspectah_refine::tarball::from_tarball(&aggregate).expect("refine opens the aggregate");
     // An aggregate records no ownership yet (the convergence spec merges
     // it), so its carried files fall back, and the export says so after
-    // the owners notice.
-    let ownership = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
-        &session.snapshot_projected(),
-    )
-    .export_notice();
-    assert!(ownership.is_some(), "the aggregate carries a fallback");
+    // the owners notice: the counts, then the after-deployment text.
+    let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(
+        &inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
+            &session.snapshot_projected(),
+        ),
+    );
+    assert_eq!(ownership.len(), 2, "the aggregate carries a fallback");
     assert_eq!(
-        export_warnings(&session),
+        all_export_warnings(&session),
         std::iter::once(ExportWarning::notice(OWNERS_NOTICE))
             .chain(ownership)
             .collect::<Vec<_>>(),

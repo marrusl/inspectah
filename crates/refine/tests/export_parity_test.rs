@@ -797,7 +797,7 @@ mod ownership {
     }
 
     /// § 5.8: the refine download's `x-export-warnings` carries the
-    /// ownership notice the plan builds.
+    /// ownership notice the plan builds, then the after-deployment text.
     #[test]
     fn export_warnings_carry_the_ownership_notice() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -809,11 +809,16 @@ mod ownership {
         assert_eq!(
             notice.text(),
             "Carried file ownership: 1 account created at the source host's id; \
-             1 world-writable path narrowed under /etc."
+             1 world-writable path narrowed under /etc. See audit-report.md."
         );
-        assert!(
-            warnings.contains(&notice),
-            "the ownership notice is missing: {warnings:?}"
+        let at = warnings
+            .iter()
+            .position(|w| *w == notice)
+            .unwrap_or_else(|| panic!("the ownership notice is missing: {warnings:?}"));
+        assert_eq!(
+            warnings.get(at + 1),
+            Some(&inspectah_pipeline::render::ownership_notice::after_deployment_notice()),
+            "{warnings:?}"
         );
     }
 

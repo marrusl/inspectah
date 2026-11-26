@@ -1,0 +1,32 @@
+{% from "report/section.html" import section %}
+{#- Every row comes from the ownership plan. Code spans hold host text,
+    already through `literal_text`; the autoescape escapes both kinds. -#}
+{% macro spans(row) -%}
+  {%- for s in row -%}
+    {%- if s.code %}<code>{{ s.text }}</code>{% else %}{{ s.text }}{% endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% call section("ownership", "Carried File Ownership", count=ownership_notice.row_count, state="normal") %}
+
+{% for g in ownership_notice.groups %}
+<h4>{{ g.title }} ({{ g.rows|length }})</h4>
+{%- if g.lead %}
+<p>{{ g.lead }}</p>
+{%- endif %}
+<ul class="ownership-rows">
+  {% for r in g.rows %}
+  <li>{{ spans(r) }}</li>
+  {% endfor %}
+</ul>
+{% endfor %}
+
+<h4>After Deployment</h4>
+<ul class="ownership-after-deployment">
+  {% for a in ownership_notice.after %}
+  <li><strong>{{ a.title }}</strong> {{ spans(a.row) }}</li>
+  {% endfor %}
+</ul>
+<p>{{ spans(ownership_notice.closing) }}</p>
+
+{% endcall %}

@@ -34,3 +34,18 @@ Sysctl explanation unavailable: (empty). Sysctl files are still carried as Confi
 
 - ℹ **/var/lib/foo** — No tmpfiles.d backing for ephemeral directories
 - ℹ **/var/cache/bar** — No tmpfiles.d backing for ephemeral directories
+
+## Carried File Ownership
+
+### Paths That Fall Back to root (1)
+
+- `/etc/systemd/system/httpd.service.d/override.conf` (file): no host ownership recorded; owner falls back to root: the scan recorded no ownership for it; group falls back to root: the scan recorded no ownership for it; the image gets `root:root 0600`
+
+### After Deployment
+
+- **/etc files.** The image's ownership of an `/etc` file is the default every later image updates. A host where someone changes that file's owner, group or mode keeps its own copy, content included, and takes no later image change to it, with no warning. Copying the image default back (`cp -a /usr/etc/<file> /etc/<file>`) makes it follow the image again.
+- **/etc directories.** A directory's owner and mode stop following the image on any host with a modified or added file directly inside it: the merge copies the host's directory metadata over the image's.
+- **/var directories.** A host's change to the owner or mode of a directory a recorded `inspectah-var.conf` line names is reverted at the next boot. A create-only fallback line leaves an existing directory alone.
+- **/opt and /usr/local.** Read-only on a deployed host, so the image is the only place to change them.
+
+So a wrong owner or a fallback is fixed in the Containerfile and rebuilt before deployment, not with `chown` on hosts.

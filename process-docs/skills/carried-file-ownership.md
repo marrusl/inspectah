@@ -191,7 +191,11 @@ A path's own facts are its `notes` (fallback per subject, clamp,
 world-writable carried, dropped bits, numeric warning). Account-level
 facts are `rows` (provisioned users with their primary group and gid,
 provisioned groups, directory accounts, not delivered,
-uncreatable, refused sysusers file names, tmpfiles fallbacks and
-directory accounts, `/var` fallbacks, refused paths). The accounts
-block, guards and overrides are their own lists; the notice reads all
-of them.
+uncreatable, refused sysusers file names, tmpfiles fallbacks, refused
+tmpfiles names and directory accounts, `/var` fallbacks, refused paths).
+The accounts block, guards and overrides are their own lists, and the
+plan carries the section's ACL and capability `Detection`s whole (not
+filtered to carried paths) and whether `Image` puts local users in the
+image; the notice (`render/ownership_notice.rs`) reads all of them, and
+takes from the snapshot only the host owner, group and mode a row
+quotes.

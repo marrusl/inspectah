@@ -131,42 +131,21 @@ operator can change `FROM` after the scan. The collector records the names
 and gids the check needs on each user (`primary_group`, `group_gids`), from
 any gid range; never infer a group name from a gid range.
 
-## A tmpfiles.d line names only groups the image is sure to have
+## A tmpfiles.d line names only accounts the plan gives the image
 
-The export's own `/var` lines no longer decide this here: they take their
-owner and group from the ownership plan (`carried-file-ownership.md`,
-"`/var` lines"). What follows still holds for the tmpfiles owner notice
-(`render/tmpfiles_accounts.rs`), which reads `KNOWN_PACKAGE_ACCOUNTS`
-through `rpm_provided_accounts`.
-
-`systemd-tmpfiles` rejects a line whose owner or group it cannot resolve,
-so the directory is never made. Proving the owner does not prove the group the
-host recorded on the directory, whichever way the owner is proved:
-
-- **A user the users block creates** (`ContainerfileUserPlan::creates_user`)
-  is safe to name, but its directory's group may be one no group line
-  creates (`d /var/lib/svc 0750 svc homeowners -`, where no accepted user
-  is in `homeowners`).
-- **An account a carried package creates** (`KNOWN_PACKAGE_ACCOUNTS`, or a
-  package named for the account) proves the account and the group the
-  package creates with it, which has the account's name. It proves no
-  other group: `apache:homeowners` with only `httpd` carried.
-
-A `KNOWN_PACKAGE_ACCOUNTS` `Creates` row must be an account the package
-creates on every install. An account its scriptlet creates only under a
-condition that can leave it absent proves nothing: `nfs-utils` creates the
-legacy `nfsnobody` only when uid 65534 is free, and every bootc base has
-`nobody` there, so a carried `nfs-utils` never gives the image `nfsnobody`.
-`tomcat` likewise skips its account when uid 53 is taken. An ordinary
-"create unless this account already exists" guard is fine. Read the
-package's spec before adding a row; exclude conditions that can leave the
-named account absent after installation.
-
-The same-name match (a carried package named for the account) proves the
-account too, so leaving a row out is not enough for a package whose own
-account is unproved. List it as `PackageAccounts::Unproved`, which removes
-it from that match: `tomcat`, `grafana` (the vendor RPM allows another
-account name), and `mongodb-server` and `prometheus` (no verified RPM).
+`systemd-tmpfiles` skips a line whose owner or group it cannot resolve,
+and `systemd-tmpfiles-setup.service` still reports success. The export's
+own `/var` lines take their owner and group from the ownership plan
+(`carried-file-ownership.md`, "`/var` lines"). A carried fragment's
+accounts are placed by the same plan: a local account provisioning or
+the users block delivers, a system account the accounts block creates
+at the host's id, a directory account carried by name. The tmpfiles
+owner notice (`render/tmpfiles_accounts.rs`) reads the plan's rows and
+names only what it cannot place: a name NSS did not know, a system user
+the build cannot create, a local account neither path delivers, and a
+field `AccountName` refuses. No package-to-account table proves an
+account any more: the accounts block creates the host's account before
+packages, whichever package would have created it.
 
 Ask the plan; do not re-derive which groups exist from the snapshot, and
 do not assume a base group from its name.

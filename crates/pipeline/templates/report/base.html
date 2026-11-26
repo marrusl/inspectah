@@ -81,6 +81,10 @@
       {% include "report/redactions.html" %}
     {% endcall %}
 
+    {% if ownership_notice %}
+      {% include "report/ownership.html" %}
+    {% endif %}
+
     {% include "report/warnings.html" %}
   </main>
 
