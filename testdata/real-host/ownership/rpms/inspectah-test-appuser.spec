@@ -28,10 +28,18 @@ mkdir -p %{buildroot}%{_datadir}/%{name}
 echo "inspectah real-host fixture" > %{buildroot}%{_datadir}/%{name}/README
 
 %pre
-getent group appuser >/dev/null || groupadd -r -g 1500 appuser
-getent passwd appuser >/dev/null || \
-    useradd -r -u 1500 -g appuser -M -d / -s /sbin/nologin appuser
-exit 0
+# Create appuser at 1500 only when it is absent, and fail the install
+# if creation fails or leaves the account at another id: R10 needs the
+# image's appuser at exactly 1500. An appuser that already exists (the
+# test host's local user) is left as it is.
+if ! getent group appuser >/dev/null; then
+    groupadd -r -g 1500 appuser || exit 1
+    [ "$(getent group appuser | cut -d: -f3)" = 1500 ] || exit 1
+fi
+if ! getent passwd appuser >/dev/null; then
+    useradd -r -u 1500 -g appuser -M -d / -s /sbin/nologin appuser || exit 1
+    [ "$(getent passwd appuser | cut -d: -f3)" = 1500 ] || exit 1
+fi
 
 %files
 %{_datadir}/%{name}/README

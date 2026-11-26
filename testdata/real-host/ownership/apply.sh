@@ -56,12 +56,36 @@ install_fixture_rpm() {
     dnf install -y -q "$rpm"
 }
 
+# Stop unless account database $1 holds $2 at id $3. An earlier run of
+# the same group leaves its accounts behind; one at another id would
+# change what the case tests.
+require_id() {
+    local db=$1 name=$2 id=$3 found
+    found=$(getent "$db" "$name" | cut -d: -f3)
+    [ "$found" = "$id" ] || die "$db $name is at ${found:-no id}, not $id"
+}
+
+# A system group at one id, created when absent.
+system_group() {
+    local name=$1 id=$2
+    getent group "$name" >/dev/null || groupadd -r -g "$id" "$name"
+    require_id group "$name" "$id"
+}
+
 # A system user and its same-named primary group at one id.
 system_account() {
     local name=$1 id=$2
-    getent group "$name" >/dev/null || groupadd -r -g "$id" "$name"
+    system_group "$name" "$id"
     getent passwd "$name" >/dev/null ||
         useradd -r -u "$id" -g "$name" -M -d / -s /sbin/nologin "$name"
+    require_id passwd "$name" "$id"
+}
+
+# Append a marker comment to a config file once, so the scan sees it as
+# modified however many times the group runs.
+mark_modified() {
+    local marker='# inspectah real-host: modified'
+    grep -qxF "$marker" "$1" || printf '%s\n' "$marker" >> "$1"
 }
 
 # A file with exact content, owner, group and mode.
@@ -77,19 +101,21 @@ plant() {
 local_appuser() {
     getent passwd appuser >/dev/null ||
         useradd -m -u "$APPUSER_ID" -U appuser
+    require_id passwd appuser "$APPUSER_ID"
+    require_id group appuser "$APPUSER_ID"
 }
 
 group_success() {
     # R1, T1: bind's config, modified so the scan carries it, at the
     # package's 0640 root:named.
     dnf install -y -q bind
-    printf '# inspectah real-host: modified\n' >> /etc/named.conf
+    mark_modified /etc/named.conf
     chown root:named /etc/named.conf
     chmod 0640 /etc/named.conf
 
     # R2, R12, T2, T17: appsvc at a fixed id, declared without a pin by
     # the fixture package, owning an /etc directory and a 0600 file.
-    groupadd -r -g "$APPGRP_ID" appgrp
+    system_group appgrp "$APPGRP_ID"
     system_account appsvc "$APPSVC_ID"
     install_fixture_rpm inspectah-test-appsvc
     mkdir -p /etc/appsvc
@@ -98,7 +124,7 @@ group_success() {
     plant /etc/appsvc/secret.conf appsvc:appsvc 0600 'setting = 1'
 
     # R4, T3: a modified RPM config at 0600 root:root.
-    printf '# inspectah real-host: modified\n' >> /etc/ssh/sshd_config
+    mark_modified /etc/ssh/sshd_config
     chmod 0600 /etc/ssh/sshd_config
 
     # R3: /etc/sudoers.d is 0750 on the host and already holds the
