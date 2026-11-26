@@ -873,9 +873,10 @@ The aggregate merge must consider exactly these snapshot keys:
 1. `ownership.paths`: map keyed by image path; values `PathRecord` (`kind`, `host`, `clamp`).
 2. `ownership.users`: map keyed by name; values `UserLookup` (`uid`, `primary_group`, `home`, `shell`, `source`, `declared_by`).
 3. `ownership.groups`: map keyed by name; values `GroupLookup` (`gid`, `source`, `declared_by`). `declared_by` is `{ file: SysusersFile, id: SysusersId }` on users and groups alike.
-4. `ownership.acl` and `ownership.capabilities`: `Detection` (`paths`, `gaps[]` with `root`, `reason`, `host`). The merge takes the union of `paths` and the concatenation of `gaps`, setting each merged gap's `host` to the host it came from. A host that degraded keeps the paths every other host found, and the notice names both. Notice only.
-5. `storage.var_directories[].ownership`: `Ownership`.
-6. `users_groups.local_user_delivery` (§ 0): one value per aggregate, `provisioning` unless edited.
+4. `ownership.tmpfiles_accounts`: map keyed by fragment image path; values `TmpfilesAccounts` (`users`, `groups`), the names a carried tmpfiles.d fragment's lines hold (Mark Russell, 2026-11-25).
+5. `ownership.acl` and `ownership.capabilities`: `Detection` (`paths`, `gaps[]` with `root`, `reason`, `host`). The merge takes the union of `paths` and the concatenation of `gaps`, setting each merged gap's `host` to the host it came from. A host that degraded keeps the paths every other host found, and the notice names both. Notice only.
+6. `storage.var_directories[].ownership`: `Ownership`.
+7. `users_groups.local_user_delivery` (§ 0): one value per aggregate, `provisioning` unless edited.
 
 Removed, so the merge drops them: `unmanaged_files.items[].provenance.uid`, `.gid` and `.permissions`; `storage.var_directories[].mode`, `owner_name`, `group_name`, `owner_uid`, `owner_gid`; each user's `containerfile_strategy` (§ 0).
 

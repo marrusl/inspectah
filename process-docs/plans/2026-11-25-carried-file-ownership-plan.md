@@ -262,7 +262,7 @@ Tasks 3 to 9 add the new records beside the old fields; Task 10 removes the old 
 
 ### Task 8: ACL and capability detection (Rust lane; S to M)
 
-**Spec:** § 4.6, decision 13.7, § 6 item 4 (gap merge with `host`); T31.
+**Spec:** § 4.6, decision 13.7, § 6 item 5 (gap merge with `host`); T31.
 
 **Files:** create `crates/collect/src/ownership_detect.rs`; modify `crates/pipeline/src/collect.rs` (run once per scan after the waves), `crates/core/src/aggregate/merge.rs` (union of `paths`, concatenation of `gaps` with each gap's `host` set from `aggregate_meta`).
 
