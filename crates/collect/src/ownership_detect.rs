@@ -192,8 +192,9 @@ fn getcap_path<'a>(exec: &dyn Executor, line: &'a str) -> Option<&'a str> {
         if !caps.split(' ').all(is_capability_clause) {
             break;
         }
-        // `=` alone is an empty set, which getcap -r never lists.
-        if caps != "=" && !path.is_empty() {
+        // `=` alone is a valid capability text: an explicitly empty set,
+        // which getcap lists apart from a file with no attribute.
+        if !path.is_empty() {
             candidates.push(path);
         }
         rest = path;
@@ -371,12 +372,13 @@ mod tests {
     }
 
     /// Both `getcap` formats: `path caps` (libcap 2.48 and later) and
-    /// `path = caps` (earlier), the all-capabilities `=ep`, several
+    /// `path = caps` (earlier), the all-capabilities `=ep`, the
+    /// explicitly empty set `=`, several
     /// clauses, and a space in the path. Where more than one split reads
     /// as path and capabilities, the one whose path the host has wins.
     #[test]
     fn getcap_output_formats() {
-        let cases: [(&str, &[&str]); 5] = [
+        let cases: [(&str, &[&str]); 6] = [
             (
                 "/usr/local/bin/ping cap_net_raw=ep\n",
                 &["/usr/local/bin/ping"],
@@ -386,6 +388,7 @@ mod tests {
                 &["/usr/local/bin/ping"],
             ),
             ("/usr/local/bin/all =ep\n", &["/usr/local/bin/all"]),
+            ("/usr/local/bin/helper =\n", &["/usr/local/bin/helper"]),
             (
                 "/usr/local/my tool cap_net_admin,cap_net_raw=ep cap_sys_time+i\n",
                 &["/usr/local/my tool"],
