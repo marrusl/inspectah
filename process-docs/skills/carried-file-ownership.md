@@ -153,49 +153,63 @@ owner and mode, in one `RUN` of their own, from the plan's
 `directories` (`DirectoryBlock`, built by `Resolver::directory_block`).
 
 - **Where it sits: right after the packages block, before the sysusers
-  block and every `COPY` that writes into a carried directory.** After
-  the packages, so it claims no package's directory: an early `mkdir`
-  of bind's `/etc/named` froze it on a deployed host at the early mode,
-  against bind's `0750 root:named`, and `rpm -V` flagged it (measured on
-  RHEL 10.2). Before the sysusers block, whose override `mkdir -p`s
-  `/etc/sysusers.d`. The repository `COPY` before the packages writes
-  only `/etc/yum.repos.d`, which the base holds. A GPG key directory
-  outside `/etc/pki/rpm-gpg` is also copied before the packages; a
-  carried directory that `COPY` makes is not first made by the block.
-- **What it makes:** every planned directory neither the base nor an
-  installed package ships, decided by `Holders` from the scan's RPM
-  data: `rpm.file_ownership` names the packages that ship the path,
-  `rpm.baseline_package_names` whether the base ships it, and
+  block and every later `COPY`.** After the packages, so it claims no
+  package's directory: an early `mkdir` of bind's `/etc/named` froze it
+  on a deployed host at the early mode, against bind's
+  `0750 root:named`, and `rpm -V` flagged it (measured on RHEL 10.2).
+  Before the sysusers block, whose override `mkdir -p`s
+  `/etc/sysusers.d`.
+- **Copies before the packages stay there, and the plan knows what they
+  write.** `early_copies` (`render/containerfile.rs`) lists the trees
+  and files the repository and GPG key `COPY` lines write, from
+  `place_gpg_keys`, the same decisions `packages_section_lines` renders.
+  A planned directory one of them makes first (its destination, inside
+  it, or a parent of it) is left out of the block with an `EarlierCopy`
+  row: a deployed host keeps that `COPY`'s `0755 root:root`.
+- **Held directories, from the scan's RPM data.** `Holders::shipped`
+  reads `rpm.file_ownership` for the packages that ship a path,
+  `rpm.baseline_package_names` for whether the base ships it, and
   `var_dirs::export_install_set` (the `/var` evidence's install set)
-  whether the image installs it. The render cannot see the base image,
-  so "the base has it" means "a base package ships it". With no
-  baseline, a path an uninstalled package ships is `MaybeBase`: made
-  only when missing, with a row.
-- **Parents first, never `mkdir -p`.** `ensure` holds each planned
+  for whether the image installs it. A base package's directory keeps
+  the base's metadata whatever a later layer does, and an installed
+  package's already exists: both are left to the package with a `Held`
+  row and keep their ownership block lines.
+- **Presence of the rest is decided at build time.** RPM data cannot
+  prove the base lacks a directory (a base directory no package owns
+  reads as unheld). So each planned directory in the block is
+  `if [ -e <dir> ]`: present, the build prints one line naming it and
+  leaves it; missing, it is made and set. Each gets a conditional
+  `MaybeBase` row: if the base image already holds it, a deployed host
+  keeps the base's owner and mode. With no baseline, the row also names
+  an uninstalled package that ships it.
+- **Parents first, never `mkdir -p`.** `entries` holds each planned
   directory and every ancestor up to the nearest one a base package
-  ships, sorted by path, so a parent precedes its children. Each is made
-  only when missing, with `mkdir -m 0755`: an ancestor with no record
-  was `0755 root:root` on the host. A package-shipped ancestor is only
-  made sure of. `chown -h` and the five-digit `chmod` follow for `set`,
-  the planned directories alone. The link refusal covers `set` only,
-  the `chmod` operands: a base may hold an ancestor as a link, which
-  `[ -d ]` follows, and that should not stop the build.
+  ships, sorted by path, so a parent precedes its children. An ancestor
+  is made only when missing, at `0755 root:root`: one with no record had
+  that on the host.
+- **Every directory the block makes gets `chown -h` and a five-digit
+  `chmod`, `root:root` included.** A directory made under a setgid
+  parent takes the parent's group and its setgid bit; only the explicit
+  `chown -h root:root` and `chmod 00NNN` clear them. `BlockAccount::Root`
+  exists for this, so no subject is ever left out of the `chown`.
+- **The link refusal covers planned directories only**, the `chmod`
+  operands: a base may hold an ancestor as a link, which `[ -e ]`
+  follows, and that should not stop the build.
 - **Accounts:** the accounts block has run, so a name it or the base
   holds resolves. A `ByNumber` subject is written by number. A local
   account the users block creates (`Image`) does not exist yet: it is
   written by the id that block gives it (`fixed_uid`,
   `guaranteed_gid`), or left `root` with a `LateAccount` row when the
   `useradd` has no `-u`.
-- **Still deploying at another layer's metadata:** a directory a base
-  package ships keeps the base's owner and mode whatever any later layer
-  does, and one an installed package ships keeps the package's. Both
-  keep their ownership block lines, so the image is right, and get a
-  `FirstLayerDirectory` row naming the package. The base's metadata on
-  a host can differ from what `podman run` of the base shows: the first
-  base layer wins (`/etc/ssh/sshd_config.d` is `755` in the image view
-  and `700` deployed).
+- **The base's metadata on a host can differ from what `podman run` of
+  the base shows:** the first base layer wins (`/etc/ssh/sshd_config.d`
+  is `755` in the image view and `700` deployed).
 - **The ownership block still sets every planned directory:** a `COPY`
   resets an existing directory's mode in the image.
+- **Counts:** `FirstLayerCause::is_certain` splits the notice's count
+  into directories a host does not get at the image's owner and mode
+  (held, earlier copy, late account) and ones it gets only if the base
+  lacks them (`MaybeBase`).
 - A refused directory path is a `# FIXME:` in the block and is not made.
 
 ## `/var` lines
