@@ -254,14 +254,18 @@ The Containerfile does this in blocks, in this order, each under its own
    unless a package declares the account itself.
 2. **Packages**, as usual.
 3. **Carried Directories**, after the packages and before the first `COPY`
-   that writes into a carried tree. A deployed bootc host takes a
+   that writes into a carried tree, except that the repository and GPG key
+   `COPY` lines can come before it: a directory one of them makes first is
+   left out of the block with a row in the ownership notice. A deployed
+   bootc host takes a
    directory's owner and mode from the first image layer that holds it and
    ignores a later layer's `chown` or `chmod` of it, while a file's
    arrive. So the block makes each carried directory with its owner and
    mode in one `RUN`. It comes after the packages so it does not claim a
    directory a package ships: that directory would keep the early mode
-   instead of the package's. A directory already in the image is left
-   as it is, and the build prints a line naming it.
+   instead of the package's. A directory a package is known to ship is left out with a row. For
+   any other directory already in the image, the build prints a line
+   naming it and leaves it.
 4. **System Account Declarations**. A package that declares one of the
    accounts without a fixed id gets a copy of its `sysusers.d` file in
    `/etc/sysusers.d` with the id pinned. The block makes that directory
@@ -282,30 +286,39 @@ The Containerfile does this in blocks, in this order, each under its own
 
 An owner the image cannot create, or a mode the scan could not read, falls
 back to `root` and a narrow mode. The "Carried File Ownership" section of
-`audit-report.md`, and the Containerfile's count line, name each case. A
+`audit-report.md` names each case; the Containerfile carries only counts. A
 file owned by a local user that Kickstart or the blueprint creates is owned
 by number, behind the guard in block 5.
 
-**The build stops when an id is taken.** A System Accounts line stops with
-`inspectah: user appsvc: uid 985 is taken in the image`, and the Ownership
-guard with `inspectah: uid 1001 (appuser, created at install) is taken in
-the image`, when the image already uses an id the source host used for a
-different account. The base images use ids 978 to 999 for their own
-accounts (measured on RHEL 9.8 and 10.2; for example, gid 985 is
-`systemd-coredump` on 9.8 and `yggdrasil` on 10.2). A host system account
-in that range is the likely cause. To get past it, find the account the
-image holds at that id:
+**The build stops when an id or name is taken.** Two checks can stop the
+build, and the fix differs.
 
-```bash
-podman run --rm <base image> getent passwd 985
-```
+- A **System Accounts** stop, such as
+  `inspectah: user appsvc: uid 985 is taken in the image`, means the image
+  already uses the id a system account needs. The base images use ids 978
+  to 999 for their own accounts (measured on RHEL 9.8 and 10.2; gid 985 is
+  `systemd-coredump` on 9.8 and `yggdrasil` on 10.2), so a host system
+  account in that range is the likely cause.
+- An **Ownership** guard stop, such as
+  `inspectah: uid 1001 (appuser, created at install) is taken in the image`
+  or `inspectah: the image already has user appuser at another uid`, means
+  an account the export owns files by number has an id or name that
+  differs from the image's. The account may be one Kickstart or the
+  blueprint creates, or a directory-service account, so the Containerfile
+  may hold no line that creates it. A package installed in the build can
+  create the colliding account as well as the base (measured on RHEL 9.8
+  and 10.2: a package that creates `appuser` at another id stopped the
+  build at this guard).
 
-then either move the carried files to an account with a free id on the
-source host and re-scan, or edit the account line in the Containerfile to
-use a free id. The guard
-`the image already has user <name> at another uid` means the base holds that
-name at a different id: change the carried files to the base's account, or
-rename the host account.
+To find what holds the id, run
+`podman run --rm <base image> getent passwd 985` (or `getent group`).
+
+Do not edit one `useradd` or `groupadd` line to get past the stop. The
+sysusers mirror line for that account and the `chown` lines would still
+name the old id. Instead, change the account on the source host (give it a
+free id, or use the account the image already has), then re-scan and
+re-export, or accept the fallback to `root` by leaving that account out of
+the files it owns. Both are inferred, not measured.
 
 ### Build the image
 

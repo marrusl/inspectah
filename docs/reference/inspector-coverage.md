@@ -556,8 +556,10 @@ The Containerfile replays the custom file context rules you include as `semanage
 After the inspectors run, the scan records the owner, group and mode of
 every path the export can carry in the snapshot's `ownership` section, with
 the accounts those paths name. Every `lstat` runs as root, so a mode the
-scan could not read is recorded as unknown rather than guessed. A mode with
-a world-writable bit is narrowed when recorded, and the record says so.
+scan could not read is recorded as unknown rather than guessed. Under
+`/etc`, a mode with a world-writable bit is narrowed beside the host mode,
+which stays recorded, and the record says so. Paths under `/opt` and
+`/usr/local` keep the bit.
 
 | Command | Purpose |
 |:--------|:--------|

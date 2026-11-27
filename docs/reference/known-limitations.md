@@ -67,10 +67,12 @@ file capabilities are not carried either way.
 
 **Status.** By design for this release.
 
-## A fleet aggregate renders carried files as `0600 root:root`
+## A fleet aggregate renders carried files as `0600 root:root` and keeps no directory ownership
 
-**Symptom.** Carried files in an aggregate's export are `root:root` and
-`0600` (`0700` for a directory), whatever the hosts held.
+**Symptom.** Carried regular files in an aggregate's export are `root:root`
+and `0600`, whatever the hosts held. Carried directories are not restored:
+the aggregate has no directory records, so a directory can stay at the
+tarball's `0755`.
 
 **Cause.** An aggregate does not yet merge the hosts' ownership records, so
 every carried path has no record and takes the fallback.
