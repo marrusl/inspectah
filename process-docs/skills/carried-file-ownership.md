@@ -434,3 +434,41 @@ from root's containers-storage.
 - **An account renumbered in the image** keeps the host's old number:
   `/etc/passwd` was modified on the host, so the image's new id stayed
   in `/usr/etc/passwd`.
+
+### The directory block on booted hosts
+
+Measured 2026-11-27 on RHEL 9.8 and RHEL 10.2 (aarch64, bootc 1.16.4,
+ostree 2025.7), with an export rendered at `020b2aa1` from the
+`apply.sh success` group plus one carried directory below bind's
+`/etc/named` (`/etc/named/t21b`, `0700 appsvc:appsvc`). Each image was
+installed with `bootc install to-existing-root`, then moved on with
+`bootc switch` from root's containers-storage.
+
+- **The block reaches the host.** It made `/etc/appsvc`,
+  `/etc/named/t21b` and `/opt/app/lost`, with `/etc/named` and
+  `/opt/app` as ancestors, and the build printed no "already in the
+  image" line. Deployed, `/etc/appsvc` is `750 appsvc:appsvc`,
+  `/etc/named/t21b` `700 appsvc:appsvc` and `/opt/app/lost`
+  `700 root:root` (the T32 fallback), the same in `/usr/etc`. Without
+  the block, both deployed at `755 root:root` on the same releases
+  (measured 2026-11-26, see "Booted hosts").
+- **A package's directory keeps the package's metadata.** bind's
+  `/etc/named`, an ancestor that already exists when the block runs,
+  deploys `750 root:named`, and `rpm -V bind` reports nothing for it.
+  An early `mkdir` of it, before the packages, froze it instead
+  (measured on RHEL 10.2).
+- **Held directories match their rows.** Base-held `/etc/sudoers.d`
+  (`sudo`) is `750` and `/etc/ssh/sshd_config.d` (`openssh-server`)
+  `700`, the first base layer's values. `/etc/audit`, `/etc/firewalld`
+  and their subdirectories, which the image installs from `audit` or
+  `audit-rules` and `firewalld`, are the packages' `750`.
+- **Files inside keep their own metadata:** `secret.conf`
+  `600 appsvc:appsvc`, `helper` `4750 appsvc:appgrp`, `lost/f`
+  `644 root:root`.
+- **The `/etc` merge keeps the host's directory mode both ways
+  (R16).** With `secret.conf` edited and `chmod 0755 /etc/appsvc` on
+  the host, a switch to an image that changes nothing there leaves
+  `755`. With the directory back at `0750` and the file still edited,
+  a switch to a rebuild whose block makes `/etc/appsvc` `0710` leaves
+  the host at `750` while `/usr/etc/appsvc` becomes `710`; so the
+  block's mode does reach the new image default.
