@@ -1855,6 +1855,12 @@ fn config_section_lines(
             ));
         }
 
+        // `COPY` replaces a link in the image with the directory the
+        // tree holds, so a link there stops the build before the copy.
+        let checked = config_tree_dirs(snap, &config_roots);
+        if !checked.is_empty() {
+            cfg_body.extend(run_chain(vec![config_link_refusal(&checked)]));
+        }
         // A root is a bare COPY argument, so it is a proved `CopyToken`.
         for root in &config_roots {
             match CopyToken::parse(root) {
@@ -1904,6 +1910,46 @@ fn config_section_lines(
 
 /// Compute top-level directory roots from included config files in the snapshot.
 /// Used as a fallback when materialized roots aren't available (standalone rendering).
+/// Every directory below one of `roots` that the staged config tree
+/// holds a file under: where `COPY config/<root>/ /<root>/` writes. The
+/// roots themselves are the base's. Sorted, each once.
+fn config_tree_dirs(snap: &InspectionSnapshot, roots: &[String]) -> Vec<String> {
+    let mut dirs = std::collections::BTreeSet::new();
+    for (dest, write) in &staged_writes(snap).writes {
+        if !write.source.in_config_tree() {
+            continue;
+        }
+        let rel = dest.relative();
+        let Some(root) = roots
+            .iter()
+            .find(|root| rel.starts_with(&format!("{root}/")))
+        else {
+            continue;
+        };
+        let mut dir = rel;
+        while let Some((parent, _)) = dir.rsplit_once('/') {
+            if parent.len() <= root.len() {
+                break;
+            }
+            dirs.insert(format!("/{parent}"));
+            dir = parent;
+        }
+    }
+    dirs.into_iter().collect()
+}
+
+/// The `RUN` that stops the build when a directory the config `COPY`
+/// writes into is a link in the image: the `COPY` would replace the link
+/// with a directory holding only the carried files.
+fn config_link_refusal(paths: &[String]) -> ShellCommand {
+    vec![
+        format!("for p in {}; do \\", paths.join(" ")),
+        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image, and the config COPY would replace it with a directory\" >&2; exit 1; }; \\"
+            .to_string(),
+        "    done".to_string(),
+    ]
+}
+
 fn config_copy_roots_from_snapshot(snap: &InspectionSnapshot) -> Vec<String> {
     let config = match &snap.config {
         Some(c) => c,
@@ -10046,6 +10092,34 @@ mod account_block_tests {
                      RUN for p in"
                 ),
                 "the block comment:\n{output}"
+            );
+        }
+
+        /// `COPY config/etc/ /etc/` replaces a link in the image with the
+        /// directory the staged tree holds (measured on RHEL 9.8 and
+        /// 10.2 with `/etc/ssl/certs`), so the link check for every
+        /// directory under `/etc` the tree writes into runs before that
+        /// `COPY`, and stops the build there.
+        #[test]
+        fn config_copy_is_preceded_by_its_link_check() {
+            let output = render(&Host::new().config(
+                "/etc/ssl/certs/site-ca.pem",
+                "ca\n",
+                root(),
+                root(),
+                0o644,
+            ));
+            let copy = output.find("COPY config/etc/ /etc/").expect("config COPY");
+            let check = output
+                .find("RUN for p in /etc/ssl /etc/ssl/certs ")
+                .unwrap_or_else(|| panic!("no link check:\n{output}"));
+            assert!(check < copy, "{output}");
+            assert!(
+                output[check..copy].contains(
+                    "[ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image, \
+                     and the config COPY would replace it with a directory\" >&2; exit 1; }; \\"
+                ),
+                "{output}"
             );
         }
 
