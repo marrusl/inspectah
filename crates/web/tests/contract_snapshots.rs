@@ -700,7 +700,10 @@ fn a_var_dir_with_no_recorded_ownership_says_so_rather_than_printing_a_dash() {
     );
     assert_eq!(
         row.subtitle.as_deref(),
-        Some("ownership not recorded: created in the image, not by tmpfiles.d")
+        Some(
+            "ownership not recorded: a create-only tmpfiles.d line makes it 0700 root:root \
+             when missing"
+        )
     );
     assert_eq!(
         summary_detail(&items),

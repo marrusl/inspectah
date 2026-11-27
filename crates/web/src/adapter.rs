@@ -1636,11 +1636,11 @@ const NO_DECLARED_CREATOR_RATIONALE: &str = "nothing on the host declares this d
      or package owns it. This export provisions it.";
 
 /// State text on a `Provision` row whose ownership the scan could not
-/// read. The export cannot write a tmpfiles.d line without a mode, so
-/// it falls back to `RUN mkdir -p`, which lands the directory in the
-/// image rather than re-asserting it on every boot.
-const MKDIR_FALLBACK_STATE: &str =
-    "ownership not recorded: created in the image, not by tmpfiles.d";
+/// read. The export writes a create-only tmpfiles.d line for it
+/// (`d <path> :0700 :root :root -`), which makes it `0700 root:root`
+/// when missing and leaves an existing directory's owner and mode.
+const CREATE_ONLY_STATE: &str =
+    "ownership not recorded: a create-only tmpfiles.d line makes it 0700 root:root when missing";
 
 /// State text on an `Unresolved` row. The advisory badge reads
 /// "Unbacked /var directory", which is a stronger claim than this
@@ -1700,12 +1700,12 @@ fn var_directory_rows(dirs: &[RefVarDirectory]) -> Vec<ContextItem> {
                     ),
                     None => NO_DECLARED_CREATOR_RATIONALE.to_string(),
                 };
-                // No mode means no tmpfiles.d line: the export falls
-                // back to `RUN mkdir -p`, which is image content rather
-                // than a per-boot creator, and the row has to say so.
+                // No mode recorded: the export's line is create-only, so
+                // it sets nothing on a directory that already exists, and
+                // the row has to say so.
                 let state = ownership_detail(vd)
                     .is_none()
-                    .then(|| MKDIR_FALLBACK_STATE.to_string());
+                    .then(|| CREATE_ONLY_STATE.to_string());
                 advisory_rows.push(unbacked_var_row(vd, rationale, state));
             }
             EffectiveBacking::Unresolved { creator, reason } => {

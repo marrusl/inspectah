@@ -265,8 +265,9 @@ fn stat_var_directory(
         warnings.push(Warning {
             inspector: "storage".to_string(),
             message: format!(
-                "Could not read ownership/mode for {}: \
-                 tmpfiles.d provisioning unavailable, falling back to mkdir",
+                "Could not read ownership/mode for {}: the export writes a \
+                 create-only tmpfiles.d line, so a new install makes it 0700 root:root \
+                 and an existing directory keeps its owner and mode",
                 path
             ),
             severity: Some(WarningSeverity::Warning),
@@ -1526,10 +1527,11 @@ mod tests {
         let (dirs, warnings) = discover_var_directories(&exec);
         assert_eq!(warnings.len(), 1, "stat failure should emit a warning");
         assert!(warnings[0].message.contains("/var/lib/missing"));
-        assert!(
-            warnings[0]
-                .message
-                .contains("tmpfiles.d provisioning unavailable")
+        assert_eq!(
+            warnings[0].message,
+            "Could not read ownership/mode for /var/lib/missing: the export writes a \
+             create-only tmpfiles.d line, so a new install makes it 0700 root:root and \
+             an existing directory keeps its owner and mode"
         );
         assert_eq!(dirs.len(), 1);
         let dir = &dirs[0];

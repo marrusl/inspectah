@@ -98,4 +98,4 @@ So a wrong owner or a fallback is fixed in the Containerfile and rebuilt before 
 
 ## Warnings
 
-- `Could not read ownership/mode for /var/lib/unread: tmpfiles.d provisioning unavailable, falling back to mkdir`
+- `Could not read ownership/mode for /var/lib/unread: the export writes a create-only tmpfiles.d line, so a new install makes it 0700 root:root and an existing directory keeps its owner and mode`

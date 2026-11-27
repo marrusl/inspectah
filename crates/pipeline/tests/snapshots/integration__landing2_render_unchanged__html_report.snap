@@ -746,7 +746,7 @@ expression: text
     
     <tr>
       <td>storage</td>
-      <td>Could not read ownership&#x2f;mode for &#x2f;var&#x2f;lib&#x2f;unread: tmpfiles.d provisioning unavailable, falling back to mkdir</td>
+      <td>Could not read ownership&#x2f;mode for &#x2f;var&#x2f;lib&#x2f;unread: the export writes a create-only tmpfiles.d line, so a new install makes it 0700 root:root and an existing directory keeps its owner and mode</td>
     </tr>
     
   </tbody>

@@ -14,7 +14,8 @@
 //! 10. Security & Access Control (SELinux, FIPS, PAM, audit)
 //! 11. Network (routes, hosts, proxy)
 //! 12. Secrets comments
-//!     12b. /var directory provisioning (tmpfiles.d + mkdir fallback)
+//!     12b. /var directory provisioning (tmpfiles.d; create-only lines for
+//!     directories whose ownership the scan could not read)
 //! 13. Epilogue (tmpfiles, RUN bootc container lint)
 
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
