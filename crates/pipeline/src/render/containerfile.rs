@@ -10977,6 +10977,53 @@ mod account_block_tests {
                 );
             }
 
+            /// A directory row names the layer that holds it first: a base
+            /// package, then a `COPY` before the packages, then an installed
+            /// package. A key directory an installed package also ships is
+            /// the early `COPY`'s, since that layer comes first; one a base
+            /// package ships stays the base's.
+            #[test]
+            fn earlier_copy_comes_before_an_installed_package() {
+                let mut host = based()
+                    .dir("/opt/custom/keys", root(), root(), 0o700)
+                    .dir("/etc/pki/vendor", root(), root(), 0o700)
+                    .ships("bind", &["/opt/custom/keys"])
+                    .ships("sudo", &["/etc/pki/vendor"]);
+                for path in [
+                    "/opt/custom/keys/signing-key.asc",
+                    "/etc/pki/vendor/key.asc",
+                ] {
+                    host.snap
+                        .rpm
+                        .as_mut()
+                        .expect("rpm")
+                        .gpg_keys
+                        .push(RepoFile {
+                            path: path.into(),
+                            content: "key-data".into(),
+                            disposition: FindingKind::included(),
+                            ..Default::default()
+                        });
+                }
+                let output = render(&host);
+                assert!(!output.contains(DIRS_HEADER), "{output}");
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![
+                        NoticeRow::FirstLayerDirectory {
+                            path: ExportPath::parse("/etc/pki/vendor").expect("path"),
+                            cause: FirstLayerCause::Held(DirectoryHolder::Base {
+                                package: "sudo".into(),
+                            }),
+                        },
+                        NoticeRow::FirstLayerDirectory {
+                            path: ExportPath::parse("/opt/custom/keys").expect("path"),
+                            cause: FirstLayerCause::EarlierCopy,
+                        },
+                    ]
+                );
+            }
+
             /// A `COPY` of a key directory makes only the directories its
             /// staged source holds. Below `/opt/vendor`, copied for its key,
             /// a planned directory that holds only unmanaged files is not in

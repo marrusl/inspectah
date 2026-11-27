@@ -1644,11 +1644,14 @@ impl<'a> Resolver<'a> {
         let mut planned: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
         let mut ancestors: BTreeSet<Destination> = BTreeSet::new();
         for (dest, dir) in dirs {
+            // The first layer to hold it decides: the base, then a
+            // `COPY` before the packages, then an installed package.
             let cause = match holders.shipped(&dest) {
-                Shipped::Held(holder) => Some(FirstLayerCause::Held(holder)),
-                Shipped::Unheld { .. } if early_copy_makes(&early, &dest) => {
-                    Some(FirstLayerCause::EarlierCopy)
+                Shipped::Held(holder @ DirectoryHolder::Base { .. }) => {
+                    Some(FirstLayerCause::Held(holder))
                 }
+                _ if early_copy_makes(&early, &dest) => Some(FirstLayerCause::EarlierCopy),
+                Shipped::Held(holder) => Some(FirstLayerCause::Held(holder)),
                 Shipped::Unheld { package } => {
                     self.row(NoticeRow::FirstLayerDirectory {
                         path: dir.path.clone(),
