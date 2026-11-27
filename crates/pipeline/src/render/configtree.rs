@@ -19,6 +19,7 @@ use inspectah_core::machine_state;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderError;
 use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
+use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::machine_state::MachineStateMember;
 use inspectah_core::types::nonrpm::{PayloadRedaction, UncheckedPayload, UnmanagedFile};
 use inspectah_core::types::units::{UNIT_TYPE_SUFFIXES, UnitName};
@@ -44,6 +45,13 @@ pub(crate) const FLATPAK_SERVICE: &str = "flatpak-provision.service";
 /// Where the export writes the kernel arguments it migrates from the
 /// host's cmdline (bootc's kargs.d).
 pub(crate) const KARGS_PATH: &str = "/usr/lib/bootc/kargs.d/inspectah-migrated.toml";
+
+/// Where the Containerfile's `COPY quadlet/` puts every quadlet unit
+/// the export carries, whatever directory the scan read it from.
+pub(crate) const QUADLET_DIR: &str = "/etc/containers/systemd";
+
+/// The export directory quadlet units are staged under, by file name.
+pub(crate) const QUADLET_STAGING_DIR: &str = "quadlet";
 
 /// The comment the kargs file opens with. Fixed text: nothing from the
 /// snapshot reaches a comment there.
@@ -532,19 +540,28 @@ impl Stager {
     }
 }
 
-/// Write `content` to `dir/name`, where `name` comes from the snapshot.
-/// `name` must be one ordinary component: an absolute name would replace
-/// `dir` in the join and `..` would leave it. A refused name is skipped
-/// with a warning; a write that fails is an error.
-fn write_named_file(dir: &Path, name: &str, content: &str) -> Result<(), RenderError> {
-    if !is_single_normal_component(name) {
-        eprintln!(
-            "inspectah: warning: skipping {} -- not a plain file name",
-            name.escape_debug()
-        );
-        return Ok(());
+/// The quadlet units the export stages, by the image path
+/// `COPY quadlet/` gives each: every included unit with content and a
+/// plain file name, at `QUADLET_DIR/<name>`. Two units with one name
+/// stage one file, the later one's, as the staged copy is written over.
+/// The ownership plan and the stager both read this.
+pub(crate) fn staged_quadlets(snap: &InspectionSnapshot) -> BTreeMap<Destination, &QuadletUnit> {
+    let mut staged = BTreeMap::new();
+    let Some(containers) = &snap.containers else {
+        return staged;
+    };
+    for u in &containers.quadlet_units {
+        if !u.disposition.is_included()
+            || u.content.is_empty()
+            || !is_single_normal_component(&u.name)
+        {
+            continue;
+        }
+        if let Ok(dest) = Destination::new(&format!("{QUADLET_DIR}/{}", u.name)) {
+            staged.insert(dest, u);
+        }
     }
-    write_staged(&dir.join(name), content)
+    staged
 }
 
 /// The file name a scheduled-task unit is staged under in
@@ -1364,11 +1381,34 @@ pub fn write_config_tree(
     // on a path rule.
 
     if let Some(ref containers) = snap.containers {
+        // Each quadlet unit carries host bytes, so it is staged at its
+        // planned mode like a config file (spec § 5.2).
         for u in &containers.quadlet_units {
-            if !u.disposition.is_included() || u.name.is_empty() || u.content.is_empty() {
-                continue;
+            if u.disposition.is_included()
+                && !u.name.is_empty()
+                && !u.content.is_empty()
+                && !is_single_normal_component(&u.name)
+            {
+                eprintln!(
+                    "inspectah: warning: skipping {} -- not a plain file name",
+                    u.name.escape_debug()
+                );
             }
-            write_named_file(&output_dir.join("quadlet"), &u.name, &u.content)?;
+        }
+        for (dest, u) in staged_quadlets(snap) {
+            let mode = modes
+                .get(dest.as_str())
+                .map_or(GENERATED_FILE_MODE, |m| u32::from(m.bits()));
+            let path = output_dir.join(QUADLET_STAGING_DIR).join(&u.name);
+            write_staged(&path, &u.content)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).map_err(
+                |e| {
+                    RenderError::Io(std::io::Error::new(
+                        e.kind(),
+                        format!("cannot stage {}: {e}", path.display()),
+                    ))
+                },
+            )?;
         }
 
         let included_flatpaks: Vec<_> = containers

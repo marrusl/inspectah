@@ -5,7 +5,8 @@
 //! `ownership` section or `VarDirectory.ownership` to decide output.
 //!
 //! The plan's input is the render's include set: every staged write
-//! whose kind stages host bytes, every included and not withheld
+//! whose kind stages host bytes, every staged quadlet unit, every
+//! included and not withheld
 //! unmanaged item outside `/srv`, every `Directory` record above one of
 //! those, the accounts the included tmpfiles.d fragments name, and the
 //! `/var` directories the export provisions. Each path's owner and group
@@ -30,7 +31,9 @@ use inspectah_core::types::storage::{
 };
 use inspectah_core::types::users::LocalUserDelivery;
 
-use super::configtree::{StagedFileKind, StagedWrites, staged_writes, unmanaged_file_withheld};
+use super::configtree::{
+    StagedFileKind, StagedWrites, staged_quadlets, staged_writes, unmanaged_file_withheld,
+};
 use super::containerfile::{EarlyCopies, early_copies};
 use super::safety::{AccountName, ExportPath};
 use super::unmanaged::UnmanagedDestination;
@@ -1016,6 +1019,16 @@ fn include_set<'a>(
             let carried = Carried::Content(record(&dest));
             set.insert(dest, carried);
         }
+    }
+    // A quadlet unit lands at `/etc/containers/systemd/<name>` whatever
+    // directory the scan read it from, and its `COPY` runs after the
+    // config tree's, so it is the image's file there. Its ownership is
+    // the record of the host file its bytes came from.
+    for (dest, unit) in staged_quadlets(snap) {
+        let found = Destination::new(&unit.path)
+            .ok()
+            .and_then(|source| record(&source));
+        set.insert(dest, Carried::Content(found));
     }
     let unmanaged = snap
         .unmanaged_files
@@ -3436,6 +3449,73 @@ mod tests {
         assert!(!is_planned(&plan, "/srv/data/x"));
         assert!(!is_planned(&plan, "/srv/data"));
         assert!(!is_planned(&plan, "/opt/app/current"));
+    }
+
+    /// A quadlet unit carries host bytes: it is planned at the path its
+    /// `COPY` puts it, `/etc/containers/systemd/<name>`, with the record
+    /// of the host file it was read from, and its recorded directory
+    /// above it. One read from a directory the scan records nothing for
+    /// fails closed, with its rows.
+    #[test]
+    fn quadlets_planned_at_their_image_path() {
+        use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
+        let unit = |path: &str, name: &str| QuadletUnit {
+            path: path.into(),
+            name: name.into(),
+            content: "[Container]\nImage=registry.example.com/app:1\n".into(),
+            disposition: FindingKind::included(),
+            ..Default::default()
+        };
+        let mut host = Host::new()
+            .system_user("appsvc", 985, named("appsvc", 985))
+            .system_group("appsvc", 985)
+            .dir(
+                "/etc/containers/systemd",
+                recorded(root(), named("appsvc", 985), 0o750),
+            )
+            .record(
+                "/etc/containers/systemd/app.container",
+                PathRecord::File {
+                    host: recorded(named("appsvc", 985), named("appsvc", 985), 0o600),
+                    clamp: None,
+                },
+            );
+        host.snap.containers = Some(ContainerSection {
+            quadlet_units: vec![
+                unit("etc/containers/systemd/app.container", "app.container"),
+                unit(
+                    "home/alice/.config/containers/systemd/web.container",
+                    "web.container",
+                ),
+            ],
+            ..Default::default()
+        });
+        let plan = host.plan();
+
+        let app = planned(&plan, "/etc/containers/systemd/app.container");
+        assert_eq!(app.kind, PlannedKind::File);
+        assert_eq!(app.owner, Subject::ByName(name("appsvc")));
+        assert_eq!(app.group, Subject::ByName(name("appsvc")));
+        assert_eq!(app.image_mode(), mode(0o600));
+        let dir = planned(&plan, "/etc/containers/systemd");
+        assert_eq!(dir.kind, PlannedKind::Directory);
+        assert_eq!(dir.image_mode(), mode(0o750));
+
+        let web = planned(&plan, "/etc/containers/systemd/web.container");
+        assert_eq!(web.image_mode(), mode(0o600));
+        assert!(
+            has_note(
+                web,
+                &subject_note(Namespace::User, FallbackCause::NotRecorded)
+            ),
+            "{:#?}",
+            web.notes
+        );
+        assert_eq!(
+            plan.staged_file_modes()
+                .get("/etc/containers/systemd/app.container"),
+            Some(&mode(0o600))
+        );
     }
 
     /// § 5.5: sticky on a regular file is dropped; on a directory it

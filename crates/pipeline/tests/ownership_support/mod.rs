@@ -27,6 +27,7 @@ use std::sync::atomic::AtomicBool;
 use inspectah_collect::accounts::index_host_accounts;
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::config::ConfigInspector;
+use inspectah_collect::inspectors::containers::ContainersInspector;
 use inspectah_collect::inspectors::nonrpm::scan_unmanaged_files;
 use inspectah_collect::inspectors::rpm::RpmInspector;
 use inspectah_collect::inspectors::storage::StorageInspector;
@@ -570,6 +571,7 @@ pub fn scan(host: &Host) -> InspectionSnapshot {
         })),
         Box::new(StorageInspector::new()),
         Box::new(UnitsInspector::new()),
+        Box::new(ContainersInspector::new()),
     ];
     let accounts = index_host_accounts(&screened);
     let ownership = OwnershipRecorder::new();
@@ -651,6 +653,10 @@ pub const JDOE: u32 = 70001;
 pub const DIRUSER: u32 = 70002;
 pub const ORPHAN: u32 = 4242;
 pub const ORPHAN_SETUID: u32 = 4243;
+
+/// The quadlet unit the main host runs its container from (T39).
+pub const QUADLET_PATH: &str = "/etc/containers/systemd/app.container";
+pub const QUADLET_UNIT: &str = "[Container]\nImage=registry.example.com/app:1\n";
 
 /// The `/etc` path `getcap` finds a capability on (T31).
 pub const CAPABILITY_PATH: &str = "/etc/app/capable";
@@ -847,7 +853,9 @@ pub fn main_host() -> Host {
         // T27: SSSD configuration at its host modes.
         .dir("/etc/sssd", 0o700, ROOT, ROOT)
         .file("/etc/sssd/sssd.conf", "[sssd]\n", 0o400, ROOT, ROOT)
-        .file("/etc/sssd/conf.d/a.conf", "[pam]\n", 0o600, ROOT, ROOT);
+        .file("/etc/sssd/conf.d/a.conf", "[pam]\n", 0o600, ROOT, ROOT)
+        // T39: a quadlet unit, staged apart from the config tree.
+        .file(QUADLET_PATH, QUADLET_UNIT, 0o600, APPSVC, APPSVC);
     host = host
         // T28: mixed subjects.
         .unmanaged("/opt/t28/local-named", 0o640, APPUSER, NAMED)

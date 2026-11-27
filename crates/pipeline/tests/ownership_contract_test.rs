@@ -478,6 +478,7 @@ const ROWS: &[(&str, Check)] = &[
     ("T36", t36),
     ("T37", t37),
     ("T38", t38),
+    ("T39", t39),
 ];
 
 /// Spec § 10.1, every row, over collector-produced snapshots.
@@ -1707,4 +1708,22 @@ fn t38(m: &Matrix) {
                 .contains(&format!("- user `{user}`: its primary group"))
         );
     }
+}
+
+/// T39: a quadlet unit carries host bytes: it stages and packs at its
+/// host mode under `quadlet/`, and the ownership block gives it the
+/// host's owner and group at the path its `COPY` puts it.
+fn t39(m: &Matrix) {
+    let e = m.main();
+    assert!(e.at("COPY quadlet/ /etc/containers/systemd/") < e.at("# === Ownership ==="));
+    assert_eq!(e.mode("quadlet/app.container"), 0o600);
+    assert_eq!(
+        e.members["quadlet/app.container"].1,
+        QUADLET_UNIT.as_bytes()
+    );
+    assert_eq!(e.chown(QUADLET_PATH).as_deref(), Some("appsvc:appsvc"));
+    let planned = e.planned(QUADLET_PATH);
+    assert_eq!(planned.owner, Subject::ByName(name("appsvc")));
+    assert_eq!(planned.image_mode(), mode(0o600));
+    assert!(planned.notes.is_empty(), "{:?}", planned.notes);
 }

@@ -10,7 +10,7 @@ use std::path::{Component, Path};
 use std::sync::LazyLock;
 use tar::Header;
 
-use super::configtree::validate_tarball_entry;
+use super::configtree::{QUADLET_STAGING_DIR, validate_tarball_entry};
 use super::unmanaged::{PAYLOAD_MODE_BITS, is_unmanaged_payload};
 
 /// Regex for unsafe filename characters — replaced during hostname sanitization.
@@ -52,9 +52,9 @@ fn output_stamp_at(hostname: &str, at: time::OffsetDateTime) -> String {
 }
 
 /// The export directories whose files are written with the mode the image
-/// file gets: the config tree's two roots. Unmanaged payloads are the
-/// third ([`is_unmanaged_payload`]).
-const MODE_CARRYING_ROOTS: [&str; 2] = ["config", "drop-ins"];
+/// file gets: the config tree's two roots and the quadlet units'.
+/// Unmanaged payloads are the fourth ([`is_unmanaged_payload`]).
+const MODE_CARRYING_ROOTS: [&str; 3] = ["config", "drop-ins", QUADLET_STAGING_DIR];
 
 /// Whether `rel`, a path relative to the export root, is a file a writer
 /// staged with the image file's mode: an unmanaged payload, or a file
@@ -318,8 +318,8 @@ mod tests {
         }
     }
 
-    /// A staged member (an unmanaged payload, a `config/` or `drop-ins/`
-    /// file) keeps its copy's permission bits, special bits dropped, and
+    /// A staged member (an unmanaged payload, a `config/`, `drop-ins/` or
+    /// `quadlet/` file) keeps its copy's permission bits, special bits dropped, and
     /// `inspectah build`'s extraction gives the build-context file that
     /// mode; every other file packs 0644, a sibling whose name only
     /// starts with `unmanaged` included.
@@ -339,6 +339,7 @@ mod tests {
                 0o640,
                 0o640,
             ),
+            ("quadlet/app.container", 0o600, 0o600),
             ("unmanaged-notes.txt", 0o600, 0o644),
             ("configuration.txt", 0o600, 0o644),
         ];
@@ -392,6 +393,7 @@ mod tests {
         use inspectah_core::snapshot::InspectionSnapshot;
         use inspectah_core::types::account_name::AccountName;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigSection, ConfigShadow};
+        use inspectah_core::types::containers::QuadletUnit;
         use inspectah_core::types::destination::Destination;
         use inspectah_core::types::finding::FindingKind;
         use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
@@ -555,6 +557,24 @@ mod tests {
                     });
                 self.owned(path, &root(), bits, None)
             }
+
+            /// A quadlet unit read from `path` and staged under
+            /// `quadlet/` by its file name.
+            fn quadlet(mut self, path: &str, bits: u16) -> Self {
+                let name = path.rsplit('/').next().expect("a file name");
+                self.snap
+                    .containers
+                    .get_or_insert_with(Default::default)
+                    .quadlet_units
+                    .push(QuadletUnit {
+                        path: path.into(),
+                        name: name.into(),
+                        content: "[Container]\nImage=registry.example.com/app:1\n".into(),
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                self.owned(path, &root(), bits, None)
+            }
         }
 
         /// Stage `snap` as the scan export does, with each unmanaged
@@ -657,7 +677,9 @@ mod tests {
                 .config("/etc/app/key's.conf", &root(), 0o040)
                 .config("/etc/app/zero's.conf", &root(), 0o000)
                 // An unrecorded host file
-                .entry("/etc/unrecorded.conf", "x = 1\n", None);
+                .entry("/etc/unrecorded.conf", "x = 1\n", None)
+                // A quadlet unit, staged apart from the config tree
+                .quadlet("/etc/containers/systemd/app.container", 0o600);
             if let Some(config) = host.snap.config.as_mut()
                 && let Some(sshd) = config
                     .files
@@ -699,6 +721,7 @@ mod tests {
                 ("config/etc/unrecorded.conf", 0o600),
                 ("config/etc/app/key's.conf", 0o040),
                 ("config/etc/app/zero's.conf", 0o000),
+                ("quadlet/app.container", 0o600),
             ];
             for (rel, expected) in cases {
                 let (member, uid, on_disk) = members
