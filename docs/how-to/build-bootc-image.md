@@ -78,6 +78,29 @@ The `bootc container lint` step at the end of the Containerfile reports a
 pass, skip, or warning count. Warnings do not fail the build. Here the lint
 passed 11 checks, skipped 1, and printed 2 warnings.
 
+#### Lint warnings to expect
+
+These warnings are expected on an inspectah export and need no change to
+the Containerfile:
+
+- **`sysusers`**, naming your local users, when local user delivery is
+  Image in refine. The users block writes them to `/etc/passwd` and
+  `/etc/group` and never mirrors them in `sysusers.d`, by design; see
+  [Known limitations](../reference/known-limitations.md). System accounts
+  the export creates are mirrored, so they do not appear here.
+- **`var-tmpfiles`** and **`nonempty-run-tmp`**, naming content that
+  packages leave under `/var`, `/run` or `/tmp` during the build, such as
+  `/var/lib/dnf` or `/run/rhsm`. The `/var` directories inspectah carries
+  are `d` lines in `/usr/lib/tmpfiles.d/inspectah-var.conf` and are not
+  listed.
+- **`nonempty-boot`** on RHEL 10.2, naming `efi` and `grub2` under
+  `/boot`. The export writes nothing there.
+
+Measured on RHEL 9.8 and RHEL 10.2 builds. A scan of a stock RHEL 10.2
+host also says, in the audit report's ownership notice, that `getfacl` is
+not installed, so ACLs were not checked. That note comes from the scan,
+not the lint: install `acl` on the source host to get the ACL list.
+
 ### RHEL subscription handling
 
 `inspectah build` automatically detects whether subscription certificates
