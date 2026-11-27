@@ -479,6 +479,7 @@ const ROWS: &[(&str, Check)] = &[
     ("T37", t37),
     ("T38", t38),
     ("T39", t39),
+    ("T40", t40),
 ];
 
 /// Spec § 10.1, every row, over collector-produced snapshots.
@@ -1726,4 +1727,21 @@ fn t39(m: &Matrix) {
     assert_eq!(planned.owner, Subject::ByName(name("appsvc")));
     assert_eq!(planned.image_mode(), mode(0o600));
     assert!(planned.notes.is_empty(), "{:?}", planned.notes);
+}
+
+/// T40: a recorded `0700` directory holding only an included link is
+/// made by the directory block at its host mode and set again by the
+/// ownership block; the link is recreated and never an operand.
+fn t40(m: &Matrix) {
+    let e = m.main();
+    assert!(matches!(e.record("/opt/t40"), PathRecord::Directory { .. }));
+    assert!(matches!(e.record("/opt/t40/current"), PathRecord::Symlink));
+    e.assert_directory_block_placed();
+    assert_eq!(
+        e.directory_set("/opt/t40"),
+        (Some("root:root".into()), Some("00700".into()))
+    );
+    assert_eq!(e.chmod("/opt/t40").as_deref(), Some("00700"));
+    assert!(!e.is_planned("/opt/t40/current"));
+    assert!(!e.block_names("/opt/t40/current"));
 }

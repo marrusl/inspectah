@@ -854,6 +854,9 @@ pub fn main_host() -> Host {
         .dir("/etc/sssd", 0o700, ROOT, ROOT)
         .file("/etc/sssd/sssd.conf", "[sssd]\n", 0o400, ROOT, ROOT)
         .file("/etc/sssd/conf.d/a.conf", "[pam]\n", 0o600, ROOT, ROOT)
+        // T40: a private directory that holds only an included link.
+        .dir("/opt/t40", 0o700, ROOT, ROOT)
+        .link("/opt/t40/current", "/opt/lib/x", ROOT, ROOT)
         // T39: a quadlet unit, staged apart from the config tree.
         .file(QUADLET_PATH, QUADLET_UNIT, 0o600, APPSVC, APPSVC);
     host = host

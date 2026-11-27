@@ -1038,15 +1038,18 @@ fn include_set<'a>(
             f.disposition.is_included()
                 && unmanaged_file_withheld(f).is_none()
                 && UnmanagedDestination::of(&f.path) == UnmanagedDestination::Image
-                && f.file_type != FileType::Symlink
         });
+    // Included links the export recreates: never planned, but the
+    // directories above one are carried like those above a file.
+    let mut links = Vec::new();
     for file in unmanaged {
         let Ok(dest) = Destination::new(&file.path) else {
             continue;
         };
         let found = record(&dest);
         // A link is recreated, never acted through.
-        if matches!(found, Some(PathRecord::Symlink)) {
+        if file.file_type == FileType::Symlink || matches!(found, Some(PathRecord::Symlink)) {
+            links.push(dest);
             continue;
         }
         set.entry(dest).or_insert(Carried::Unmanaged(found));
@@ -1056,7 +1059,7 @@ fn include_set<'a>(
         return set;
     };
     let mut ancestors = BTreeMap::new();
-    for dest in set.keys() {
+    for dest in set.keys().chain(&links) {
         let mut parent = dest.parent();
         while let Some(dir) = parent {
             if let Some(PathRecord::Directory { host, clamp }) = section.paths.get(&dir)
@@ -3449,6 +3452,33 @@ mod tests {
         assert!(!is_planned(&plan, "/srv/data/x"));
         assert!(!is_planned(&plan, "/srv/data"));
         assert!(!is_planned(&plan, "/opt/app/current"));
+    }
+
+    /// A recorded directory holding only an included link is planned, so
+    /// it is made at its host mode; the link itself is never planned. An
+    /// excluded link is no reason to plan the directory above it.
+    #[test]
+    fn link_only_directory_planned() {
+        let plan = Host::new()
+            .dir("/opt/private", recorded(root(), root(), 0o700))
+            .unmanaged_item("/opt/private/current", FileType::Symlink)
+            .record("/opt/private/current", PathRecord::Symlink)
+            .dir("/opt/skipped", recorded(root(), root(), 0o700))
+            .record("/opt/skipped/link", PathRecord::Symlink)
+            .plan();
+        let dir = planned(&plan, "/opt/private");
+        assert_eq!(dir.kind, PlannedKind::Directory);
+        assert_eq!(dir.image_mode(), mode(0o700));
+        assert!(!is_planned(&plan, "/opt/private/current"));
+        assert!(!is_planned(&plan, "/opt/skipped"));
+        assert!(
+            plan.directories
+                .entries
+                .iter()
+                .any(|e| e.path().as_str() == "/opt/private"),
+            "{:#?}",
+            plan.directories
+        );
     }
 
     /// A quadlet unit carries host bytes: it is planned at the path its
