@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`kickstart-suggestion.ks` names the scanned release**: the `#version=` header said `RHEL9` on every host; it now names the host's release, such as `RHEL10` or `F44`, and is left out when no release was recorded.
 - **`/var` parent directories keep their ownership**: when the scan found a directory under `/var/lib`, `/var/log` or `/var/cache` and a directory inside it, it kept only the inner one, so a parent such as `/var/lib/pgsql` owned by `postgres` with mode 0700 was provisioned as root. A parent whose owner, group or mode is not `0755 root:root` now gets its own line in the export's `/var` tmpfiles.d file, ahead of the directory inside it.
 - **Choosing a variant in fleet refine changes the exported file**: for a configuration file, drop-in or quadlet whose content differs across hosts, picking another variant and including the path still exported the most common one, and refine showed the chosen variant as excluded. The export now carries the variant you pick. Picking another variant of a language environment no longer keeps the first one included, and leaves environments of other ecosystems in the same directory as they were.
+- **No "Provide a .rpm" TODO for a package the export installs from its RPM**: the Containerfile asked for an RPM or a repository for a repo-less package that the same file installs from `repoless-packages/`. That TODO now appears only for a package the export does not install.
 
 ## [0.9.0-beta.8] - 2026-11-24
 

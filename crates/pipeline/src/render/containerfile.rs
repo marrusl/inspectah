@@ -1056,14 +1056,7 @@ fn packages_section_lines(
 
     // Packages
     let mut install_names = Vec::new();
-    let mut todo_lines = Vec::new();
     let mut refused_packages: Vec<String> = Vec::new();
-
-    for pkg in &rpm.packages_added {
-        if let Some(line) = manual_follow_up_line(pkg) {
-            todo_lines.push(line);
-        }
-    }
 
     let leaf_filter: Option<std::collections::HashSet<String>> = rpm
         .leaf_packages
@@ -1395,6 +1388,19 @@ fn packages_section_lines(
 
     lines.extend(not_carried_lines(snap));
 
+    // A package the export installs from its bundled RPM needs no
+    // follow-up: the TODO would ask for the RPM this file installs.
+    let bundled: std::collections::BTreeSet<(&str, &str)> = repoless
+        .local
+        .iter()
+        .map(|rpm| (rpm.package.0.as_str(), rpm.package.1.as_str()))
+        .collect();
+    let todo_lines: Vec<String> = rpm
+        .packages_added
+        .iter()
+        .filter(|pkg| !bundled.contains(&(pkg.name.as_str(), pkg.arch.as_str())))
+        .filter_map(manual_follow_up_line)
+        .collect();
     if !todo_lines.is_empty() {
         lines.push(String::new());
         lines.extend(section("Manual Follow-up Required", todo_lines));

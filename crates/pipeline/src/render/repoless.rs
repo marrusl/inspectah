@@ -571,6 +571,8 @@ fn comment_id(pkg: &PackageEntry) -> String {
 /// One RPM the export stages under `repoless-packages/` and installs from
 /// that file: a verified upload, or an included cached RPM.
 pub(crate) struct LocalRpm {
+    /// The package it installs, as `(name, arch)`.
+    pub package: (String, String),
     /// The staged basename, the only name its `COPY` and install carry.
     pub name: StagedName,
     /// The comments that say where the RPM came from.
@@ -692,6 +694,7 @@ fn uploaded_rpm(pkg: &PackageEntry, upload: &VerifiedUpload) -> LocalRpm {
         ));
     }
     LocalRpm {
+        package: (pkg.name.clone(), pkg.arch.clone()),
         name: upload.basename.clone(),
         notes,
     }
@@ -720,7 +723,11 @@ fn plan_cached(pkg: &PackageEntry, plan: &mut RepolessPlan) {
         notes.push(
             "# It was found in the local dnf cache. Updates must be managed manually.".into(),
         );
-        plan.local.push(LocalRpm { name, notes });
+        plan.local.push(LocalRpm {
+            package: (pkg.name.clone(), pkg.arch.clone()),
+            name,
+            notes,
+        });
     } else {
         plan.advice.extend(notes);
         plan.advice
@@ -809,6 +816,54 @@ mod tests {
                 .iter()
                 .any(|l| l == "    /tmp/custom-tool-1.2.3-1.el9.x86_64.rpm \\")
         );
+    }
+
+    /// A package the export installs from its bundled RPM gets no
+    /// "Provide a .rpm" TODO, whatever its recorded source: the same
+    /// Containerfile installs that RPM. A pre-excluded one, which the
+    /// export does not install, keeps it.
+    #[test]
+    fn bundled_rpm_install_gets_no_manual_todo() {
+        for (source_repo, state) in [
+            ("", PackageState::NoRepo),
+            ("@commandline", PackageState::Added),
+        ] {
+            let pkg = PackageEntry {
+                name: "custom-tool".into(),
+                version: "1.2.3".into(),
+                release: "1.el9".into(),
+                arch: "x86_64".into(),
+                source_repo: source_repo.into(),
+                state,
+                disposition: FindingKind::included(),
+                repoless_cached: true,
+                repoless_annotation: "No repo source — cached RPM bundled".into(),
+                ..Default::default()
+            };
+            let lines = repoless_rpm_lines(&test_snapshot_with_repoless(vec![pkg.clone()]), None);
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l == "    /tmp/custom-tool-1.2.3-1.el9.x86_64.rpm \\"),
+                "{source_repo:?}: {lines:#?}"
+            );
+            assert!(
+                !lines.iter().any(|l| l.starts_with("# TODO: 'custom-tool")),
+                "{source_repo:?}: {lines:#?}"
+            );
+
+            let excluded = PackageEntry {
+                disposition: FindingKind::excluded(),
+                ..pkg
+            };
+            let lines = repoless_rpm_lines(&test_snapshot_with_repoless(vec![excluded]), None);
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.starts_with("# TODO: 'custom-tool.x86_64' has no repository source")),
+                "{source_repo:?}: {lines:#?}"
+            );
+        }
     }
 
     #[test]
