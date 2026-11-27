@@ -14,9 +14,20 @@ The plan covers exactly what the render carries:
 - every `staged_writes(snap).writes` entry whose kind stages host bytes
   (`ConfigFile`, `RepoFile`, `GpgKey`, `FirewallZone`, `DropIn`), joined
   by `Destination` to `ownership.paths`;
+- every quadlet unit `staged_quadlets` lists, at the path `COPY quadlet/`
+  gives it (`/etc/containers/systemd/<name>`, whatever directory the scan
+  read it from), with the record at the host path its bytes came from
+  (`QuadletUnit.path`). One from a directory the scan records nothing
+  for (a home directory, `/usr/share/containers/systemd`) fails closed.
+  The plan and the stager read the same list, so a unit is staged at
+  its planned mode and two units with one name plan and stage the later
+  one;
 - every included, not withheld unmanaged item outside `/srv` that is not
   a symlink (a `/srv` finding belongs to the `/var` strategy);
-- every `Directory` record above one of those, and no other directory;
+- every `Directory` record above one of those or above an included,
+  not withheld unmanaged link, and no other directory. The link is never
+  planned, but a recorded `0700` directory that holds only a link would
+  otherwise be made by the unmanaged section's `mkdir -p` at `0755`;
 - the accounts the carried tmpfiles.d fragments name, line by line. A
   fragment the render writes (a staged `/etc` config fragment, refine
   edits included, or the staged target of an unmanaged link) is parsed
@@ -114,6 +125,14 @@ right after the users block, from the plan alone:
   caught.
 - **Then one `RUN`, in this order:** the link refusal, `chown -h` grouped
   by owner and group, directory `chmod`, then file `chmod`.
+- **The link refusal (`link_checked`) checks every directory above every
+  `chown` and `chmod` operand, down to below its carried root, and each
+  `chmod` operand itself.** `chown -h` acts on a final link but, like
+  `chmod` and `mkdir`, follows a link in any directory above its operand:
+  `[ ! -L ]` on `/opt/alias/private` passes when `/opt/alias` is the link.
+  The carried roots (`CARRIED_ROOTS`) are the base's and are not checked;
+  a path under none is checked up to `/`. A link there stops the build,
+  since only the build can see the image; there is no render-time row.
 - **`chown` before `chmod`, always.** `chown` by root clears setuid and
   setgid, so a special bit reaches the image only through a `chmod` after
   the `chown`. Never stage it: the staged mode stays `& 0o777`.
@@ -136,8 +155,11 @@ right after the users block, from the plan alone:
   keeps a directory's setuid and setgid under a four-digit mode, so
   `chmod 0700` on a base directory at `2770` leaves `2700`. Files stay
   four digits; `Mode`'s serialization is unchanged.
-- **No `chown` when both subjects are `root` in the image**, `Root` or a
-  fallback: the `COPY` already made them `root:root`.
+- **A file whose subjects are both `root` in the image gets no `chown`**,
+  `Root` or a fallback: its `COPY` writes it `root:root`. **Every planned
+  directory gets one, `root:root` included**: a package or base
+  directory the export copies only a file into keeps its owner, and the
+  `chmod` would then set the planned mode on the wrong owner.
 - A `RefusedPath` row is a `# FIXME:` through `sanitize_for_comment`;
   no command names the path.
 
@@ -177,7 +199,10 @@ owner and mode, in one `RUN` of their own, from the plan's
   for whether the image installs it. A base package's directory keeps
   the base's metadata whatever a later layer does, and an installed
   package's already exists: both are left to the package with a `Held`
-  row and keep their ownership block lines.
+  row and keep their ownership block lines. A row names the first layer
+  that holds the directory: a base package, then an early `COPY`
+  (`EarlierCopy`), then an installed package, so a key directory an
+  installed package also ships reads as the `COPY`'s.
 - **Presence of the rest is decided at build time.** RPM data cannot
   prove the base lacks a directory (a base directory no package owns
   reads as unheld). So each planned directory in the block is
@@ -196,9 +221,10 @@ owner and mode, in one `RUN` of their own, from the plan's
   parent takes the parent's group and its setgid bit; only the explicit
   `chown -h root:root` and `chmod 00NNN` clear them. `BlockAccount::Root`
   exists for this, so no subject is ever left out of the `chown`.
-- **The link refusal covers planned directories only**, the `chmod`
-  operands: a base may hold an ancestor as a link, which `[ -e ]`
-  follows, and that should not stop the build.
+- **The link refusal covers every directory the block makes and every
+  directory above one**, down to below the carried root: `mkdir`,
+  `chown -h` and `chmod` follow a link above their operand, so a base or
+  package that holds such a directory as a link stops the build.
 - **Accounts:** the accounts block has run, so a name it or the base
   holds resolves. A `ByNumber` subject is written by number. A local
   account the users block creates (`Image`) does not exist yet: it is

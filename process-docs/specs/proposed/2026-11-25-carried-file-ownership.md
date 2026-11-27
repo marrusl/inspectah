@@ -493,8 +493,9 @@ A new `crates/pipeline/src/render/ownership.rs` builds one `OwnershipPlan` per r
 **Input is the render's include set**, the same set the `COPY` and `ln` lines take:
 
 - every write in `staged_writes(snap).writes` (`configtree.rs:938`) whose kind stages host bytes (`ConfigFile`, `RepoFile`, `GpgKey`, `FirewallZone`, `DropIn`), joined by destination to `ownership.paths`. A host-byte write with no record is `Unknown` with the reason "not recorded": it fails closed.
+- every quadlet unit the export stages (`staged_quadlets`, `render/configtree.rs`), at the path `COPY quadlet/` gives it, `/etc/containers/systemd/<name>`, with the record of the host file its bytes were read from. A unit from a directory the scan records nothing for (a user's home, `/usr/share/containers/systemd`) fails closed the same way.
 - every included, not withheld unmanaged item outside `/srv` (findings under `/srv`, a link into `/var` on both bases, go to the `/var` strategy, `included_var_srv_paths`, `render/unmanaged.rs`).
-- every `Directory` or `Symlink` record above a path already in the set, and no other.
+- every `Directory` or `Symlink` record above a path already in the set or above an included unmanaged link, and no other. A link itself is never planned, but a directory that holds only a link is carried like one above a file.
 - accounts from included tmpfiles fragments only.
 - the users section and § 0's switch, read through `ProvisioningDelivery` and `ContainerfileUserPlan` below; `storage.var_directories` (§ 5.6).
 
@@ -648,7 +649,7 @@ Any pair is valid: `chown -h 1001:named`, `chown -h root:1001`, `chown -h appsvc
 
 ### 5.2 Mode: staged, not commanded
 
-A file's permission bits reach the image through the staged tree, as unmanaged payloads already do: `COPY` gives the image file the build-context file's mode. The staged mode is the plan's `mode & 0o777`, which already holds the clamp and § 5.4's fallback narrowing. This covers every carried `/etc` file, including the RPM-owned modified ones (`sshd_config` at `0600` stays `0600`), and it adds no Containerfile lines for the common root-owned case.
+A file's permission bits reach the image through the staged tree, as unmanaged payloads already do: `COPY` gives the image file the build-context file's mode. The staged mode is the plan's `mode & 0o777`, which already holds the clamp and § 5.4's fallback narrowing. This covers every carried `/etc` file, including the RPM-owned modified ones (`sshd_config` at `0600` stays `0600`), and every quadlet unit, staged under `quadlet/`, and it adds no Containerfile lines for the common root-owned case.
 
 - **The tarball** (`render/tarball.rs`) writes each staged member with the plan's mode, owner uid 0. Members stay owned by uid 0: a root operator running plain `tar x` would otherwise chown files to host ids that mean other accounts on the workstation (*inferred*).
 - **Both export paths stage the tree** (skill `export-paths-stage-different-trees`): the CLI tarball and the refine download each set the mode on the staged file, and `build/extract.rs` keeps every member's mode, not only unmanaged payloads', masked with `0o777`. The guard fixture in that skill gains a `0600` config file.
@@ -704,7 +705,7 @@ RUN if ! getent group appsvc >/dev/null; then \
 # Carried directories, made with their owner and mode before any COPY
 # writes into them: a deployed bootc host keeps a directory's owner and
 # mode from the first image layer that holds it.
-RUN for p in /etc/appsvc /opt/app/lost; do \
+RUN for p in /etc/appsvc /opt/app /opt/app/lost; do \
       [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
     done \
  && if [ -e /etc/appsvc ]; then \
@@ -723,10 +724,12 @@ RUN for p in /etc/appsvc /opt/app/lost; do \
 - **Which directories.** The render cannot see the base image, so it decides what it can from the scan's RPM data: `rpm.file_ownership` names the package, `rpm.baseline_package_names` says whether the base ships it, and the export's install set whether the image does. A directory a base package or an installed package ships is left to that package. Every other planned directory is in the block, which decides presence at build time: one the image already holds is named in the build output and left alone, and one it lacks is made and set. Each such directory gets a conditional row (§ 5.8): if the base image already holds it, a deployed host keeps the base's owner and mode.
 - **After the packages**, so the block claims no package's directory: an early `mkdir` of bind's `/etc/named` froze it at the early mode on a deployed host, against the package's (measured on RHEL 10.2).
 - **Copies before the packages.** The repository `COPY` and the GPG key `COPY` lines run before the packages and stay there. The plan records what they write, from the same decisions the packages block renders: a planned directory one of them makes first, as its destination, as a parent of it, or as a directory the copied staging tree holds, is left out of the block and gets a row (one below a copied tree that only a later `COPY` writes into is the block's), since a deployed host keeps that `COPY`'s `0755 root:root`.
+- **A row names the first layer that holds the directory:** a base package, then a `COPY` before the packages, then an installed package. A directory an installed package ships and an early `COPY` makes first keeps the `COPY`'s metadata.
 - **Parents first, never `mkdir -p`.** Each missing ancestor up to the nearest one a base package ships is made explicitly, only when missing, at `0755 root:root`: a parent with no record had that on the host.
 - **Every directory the block makes gets `chown -h` and a five-digit `chmod`**, `root:root` included: a directory made under a setgid parent takes the parent's group and its setgid bit, and only these two lines clear them.
 - **Accounts resolve here.** The accounts block has run; a provisioned or directory account is written by number, and a local account the users block creates later by the id that block gives it, or `root` with a row when it gives none.
 - **The ownership block still sets every planned directory**, since a `COPY` resets an existing directory's mode in the image (§ 10.2 R3), so the image is right whichever layer made the directory.
+- **The link refusal checks every directory the block makes and every directory above one**, down to below its carried root (`/etc`, `/opt`, `/usr/local`, the base's and not checked): `mkdir`, `chown -h` and `chmod` all follow a link in a directory above their operand, so a link anywhere there stops the build.
 - A planned directory whose path the token set refuses is a `# FIXME:` here and is not made.
 
 **Sysusers block.** One `RUN` after the packages block. The mirror is pruned by namespace and name: its `g n` line goes when another file declares `g n`, or `u n` with no `:` in the id field (which implies the same-named group); its `u n` line goes only when another file declares `u n`. A package that declares only `g appsvc` therefore leaves the mirror's `u appsvc` in place.
@@ -739,9 +742,34 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
       mv "$f" "$m"; \
       set -- /usr/lib/sysusers.d/*.conf; [ -e "$1" ] || set --; \
       awk -v m="$m" ' \
-        FILENAME != m && $1 == "u" { u[$2] = 1; if ($3 !~ /:/) g[$2] = 1 } \
-        FILENAME != m && $1 == "g" { g[$2] = 1 } \
-        FILENAME == m && !(($1 == "u" && ($2 in u)) || ($1 == "g" && ($2 in g))) \
+        BEGIN { bs = sprintf("%c", 92); dq = sprintf("%c", 34); sq = sprintf("%c", 39); tab = sprintf("%c", 9); cr = sprintf("%c", 13) } \
+        function fields(s,    i, n, c, q, inf) { \
+          n = 0; inf = 0; i = 1; \
+          while (i <= length(s)) { \
+            c = substr(s, i, 1); \
+            if (c == " " || c == tab || c == cr) { if (inf) { E[n] = i - 1; inf = 0 }; i++; continue }; \
+            if (!inf) { n++; F[n] = ""; S[n] = i; inf = 1 }; \
+            if (c == bs) { if (i == length(s)) return -1; F[n] = F[n] substr(s, i + 1, 1); i += 2; continue }; \
+            if (c == dq || c == sq) { \
+              q = c; i++; \
+              while (1) { \
+                if (i > length(s)) return -1; \
+                c = substr(s, i, 1); \
+                if (c == q) { i++; break }; \
+                if (c == bs) { if (i == length(s)) return -1; F[n] = F[n] substr(s, i + 1, 1); i += 2; continue }; \
+                F[n] = F[n] c; i++ \
+              }; \
+              continue \
+            }; \
+            F[n] = F[n] c; i++ \
+          }; \
+          if (inf) E[n] = length(s); \
+          return n \
+        } \
+        { n = fields($0); if (n > 0 && substr($0, S[1], 1) == "#") n = 0; t = (n >= 1 ? F[1] : ""); isu = (t == "u" || t == "u!") } \
+        FILENAME != m && n >= 2 && isu { u[F[2]] = 1; if (n < 3 || index(F[3], ":") == 0) g[F[2]] = 1 } \
+        FILENAME != m && n >= 2 && t == "g" { g[F[2]] = 1 } \
+        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u)) || (t == "g" && (F[2] in g)))) \
       ' "$@" "$m" > "$f" \
         || { echo "inspectah: could not prune $f" >&2; exit 1; }; \
       rm -f "$m"; \
@@ -749,12 +777,12 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
     fi
 ```
 
-The mirror is moved out of the directory first, so the glob lists only the other files and the mirror is read last, after every declaration is collected. No account name is written into this `RUN`; the mirror holds only the accounts block's own lines. What survives keeps `bootc container lint`'s `sysusers` check quiet for those names, and puts an account back on the first boot of a new image on a host whose locally modified `/etc/passwd` lacks it, which a later image adding the account would otherwise never reach. `useradd` in the build, not `systemd-sysusers`, creates the account: `systemd-sysusers` silently takes another id when the requested one is used, which would break rule 10. Decision 13.8.
+Both programs read a line's fields the way the scan's `sysusers_fields` does and `systemd-sysusers` does (`extract_first_word` with `EXTRACT_UNQUOTE`): `fields` unquotes each `"..."` or `'...'` run, takes the character after a backslash as it is, and refuses a line with an unterminated quote or a trailing backslash, which then declares nothing and is copied unchanged. `u!` is a user line like `u`. The quote and backslash characters come from `sprintf`, so the program text holds none, and the program is POSIX `awk`, run by BSD `awk` and `gawk` alike. The mirror is moved out of the directory first, so the glob lists only the other files and the mirror is read last, after every declaration is collected. No account name is written into this `RUN`; the mirror holds only the accounts block's own lines. What survives keeps `bootc container lint`'s `sysusers` check quiet for those names, and puts an account back on the first boot of a new image on a host whose locally modified `/etc/passwd` lacks it, which a later image adding the account would otherwise never reach. `useradd` in the build, not `systemd-sysusers`, creates the account: `systemd-sysusers` silently takes another id when the requested one is used, which would break rule 10. Decision 13.8.
 
 **Package overrides.** An account the accounts block plans whose `declared_by` is `Unpinned`, user or implied group, would get a different id from the package's own line at boot on a host whose `/etc/passwd` or `/etc/group` lacks it, while the image's files are owned at the image's id. The same `RUN` writes one override per package file, at `/etc/sysusers.d/<the package's file name>`: the package's file, read once, with every planned account it declares pinned in one pass, every other line unchanged.
 
 - **The replacements** are one per planned account whose declaration is `Unpinned`, grouped by the declaring file and keyed by namespace and name, with the ids read from the image after packages. A pinned declaration is left as the package wrote it.
-- **A `u` line** for a planned user gets its uid part set to the image's uid: the whole id field when it has no `:` (`-`, a path, or any other form), the part before `:` otherwise, keeping `:<group>`.
+- **A `u` or `u!` line** for a planned user gets its uid part set to the image's uid: the whole id field when it has no `:` (`-`, a path, or any other form), the part before `:` otherwise, keeping `:<group>`.
 - **A `g` line** for a planned group gets its id field set to the image's gid.
 - **A planned group the file implies but does not declare** (a `u` line with no `:` and no `g` line for the name) gets a `g <name> <gid>` line appended. `systemd-sysusers` processes groups before users and a `u` line takes a queued same-named group's gid, so the pair pins both (image-mode review, systemd `v252` and `v257`). Writing `u <name> <uid>:<gid>` alone would not do it: `sysusers.d(5)` requires that group to exist or be created explicitly.
 
@@ -766,10 +794,17 @@ The mirror is moved out of the directory first, so the glob lists only the other
         || { echo "inspectah: appsvc.conf override: an account is missing from the image" >&2; exit 1; }; \
       mkdir -p /etc/sysusers.d; \
       awk -v users="appsvc=$u1 appwork=$u2" -v groups="appsvc=$g1" ' \
+        <the BEGIN, fields() and parse lines of the prune program above> \
         BEGIN { nu = split(users, a, " "); for (i = 1; i <= nu; i++) { split(a[i], kv, "="); u[kv[1]] = kv[2] }; \
                 ng = split(groups, b, " "); for (i = 1; i <= ng; i++) { split(b[i], kv, "="); g[kv[1]] = kv[2]; order[i] = kv[1] } } \
-        $1 == "u" && ($2 in u) { c = index($3, ":"); $3 = (c == 0 ? u[$2] : u[$2] substr($3, c)) } \
-        $1 == "g" && ($2 in g) { $3 = g[$2]; seen[$2] = 1 } \
+        function word(v,    i, c, w) { \
+          if (v != "" && index(v, " ") == 0 && index(v, tab) == 0 && index(v, dq) == 0 && index(v, sq) == 0 && index(v, bs) == 0) return v; \
+          w = dq; for (i = 1; i <= length(v); i++) { c = substr(v, i, 1); if (c == dq || c == bs) w = w bs; w = w c }; \
+          return w dq \
+        } \
+        function put(v) { if (n >= 3) $0 = substr($0, 1, S[3] - 1) word(v) substr($0, E[3] + 1); else $0 = $0 " " word(v) } \
+        n >= 2 && isu && (F[2] in u) { v = (n >= 3 ? F[3] : "-"); c = index(v, ":"); put(c == 0 ? u[F[2]] : u[F[2]] substr(v, c)) } \
+        n >= 2 && t == "g" && (F[2] in g) { put(g[F[2]]); seen[F[2]] = 1 } \
         { print } \
         END { for (i = 1; i <= ng; i++) if (!(order[i] in seen)) print "g", order[i], g[order[i]] } \
       ' /usr/lib/sysusers.d/appsvc.conf > /etc/sysusers.d/appsvc.conf \
@@ -777,7 +812,7 @@ The mirror is moved out of the directory first, so the glob lists only the other
     fi
 ```
 
-The `mkdir -p` is there because the RHEL 9 and RHEL 10 `systemd` packages do not ship `/etc/sysusers.d` (measured on `ubi9` and `ubi10` builds, systemd `v252` and `v257`; R12 confirms it on `rhel-bootc`). File names are `SysusersFileName`s and account names `AccountName`s, so neither can leave its operand. A declaration whose file is `SysusersFile::Refused` gets no override and a row saying the id is not pinned on hosts that lack the account. Assigning `$3` rejoins the fields with single spaces; `systemd-sysusers` splits on whitespace and reads a quoted GECOS as one field, so only runs of spaces inside a quoted GECOS change, which is cosmetic.
+The `mkdir -p` is there because the RHEL 9 and RHEL 10 `systemd` packages do not ship `/etc/sysusers.d` (measured on `ubi9` and `ubi10` builds, systemd `v252` and `v257`; R12 confirms it on `rhel-bootc`). File names are `SysusersFileName`s and account names `AccountName`s, so neither can leave its operand. A declaration whose file is `SysusersFile::Refused` gets no override and a row saying the id is not pinned on hosts that lack the account. The id field is replaced in place (`put`, from where `fields` found it), so every other byte of the line is kept: `u appsvc "-:appsvc" ...` becomes `u appsvc 985:appsvc ...`. A replacement holding a blank, a quote or a backslash is written double-quoted.
 
 **What the override is.** A same-named file in `/etc/sysusers.d` replaces the `/usr/lib/sysusers.d` one whole: `systemd-sysusers` lists `CONF_PATHS` in the order `/etc`, `/run`, `/usr/local/lib`, `/usr/lib` and skips any later file whose name it has seen ("Skipping overridden file" in `conf-files.c`), at systemd `v252` (RHEL 9) and `v257` (RHEL 10), and `sysusers.d(5)` says so at both (image-mode review; § 12 Q7). So the override is a whole-file replacement of the package's file, current as of the build. It is regenerated from the package's current file on every build, so a package update reaches it at the next build, and it lands in the image's `/etc` as a file the host has not modified, so it follows later images. On a host where someone edits it, it stops following the image (rule 9) and from then on masks every later change to the package's own file, not only the id: new accounts, memberships, a changed home. Each override is a notice row that says this. A host-side fix was rejected: editing `/etc` on hosts freezes those files against later images (rule 9). Decision 13.10.
 
@@ -805,10 +840,11 @@ The name check catches a package that creates an account with a local user's nam
 # Owner, group and special bits from the source host. Fix ownership here
 # and rebuild: on a deployed host a chown freezes an /etc file against
 # every later image, and /opt and /usr/local are read-only.
-RUN for p in /etc/appsvc /etc/sudoers.d /opt/appsvc/bin/helper; do \
+RUN for p in /etc/appsvc /etc/sudoers.d /opt/appsvc /opt/appsvc/bin /opt/appsvc/bin/helper /opt/tools; do \
       [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
     done \
  && chown -h root:named /etc/named.conf /etc/rndc.key \
+ && chown -h root:root /etc/sudoers.d \
  && chown -h appsvc:appsvc /etc/appsvc /etc/appsvc/secret.conf /opt/appsvc \
  && chown -h appsvc:appgrp /opt/appsvc/bin/helper \
  && chown -h 1001:1001 /opt/tools/report.sh \
@@ -816,9 +852,9 @@ RUN for p in /etc/appsvc /etc/sudoers.d /opt/appsvc/bin/helper; do \
  && chmod 4750 /opt/appsvc/bin/helper
 ```
 
-- **Links are never acted through.** The plan has no symlink kind (§ 5.1), so no carried link is an operand. Every `chown` is `chown -h`, which acts on a link itself and is identical for files and directories, so a path that is a link in the image but was not on the host cannot redirect it. `chmod` has no `-h`, so the refusal stops the build instead. Paths are written without a trailing `/`, which would resolve a link.
+- **Links are never acted through.** The plan has no symlink kind (§ 5.1), so no carried link is an operand. Every `chown` is `chown -h`, which acts on a link itself and is identical for files and directories, so a path that is a link in the image but was not on the host cannot redirect it. `chmod` has no `-h`, so the refusal stops the build instead. Both `chown -h` and `chmod` follow a link in a directory above their operand, so the refusal also checks every directory above every `chown` and `chmod` operand, down to below its carried root. Paths are written without a trailing `/`, which would resolve a link.
 - **A directory's mode is written in five digits** (`00750`, `02775`, `01777`), a file's in four: GNU `chmod` keeps a directory's setuid and setgid under a four-digit numeric mode, so `chmod 0700` would leave a base directory at `2700`; the leading `0` clears them.
-- `chown` fails the build when a name does not resolve, which is rule 3's failure with no extra code: the message is `chown`'s own and names the account. No `chown` line exists for a path whose subjects are both `Root`.
+- `chown` fails the build when a name does not resolve, which is rule 3's failure with no extra code: the message is `chown`'s own and names the account. A file whose subjects are both `root` in the image gets no `chown`, since its `COPY` writes it `root:root`. Every planned directory gets one, `root:root` and fallback pairs included: a directory a package or the base made keeps its owner when the export copies only a file into it.
 - Paths are `ExportPath`s; a path the token set refuses gets a `# FIXME:` line, through `sanitize_for_comment` (`render/language_packages.rs:168`) as the users block does, and a fallback row.
 
 Every path the ownership block names is image content: `/etc` (whose image copy becomes the `/usr/etc` default the merge compares against), and `/opt` and `/usr/local`, plain image directories on both RHEL bootc bases, replaced on every update and read-only at runtime. `BASE_IMAGE_DIRECTORIES` (`render/selinux.rs:38-42`) lists `/opt`, and its comment covers `/usr/local` under `/usr`; the sysctl spec (`process-docs/specs/implemented/2026-11-11-sysctl-carry-source-files.md`) records the layout with its sources.
@@ -1019,6 +1055,8 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | T36 | § 0: `Provisioning` and `Image` | kickstart and blueprint hold every local user under both; the users block exists only under `Image`, with its warning; a user's `include: false` is ignored on a single host; `Image` with `preserve` adds the hash notice |
 | T37 | Local `app user` home `/home/app user` (refused) owning a file; in an aggregate, local `appuser` excluded with its file included; a local user with no recorded uid | each `Fallback(NotDelivered)` with `Refused`, `Excluded` and `NoFixedId`; `chown` falls back to `root`; no guard; rows; `ProvisioningDelivery` matches the `# FIXME:` and directive lines the kickstart and blueprint render |
 | T38 | System user `appsvc` whose primary group `appgrp` (system, gid 990) no carried path names; a system user whose primary group is a custom local group; one whose primary group is a directory group | `appgrp` gets a `groupadd -r -g 990` entry before `useradd -g appgrp`; the second and third are `Fallback(Uncreatable)` with `PrimaryGroupLocal` and `PrimaryGroupDirectory`, no `useradd`, rows |
+| T39 | A quadlet unit `/etc/containers/systemd/app.container 0600 appsvc:appsvc` | planned at that path from its host record; staged and packed `0600` under `quadlet/`; `chown -h appsvc:appsvc` after `COPY quadlet/`; a unit with no record falls back to `0600 root:root` with rows |
+| T40 | A recorded `0700` directory `/opt/t40` holding only an included unmanaged link | the directory planned and made `root:root 00700` by the directory block and set again by the ownership block; the link recreated, never an operand |
 
 ### 10.2 Real-host checks
 

@@ -137,8 +137,9 @@ then carried, never re-derived:
    `PlannedPath::chmod_restores` holds, the same test the ownership
    block renders its `chmod` from; a refused path, which no `chmod` can
    name, stages at its exact mode, `0000` included. `write_config_tree`
-   (`render/configtree.rs`) stages each config-tree write with it, or
-   0644 for generated content the plan has no entry for.
+   (`render/configtree.rs`) stages each config-tree write and each
+   quadlet unit under `quadlet/` (`staged_quadlets`) with it, or 0644
+   for generated content the plan has no entry for.
    `bundle_unmanaged_files` (`render/unmanaged.rs`) stages each payload
    copied from the host with it through `PayloadModes`; a payload the
    plan does not cover (a `/srv` finding, which no `COPY` carries) keeps
@@ -146,12 +147,12 @@ then carried, never re-derived:
    mode is never what ships when the plan has an answer.
 2. **Packed** by `create_tarball` (`render/tarball.rs`) from the on-disk
    mode, masked with `PAYLOAD_MODE_BITS`, for regular files under
-   `unmanaged/`, `config/` and `drop-ins/` (`is_staged_member`, compared
+   `unmanaged/`, `config/`, `drop-ins/` and `quadlet/` (`is_staged_member`, compared
    by component), every member owned by uid 0. A staged file with no
    owner read bit is read under a temporary `u+r` and its mode put back
    (`read_member`), so a packer not running as root can pack it.
-   Everything else packs 0644. **A writer that puts a file under `config/` or `drop-ins/` sets
-   its mode**, or the operator's umask reaches the image:
+   Everything else packs 0644. **A writer that puts a file under `config/`, `drop-ins/` or
+   `quadlet/` sets its mode**, or the operator's umask reaches the image:
    `write_tmpfiles_conf` sets 0644 on the `/var` fragment for this
    reason.
 3. **Re-staged** by refine's `extract_payload_dirs_with_budget`

@@ -94,6 +94,21 @@ never re-derive which accounts to create in the renderer.
   host has (BSD awk on macOS), with a stub `getent` first on `PATH`. Keep
   them to POSIX features. A `RUN` is folded onto one line before `sh`
   sees it, so the tests fold continuations the same way before running.
+- **Both programs read fields as the scan does.** The scan's
+  `sysusers_fields` (`crates/collect/src/accounts.rs`) unquotes `"..."`
+  and `'...'` runs and backslash escapes, refuses an unterminated quote,
+  and takes `u!` as a user line. The programs share one `awk` parser
+  (`SYSUSERS_FIELDS_AWK` in `render/containerfile.rs`) that does the
+  same, so `u "appsvc" -`, `u! appsvc -` and `u appsvc "-:appsvc"` are
+  pinned and pruned like their bare forms. Raw `$2` and `$3` saw
+  `"appsvc"` and `"-:appsvc"` and either missed the account or wrote
+  `975:appsvc"`. The override replaces the id field in place, so the
+  rest of the line keeps its bytes. The quote and backslash characters
+  come from `sprintf("%c", ...)`: the program sits inside a single-quoted
+  `sh` word in a `RUN`, so it can hold no `'`, and holding no `"` or `\`
+  in it avoids every escaping layer. Keep the two parsers in step:
+  `t17_programs_read_fields_as_the_scanner_does` collects each form with
+  the scan's index and runs the rendered block on it.
 - **Home and shell** are `ExportPath`s; one that refuses falls back to
   `/` and `/sbin/nologin`.
 
