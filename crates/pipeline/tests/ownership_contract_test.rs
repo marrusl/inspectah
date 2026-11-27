@@ -569,7 +569,8 @@ fn t3(m: &Matrix) {
 }
 
 /// T4: `stat` failing on a file and a directory: `Unknown`; `root:root`
-/// `0600` and `0700`; rows; never `0644`.
+/// `0600` and `0700`, the directory with an explicit `chown -h`; rows;
+/// never `0644`.
 fn t4(m: &Matrix) {
     let e = m.main();
     for path in ["/etc/t4-unread.conf", "/etc/t4-dir"] {
@@ -581,11 +582,14 @@ fn t4(m: &Matrix) {
             matches!(host, Ownership::Unknown { .. }),
             "{path}: {host:?}"
         );
-        assert_eq!(e.chown(path), None, "{path}");
         let planned = e.planned(path);
         assert_eq!(planned.owner, Subject::Fallback(FallbackCause::StatFailed));
         assert_eq!(planned.group, Subject::Fallback(FallbackCause::StatFailed));
     }
+    // A file's COPY writes it root:root; a directory is chowned
+    // explicitly, so an image directory another layer made is reset.
+    assert_eq!(e.chown("/etc/t4-unread.conf"), None);
+    assert_eq!(e.chown("/etc/t4-dir").as_deref(), Some("root:root"));
     assert_eq!(e.mode("config/etc/t4-unread.conf"), 0o600);
     assert_eq!(e.chmod("/etc/t4-unread.conf"), None);
     assert_eq!(e.chmod("/etc/t4-dir").as_deref(), Some("00700"));

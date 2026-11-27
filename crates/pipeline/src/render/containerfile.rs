@@ -3038,7 +3038,7 @@ const OWNERSHIP_COMMENT: [&str; 3] = [
 const DIRECTORY_MODE_PREFIX: &str = "0";
 
 /// A subject's field in `chown -h <owner>:<group>`; `None` when the image
-/// gets `root` for it, which needs no `chown`.
+/// gets `root` for it.
 fn chown_field(subject: &Subject) -> Option<String> {
     match subject {
         Subject::Root | Subject::Fallback(_) => None,
@@ -3214,9 +3214,13 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         ));
     }
 
+    // A file's `COPY` writes it `root:root`, so a root file needs no
+    // `chown`. Every planned directory gets one, `root:root` included: a
+    // directory a package or the base made keeps its owner when the
+    // export copies only a file into it.
     let chowns = group_paths(plan.paths.iter().filter_map(|p| {
         let (owner, group) = (chown_field(&p.owner), chown_field(&p.group));
-        if owner.is_none() && group.is_none() {
+        if owner.is_none() && group.is_none() && p.kind == PlannedKind::File {
             return None;
         }
         let root = || "root".to_string();
@@ -10174,9 +10178,55 @@ mod account_block_tests {
                 "a directory mode is five digits: {joined}"
             );
             assert!(!joined.contains("2770"), "{joined}");
-            // A root:root file needs no chown, and a fallback to root is
-            // the same: neither gets a line.
-            assert!(!joined.contains("chown -h root:root"), "{joined}");
+            // Every planned directory is chowned, root:root and a
+            // fallback to root included; the root:root files are not.
+            let root_chown = position(&run, "chown -h root:root /opt/drop /opt/lost");
+            assert!(
+                root_chown < position(&run, "chmod 01777 /opt/drop"),
+                "{joined}"
+            );
+            for file in ["/opt/shared/a", "/opt/drop/b", "/opt/lost/c"] {
+                assert!(!joined.contains(file), "{file}: {joined}");
+            }
+        }
+
+        /// A planned `root:root` directory gets an explicit `chown -h`
+        /// before its `chmod`: a directory an installed package ships at
+        /// a non-root owner, holding one unmanaged file the export copies
+        /// on its own, keeps the package's owner otherwise. A root file
+        /// still needs none, since its `COPY` writes it `root:root`.
+        #[test]
+        fn root_owned_directory_chowned() {
+            let mut host = Host::new()
+                .unmanaged("/opt/vendor/extra.conf", root(), root(), 0o644)
+                .dir("/opt/vendor", root(), root(), 0o750)
+                .unmanaged("/opt/lost/c", root(), root(), 0o644)
+                .dir(
+                    "/opt/lost",
+                    root(),
+                    AccountRef::Unnamed {
+                        id: 5555,
+                        host_name: None,
+                    },
+                    0o770,
+                );
+            // bind is installed and ships the directory at its own owner.
+            host.snap.rpm.as_mut().expect("rpm").file_ownership.push(
+                inspectah_core::types::rpm::FileOwnershipEntry {
+                    package_name: "bind".into(),
+                    paths: vec!["/opt/vendor".into()],
+                },
+            );
+            let output = render(&host);
+            let run = ownership_run(&output);
+            let joined = run.join("\n");
+            let chown = position(&run, "chown -h root:root /opt/lost /opt/vendor");
+            assert!(
+                chown < position(&run, "chmod 00750 /opt/vendor"),
+                "{joined}"
+            );
+            assert!(chown < position(&run, "chmod 00700 /opt/lost"), "{joined}");
+            assert!(!joined.contains("extra.conf"), "{joined}");
         }
 
         #[test]
@@ -10348,6 +10398,7 @@ mod account_block_tests {
                     "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
                     "    done \\",
                     " && chown -h svc:svc /etc/a /etc/a/f \\",
+                    " && chown -h root:root /etc/b \\",
                     " && chown -h svc:grp /opt/h \\",
                     " && chown -h 1001:root /opt/n \\",
                     " && chmod 00750 /etc/a /etc/b \\",
