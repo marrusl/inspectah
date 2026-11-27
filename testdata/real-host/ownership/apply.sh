@@ -1,6 +1,6 @@
 #!/bin/bash
 # Plants one case group of the carried-file ownership real-host checks
-# (spec process-docs/specs/proposed/2026-11-25-carried-file-ownership.md,
+# (spec process-docs/specs/implemented/2026-11-25-carried-file-ownership.md,
 # § 10.2) on a RHEL 9 or RHEL 10 test host. driftify has none of these
 # cases, so this script is the whole drift. Run as root from a directory
 # holding this script and the two fixture RPMs built from rpms/*.spec:

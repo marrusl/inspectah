@@ -4,7 +4,7 @@
 
 **Goal:** carried `/etc` files, carried unmanaged files and directories, and the `/var` directories the export provisions keep the host's owner, group and mode in the image, never wider than the host, with every account they need created or proved, and every loss named before the first build. Ahead of it, local users move to one section-level delivery switch.
 
-**Spec:** `process-docs/specs/proposed/2026-11-25-carried-file-ownership.md`, approved 2026-11-25. The spec is the contract. Section numbers (§), rule numbers (1 to 12, § 2), decision numbers (13.1 to 13.10), test ids (T1 to T38, T17a, T17b) and real-host check ids (R1 to R19) are the spec's. The symbol name is the identifier; a line number is a convenience and was read at `5157432c`.
+**Spec:** `process-docs/specs/implemented/2026-11-25-carried-file-ownership.md`, approved 2026-11-25. The spec is the contract. Section numbers (§), rule numbers (1 to 12, § 2), decision numbers (13.1 to 13.10), test ids (T1 to T38, T17a, T17b) and real-host check ids (R1 to R19) are the spec's. The symbol name is the identifier; a line number is a convenience and was read at `5157432c`.
 
 **Architecture:** the scan records host facts in one new snapshot section, `ownership` (§ 3.2), keyed by image path, filled by one `OwnershipRecorder` and one `HostAccounts` index that every inspector shares through `InspectionContext`. Render builds one `OwnershipPlan` (`crates/pipeline/src/render/ownership.rs`) from the render's include set; every ownership line, account line, tmpfiles `d` line owner, notice and report row comes from it. Mode reaches the image through the staged tree; owner, group and special bits through one `RUN` after the users block; accounts through a block between `FROM` and the packages.
 
