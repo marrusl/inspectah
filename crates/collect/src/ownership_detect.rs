@@ -9,7 +9,7 @@ use std::path::Path;
 
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::traits::executor::{ExecResult, Executor};
-use inspectah_core::types::ownership::{Detection, DetectionGap};
+use inspectah_core::types::ownership::{ACL_TOOL, CAPABILITY_TOOL, Detection, DetectionGap};
 
 /// The exit status a command that cannot be started gives.
 const NOT_INSTALLED_EXIT: i32 = 127;
@@ -56,8 +56,8 @@ struct Parsed {
 impl Tool {
     fn command(self) -> &'static str {
         match self {
-            Tool::Getfacl => "getfacl",
-            Tool::Getcap => "getcap",
+            Tool::Getfacl => ACL_TOOL,
+            Tool::Getcap => CAPABILITY_TOOL,
         }
     }
 
@@ -128,7 +128,7 @@ fn detect(exec: &dyn Executor, tool: Tool) -> Detection {
 fn failure_reason(tool: Tool, result: &ExecResult) -> Option<String> {
     let command = tool.command();
     if result.exit_code == NOT_INSTALLED_EXIT {
-        return Some(format!("{command} is not installed"));
+        return Some(DetectionGap::not_installed_reason(command));
     }
     let first = result
         .stderr

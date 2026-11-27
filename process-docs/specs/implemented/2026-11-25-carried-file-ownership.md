@@ -482,7 +482,7 @@ Accounts in the users inspector's range are recorded too: the resolver needs one
 
 ### 4.6 ACLs and file capabilities
 
-Not carried (§ 11). Detected cheaply so the operator is told: one `getfacl -R --skip-base --absolute-names` and one `getcap -r` per carried root (`/etc`, `/opt`, `/usr/local`), parsed into a list of paths. One command per root, not per file. Paths only, never the ACL entries, which can name directory users. A tool that is absent gives a gap for every root; a command that fails on one root gives a gap for that root, and the paths from the roots where it ran are kept. The notice lists the paths found and names each gap. Decision 13.7.
+Not carried (§ 11). Detected cheaply so the operator is told: one `getfacl -R --skip-base --absolute-names` and one `getcap -r` per carried root (`/etc`, `/opt`, `/usr/local`), parsed into a list of paths. One command per root, not per file. Paths only, never the ACL entries, which can name directory users. A tool that is absent gives a gap for every root; a command that fails on one root gives a gap for that root, and the paths from the roots where it ran are kept. The notice lists the paths found and names each gap, a missing tool once per host. Decision 13.7.
 
 ## 5. Rendering
 
@@ -932,7 +932,7 @@ Decision: an account a carried tmpfiles.d line names and the image lacks gets th
 - setuid and setgid files carried (setuid-root first) and dropped, with a stern warning row on each one carried under a numeric owner or group;
 - world-writable paths, clamped under `/etc` or carried elsewhere;
 - planned directories a deployed host may not get at the image's owner and mode (§ 5.3), each with the host's owner, group and mode: one the base or an installed package ships, where the host keeps the package's, naming it; one a `COPY` before the packages makes first, where the host keeps `0755 root:root`; one whose local account the users block creates later with no fixed id; and, conditionally, every directory the block makes, which keeps the base's owner and mode if the base image already holds it;
-- paths with ACLs or file capabilities that are not carried, and each root (and, in an aggregate, host) where the check could not run;
+- paths with ACLs or file capabilities that are not carried; each root (and, in an aggregate, host) where the check failed; and each host where `getfacl` or `getcap` is not installed, saying only that the tool is not installed, so ACLs (or capabilities) were not checked;
 - under `Image`: that local users are in the image, which is not recommended for production, and, with `preserve`, that their hashes are in an image layer.
 
 Host-supplied text in a row (`Unnamed.host_name`, `SysusersFile::Refused.host_name`, paths, ACL and capability lists) is escaped on every report surface; only counts reach the Containerfile.

@@ -102,7 +102,7 @@ RUN useradd -M -u 1001 -g appsvc -G appgrp -s '/bin/bash' -d '/opt/app' appsvc
 # appsvc's home, /opt/app, is not created by this image.
 
 # === Ownership ===
-# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 1 setuid or setgid file carried; 1 directory a deployed host gets at the image's owner and mode only if the base image lacks it; 2 roots where the ACL or capability check could not run; local users in the image, not recommended for production; audit-report.md lists each.
+# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 1 setuid or setgid file carried; 1 directory a deployed host gets at the image's owner and mode only if the base image lacks it; getfacl is not installed, so ACLs were not checked; getcap is not installed, so capabilities were not checked; local users in the image, not recommended for production; audit-report.md lists each.
 # Owner, group and special bits from the source host. Fix ownership here
 # and rebuild: on a deployed host a chown freezes an /etc file against
 # every later image, and /opt and /usr/local are read-only.

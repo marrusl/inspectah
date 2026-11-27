@@ -84,8 +84,8 @@ A deployed bootc host takes a directory's owner and mode from the first image la
 
 No export carries an ACL or a file capability: set each one below in the Containerfile if the image needs it.
 
-- the ACL check could not run on `/opt`: `getfacl is not installed`
-- the file capability check could not run on `/opt`: `getcap is not installed`
+- `getfacl` is not installed, so ACLs were not checked
+- `getcap` is not installed, so capabilities were not checked
 
 ### After Deployment
 

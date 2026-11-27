@@ -691,9 +691,9 @@ expression: text
 <p>No export carries an ACL or a file capability: set each one below in the Containerfile if the image needs it.</p>
 <ul class="ownership-rows">
   
-  <li>the ACL check could not run on <code>&#x2f;opt</code>: <code>getfacl is not installed</code></li>
+  <li><code>getfacl</code> is not installed, so ACLs were not checked</li>
   
-  <li>the file capability check could not run on <code>&#x2f;opt</code>: <code>getcap is not installed</code></li>
+  <li><code>getcap</code> is not installed, so capabilities were not checked</li>
   
 </ul>
 

@@ -322,7 +322,13 @@ plan too (`PlannedPath::host`, `NoticeRow::RefusedPath::host`,
 `VarLine::host`), so never reach for `snapshot.ownership` or
 `VarDirectory.ownership` from a notice. A numeric setuid or setgid file
 is listed with the host's full `uid:gid` and the names the scan
-recorded. A tmpfiles.d row says the image lacks the account only for a
+recorded. A detection gap whose tool is not installed
+(`DetectionGap::is_not_installed`, the reason the collector writes
+through `not_installed_reason`) is one row per host and one counts
+clause, saying only that the tool is not installed, so ACLs (or
+capabilities) were not checked; any other gap is a row per root and
+counts toward "roots where the ACL or capability check could not run".
+A tmpfiles.d row says the image lacks the account only for a
 cause that settles it (`NotDelivered`, `Uncreatable`, `NotFound`); any
 other cause gets conditional wording, since the base or a package may
 still provide the account. The Containerfile carries the counts line

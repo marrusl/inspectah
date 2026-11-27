@@ -571,11 +571,12 @@ which stays recorded, and the record says so. Paths under `/opt` and
 
 The scan records ACL and capability paths only, never their entries, and
 the export does not carry either: the ownership notice lists the paths
-found. A tool that is not installed, or a command that fails on one root,
-is recorded as a gap for that root and named in the notice. A stock RHEL
-10.2 host has no `getfacl` (no `acl` package), so every scan there reports
-a gap for each root; install `acl` on the source host before scanning to
-get the ACL list. RHEL 9.8 ships it.
+found. A command that fails on one root is recorded as a gap for that
+root and named in the notice. A tool that is not installed is one notice
+row saying so, and that its check did not run. A stock RHEL 10.2 host has
+no `getfacl` (no `acl` package), so every scan there says ACLs were not
+checked; install `acl` on the source host before scanning to get the ACL
+list. RHEL 9.8 ships it.
 
 ---
 

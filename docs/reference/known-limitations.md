@@ -56,8 +56,8 @@ image (not tested here).
 
 ## ACL detection reports gaps on stock RHEL 10.2
 
-**Symptom.** The ownership notice lists a gap for each of `/etc`, `/opt`
-and `/usr/local`, saying `getfacl` is not installed.
+**Symptom.** The ownership notice says `getfacl` is not installed, so
+ACLs were not checked.
 
 **Cause.** Stock RHEL 10.2 has no `acl` package, so the scan cannot list
 the paths that carry an ACL (measured on 10.2; RHEL 9.8 ships it). ACLs and

@@ -20,9 +20,9 @@ use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
-    DirectoryHolder, FallbackCause, FirstLayerCause, Namespace, NoticeRow, NumericVia,
-    OwnershipPlan, PathNote, PlannedKind, PlannedPath, SpecialBits, SpecialDrop, Subject,
-    SystemAccount, Uncreatable,
+    DetectionKind, DirectoryHolder, FallbackCause, FirstLayerCause, Namespace, NoticeRow,
+    NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath, SpecialBits, SpecialDrop,
+    Subject, SystemAccount, Uncreatable, missing_tool_hosts,
 };
 use super::users::DeliveryGap;
 use crate::export_warning::ExportWarning;
@@ -1077,16 +1077,37 @@ fn first_layer_directories(plan: &OwnershipPlan) -> NoticeGroup {
     }
 }
 
-fn detection_rows(rows: &mut Vec<Row>, detection: &Detection, found: &str, check: &str) {
+/// One detection's rows: each path found, then one row per host where
+/// its tool is not installed, then each other gap by root.
+fn detection_rows(rows: &mut Vec<Row>, detection: &Detection, kind: DetectionKind) {
     rows.extend(
         detection
             .paths
             .iter()
-            .map(|p| vec![text(format!("{found}: ")), code(p.as_str())]),
+            .map(|p| vec![text(format!("{}: ", kind.found)), code(p.as_str())]),
     );
-    for gap in &detection.gaps {
+    for host in missing_tool_hosts(detection, kind.tool) {
+        let mut row = vec![code(kind.tool), text(" is not installed")];
+        match host {
+            None => row.push(text(format!(", so {} were not checked", kind.unchecked))),
+            Some(h) => {
+                row.push(text(" on host "));
+                row.push(code(h));
+                row.push(text(format!(
+                    ", so {} were not checked there",
+                    kind.unchecked
+                )));
+            }
+        }
+        rows.push(row);
+    }
+    for gap in detection
+        .gaps
+        .iter()
+        .filter(|g| !g.is_not_installed(kind.tool))
+    {
         let mut row = vec![
-            text(format!("the {check} check could not run on ")),
+            text(format!("the {} check could not run on ", kind.found)),
             code(gap.root.as_str()),
         ];
         if let Some(h) = &gap.host {
@@ -1101,13 +1122,8 @@ fn detection_rows(rows: &mut Vec<Row>, detection: &Detection, found: &str, check
 
 fn detections(plan: &OwnershipPlan) -> NoticeGroup {
     let mut rows = Vec::new();
-    detection_rows(&mut rows, &plan.acl, "ACL", "ACL");
-    detection_rows(
-        &mut rows,
-        &plan.capabilities,
-        "file capability",
-        "file capability",
-    );
+    detection_rows(&mut rows, &plan.acl, DetectionKind::ACL);
+    detection_rows(&mut rows, &plan.capabilities, DetectionKind::CAPABILITY);
     NoticeGroup {
         title: "ACLs and File Capabilities Not Carried",
         lead: Some(
@@ -1145,7 +1161,7 @@ mod tests {
     use crate::export_warning::ExportWarningKind;
     use crate::render::ownership::PlannedPath;
     use crate::render::safety::ExportPath;
-    use inspectah_core::types::ownership::Mode;
+    use inspectah_core::types::ownership::{DetectionGap, Mode};
 
     /// The export warnings carry the plan's counts, then the
     /// after-deployment text as plain text, both notices; a plan with
@@ -1190,6 +1206,98 @@ mod tests {
             warnings
                 .iter()
                 .all(|w| w.kind() == ExportWarningKind::Notice)
+        );
+    }
+
+    fn gap(root: &str, reason: &str, host: Option<&str>) -> DetectionGap {
+        DetectionGap {
+            root: root.into(),
+            reason: reason.into(),
+            host: host.map(str::to_string),
+        }
+    }
+
+    /// The rows of the notice's ACL and capability group.
+    fn detection_group_rows(md: &[String]) -> Vec<&str> {
+        md.iter()
+            .map(String::as_str)
+            .skip_while(|l| !l.starts_with("### ACLs and File Capabilities"))
+            .skip(1)
+            .take_while(|l| !l.starts_with("### "))
+            .filter(|l| l.starts_with("- "))
+            .collect()
+    }
+
+    /// A tool that is not installed is one row per host saying so and
+    /// that the check did not run, with no root; any other gap keeps its
+    /// row per root. The counts say the same.
+    #[test]
+    fn missing_tool_says_not_installed_and_not_checked() {
+        let not_installed = |tool: &str| format!("{tool} is not installed");
+        let mut plan = OwnershipPlan::default();
+        for root in ["/etc", "/opt", "/usr/local"] {
+            plan.acl
+                .gaps
+                .push(gap(root, &not_installed("getfacl"), None));
+            plan.capabilities
+                .gaps
+                .push(gap(root, &not_installed("getcap"), None));
+        }
+        let md = OwnershipNotice::of(&plan).markdown_lines();
+        let rows = detection_group_rows(&md);
+        assert_eq!(
+            rows,
+            [
+                "- `getfacl` is not installed, so ACLs were not checked",
+                "- `getcap` is not installed, so capabilities were not checked",
+            ],
+            "{md:?}"
+        );
+        let counts = plan.containerfile_counts_line().expect("counts");
+        assert_eq!(
+            counts,
+            "# Carried file ownership: getfacl is not installed, so ACLs were not checked; \
+             getcap is not installed, so capabilities were not checked; \
+             audit-report.md lists each."
+        );
+        let warnings = export_warnings(&plan);
+        assert_eq!(
+            warnings[0].text(),
+            "Carried file ownership: getfacl is not installed, so ACLs were not checked; \
+             getcap is not installed, so capabilities were not checked. See audit-report.md."
+        );
+
+        // An aggregate: one row per host, and a failure keeps its root.
+        let mut fleet = OwnershipPlan::default();
+        for host in ["web1", "web2"] {
+            for root in ["/etc", "/opt", "/usr/local"] {
+                fleet
+                    .acl
+                    .gaps
+                    .push(gap(root, &not_installed("getfacl"), Some(host)));
+            }
+        }
+        fleet
+            .capabilities
+            .gaps
+            .push(gap("/opt", "getcap exited 1: denied", Some("web1")));
+        let md = OwnershipNotice::of(&fleet).markdown_lines();
+        let rows = detection_group_rows(&md);
+        assert_eq!(
+            rows,
+            [
+                "- `getfacl` is not installed on host `web1`, so ACLs were not checked there",
+                "- `getfacl` is not installed on host `web2`, so ACLs were not checked there",
+                "- the file capability check could not run on `/opt` on host `web1`: \
+                 `getcap exited 1: denied`",
+            ],
+            "{md:?}"
+        );
+        assert_eq!(
+            fleet.containerfile_counts_line().expect("counts"),
+            "# Carried file ownership: 1 root where the ACL or capability check could not run; \
+             getfacl is not installed on 2 hosts, so ACLs were not checked there; \
+             audit-report.md lists each."
         );
     }
 }

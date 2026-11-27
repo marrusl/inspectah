@@ -81,7 +81,7 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
 # no upstream update path and must be manually maintained.
 COPY unmanaged/opt/app/ /opt/app/
 # === Ownership ===
-# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 3 accounts provisioning must create at the source host's ids; 1 setuid or setgid file carried; 1 directory a deployed host gets at the image's owner and mode only if the base image lacks it; 2 roots where the ACL or capability check could not run; audit-report.md lists each.
+# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 3 accounts provisioning must create at the source host's ids; 1 setuid or setgid file carried; 1 directory a deployed host gets at the image's owner and mode only if the base image lacks it; getfacl is not installed, so ACLs were not checked; getcap is not installed, so capabilities were not checked; audit-report.md lists each.
 # Accounts created at install, at the source host's ids. Files below are
 # owned by number; the build stops if the image uses an id or a name
 # differently.

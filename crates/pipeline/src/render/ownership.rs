@@ -21,9 +21,9 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::ownership::{
-    AccountRef, AccountSource, ClampReason, Detection, GroupLookup, HostUser, Mode, ModeClamp,
-    Ownership, OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile, SysusersFileName,
-    SysusersId, TmpfilesLine, UserLookup,
+    ACL_TOOL, AccountRef, AccountSource, CAPABILITY_TOOL, ClampReason, Detection, GroupLookup,
+    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, SysusersDeclaration,
+    SysusersFile, SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
 };
 use inspectah_core::types::storage::{
     ETC_TMPFILES_PREFIX, USR_LOCAL_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirectory,
@@ -654,6 +654,43 @@ pub struct OwnershipPlan {
     pub image_users: Option<ImageUsers>,
 }
 
+/// How the notice and its counts name one detection.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DetectionKind {
+    /// What a path found is called, and the check's name.
+    pub found: &'static str,
+    /// The tool the scan ran.
+    pub tool: &'static str,
+    /// What was not checked where the tool is not installed.
+    pub unchecked: &'static str,
+}
+
+impl DetectionKind {
+    pub const ACL: Self = Self {
+        found: "ACL",
+        tool: ACL_TOOL,
+        unchecked: "ACLs",
+    };
+    pub const CAPABILITY: Self = Self {
+        found: "file capability",
+        tool: CAPABILITY_TOOL,
+        unchecked: "capabilities",
+    };
+}
+
+/// The hosts where `tool` is not installed, each once in gap order:
+/// `None` stands for the one host of a single-host scan.
+pub(crate) fn missing_tool_hosts<'a>(detection: &'a Detection, tool: &str) -> Vec<Option<&'a str>> {
+    let mut hosts = Vec::new();
+    for gap in detection.gaps.iter().filter(|g| g.is_not_installed(tool)) {
+        let host = gap.host.as_deref();
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
 /// Local users the users block writes into the image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageUsers {
@@ -878,7 +915,18 @@ impl OwnershipPlan {
                 .len()
         };
         let special_carried = self.paths.iter().filter(|p| p.is_special_file()).count();
-        let detection_gaps = self.acl.gaps.len() + self.capabilities.gaps.len();
+        let detection_gaps = [
+            (&self.acl, DetectionKind::ACL),
+            (&self.capabilities, DetectionKind::CAPABILITY),
+        ]
+        .into_iter()
+        .map(|(d, kind)| {
+            d.gaps
+                .iter()
+                .filter(|g| !g.is_not_installed(kind.tool))
+                .count()
+        })
+        .sum::<usize>();
 
         let counts = [
             (
@@ -997,6 +1045,26 @@ impl OwnershipPlan {
             .filter(|(n, ..)| *n > 0)
             .map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
             .collect();
+        for (detection, kind) in [
+            (&self.acl, DetectionKind::ACL),
+            (&self.capabilities, DetectionKind::CAPABILITY),
+        ] {
+            let hosts = missing_tool_hosts(detection, kind.tool);
+            match hosts.as_slice() {
+                [] => {}
+                [None] => clauses.push(format!(
+                    "{} is not installed, so {} were not checked",
+                    kind.tool, kind.unchecked
+                )),
+                _ => clauses.push(format!(
+                    "{} is not installed on {} {}, so {} were not checked there",
+                    kind.tool,
+                    hosts.len(),
+                    if hosts.len() == 1 { "host" } else { "hosts" },
+                    kind.unchecked
+                )),
+            }
+        }
         if let Some(users) = self.image_users {
             clauses.push("local users in the image, not recommended for production".into());
             if users.preserved_hash {

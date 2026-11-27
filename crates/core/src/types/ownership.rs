@@ -451,3 +451,24 @@ pub struct DetectionGap {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
 }
+
+/// The tool the ACL detection runs.
+pub const ACL_TOOL: &str = "getfacl";
+
+/// The tool the file capability detection runs.
+pub const CAPABILITY_TOOL: &str = "getcap";
+
+impl DetectionGap {
+    /// The reason the scan records when `tool` is not installed on the
+    /// host, the one spelling [`is_not_installed`](Self::is_not_installed)
+    /// reads back.
+    pub fn not_installed_reason(tool: &str) -> String {
+        format!("{tool} is not installed")
+    }
+
+    /// Whether this gap is `tool` not being installed, so the check did
+    /// not run at all on this host.
+    pub fn is_not_installed(&self, tool: &str) -> bool {
+        self.reason == Self::not_installed_reason(tool)
+    }
+}
