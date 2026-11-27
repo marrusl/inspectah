@@ -23,7 +23,7 @@ use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
 use inspectah_core::types::redaction::RedactionKind;
 use inspectah_core::types::repo::parse_repo_sections;
-use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::selinux::{ModuleOrigin, is_boolean_name, is_module_name};
 use inspectah_core::types::units::UnitAction;
 
@@ -31,13 +31,13 @@ use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 
 use super::comment::escape_comment_text;
 use super::configtree::{
-    Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, UnstagedWhy, is_staged, staged_count,
-    staged_unit_file, staged_writes, unstaged_files, validate_path,
+    Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites, UnstagedWhy, is_staged,
+    staged_count, staged_unit_file, staged_writes, unstaged_files, validate_path,
 };
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
-    BlockAccount, Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind,
+    BlockEntry, Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind,
     Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
@@ -596,6 +596,172 @@ fn from_lines(base: Option<&str>) -> Vec<String> {
     vec![from, String::new()]
 }
 
+/// The repository directory, below `/`.
+const REPO_DIR: &str = "etc/yum.repos.d";
+
+/// The standard GPG key directory, below `/`: rpm reads every key in it,
+/// so its keys need no `rpm --import`.
+const STANDARD_GPG_DIR: &str = "etc/pki/rpm-gpg";
+
+/// Where the packages block copies each included, staged GPG key, by its
+/// destination, and the `# FIXME:` for each key it cannot copy. The
+/// packages block renders from it, and [`early_copies`] reads it, so the
+/// ownership plan knows what those copies write.
+#[derive(Default)]
+struct GpgPlacement {
+    fixmes: Vec<String>,
+    standard_keys: Vec<String>,
+    nonstandard_keys: Vec<String>,
+    root_keys: Vec<String>,
+    /// Each non-standard key directory below `/`, with its shell-safe
+    /// spelling when it has one: only those are copied.
+    nonstandard_dirs: Vec<(String, Option<String>)>,
+}
+
+fn place_gpg_keys(included: &[&RepoFile], staged: &StagedWrites<'_>) -> GpgPlacement {
+    let mut placement = GpgPlacement::default();
+    let mut nonstandard_dirs: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::new();
+    let mut placed: std::collections::BTreeSet<Destination> = std::collections::BTreeSet::new();
+
+    // Classify keys: safe vs unsafe, standard-dir vs non-standard vs
+    // root. Each is placed, copied and imported by its destination
+    // (`Destination`, the path the stager writes), never by the path as
+    // a `gpgkey=` value spelled it: `/etc/pki/rpm-gpg//K` is the
+    // standard directory's `K`, and is one key with `/etc/pki/rpm-gpg/K`.
+    for key in included {
+        // Host paths are absolute — check for traversal, NUL, and whitespace
+        if key.path.contains("..") || key.path.contains('\0') {
+            placement.fixmes.push(format!(
+                "# FIXME: copy this GPG key in by hand, or exclude it, then rebuild; \
+                 its path contains unsafe characters: {}",
+                super::safety::html_escape(&key.path)
+            ));
+            continue;
+        }
+        // The config tree stager does not write a key whose path it
+        // refuses, so nothing below may name one.
+        if let Err(e) = validate_path(key.path.trim_start_matches('/')) {
+            placement.fixmes.push(format!(
+                "# FIXME: GPG key {} not copied: {e}",
+                language_packages::sanitize_for_comment(&key.path)
+            ));
+            continue;
+        }
+        // A key whose path the stager refuses (an empty path, one
+        // longer than a filesystem allows) is named here, since the
+        // config section leaves refused keys to this one.
+        let dest = match Destination::new(&key.path) {
+            Ok(dest) => dest,
+            Err(e) => {
+                placement.fixmes.push(format!(
+                    "# FIXME: GPG key {} not copied: {e}",
+                    language_packages::sanitize_for_comment(&key.path)
+                ));
+                continue;
+            }
+        };
+        // A key the stager withholds is named in the config section's
+        // FIXME; neither a COPY nor an import may name it here.
+        if !is_staged(staged, &key.path) {
+            continue;
+        }
+        if super::safety::sanitize_shell_value(&key.path).is_none() {
+            placement.fixmes.push(format!(
+                "# FIXME: copy this GPG key in by hand, or exclude it, then rebuild; \
+                 its path is unsafe for the shell: {}",
+                super::safety::html_escape(&key.path)
+            ));
+            continue;
+        }
+        // `rpm --import` takes the path as a positional operand, so a
+        // relative path that starts with `-` or `#` is refused here,
+        // before it reaches either the COPY or the import line.
+        if !key.path.starts_with('/') {
+            placement.fixmes.push(format!(
+                "# FIXME: copy this GPG key in by hand, or exclude it, then rebuild; \
+                 its path is not absolute: {}",
+                language_packages::sanitize_for_comment(&key.path)
+            ));
+            continue;
+        }
+        if !placed.insert(dest.clone()) {
+            continue;
+        }
+        let path = dest.as_str().to_owned();
+        let rel = path.trim_start_matches('/');
+        match rel.rsplit_once('/') {
+            Some((dir, _)) if !dir.is_empty() => {
+                if dir == STANDARD_GPG_DIR {
+                    placement.standard_keys.push(path);
+                } else {
+                    nonstandard_dirs.insert(dir.to_string());
+                    placement.nonstandard_keys.push(path);
+                }
+            }
+            _ => {
+                // Root-level key (e.g., /good-key) — stage the file directly
+                placement.root_keys.push(path.clone());
+                placement.nonstandard_keys.push(path);
+            }
+        }
+    }
+    placement.nonstandard_dirs = nonstandard_dirs
+        .into_iter()
+        .map(|dir| {
+            let safe = super::safety::sanitize_shell_value(&dir).map(str::to_string);
+            (dir, safe)
+        })
+        .collect();
+    placement
+}
+
+/// What the `COPY` lines before the packages write: whole trees (the
+/// repository directory and the GPG key directories) and single files
+/// (keys at the top level). Each creates its destination and any missing
+/// parent at `0755 root:root`, in a layer before the directory block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EarlyCopies {
+    pub(crate) trees: Vec<Destination>,
+    pub(crate) files: Vec<Destination>,
+}
+
+/// The `COPY` lines [`packages_section_lines`] writes before the package
+/// install, from the same decisions.
+pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
+    let mut copies = EarlyCopies::default();
+    let Some(rpm) = &snap.rpm else {
+        return copies;
+    };
+    let staged = staged_writes(snap);
+    let dest = |rel: &str| Destination::new(&format!("/{rel}")).ok();
+    if super::repoless::InstallRepos::from_staged(snap, &staged).custom_count() > 0 {
+        copies.trees.extend(dest(REPO_DIR));
+    }
+    let included: Vec<&RepoFile> = rpm
+        .gpg_keys
+        .iter()
+        .filter(|k| k.disposition.is_included())
+        .collect();
+    let placement = place_gpg_keys(&included, &staged);
+    if !placement.standard_keys.is_empty() {
+        copies.trees.extend(dest(STANDARD_GPG_DIR));
+    }
+    copies.trees.extend(
+        placement
+            .nonstandard_dirs
+            .iter()
+            .filter_map(|(_, safe)| dest(safe.as_deref()?)),
+    );
+    copies.files.extend(
+        placement
+            .root_keys
+            .iter()
+            .filter_map(|path| Destination::new(path).ok()),
+    );
+    copies
+}
+
 fn packages_section_lines(
     snap: &InspectionSnapshot,
     original_includes: Option<&std::collections::HashMap<String, bool>>,
@@ -627,7 +793,7 @@ fn packages_section_lines(
     let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged);
     let included_repos = install_repos.custom_count();
     if included_repos > 0 {
-        let mut body = vec!["COPY config/etc/yum.repos.d/ /etc/yum.repos.d/".into()];
+        let mut body = vec![format!("COPY config/{REPO_DIR}/ /{REPO_DIR}/")];
         let no_exclusions = std::collections::BTreeSet::new();
         let excluded = render_ctx.map_or(&no_exclusions, |c| &c.excluded_repos);
         body.extend(super::repo_owned::shared_file_lines(
@@ -661,97 +827,14 @@ fn packages_section_lines(
     if !included_gpg.is_empty() || !base_shipped.is_empty() {
         let mut gpg_body: Vec<String> = Vec::new();
 
-        const STANDARD_GPG_DIR: &str = "etc/pki/rpm-gpg";
-
-        // Classify keys: safe vs unsafe, standard-dir vs non-standard vs
-        // root. Each is placed, copied and imported by its destination
-        // (`Destination`, the path the stager writes), never by the path as
-        // a `gpgkey=` value spelled it: `/etc/pki/rpm-gpg//K` is the
-        // standard directory's `K`, and is one key with `/etc/pki/rpm-gpg/K`.
-        let mut standard_keys: Vec<String> = Vec::new();
-        let mut nonstandard_keys: Vec<String> = Vec::new();
-        let mut root_keys: Vec<String> = Vec::new();
-        let mut nonstandard_dirs: std::collections::BTreeSet<String> =
-            std::collections::BTreeSet::new();
-        let mut placed: std::collections::BTreeSet<Destination> = std::collections::BTreeSet::new();
-
-        for key in &included_gpg {
-            // Host paths are absolute — check for traversal, NUL, and whitespace
-            if key.path.contains("..") || key.path.contains('\0') {
-                gpg_body.push(format!(
-                    "# FIXME: copy this GPG key in by hand, or exclude it, then rebuild; \
-                     its path contains unsafe characters: {}",
-                    super::safety::html_escape(&key.path)
-                ));
-                continue;
-            }
-            // The config tree stager does not write a key whose path it
-            // refuses, so nothing below may name one.
-            if let Err(e) = validate_path(key.path.trim_start_matches('/')) {
-                gpg_body.push(format!(
-                    "# FIXME: GPG key {} not copied: {e}",
-                    language_packages::sanitize_for_comment(&key.path)
-                ));
-                continue;
-            }
-            // A key whose path the stager refuses (an empty path, one
-            // longer than a filesystem allows) is named here, since the
-            // config section leaves refused keys to this one.
-            let dest = match Destination::new(&key.path) {
-                Ok(dest) => dest,
-                Err(e) => {
-                    gpg_body.push(format!(
-                        "# FIXME: GPG key {} not copied: {e}",
-                        language_packages::sanitize_for_comment(&key.path)
-                    ));
-                    continue;
-                }
-            };
-            // A key the stager withholds is named in the config section's
-            // FIXME; neither a COPY nor an import may name it here.
-            if !is_staged(&staged, &key.path) {
-                continue;
-            }
-            if super::safety::sanitize_shell_value(&key.path).is_none() {
-                gpg_body.push(format!(
-                    "# FIXME: copy this GPG key in by hand, or exclude it, then rebuild; \
-                     its path is unsafe for the shell: {}",
-                    super::safety::html_escape(&key.path)
-                ));
-                continue;
-            }
-            // `rpm --import` takes the path as a positional operand, so a
-            // relative path that starts with `-` or `#` is refused here,
-            // before it reaches either the COPY or the import line.
-            if !key.path.starts_with('/') {
-                gpg_body.push(format!(
-                    "# FIXME: copy this GPG key in by hand, or exclude it, then rebuild; \
-                     its path is not absolute: {}",
-                    language_packages::sanitize_for_comment(&key.path)
-                ));
-                continue;
-            }
-            if !placed.insert(dest.clone()) {
-                continue;
-            }
-            let path = dest.as_str().to_owned();
-            let rel = path.trim_start_matches('/');
-            match rel.rsplit_once('/') {
-                Some((dir, _)) if !dir.is_empty() => {
-                    if dir == STANDARD_GPG_DIR {
-                        standard_keys.push(path);
-                    } else {
-                        nonstandard_dirs.insert(dir.to_string());
-                        nonstandard_keys.push(path);
-                    }
-                }
-                _ => {
-                    // Root-level key (e.g., /good-key) — stage the file directly
-                    root_keys.push(path.clone());
-                    nonstandard_keys.push(path);
-                }
-            }
-        }
+        let GpgPlacement {
+            fixmes,
+            standard_keys,
+            nonstandard_keys,
+            root_keys,
+            nonstandard_dirs,
+        } = place_gpg_keys(&included_gpg, &staged);
+        gpg_body.extend(fixmes);
 
         // Standard-dir keys: single directory COPY, no rpm --import needed
         // (RPM automatically picks up keys in /etc/pki/rpm-gpg/)
@@ -762,8 +845,8 @@ fn packages_section_lines(
         }
 
         // Non-standard directory keys: COPY parent dir + per-key rpm --import
-        for dir in &nonstandard_dirs {
-            match super::safety::sanitize_shell_value(dir) {
+        for (dir, safe) in &nonstandard_dirs {
+            match safe {
                 Some(safe) => gpg_body.push(format!("COPY config/{safe}/ /{safe}/")),
                 None => gpg_body.push(format!(
                     "# FIXME: GPG directory path contains unsafe characters: {}",
@@ -3005,9 +3088,9 @@ const DIRECTORY_COMMENT: [&str; 3] = [
     "# mode from the first image layer that holds it.",
 ];
 
-/// The mode the directory block makes a missing directory with: a parent
+/// The mode the directory block gives an ancestor it makes: a parent
 /// with no record had `0755 root:root` on the host.
-const MISSING_DIRECTORY_MODE: &str = "0755";
+const ANCESTOR_DIRECTORY_MODE: &str = "00755";
 
 /// The `RUN` refusing a link at any of `operands`, which `chmod`, having
 /// no `-h`, would act through.
@@ -3020,55 +3103,60 @@ fn link_refusal(operands: &[&str]) -> ShellCommand {
     ]
 }
 
+/// The command that makes one directory of the directory block. Every
+/// directory it makes gets `chown -h`, `root:root` included, since a
+/// directory made under a setgid parent takes the parent's group, and a
+/// five-digit `chmod`, which clears the setgid it inherits too.
+fn block_entry_command(entry: &BlockEntry) -> ShellCommand {
+    match entry {
+        BlockEntry::Ancestor(path) => {
+            let p = path.as_str();
+            vec![format!(
+                "if [ ! -e {p} ]; then mkdir {p} && chown -h root:root {p} && chmod {ANCESTOR_DIRECTORY_MODE} {p}; fi"
+            )]
+        }
+        BlockEntry::Planned(dir) => {
+            let p = dir.path.as_str();
+            vec![
+                format!("if [ -e {p} ]; then \\"),
+                format!(
+                    "      echo \"inspectah: {p} is already in the image, so a deployed host keeps the owner and mode of the layer that made it\"; \\"
+                ),
+                "    else \\".to_string(),
+                format!(
+                    "      mkdir {p} && chown -h {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}; \\",
+                    dir.owner, dir.group, dir.mode
+                ),
+                "    fi".to_string(),
+            ]
+        }
+    }
+}
+
 /// The directory block (§ 5.3), right after the packages: one `RUN` that
-/// refuses a link at any directory it sets, makes each missing directory
-/// parents first, then `chown -h` and five-digit `chmod` for the planned
-/// ones, so this layer is the first to hold them. Every line comes from
-/// the plan; a directory the token set refuses is a `# FIXME:`.
+/// refuses a link at any planned directory, then makes each directory
+/// the image lacks, parents first, with `chown -h` and a five-digit
+/// `chmod`, so this layer is the first to hold it. A planned directory
+/// the image already holds is named in the build output and left alone.
+/// Every line comes from the plan; a directory the token set refuses is a
+/// `# FIXME:`.
 fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let block = &plan.directories;
     let mut body = Vec::new();
-    if !block.ensure.is_empty() {
-        let set: Vec<&str> = block.set.iter().map(|d| d.path.as_str()).collect();
-        let ensure: Vec<&str> = block.ensure.iter().map(ExportPath::as_str).collect();
+    if !block.entries.is_empty() {
+        let planned: Vec<&str> = block
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                BlockEntry::Planned(dir) => Some(dir.path.as_str()),
+                BlockEntry::Ancestor(_) => None,
+            })
+            .collect();
         let mut commands: Vec<ShellCommand> = Vec::new();
-        if !set.is_empty() {
-            commands.push(link_refusal(&set));
+        if !planned.is_empty() {
+            commands.push(link_refusal(&planned));
         }
-        commands.push(vec![
-            format!("for p in {}; do \\", ensure.join(" ")),
-            format!("      [ -d \"$p\" ] || mkdir -m {MISSING_DIRECTORY_MODE} \"$p\"; \\"),
-            "    done".to_string(),
-        ]);
-        let chowns = group_paths(block.set.iter().filter_map(|d| {
-            if d.owner.is_none() && d.group.is_none() {
-                return None;
-            }
-            let field = |a: &Option<BlockAccount>| {
-                a.as_ref()
-                    .map_or_else(|| "root".to_string(), BlockAccount::to_string)
-            };
-            Some((
-                format!("{}:{}", field(&d.owner), field(&d.group)),
-                d.path.as_str(),
-            ))
-        }));
-        commands.extend(
-            chowns
-                .into_iter()
-                .map(|(pair, paths)| vec![format!("chown -h {pair} {}", paths.join(" "))]),
-        );
-        let chmods = group_paths(block.set.iter().map(|d| {
-            (
-                format!("{DIRECTORY_MODE_PREFIX}{}", d.mode),
-                d.path.as_str(),
-            )
-        }));
-        commands.extend(
-            chmods
-                .into_iter()
-                .map(|(mode, paths)| vec![format!("chmod {mode} {}", paths.join(" "))]),
-        );
+        commands.extend(block.entries.iter().map(block_entry_command));
         body.extend(DIRECTORY_COMMENT.map(str::to_string));
         body.extend(run_chain(commands));
     }
@@ -10255,7 +10343,7 @@ mod account_block_tests {
             use super::*;
             use crate::render::ownership::{DirectoryHolder, FirstLayerCause};
             use crate::render::ownership_notice::OwnershipNotice;
-            use inspectah_core::types::rpm::FileOwnershipEntry;
+            use inspectah_core::types::rpm::{FileOwnershipEntry, RepoFile};
 
             /// The comment the directory `RUN` opens with.
             const DIRS_MARKER: &str =
@@ -10324,10 +10412,75 @@ mod account_block_tests {
                     .join("\n")
             }
 
+            /// A planned directory's command: made and set when the image
+            /// lacks it, named in the build output otherwise.
+            fn planned(path: &str, owner: &str, mode: &str) -> Vec<String> {
+                vec![
+                    format!(" && if [ -e {path} ]; then \\"),
+                    format!(
+                        "      echo \"inspectah: {path} is already in the image, so a deployed host keeps the owner and mode of the layer that made it\"; \\"
+                    ),
+                    "    else \\".to_string(),
+                    format!(
+                        "      mkdir {path} && chown -h {owner} {path} && chmod {mode} {path}; \\"
+                    ),
+                    "    fi \\".to_string(),
+                ]
+            }
+
+            /// An ancestor's command: made `0755 root:root` when missing.
+            fn ancestor(path: &str) -> String {
+                format!(
+                    " && if [ ! -e {path} ]; then mkdir {path} && chown -h root:root {path} && chmod 00755 {path}; fi \\"
+                )
+            }
+
+            /// `run` as rendered, with the last line's missing ` \` added,
+            /// so the expected lines can be built from the helpers above.
+            fn continued(run: &[&str]) -> Vec<String> {
+                run.iter()
+                    .map(|l| {
+                        if l.ends_with('\\') {
+                            l.to_string()
+                        } else {
+                            format!("{l} \\")
+                        }
+                    })
+                    .collect()
+            }
+
+            fn link_refusal(paths: &str) -> Vec<String> {
+                vec![
+                    format!("RUN for p in {paths}; do \\"),
+                    "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\".to_string(),
+                    "    done \\".to_string(),
+                ]
+            }
+
+            fn certain_rows(host: &Host) -> Vec<NoticeRow> {
+                first_layer_rows(host)
+                    .into_iter()
+                    .filter(|r| {
+                        matches!(r, NoticeRow::FirstLayerDirectory { cause, .. } if cause.is_certain())
+                    })
+                    .collect()
+            }
+
+            fn maybe_base(path: &str, package: Option<&str>) -> NoticeRow {
+                NoticeRow::FirstLayerDirectory {
+                    path: ExportPath::parse(path).expect("path"),
+                    cause: FirstLayerCause::MaybeBase {
+                        package: package.map(str::to_string),
+                    },
+                }
+            }
+
             /// The block sits after the package install and before the
-            /// first `COPY` after it; parents come first, an ancestor with
-            /// no record is made `0755` only when missing, and the planned
-            /// directories get `chown -h` and five-digit `chmod`.
+            /// first `COPY` after it. Parents come first; an ancestor with
+            /// no record is made `0755 root:root` when missing; a planned
+            /// directory is made and set when the image lacks it, and
+            /// named and left when the image holds it. No RPM ships either
+            /// planned directory, so each gets a conditional row.
             #[test]
             fn placed_after_packages_parents_first() {
                 let host = with_appsvc(
@@ -10344,21 +10497,11 @@ mod account_block_tests {
                         .dir("/opt/app/lost", root(), root(), 0o700),
                 );
                 let output = render(&host);
-                assert_eq!(
-                    dir_run(&output),
-                    vec![
-                        "RUN for p in /etc/appsvc /opt/app/lost; do \\",
-                        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
-                        "    done \\",
-                        " && for p in /etc/appsvc /opt/app /opt/app/lost; do \\",
-                        "      [ -d \"$p\" ] || mkdir -m 0755 \"$p\"; \\",
-                        "    done \\",
-                        " && chown -h appsvc:appsvc /etc/appsvc \\",
-                        " && chmod 00750 /etc/appsvc \\",
-                        " && chmod 00700 /opt/app/lost",
-                    ],
-                    "{output}"
-                );
+                let mut expected = link_refusal("/etc/appsvc /opt/app/lost");
+                expected.extend(planned("/etc/appsvc", "appsvc:appsvc", "00750"));
+                expected.push(ancestor("/opt/app"));
+                expected.extend(planned("/opt/app/lost", "root:root", "00700"));
+                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
                 let header = output.find(DIRS_HEADER).expect("the block");
                 let install = output.find("dnf install").expect("packages");
                 let first_copy = install
@@ -10378,14 +10521,112 @@ mod account_block_tests {
                     "{}",
                     run.join("\n")
                 );
-                assert!(first_layer_rows(&host).is_empty());
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![
+                        maybe_base("/etc/appsvc", None),
+                        maybe_base("/opt/app/lost", None)
+                    ]
+                );
+                let audit = audit_rows(&host);
+                assert!(
+                    audit.lines().any(|l| l.starts_with("- `/etc/appsvc` (directory): ")
+                        && l.contains("if the base image already holds this directory, a deployed host keeps the base's owner and mode")),
+                    "{audit}"
+                );
+                assert!(
+                    output.contains("2 directories a deployed host gets at the image's owner and mode only if the base image lacks them"),
+                    "{output}"
+                );
+            }
+
+            /// A directory made under a setgid parent takes the parent's
+            /// group, so every directory the block makes gets `chown -h`,
+            /// `root:root` included, and a five-digit `chmod` that clears
+            /// the setgid it inherits.
+            #[test]
+            fn made_under_a_setgid_parent() {
+                let host = based()
+                    .ships("bind", &["/opt/shared"])
+                    .unmanaged("/opt/shared/f", root(), named("appgrp", 970), 0o640)
+                    .dir("/opt/shared", root(), named("appgrp", 970), 0o2775)
+                    .unmanaged("/opt/shared/priv/f", root(), root(), 0o600)
+                    .dir("/opt/shared/priv", root(), root(), 0o750)
+                    .unmanaged("/opt/shared/a/b/f", root(), root(), 0o600)
+                    .dir("/opt/shared/a/b", root(), root(), 0o700)
+                    .group("appgrp", 970);
+                let output = render(&host);
+                let mut expected = link_refusal("/opt/shared/a/b /opt/shared/priv");
+                expected.push(ancestor("/opt/shared"));
+                expected.push(ancestor("/opt/shared/a"));
+                expected.extend(planned("/opt/shared/a/b", "root:root", "00700"));
+                expected.extend(planned("/opt/shared/priv", "root:root", "00750"));
+                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
+                // The package's 2775 parent is left to it, with a row.
+                assert_eq!(
+                    certain_rows(&host),
+                    vec![NoticeRow::FirstLayerDirectory {
+                        path: ExportPath::parse("/opt/shared").expect("path"),
+                        cause: FirstLayerCause::Held(DirectoryHolder::Package {
+                            package: "bind".into()
+                        }),
+                    }]
+                );
+            }
+
+            /// A GPG key directory outside the standard one is copied
+            /// before the packages: that `COPY` makes the carried
+            /// directory first, so the block leaves it and a row says a
+            /// deployed host keeps the `COPY`'s `0755 root:root`.
+            #[test]
+            fn earlier_copy_directory_gets_a_row() {
+                let mut host = based().dir("/opt/custom/keys", root(), root(), 0o700);
+                host.snap
+                    .rpm
+                    .as_mut()
+                    .expect("rpm")
+                    .gpg_keys
+                    .push(RepoFile {
+                        path: "/opt/custom/keys/signing-key.asc".into(),
+                        content: "key-data".into(),
+                        disposition: FindingKind::included(),
+                        ..Default::default()
+                    });
+                let output = render(&host);
+                let copy = output
+                    .find("COPY config/opt/custom/keys/ /opt/custom/keys/")
+                    .expect("the key directory is copied");
+                let install = output.find("dnf install").expect("packages");
+                assert!(copy < install, "{output}");
+                assert!(!output.contains(DIRS_HEADER), "{output}");
+                assert!(
+                    ownership_run(&output)
+                        .iter()
+                        .any(|l| l.contains("chmod 00700 /opt/custom/keys")),
+                    "{output}"
+                );
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![NoticeRow::FirstLayerDirectory {
+                        path: ExportPath::parse("/opt/custom/keys").expect("path"),
+                        cause: FirstLayerCause::EarlierCopy,
+                    }]
+                );
+                let audit = audit_rows(&host);
+                assert!(
+                    audit
+                        .lines()
+                        .any(|l| l.starts_with("- `/opt/custom/keys` (directory): ")
+                            && l.contains("a deployed host keeps 0755 root:root from that COPY")),
+                    "{audit}"
+                );
             }
 
             /// A directory a package the image installs ships is left to
             /// the package: not made, still set by the ownership block,
             /// and a row says a deployed host keeps the package's. A
-            /// directory below it is made, with the package's directory
-            /// only made sure of.
+            /// directory below it is made, after the package's directory
+            /// is made sure of.
             #[test]
             fn package_owned_directory_excluded_with_row() {
                 let host = based()
@@ -10408,21 +10649,10 @@ mod account_block_tests {
                     .dir("/etc/named/keys", root(), named("named", 25), 0o700)
                     .group("named", 25);
                 let output = render(&host);
-                let run = dir_run(&output);
-                assert_eq!(
-                    run,
-                    vec![
-                        "RUN for p in /etc/named/keys; do \\",
-                        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
-                        "    done \\",
-                        " && for p in /etc/named /etc/named/keys; do \\",
-                        "      [ -d \"$p\" ] || mkdir -m 0755 \"$p\"; \\",
-                        "    done \\",
-                        " && chown -h root:named /etc/named/keys \\",
-                        " && chmod 00700 /etc/named/keys",
-                    ],
-                    "{output}"
-                );
+                let mut expected = link_refusal("/etc/named/keys");
+                expected.push(ancestor("/etc/named"));
+                expected.extend(planned("/etc/named/keys", "root:named", "00700"));
+                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
                 let ownership = ownership_run(&output);
                 assert!(
                     ownership
@@ -10432,7 +10662,7 @@ mod account_block_tests {
                     ownership.join("\n")
                 );
                 assert_eq!(
-                    first_layer_rows(&host),
+                    certain_rows(&host),
                     vec![NoticeRow::FirstLayerDirectory {
                         path: ExportPath::parse("/etc/named").expect("path"),
                         cause: FirstLayerCause::Held(DirectoryHolder::Package {
@@ -10502,7 +10732,7 @@ mod account_block_tests {
 
             /// With no base package set, a directory a package the image
             /// does not install ships may be the base's: the block makes
-            /// it only when missing, and a row says the base may hold it.
+            /// it only when missing, and a row names the package.
             #[test]
             fn unknown_base_made_when_missing_with_row() {
                 let host = Host::new()
@@ -10516,25 +10746,13 @@ mod account_block_tests {
                     )
                     .dir("/etc/sudoers.d", root(), root(), 0o750);
                 let output = render(&host);
-                let run = dir_run(&output);
-                assert!(
-                    run.contains(&" && for p in /etc /etc/sudoers.d; do \\"),
-                    "{}",
-                    run.join("\n")
-                );
-                assert!(
-                    run.contains(&" && chmod 00750 /etc/sudoers.d"),
-                    "{}",
-                    run.join("\n")
-                );
+                let mut expected = link_refusal("/etc/sudoers.d");
+                expected.push(ancestor("/etc"));
+                expected.extend(planned("/etc/sudoers.d", "root:root", "00750"));
+                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
                 assert_eq!(
                     first_layer_rows(&host),
-                    vec![NoticeRow::FirstLayerDirectory {
-                        path: ExportPath::parse("/etc/sudoers.d").expect("path"),
-                        cause: FirstLayerCause::Held(DirectoryHolder::MaybeBase {
-                            package: "sudo".into()
-                        }),
-                    }]
+                    vec![maybe_base("/etc/sudoers.d", Some("sudo"))]
                 );
             }
 
@@ -10592,7 +10810,9 @@ mod account_block_tests {
                 let output = render(&host);
                 let run = dir_run(&output);
                 assert!(
-                    run.contains(&" && chown -h 1001:1001 /opt/alice \\"),
+                    run.contains(
+                        &"      mkdir /opt/alice && chown -h 1001:1001 /opt/alice && chmod 00700 /opt/alice; \\"
+                    ),
                     "{}",
                     run.join("\n")
                 );
@@ -10602,7 +10822,7 @@ mod account_block_tests {
                         .any(|l| l.contains("chown -h alice:alice /opt/alice")),
                     "{output}"
                 );
-                assert!(first_layer_rows(&host).is_empty());
+                assert!(certain_rows(&host).is_empty());
             }
 
             /// A local user the users block creates with no `-u` has no
@@ -10635,12 +10855,14 @@ mod account_block_tests {
                 let output = render(&host);
                 let run = dir_run(&output);
                 assert!(
-                    run.contains(&" && chown -h root:1002 /opt/bob \\"),
+                    run.contains(
+                        &"      mkdir /opt/bob && chown -h root:1002 /opt/bob && chmod 00700 /opt/bob; \\"
+                    ),
                     "{}",
                     run.join("\n")
                 );
                 assert_eq!(
-                    first_layer_rows(&host),
+                    certain_rows(&host),
                     vec![NoticeRow::FirstLayerDirectory {
                         path: ExportPath::parse("/opt/bob").expect("path"),
                         cause: FirstLayerCause::LateAccount {

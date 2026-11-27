@@ -634,7 +634,7 @@ expression: text
   <summary>
     Carried File Ownership
     
-      <span class="badge">(10)</span>
+      <span class="badge">(11)</span>
     
     
   </summary>
@@ -676,6 +676,14 @@ expression: text
 <ul class="ownership-rows">
   
   <li><code>&#x2f;opt&#x2f;app&#x2f;helper</code> carried setuid as <code>root:root 4755</code></li>
+  
+</ul>
+
+<h4>Directory Owner and Mode on a Deployed Host (1)</h4>
+<p>A deployed bootc host takes a directory&#x27;s owner and mode from the first image layer that holds it and drops a later layer&#x27;s change. Each directory here is right in the image and may not be on a deployed host, for the reason given.</p>
+<ul class="ownership-rows">
+  
+  <li><code>&#x2f;opt&#x2f;app</code> (directory): host owner <code>svcsys</code> (985), group <code>svcsys</code> (985), mode <code>0750</code>; the image gets <code>svcsys:svcsys 0750</code>; no package the scan knows in the base or the image ships it; if the base image already holds this directory, a deployed host keeps the base&#x27;s owner and mode</li>
   
 </ul>
 

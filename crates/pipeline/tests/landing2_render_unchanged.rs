@@ -23,8 +23,11 @@
 //! is owned by an id the host has no name for, which `stat` prints as
 //! `UNKNOWN`.
 //!
-//! The host departs from `0755 root:root` only at leaves: its one `/var`
-//! parent is `0755 root:root`, which both the old and the new dedup drop.
+//! The host's one `/var` parent is `0755 root:root`, which both the old
+//! and the new dedup drop. Its `/opt/app` is `0750 svcsys:svcsys`, so the
+//! Containerfiles, audit report and HTML report have since moved on
+//! purpose once more: the render makes that directory in the directory
+//! block, sets it in the ownership block, and lists it in the notice.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -93,6 +96,11 @@ const UNMANAGED: &[HostFile] = &[
     },
 ];
 
+/// The directory the unmanaged files are in: `0750 svcsys:svcsys`, the
+/// one directory above them that departs from `0755 root:root`.
+const APP_DIR: &str = "/opt/app";
+const APP_DIR_MODE: u32 = 0o750;
+
 /// The `/var/lib` directories the walk finds, each with the output of
 /// `stat -c '%04a %u %g %U %G'`, or `None` where `stat` fails.
 const VAR_LIB: &[(&str, Option<&str>)] = &[
@@ -158,7 +166,10 @@ fn host() -> MockExecutor {
         .with_file("/etc/fstab", "")
         .with_command("findmnt --json", ok(r#"{"filesystems": []}"#))
         .with_dir("/opt", vec!["app"])
-        .with_dir("/opt/app", names);
+        .with_dir("/opt/app", names)
+        // The one directory that departs, so the directory block renders.
+        .with_owner(APP_DIR, 985, 985)
+        .with_file_mode(APP_DIR, 0o040_000 | APP_DIR_MODE);
     let size = CONTENT.len();
     for f in UNMANAGED {
         exec = exec

@@ -74,6 +74,12 @@ The build creates each account below before packages, at the host's id, and stop
 
 - `/opt/app/helper` carried setuid as `root:root 4755`
 
+### Directory Owner and Mode on a Deployed Host (1)
+
+A deployed bootc host takes a directory's owner and mode from the first image layer that holds it and drops a later layer's change. Each directory here is right in the image and may not be on a deployed host, for the reason given.
+
+- `/opt/app` (directory): host owner `svcsys` (985), group `svcsys` (985), mode `0750`; the image gets `svcsys:svcsys 0750`; no package the scan knows in the base or the image ships it; if the base image already holds this directory, a deployed host keeps the base's owner and mode
+
 ### ACLs and File Capabilities Not Carried (2)
 
 No export carries an ACL or a file capability: set each one below in the Containerfile if the image needs it.

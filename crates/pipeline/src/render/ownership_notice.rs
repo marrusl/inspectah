@@ -977,7 +977,7 @@ fn world_writable(plan: &OwnershipPlan) -> NoticeGroup {
     }
 }
 
-/// Why a deployed host does not get the image's owner and mode for a
+/// Why a deployed host may not get the image's owner and mode for a
 /// directory.
 fn first_layer_spans(cause: &FirstLayerCause) -> Row {
     match cause {
@@ -990,17 +990,31 @@ fn first_layer_spans(cause: &FirstLayerCause) -> Row {
             text("package "),
             code(package.as_str()),
             text(
-                ", which the image installs, ships it, so a deployed host keeps the package's owner and mode",
+                ", which the image installs, ships it, so a deployed host keeps the \
+                 package's owner and mode",
             ),
         ],
-        FirstLayerCause::Held(DirectoryHolder::MaybeBase { package }) => vec![
-            text("package "),
-            code(package.as_str()),
-            text(
-                " ships it and the image does not install it; if the base image has it, a \
-                 deployed host keeps the base image's owner and mode",
-            ),
-        ],
+        FirstLayerCause::EarlierCopy => vec![text(
+            "a COPY before the packages makes it first, so a deployed host keeps \
+             0755 root:root from that COPY",
+        )],
+        FirstLayerCause::MaybeBase { package } => {
+            let mut row = match package {
+                Some(package) => vec![
+                    text("package "),
+                    code(package.as_str()),
+                    text(" ships it and the image does not install it; "),
+                ],
+                None => vec![text(
+                    "no package the scan knows in the base or the image ships it; ",
+                )],
+            };
+            row.push(text(
+                "if the base image already holds this directory, a deployed host keeps \
+                 the base's owner and mode",
+            ));
+            row
+        }
         FirstLayerCause::LateAccount { namespace, name } => vec![
             text(format!(
                 "the users block creates {} ",
@@ -1057,7 +1071,7 @@ fn first_layer_directories(plan: &OwnershipPlan) -> NoticeGroup {
         lead: Some(
             "A deployed bootc host takes a directory's owner and mode from the first image \
              layer that holds it and drops a later layer's change. Each directory here is \
-             right in the image and not on a deployed host.",
+             right in the image and may not be on a deployed host, for the reason given.",
         ),
         rows,
     }

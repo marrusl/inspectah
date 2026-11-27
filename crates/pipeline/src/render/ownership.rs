@@ -31,6 +31,7 @@ use inspectah_core::types::storage::{
 use inspectah_core::types::users::LocalUserDelivery;
 
 use super::configtree::{StagedFileKind, StagedWrites, staged_writes, unmanaged_file_withheld};
+use super::containerfile::{EarlyCopies, early_copies};
 use super::safety::{AccountName, ExportPath};
 use super::unmanaged::UnmanagedDestination;
 use super::users::{ContainerfileUserPlan, Delivery, DeliveryGap, ProvisioningDelivery};
@@ -501,28 +502,33 @@ pub enum NoticeRow {
     },
 }
 
-/// What holds a carried directory in the image before the directory
-/// block runs, by the scan's RPM data: a deployed host keeps that
-/// layer's owner and mode.
+/// A package that ships a carried directory and so holds it in the image
+/// before the directory block runs, by the scan's RPM data: a deployed
+/// host keeps that layer's owner and mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectoryHolder {
-    /// A package in the base image ships it. Base-held directories keep
+    /// A package in the base image ships it. A base-held directory keeps
     /// the base's metadata whatever a later layer does.
     Base { package: String },
     /// A package the image installs ships it, so it exists before the
     /// directory block, at the package's metadata.
     Package { package: String },
-    /// A package the image does not install ships it and the base's
-    /// package set is unknown: the base may hold it. The block makes it
-    /// only when it is missing.
-    MaybeBase { package: String },
 }
 
-/// Why a deployed host does not get a planned directory's owner and mode.
+/// Why a deployed host may not get a planned directory's owner and mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FirstLayerCause {
-    /// An earlier layer holds the directory.
+    /// A package holds it in an earlier layer; the block leaves it.
     Held(DirectoryHolder),
+    /// A `COPY` before the packages makes it first, at `0755 root:root`,
+    /// which a deployed host keeps; the block leaves it.
+    EarlierCopy,
+    /// No package the image gets ships it, so only the build can tell
+    /// whether the base already holds it: the block makes and sets it when
+    /// the image lacks it, and otherwise says so and leaves it. `package`
+    /// names one that ships it when the image does not install it and the
+    /// base's package set is unknown.
+    MaybeBase { package: Option<String> },
     /// The users block creates this local account after the directory
     /// block, with no fixed id, so the block leaves the subject `root`.
     LateAccount {
@@ -531,9 +537,20 @@ pub enum FirstLayerCause {
     },
 }
 
+impl FirstLayerCause {
+    /// Whether the cause settles that a deployed host differs from the
+    /// image, rather than depending on what the base image holds.
+    pub fn is_certain(&self) -> bool {
+        !matches!(self, Self::MaybeBase { .. })
+    }
+}
+
 /// An owner or group field of the directory block's `chown -h`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlockAccount {
+    /// Id 0: written as `root`, so a directory made under a setgid parent
+    /// does not keep the parent's group.
+    Root,
     /// The account exists when the block runs: the base or the accounts
     /// block made it.
     Name(AccountName),
@@ -545,6 +562,7 @@ pub enum BlockAccount {
 impl std::fmt::Display for BlockAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Root => f.write_str("root"),
             Self::Name(name) => f.write_str(name.as_str()),
             Self::Number(id) => write!(f, "{id}"),
         }
@@ -555,12 +573,31 @@ impl std::fmt::Display for BlockAccount {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockDirectory {
     pub path: ExportPath,
-    /// `None` when the image gets `root`.
-    pub owner: Option<BlockAccount>,
-    /// `None` when the image gets `root`.
-    pub group: Option<BlockAccount>,
+    pub owner: BlockAccount,
+    pub group: BlockAccount,
     /// The plan's full image mode, special bits included.
     pub mode: Mode,
+}
+
+/// One directory of the directory block, in the order it is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockEntry {
+    /// An ancestor of a planned directory, with no plan of its own: made
+    /// `0755 root:root` when the image lacks it, which is what a parent
+    /// with no record had on the host, and left alone otherwise.
+    Ancestor(ExportPath),
+    /// A planned directory: made and set when the image lacks it; when
+    /// the image already holds it, the build says so and leaves it.
+    Planned(BlockDirectory),
+}
+
+impl BlockEntry {
+    pub fn path(&self) -> &ExportPath {
+        match self {
+            Self::Ancestor(path) => path,
+            Self::Planned(dir) => &dir.path,
+        }
+    }
 }
 
 /// The directory block (§ 5.3): one `RUN` after the package install and
@@ -568,13 +605,10 @@ pub struct BlockDirectory {
 /// is the first layer that holds each directory it makes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DirectoryBlock {
-    /// Every directory the block makes when missing, at `0755 root:root`,
-    /// in path order, so a parent comes before its children: the planned
-    /// directories in [`set`](Self::set) and each ancestor up to the
-    /// nearest one the base holds.
-    pub ensure: Vec<ExportPath>,
-    /// The planned directories the block sets, in path order.
-    pub set: Vec<BlockDirectory>,
+    /// In path order, so a parent comes before its children: each
+    /// planned directory the block makes and each ancestor up to the
+    /// nearest one a base package ships.
+    pub entries: Vec<BlockEntry>,
     /// Planned directories the block would make whose path the token set
     /// refuses: a `# FIXME:` each, and not made.
     pub refused: Vec<Destination>,
@@ -582,7 +616,7 @@ pub struct DirectoryBlock {
 
 impl DirectoryBlock {
     pub fn is_empty(&self) -> bool {
-        self.ensure.is_empty() && self.refused.is_empty()
+        self.entries.is_empty() && self.refused.is_empty()
     }
 }
 
@@ -826,14 +860,20 @@ impl OwnershipPlan {
                 _ => None,
             })
             .collect();
-        let first_layer: BTreeSet<&str> = self
-            .rows
-            .iter()
-            .filter_map(|r| match r {
-                NoticeRow::FirstLayerDirectory { path, .. } => Some(path.as_str()),
-                _ => None,
-            })
-            .collect();
+        let first_layer = |certain: bool| {
+            self.rows
+                .iter()
+                .filter_map(|r| match r {
+                    NoticeRow::FirstLayerDirectory { path, cause }
+                        if cause.is_certain() == certain =>
+                    {
+                        Some(path.as_str())
+                    }
+                    _ => None,
+                })
+                .collect::<BTreeSet<&str>>()
+                .len()
+        };
         let special_carried = self.paths.iter().filter(|p| p.is_special_file()).count();
         let detection_gaps = self.acl.gaps.len() + self.capabilities.gaps.len();
 
@@ -914,9 +954,14 @@ impl OwnershipPlan {
                 "world-writable paths carried",
             ),
             (
-                first_layer.len(),
+                first_layer(true),
                 "directory a deployed host does not get at the image's owner and mode",
                 "directories a deployed host does not get at the image's owner and mode",
+            ),
+            (
+                first_layer(false),
+                "directory a deployed host gets at the image's owner and mode only if the base image lacks it",
+                "directories a deployed host gets at the image's owner and mode only if the base image lacks them",
             ),
             (
                 rows(|r| matches!(r, NoticeRow::RefusedPath { .. })),
@@ -1536,11 +1581,13 @@ impl<'a> Resolver<'a> {
     }
 
     /// The directory block (§ 5.3) and its rows. Every planned directory
-    /// that neither the base nor a package the image installs ships is
-    /// made and set in one layer before any `COPY` writes into it, so
-    /// that layer is the first to hold it: bootc keeps a directory's
-    /// owner and mode from that layer and drops a later `chown` or
-    /// `chmod`. A held directory is left to its holder, with a row.
+    /// that neither a package the image gets nor a `COPY` before the
+    /// packages puts in the image is made and set in one layer before any
+    /// later `COPY` writes into it, so that layer is the first to hold
+    /// it: bootc keeps a directory's owner and mode from that layer and
+    /// drops a later `chown` or `chmod`. Whether the base holds one no
+    /// package ships is decided at build time, with a conditional row. A
+    /// held directory is left to its holder, with a row.
     fn directory_block(
         &mut self,
         snap: &InspectionSnapshot,
@@ -1576,65 +1623,79 @@ impl<'a> Resolver<'a> {
             }
         }
         let holders = Holders::of(snap, &asked.iter().map(Destination::as_str).collect());
+        let early = early_copies(snap);
 
-        let mut block = DirectoryBlock::default();
-        let mut ensure: BTreeSet<Destination> = BTreeSet::new();
+        let mut planned: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
+        let mut ancestors: BTreeSet<Destination> = BTreeSet::new();
         for (dest, dir) in dirs {
-            match holders.holder(&dest) {
-                Some(holder @ (DirectoryHolder::Base { .. } | DirectoryHolder::Package { .. })) => {
+            let cause = match holders.shipped(&dest) {
+                Shipped::Held(holder) => Some(FirstLayerCause::Held(holder)),
+                Shipped::Unheld { .. } if early_copy_makes(&early, &dest) => {
+                    Some(FirstLayerCause::EarlierCopy)
+                }
+                Shipped::Unheld { package } => {
                     self.row(NoticeRow::FirstLayerDirectory {
                         path: dir.path.clone(),
-                        cause: FirstLayerCause::Held(holder),
+                        cause: FirstLayerCause::MaybeBase { package },
                     });
-                    continue;
+                    None
                 }
-                Some(holder @ DirectoryHolder::MaybeBase { .. }) => {
-                    self.row(NoticeRow::FirstLayerDirectory {
-                        path: dir.path.clone(),
-                        cause: FirstLayerCause::Held(holder),
-                    });
-                }
-                None => {}
+            };
+            if let Some(cause) = cause {
+                self.row(NoticeRow::FirstLayerDirectory {
+                    path: dir.path.clone(),
+                    cause,
+                });
+                continue;
             }
             // Each missing ancestor is made explicitly, never by
-            // `mkdir -p`, up to the nearest one the base holds. One an
-            // installed package ships exists already; it is only made
-            // sure of.
+            // `mkdir -p`, up to the nearest one a base package ships.
             let mut parent = dest.parent();
-            ensure.insert(dest);
             while let Some(dir) = parent {
-                if matches!(holders.holder(&dir), Some(DirectoryHolder::Base { .. })) {
+                if matches!(
+                    holders.shipped(&dir),
+                    Shipped::Held(DirectoryHolder::Base { .. })
+                ) {
                     break;
                 }
                 parent = dir.parent();
-                ensure.insert(dir);
+                ancestors.insert(dir);
             }
             let owner = self.block_account(Namespace::User, &dir.owner, &dir.path);
             let group = self.block_account(Namespace::Group, &dir.group, &dir.path);
-            block.set.push(BlockDirectory {
-                path: dir.path.clone(),
-                owner,
-                group,
-                mode: dir.image_mode(),
-            });
+            planned.insert(
+                dest,
+                BlockDirectory {
+                    path: dir.path.clone(),
+                    owner,
+                    group,
+                    mode: dir.image_mode(),
+                },
+            );
         }
-        block.ensure = ensure
-            .iter()
-            .map(|dir| {
-                ExportPath::parse(dir.as_str())
-                    .expect("an ancestor of an export path is an export path")
-            })
-            .collect();
-        block.refused = refused
+        let mut entries: BTreeMap<Destination, BlockEntry> = ancestors
             .into_iter()
-            .filter(|dest| {
-                !matches!(
-                    holders.holder(dest),
-                    Some(DirectoryHolder::Base { .. } | DirectoryHolder::Package { .. })
-                )
+            .map(|dir| {
+                let path = ExportPath::parse(dir.as_str())
+                    .expect("an ancestor of an export path is an export path");
+                (dir, BlockEntry::Ancestor(path))
             })
             .collect();
-        block
+        entries.extend(
+            planned
+                .into_iter()
+                .map(|(dest, dir)| (dest, BlockEntry::Planned(dir))),
+        );
+        DirectoryBlock {
+            entries: entries.into_values().collect(),
+            refused: refused
+                .into_iter()
+                .filter(|dest| {
+                    matches!(holders.shipped(dest), Shipped::Unheld { .. })
+                        && !early_copy_makes(&early, dest)
+                })
+                .collect(),
+        }
     }
 
     /// A subject's field in the directory block's `chown -h`. A local
@@ -1646,27 +1707,30 @@ impl<'a> Resolver<'a> {
         namespace: Namespace,
         subject: &Subject,
         path: &ExportPath,
-    ) -> Option<BlockAccount> {
+    ) -> BlockAccount {
         match subject {
-            Subject::Root | Subject::Fallback(_) => None,
-            Subject::ByNumber { id, .. } => Some(BlockAccount::Number(*id)),
+            Subject::Root | Subject::Fallback(_) => BlockAccount::Root,
+            Subject::ByNumber { id, .. } => BlockAccount::Number(*id),
             Subject::ByName(name) if self.image && self.is_local(namespace, name) => {
                 let id = match namespace {
                     Namespace::User => self.users_block.fixed_uid(name.as_str()),
                     Namespace::Group => self.users_block.guaranteed_gid(name.as_str()),
                 };
-                if id.is_none() {
-                    self.row(NoticeRow::FirstLayerDirectory {
-                        path: path.clone(),
-                        cause: FirstLayerCause::LateAccount {
-                            namespace,
-                            name: name.clone(),
-                        },
-                    });
+                match id {
+                    Some(id) => BlockAccount::Number(id),
+                    None => {
+                        self.row(NoticeRow::FirstLayerDirectory {
+                            path: path.clone(),
+                            cause: FirstLayerCause::LateAccount {
+                                namespace,
+                                name: name.clone(),
+                            },
+                        });
+                        BlockAccount::Root
+                    }
                 }
-                id.map(BlockAccount::Number)
             }
-            Subject::ByName(name) => Some(BlockAccount::Name(name.clone())),
+            Subject::ByName(name) => BlockAccount::Name(name.clone()),
         }
     }
 
@@ -1789,30 +1853,58 @@ impl<'a> Holders<'a> {
         holders
     }
 
-    /// What holds `path` before the directory block runs; `None` when no
-    /// package that reaches the image ships it.
-    fn holder(&self, path: &Destination) -> Option<DirectoryHolder> {
-        let packages = self.owners.get(path.as_str())?;
+    /// Whether a package that reaches the image ships `path`.
+    fn shipped(&self, path: &Destination) -> Shipped {
+        let Some(packages) = self.owners.get(path.as_str()) else {
+            return Shipped::Unheld { package: None };
+        };
         let named = |p: &&str| p.to_string();
         if let Some(baseline) = &self.baseline
             && let Some(package) = packages.iter().find(|p| baseline.contains(**p))
         {
-            return Some(DirectoryHolder::Base {
+            return Shipped::Held(DirectoryHolder::Base {
                 package: named(package),
             });
         }
         if let Some(package) = packages.iter().find(|p| self.install.contains(**p)) {
-            return Some(DirectoryHolder::Package {
+            return Shipped::Held(DirectoryHolder::Package {
                 package: named(package),
             });
         }
-        match (&self.baseline, packages.first()) {
-            (None, Some(package)) => Some(DirectoryHolder::MaybeBase {
-                package: named(package),
-            }),
-            _ => None,
+        Shipped::Unheld {
+            package: match &self.baseline {
+                None => packages.first().map(named),
+                Some(_) => None,
+            },
         }
     }
+}
+
+/// What [`Holders::shipped`] finds for one path.
+enum Shipped {
+    Held(DirectoryHolder),
+    /// No package the image gets ships it. `package` names one that does
+    /// when the image does not install it and the base's package set is
+    /// unknown, so the base may.
+    Unheld {
+        package: Option<String>,
+    },
+}
+
+/// Whether a `COPY` before the packages makes `dir`: it is a tree that
+/// `COPY` writes, inside one, or a parent the `COPY` makes for its
+/// destination.
+fn early_copy_makes(early: &EarlyCopies, dir: &Destination) -> bool {
+    let below = |path: &str, parent: &str| {
+        path.strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with('/'))
+    };
+    early.trees.iter().any(|tree| {
+        tree == dir || below(tree.as_str(), dir.as_str()) || below(dir.as_str(), tree.as_str())
+    }) || early
+        .files
+        .iter()
+        .any(|file| below(file.as_str(), dir.as_str()))
 }
 
 /// Every tmpfiles.d fragment the render carries, keyed by the path

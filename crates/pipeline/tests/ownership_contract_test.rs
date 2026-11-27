@@ -237,7 +237,9 @@ fn operand_word(lines: &[&str], command: &str, path: &str) -> Option<String> {
         let rest = line.split(command).nth(1)?;
         let mut words = rest.trim_end_matches(" \\").split(' ');
         let word = words.next()?;
-        words.any(|w| w == path).then(|| word.to_string())
+        words
+            .any(|w| w.trim_end_matches(';') == path)
+            .then(|| word.to_string())
     })
 }
 
@@ -537,6 +539,16 @@ fn t2(m: &Matrix) {
     assert_eq!(
         e.directory_set("/etc/appsvc"),
         (Some("appsvc:appsvc".into()), Some("00750".into()))
+    );
+    // No package ships it, so only the build can tell whether the base
+    // holds it: the block makes it when missing, and the row is
+    // conditional.
+    assert!(
+        e.rows("/etc/appsvc").iter().any(|r| r.contains(
+            "if the base image already holds this directory, a deployed host keeps the base's owner and mode"
+        )),
+        "{:?}",
+        e.rows("/etc/appsvc")
     );
     assert_eq!(
         e.chown("/etc/appsvc/secret.conf").as_deref(),
@@ -1395,8 +1407,8 @@ fn detection_rows(audit: &str) -> Vec<String> {
         .collect()
 }
 
-/// T32: directory special bits, set where the directory is made and
-/// again by the ownership block.
+/// T32: directory special bits, set where the directory is made, with
+/// an explicit `root:root`, and again by the ownership block.
 fn t32(m: &Matrix) {
     let e = m.main();
     assert_eq!(e.chmod("/opt/t32/shared").as_deref(), Some("02775"));
@@ -1408,23 +1420,28 @@ fn t32(m: &Matrix) {
     );
     assert_eq!(
         e.directory_set("/opt/t32/tmp"),
-        (None, Some("01777".into()))
+        (Some("root:root".into()), Some("01777".into()))
     );
     assert_eq!(
         e.directory_set("/opt/t32/lost"),
-        (None, Some("00700".into()))
+        (Some("root:root".into()), Some("00700".into()))
     );
-    // The parent with no record is made only when missing, before its
-    // children, and gets no chmod.
-    let ensure = e
-        .directory_block()
-        .into_iter()
-        .find(|l| l.starts_with(" && for p in "))
-        .expect("the make-missing loop");
-    let words: Vec<&str> = ensure.split(' ').collect();
-    let at = |p: &str| words.iter().position(|w| *w == p).unwrap_or(usize::MAX);
-    assert!(at("/opt/t32") < at("/opt/t32/lost"), "{ensure}");
-    assert_eq!(e.directory_set("/opt/t32").1, None);
+    // The parent with no record is made `0755 root:root` when missing,
+    // before its children.
+    let block = e.directory_block();
+    let at = |needle: &str| {
+        block
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle:?} is not in:\n{}", block.join("\n")))
+    };
+    assert!(
+        at(
+            "if [ ! -e /opt/t32 ]; then mkdir /opt/t32 && chown -h root:root /opt/t32 && chmod 00755 /opt/t32; fi"
+        ) < at("mkdir /opt/t32/lost "),
+        "{}",
+        block.join("\n")
+    );
     assert!(
         e.rows("/opt/t32/lost")
             .iter()

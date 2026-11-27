@@ -19,6 +19,20 @@ RUN if ! getent group svcsys >/dev/null; then \
         >> /usr/lib/sysusers.d/inspectah-accounts.conf; \
     fi
 
+# === Carried Directories ===
+# Carried directories, made with their owner and mode before any COPY
+# writes into them: a deployed bootc host keeps a directory's owner and
+# mode from the first image layer that holds it.
+RUN for p in /opt/app; do \
+      [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
+    done \
+ && if [ ! -e /opt ]; then mkdir /opt && chown -h root:root /opt && chmod 00755 /opt; fi \
+ && if [ -e /opt/app ]; then \
+      echo "inspectah: /opt/app is already in the image, so a deployed host keeps the owner and mode of the layer that made it"; \
+    else \
+      mkdir /opt/app && chown -h svcsys:svcsys /opt/app && chmod 00750 /opt/app; \
+    fi
+
 # === System Account Declarations ===
 # Keep a sysusers.d line only for accounts no package declares: a
 # package's own line already covers its account.
@@ -42,7 +56,7 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
 # no upstream update path and must be manually maintained.
 COPY unmanaged/opt/app/ /opt/app/
 # === Ownership ===
-# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 3 accounts provisioning must create at the source host's ids; 1 setuid or setgid file carried; 2 roots where the ACL or capability check could not run; audit-report.md lists each.
+# Carried file ownership: 2 paths falling back to root for an owner or group; 2 accounts created at the source host's ids; 3 accounts provisioning must create at the source host's ids; 1 setuid or setgid file carried; 1 directory a deployed host gets at the image's owner and mode only if the base image lacks it; 2 roots where the ACL or capability check could not run; audit-report.md lists each.
 # Accounts created at install, at the source host's ids. Files below are
 # owned by number; the build stops if the image uses an id or a name
 # differently.
@@ -61,12 +75,13 @@ RUN if getent passwd 1001 >/dev/null && [ "$(getent passwd 1001 | cut -d: -f1)" 
 # Owner, group and special bits from the source host. Fix ownership here
 # and rebuild: on a deployed host a chown freezes an /etc file against
 # every later image, and /opt and /usr/local are read-only.
-RUN for p in /opt/app/helper; do \
+RUN for p in /opt/app /opt/app/helper; do \
       [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
     done \
+ && chown -h svcsys:svcsys /opt/app /opt/app/spool.db \
  && chown -h root:1002 /opt/app/app.conf \
  && chown -h 1001:1001 /opt/app/run.sh \
- && chown -h svcsys:svcsys /opt/app/spool.db \
+ && chmod 00750 /opt/app \
  && chmod 4755 /opt/app/helper
 
 # === /var directory provisioning ===
