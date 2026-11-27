@@ -17,6 +17,7 @@
 //!     12b. /var directory provisioning (tmpfiles.d + mkdir fallback)
 //! 13. Epilogue (tmpfiles, RUN bootc container lint)
 
+use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
@@ -3121,11 +3122,50 @@ const DIRECTORY_COMMENT: [&str; 3] = [
 /// with no record had `0755 root:root` on the host.
 const ANCESTOR_DIRECTORY_MODE: &str = "00755";
 
-/// The `RUN` refusing a link at any of `operands`, which `chmod`, having
-/// no `-h`, would act through.
-fn link_refusal(operands: &[&str]) -> ShellCommand {
+/// The paths a link refusal checks before commands act on `operands`:
+/// each of `finals`, the operands `chmod` (which has no `-h`) or `mkdir`
+/// would act through, and every directory above any operand, since
+/// `chown -h`, `chmod` and `mkdir` all follow a link in a directory above
+/// theirs. A carried root (`/etc`, `/opt`, `/usr/local`) and anything
+/// above it is the base's and is not checked; a path under none is
+/// checked up to `/`. Sorted, each once.
+fn link_checked(finals: &[&str], operands: &[&str]) -> Vec<String> {
+    let root_of = |path: &str| {
+        CARRIED_ROOTS
+            .iter()
+            .filter(|root| {
+                path.strip_prefix(**root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|root| root.len())
+            .copied()
+            .unwrap_or("")
+    };
+    let mut checked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for path in operands {
+        let root = root_of(path);
+        let mut dir = *path;
+        while let Some((parent, _)) = dir.rsplit_once('/') {
+            if parent.len() <= root.len() {
+                break;
+            }
+            checked.insert(parent.to_string());
+            dir = parent;
+        }
+    }
+    checked.extend(
+        finals
+            .iter()
+            .filter(|p| !CARRIED_ROOTS.contains(p))
+            .map(|p| p.to_string()),
+    );
+    checked.into_iter().collect()
+}
+
+/// The `RUN` refusing a link at any of `paths` ([`link_checked`]).
+fn link_refusal(paths: &[String]) -> ShellCommand {
     vec![
-        format!("for p in {}; do \\", operands.join(" ")),
+        format!("for p in {}; do \\", paths.join(" ")),
         "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
             .to_string(),
         "    done".to_string(),
@@ -3173,17 +3213,12 @@ fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     let block = &plan.directories;
     let mut body = Vec::new();
     if !block.entries.is_empty() {
-        let planned: Vec<&str> = block
-            .entries
-            .iter()
-            .filter_map(|e| match e {
-                BlockEntry::Planned(dir) => Some(dir.path.as_str()),
-                BlockEntry::Ancestor(_) => None,
-            })
-            .collect();
+        // Every directory the block may make, and every one above it.
+        let made: Vec<&str> = block.entries.iter().map(|e| e.path().as_str()).collect();
+        let checked = link_checked(&made, &made);
         let mut commands: Vec<ShellCommand> = Vec::new();
-        if !planned.is_empty() {
-            commands.push(link_refusal(&planned));
+        if !checked.is_empty() {
+            commands.push(link_refusal(&checked));
         }
         commands.extend(block.entries.iter().map(block_entry_command));
         body.extend(DIRECTORY_COMMENT.map(str::to_string));
@@ -3257,12 +3292,19 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         .filter(|p| p.chmod_restores())
         .map(|p| p.path.as_str())
         .collect();
+    let operands: Vec<&str> = chowns
+        .iter()
+        .flat_map(|(_, paths)| paths.iter().copied())
+        .chain(chmod_operands.iter().copied())
+        .collect();
 
     let mut commands: Vec<ShellCommand> = Vec::new();
-    // `chmod` has no `-h`, so a link in the image stops the build rather
-    // than redirect it; `chown -h` acts on a link itself.
-    if !chmod_operands.is_empty() {
-        commands.push(link_refusal(&chmod_operands));
+    // `chmod` has no `-h`, so a link at its operand stops the build rather
+    // than redirect it; `chown -h` acts on a link itself, but both follow
+    // a link in a directory above their operand.
+    let checked = link_checked(&chmod_operands, &operands);
+    if !checked.is_empty() {
+        commands.push(link_refusal(&checked));
     }
     commands.extend(
         chowns
@@ -9888,7 +9930,10 @@ mod account_block_tests {
             let chown = position(&run, "chown -h appsvc:appgrp /opt/app/bin/helper");
             let chmod = position(&run, "chmod 4750 /opt/app/bin/helper");
             assert!(chown < chmod, "chown clears setuid:\n{}", run.join("\n"));
-            assert_eq!(run[0], "RUN for p in /opt/app/bin/helper; do \\");
+            assert_eq!(
+                run[0],
+                "RUN for p in /opt/app /opt/app/bin /opt/app/bin/helper; do \\"
+            );
         }
 
         #[test]
@@ -10134,7 +10179,7 @@ mod account_block_tests {
             let chown = position(&run, "chown -h root:named /etc/app/key");
             let chmod = position(&run, "chmod 0040 /etc/app/key");
             assert!(chown < chmod, "{}", run.join("\n"));
-            assert_eq!(run[0], "RUN for p in /etc/app/key; do \\");
+            assert_eq!(run[0], "RUN for p in /etc/app /etc/app/key; do \\");
         }
 
         #[test]
@@ -10227,6 +10272,75 @@ mod account_block_tests {
             );
             assert!(chown < position(&run, "chmod 00700 /opt/lost"), "{joined}");
             assert!(!joined.contains("extra.conf"), "{joined}");
+        }
+
+        /// The link refusal checks every directory above a mutated path,
+        /// below its carried root, as well as each `chmod` operand: `chown
+        /// -h`, `chmod` and `mkdir` all follow a link in a directory
+        /// above their operand. Executed, a directory link at
+        /// `/opt/alias` stops the build before any of them runs.
+        #[test]
+        fn link_refusal_covers_every_ancestor() {
+            let output = render(
+                &Host::new()
+                    .unmanaged(
+                        "/opt/alias/private/f",
+                        named("appsvc", 985),
+                        named("appsvc", 985),
+                        0o640,
+                    )
+                    .dir("/opt/alias/private", root(), root(), 0o700)
+                    .group("appsvc", 985)
+                    .user(
+                        "appsvc",
+                        985,
+                        named("appsvc", 985),
+                        "/var/lib/appsvc",
+                        "/sbin/nologin",
+                    ),
+            );
+            let ownership = ownership_run(&output);
+            assert_eq!(
+                ownership[0],
+                "RUN for p in /opt/alias /opt/alias/private; do \\",
+                "{}",
+                ownership.join("\n")
+            );
+            let directories = run_after(&output, "# === Carried Directories ===");
+            assert_eq!(
+                directories[0],
+                "RUN for p in /opt/alias /opt/alias/private; do \\",
+                "{}",
+                directories.join("\n")
+            );
+
+            if !shell_tools_present("link_refusal_covers_every_ancestor") {
+                return;
+            }
+            let root_dir = tempfile::tempdir().expect("temp dir");
+            let at = root_dir.path().display().to_string();
+            fs::create_dir_all(root_dir.path().join("opt/real/private")).expect("mkdir");
+            std::os::unix::fs::symlink("real", root_dir.path().join("opt/alias")).expect("symlink");
+            let refusal: Vec<&str> = ownership
+                .iter()
+                .take_while(|l| !l.starts_with("    done"))
+                .copied()
+                .chain(["    done"])
+                .collect();
+            let script = fold(&refusal).replace(" /opt/", &format!(" {at}/opt/"));
+            let out = Command::new("sh")
+                .arg("-c")
+                .arg(&script)
+                .output()
+                .expect("run sh");
+            assert!(!out.status.success(), "{script}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains(&format!(
+                    "inspectah: {at}/opt/alias is a symlink in the image"
+                )),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
         }
 
         #[test]
@@ -10577,7 +10691,7 @@ mod account_block_tests {
                         .dir("/opt/app/lost", root(), root(), 0o700),
                 );
                 let output = render(&host);
-                let mut expected = link_refusal("/etc/appsvc /opt/app/lost");
+                let mut expected = link_refusal("/etc/appsvc /opt/app /opt/app/lost");
                 expected.extend(planned("/etc/appsvc", "appsvc:appsvc", "00750"));
                 expected.push(ancestor("/opt/app"));
                 expected.extend(planned("/opt/app/lost", "root:root", "00700"));
@@ -10636,7 +10750,8 @@ mod account_block_tests {
                     .dir("/opt/shared/a/b", root(), root(), 0o700)
                     .group("appgrp", 970);
                 let output = render(&host);
-                let mut expected = link_refusal("/opt/shared/a/b /opt/shared/priv");
+                let mut expected =
+                    link_refusal("/opt/shared /opt/shared/a /opt/shared/a/b /opt/shared/priv");
                 expected.push(ancestor("/opt/shared"));
                 expected.push(ancestor("/opt/shared/a"));
                 expected.extend(planned("/opt/shared/a/b", "root:root", "00700"));
@@ -10795,7 +10910,7 @@ mod account_block_tests {
                     .dir("/etc/named/keys", root(), named("named", 25), 0o700)
                     .group("named", 25);
                 let output = render(&host);
-                let mut expected = link_refusal("/etc/named/keys");
+                let mut expected = link_refusal("/etc/named /etc/named/keys");
                 expected.push(ancestor("/etc/named"));
                 expected.extend(planned("/etc/named/keys", "root:named", "00700"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
