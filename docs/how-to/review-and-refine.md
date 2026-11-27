@@ -504,6 +504,18 @@ path and, where it applies, a state such as `backing unconfirmed`. A carried
 directory whose mode or owner differs from the default gets an Inventory
 row.
 
+## Check a carried file's ownership
+
+A configuration file, repository file, GPG key, firewall zone, drop-in or
+unmanaged file row shows, under "On the source host:", the owner, group and
+mode the scan recorded. It is read-only: the image's owner, group and mode
+come from the export and can differ, for example when an owner the image
+cannot create falls back to `root`. A row says "Mode narrowed from 0666 to
+0664 by the scan" when the scan removed a world-writable bit, and
+"ownership not recorded" when the scan had nothing for the path. The
+export's warnings and the audit report's "Carried File Ownership" section
+list what changes in the image and what a deployed host does not get.
+
 ## Manage users and groups
 
 Every local user discovered on the host goes into the Kickstart and
@@ -518,6 +530,10 @@ Blueprint TOML artifacts. The section has one switch for all of them:
   keys are not part of the image. Provision them at install time, for
   example with the `sshkey` lines in the Kickstart artifact, cloud-init or
   a systemd credential. The Containerfile names the key file the host had.
+  With Image, a carried file a local user owns is owned by name. With
+  Provisioning, it is owned by the id the Kickstart or blueprint gives the
+  user, behind a build guard; a file owned by a user neither creates falls
+  back to `root`, and the ownership notice names it.
 
 Each user card also has:
 

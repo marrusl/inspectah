@@ -226,8 +226,9 @@ A directory is `backed: creator carried by this export` when one does, and the
 export adds nothing for it. An `unbacked: provisioned by this export`
 directory has no creator, so the export provisions it: a `d` line in
 `config/usr/lib/tmpfiles.d/inspectah-var.conf`, which the Containerfile copies
-to `/usr/lib/tmpfiles.d/`, or a `RUN mkdir -p` line when the scan did not
-read the directory's mode. When the scan can neither place the creator nor
+to `/usr/lib/tmpfiles.d/`, or, when the scan could not read the directory's
+owner and mode, a create-only line in that file (`d <path> :0700 :root :root -`),
+never a `RUN mkdir`. When the scan can neither place the creator nor
 rule it out, the directory is `backing unconfirmed`, and the Containerfile
 carries a `FIXME` with the `d` line commented out for you to decide:
 
@@ -241,6 +242,70 @@ COPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-
 
 The refine Storage view shows the same outcome for each directory before you
 export. See [Review and Refine Findings](review-and-refine.md).
+
+**Ownership.** The export keeps each carried file's owner, group and mode.
+The Containerfile does this in blocks, in this order, each under its own
+`# === ... ===` heading. A block appears only when it has something to do.
+
+1. **System Accounts**, before any package is installed. Each system
+   account a carried file or `tmpfiles.d` line needs is created at the
+   source host's id, so a package cannot take that id first. The block
+   mirrors each account in `/usr/lib/sysusers.d/inspectah-accounts.conf`,
+   unless a package declares the account itself.
+2. **Packages**, as usual.
+3. **Carried Directories**, after the packages and before the first `COPY`
+   that writes into a carried tree. A deployed bootc host takes a
+   directory's owner and mode from the first image layer that holds it and
+   ignores a later layer's `chown` or `chmod` of it, while a file's
+   arrive. So the block makes each carried directory with its owner and
+   mode in one `RUN`. It comes after the packages so it does not claim a
+   directory a package ships: that directory would keep the early mode
+   instead of the package's. A directory already in the image is left
+   as it is, and the build prints a line naming it.
+4. **System Account Declarations**. A package that declares one of the
+   accounts without a fixed id gets a copy of its `sysusers.d` file in
+   `/etc/sysusers.d` with the id pinned. The block makes that directory
+   first (`mkdir -p /etc/sysusers.d`), because the RHEL 9 and RHEL 10
+   systemd packages do not ship it. The copy replaces the package's whole
+   file, so editing it on a host masks every later change to that file.
+5. **Ownership**, after the users block. A guard checks that each account
+   a file is owned by number is not another account's id, then one `RUN`
+   runs `chown -h` for each owner and group, then `chmod` (a directory's
+   mode has five digits, so setgid and setuid are cleared or kept as
+   recorded). `chown` comes first because it clears setuid and setgid. A
+   path that is a symlink in the image stops the build.
+6. **`/var` directory provisioning**: `d` lines naming each directory's
+   owner and group in `inspectah-var.conf`, because bootc applies `/var`
+   content from an image only at install, while a `d` line sets owner and
+   mode at every boot. A directory the scan could not read gets a
+   create-only line.
+
+An owner the image cannot create, or a mode the scan could not read, falls
+back to `root` and a narrow mode. The "Carried File Ownership" section of
+`audit-report.md`, and the Containerfile's count line, name each case. A
+file owned by a local user that Kickstart or the blueprint creates is owned
+by number, behind the guard in block 5.
+
+**The build stops when an id is taken.** A System Accounts line stops with
+`inspectah: user appsvc: uid 985 is taken in the image`, and the Ownership
+guard with `inspectah: uid 1001 (appuser, created at install) is taken in
+the image`, when the image already uses an id the source host used for a
+different account. The base images use ids 978 to 999 for their own
+accounts (measured on RHEL 9.8 and 10.2; for example, gid 985 is
+`systemd-coredump` on 9.8 and `yggdrasil` on 10.2). A host system account
+in that range is the likely cause. To get past it, find the account the
+image holds at that id:
+
+```bash
+podman run --rm <base image> getent passwd 985
+```
+
+then either move the carried files to an account with a free id on the
+source host and re-scan, or edit the account line in the Containerfile to
+use a free id. The guard
+`the image already has user <name> at another uid` means the base holds that
+name at a different id: change the carried files to the base's account, or
+rename the host account.
 
 ### Build the image
 

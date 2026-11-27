@@ -343,7 +343,7 @@ whether you can decide it at all:
 | Disposition | Meaning | Toggle in the refine UI |
 |-------------|---------|-------------------------|
 | **Actionable** | You decide whether it reaches the image | Yes |
-| **Advisory** | Shown with a rationale. No include control. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or `RUN mkdir -p` when the mode was not recorded | No |
+| **Advisory** | Shown with a rationale. No include control. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or a create-only line, `d <path> :0700 :root :root -`, when the owner and mode were not recorded | No |
 | **Inventory** | Shown for reference only | No |
 
 The refine server refuses a request to toggle an Advisory or Inventory

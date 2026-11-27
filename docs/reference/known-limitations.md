@@ -33,6 +33,53 @@ kickstart (`sshkey`), cloud-init or a systemd credential.
 
 **Status.** By design for this release.
 
+## Directory owner and mode on a deployed host come from the first layer that holds them
+
+**Symptom.** A carried directory is `750 appsvc:appsvc` in the built image
+but `755 root:root` on a deployed host, or a base directory such as
+`/etc/sudoers.d` keeps the base's mode where the export asked for another.
+
+**Cause.** bootc takes a directory's owner and mode from the first image
+layer that holds it, and drops a later layer's `chown` or `chmod` of it
+(measured on RHEL 9.8 and 10.2). The Containerfile makes each carried
+directory in one block of its own so the carried owner and mode are the
+first. A directory the base or a package already holds keeps the base's or
+package's metadata, and so does one a `COPY` before that block writes. The
+ownership notice names each of these directories in a row. A directory that
+only might be in the base is conditional: the build checks.
+
+**Workaround.** Where the carried owner or mode matters for a base-held
+directory, set it on the deployed host or with a `tmpfiles.d` line in the
+image (not tested here).
+
+**Status.** By design for this release.
+
+## ACL detection reports gaps on stock RHEL 10.2
+
+**Symptom.** The ownership notice lists a gap for each of `/etc`, `/opt`
+and `/usr/local`, saying `getfacl` is not installed.
+
+**Cause.** Stock RHEL 10.2 has no `acl` package, so the scan cannot list
+the paths that carry an ACL (measured on 10.2; RHEL 9.8 ships it). ACLs and
+file capabilities are not carried either way.
+
+**Workaround.** Install `acl` on the source host before scanning.
+
+**Status.** By design for this release.
+
+## A fleet aggregate renders carried files as `0600 root:root`
+
+**Symptom.** Carried files in an aggregate's export are `root:root` and
+`0600` (`0700` for a directory), whatever the hosts held.
+
+**Cause.** An aggregate does not yet merge the hosts' ownership records, so
+every carried path has no record and takes the fallback.
+
+**Workaround.** Export from a single-host scan, or set the owner and mode in
+the Containerfile by hand.
+
+**Status.** Interim. A planned fleet convergence spec merges the records.
+
 ## A redacted quoted or XML value loses its closing quote or tag
 
 **Symptom.** A configuration file in the export no longer parses where

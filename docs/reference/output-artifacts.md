@@ -84,7 +84,11 @@ and `/var/cache` to a depth of two, and works out what creates each one
 on the image. A directory with an owner and mode that nothing in the
 image creates is listed in `config/usr/lib/tmpfiles.d/inspectah-var.conf`,
 and the Containerfile copies that file to `/usr/lib/tmpfiles.d/`. A
-directory without an owner and mode gets a `RUN mkdir -p` line instead.
+directory whose owner and mode the scan could not read gets a
+create-only line in the same file instead, `d <path> :0700 :root :root -`:
+the `:` prefix applies each field only when the line creates the directory,
+so an existing directory keeps its owner and mode. The ownership notice has
+a row for it.
 The first lines of a fragment look like this:
 
 ```

@@ -295,7 +295,7 @@ On a package-mode host, `/var` directories exist because something created them.
 
 The summary row reads `all backed by tmpfiles.d, unit directives, or package ownership` when every directory is backed, and otherwise counts `unbacked` and `unconfirmed` directories separately.
 
-**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/inspectah-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose mode the scan could not read gets a `RUN mkdir -p` line in the Containerfile instead. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
+**Provisioning.** The export writes `config/usr/lib/tmpfiles.d/inspectah-var.conf` with one `d` entry (path, mode, owner, group) per unbacked directory, and the Containerfile copies it to `/usr/lib/tmpfiles.d/`. A directory whose owner and mode the scan could not read gets a create-only line in the same file instead (`d <path> :0700 :root :root -`, where the `:` prefix applies each field only when the line creates the directory), with a row in the ownership notice. The owner and group fields name the account when the image creates it, and carry the number only for a directory-service account. A backing-unconfirmed directory gets a FIXME comment and a commented-out `d` line in both places.
 
 ---
 
@@ -548,6 +548,32 @@ The Containerfile replays the custom file context rules you include as `semanage
 - Symlinks within subscription paths are followed; symlinks resolving outside approved roots are rejected with a warning.
 - Files over 1 MB are rejected.
 - Permission-denied errors produce warnings (not silent skips).
+
+---
+
+## Ownership recording
+
+After the inspectors run, the scan records the owner, group and mode of
+every path the export can carry in the snapshot's `ownership` section, with
+the accounts those paths name. Every `lstat` runs as root, so a mode the
+scan could not read is recorded as unknown rather than guessed. A mode with
+a world-writable bit is narrowed when recorded, and the record says so.
+
+| Command | Purpose |
+|:--------|:--------|
+| `getent passwd`, `getent group` | Account names and ids, read through NSS, so a name SSSD or LDAP serves is found. An id enumeration did not list is looked up with `getent passwd <id>` |
+| `/etc/passwd`, `/etc/group`, `/usr/lib/passwd`, `/usr/lib/group` | Whether an account is local or served by a directory |
+| `/usr/lib/sysusers.d/*.conf` | Which package declares an account, and whether it pins the id |
+| `getfacl -R --skip-base --absolute-names`, one per root | Paths under `/etc`, `/opt` and `/usr/local` that carry a POSIX ACL |
+| `getcap -r`, one per root | Paths under the same roots that carry a file capability |
+
+The scan records ACL and capability paths only, never their entries, and
+the export does not carry either: the ownership notice lists the paths
+found. A tool that is not installed, or a command that fails on one root,
+is recorded as a gap for that root and named in the notice. A stock RHEL
+10.2 host has no `getfacl` (no `acl` package), so every scan there reports
+a gap for each root; install `acl` on the source host before scanning to
+get the ACL list. RHEL 9.8 ships it.
 
 ---
 
