@@ -190,46 +190,38 @@ walk, orphans, authselect's edited files) runs both:
   packaged path refused this way (ghost or `rpm -Va`) is a scan warning
   naming the path and the physical file; a walked one is skipped
   silently.
-- **What passes is collected at the requested spelling**, the path the
-  application reads. With `/etc/httpd/conf.d -> ../httpd-live` and an
-  unowned `/etc/httpd-live/site.conf`, httpd reads
-  `/etc/httpd/conf.d/site.conf`, and refusing it, as the gate first did,
-  lost the active site configuration, because a directory link is
-  never a config entry and neither export recreates it. The walk reaches
-  both spellings, and **both are kept**: the image has no link joining
-  them, so each name the host had needs its own file. The copy is
-  deliberate; a reader of either name gets the host's content.
-- **An alias is never skipped because its physical file is packaged or
-  already carried.** This is beta.6's walk: with `/etc/httpd/live.d ->
-  conf.d`, a modified `mod_ssl` `ssl.conf` is carried by the `rpm -Va`
-  branch as `/etc/httpd/conf.d/ssl.conf` and by the walk as
-  `/etc/httpd/live.d/ssl.conf`, with the same content; a ghost file
-  under `conf.d` the same way. Skipping the alias when the physical
-  spelling was owned, as the first two-spelling gate did, lost the path
-  httpd reads. Only an exclusion above, on either spelling, skips it.
-- **The walk enters a link to a directory above it once**
-  (`link_location` in `walk.rs`). Each directory link the walk is inside
-  is kept by where the link itself is (its directory resolved, then its
-  name), and the walk does not enter the same link again inside it. So
-  `/etc/httpd/conf.d -> .` yields `/etc/httpd/conf.d/site.conf` and
-  stops at `conf.d/conf.d`, and `/etc/app/state -> /etc` lists `/etc`
-  once more under `/etc/app/state/`, where the exclusions refuse every
-  withheld file. Not entering such a link at all, as the gate first did, lost
-  `conf.d/site.conf`; beta.6 entered it without end, until the kernel's
-  link limit. A link to a sibling (`conf.d -> ../httpd-live`) is entered
-  as before.
+- **A file is carried only at its real path.** The unowned walk
+  (`walk_recursive_inner` in `walk.rs`) never enters a link to a
+  directory, wherever it points: a link inside `/etc` leads to a
+  directory the walk reaches by its own name, and one out of `/etc` holds
+  nothing the section carries. Each link goes to the walk's `links`
+  list instead, and the inspector names every link no package owns (and
+  no exclusion list covers) in a scan warning: inside `/etc`, "its files
+  are carried there, and the link is not. Recreate it in the image if it
+  is needed."; out of it, "the files behind it are not carried."
+- **Why not both spellings.** The walk used to enter a link and carry
+  each file under the link's name as well, so an application reading
+  the alias found it. On RHEL 9.8 and 10.2 (measured 2026-11-27) that
+  put a CA file written through `/etc/ssl/certs`, ca-certificates' link
+  to `/etc/pki/tls/certs`, in the export at both paths, and
+  `COPY config/etc/ /etc/` turned the image's `/etc/ssl/certs` link into
+  a directory holding only that file, losing `ca-bundle.crt` there. The
+  cost of the rule: an administrator's own directory link
+  (`/etc/httpd/conf.d -> ../httpd-live`) is not in the image, and
+  the warning names it. The config `COPY` is also preceded by a link
+  check over every directory it writes into, so a directory on the
+  source host that is a link in the base stops the build.
+- **Why `/etc/yum/vars` never doubled.** It is a link to `../dnf/vars`
+  on both releases, but `/etc/yum/` is on `UNOWNED_EXCLUDE_PREFIX`, so
+  the alias spelling was dropped by the exclusion list, not by any link
+  rule. The physical `/etc/dnf/vars` file is carried.
 - Measured on `rhel9` and `rhel10`, 2026-11-21, after drift runs: no
   packaged file lies under a directory link in `/etc` (`find /etc -type
   l -xtype d` against `rpm -qa` file lists), and every directory link
   there points out of `/etc` (`/etc/httpd/logs`,
-  `/etc/swid/swidtags.d/redhat.com`, which the walk already skips) or at
-  a directory the walk reaches by its own name (`/etc/ssl/certs`,
-  `/etc/yum/vars`, `/etc/xdg/systemd/user`). Under the alias rule above,
-  `/etc/yum/vars` files are kept under both names, the
-  `/etc/ssl/certs` entries are links whose targets a package owns
-  (`is_rpm_owned_via_symlink` skips them), and `/etc/xdg/systemd` is on
-  the walk's exclusion list. Not re-measured on a host since the alias
-  rule went back to beta.6's.
+  `/etc/swid/swidtags.d/redhat.com`) or at a directory the walk reaches
+  by its own name (`/etc/ssl/certs`, `/etc/yum/vars`,
+  `/etc/xdg/systemd/user`).
 - **`readable`, inside `capture_config`.** A regular file is read. A
   link is followed to its end: `/dev/null` is a mask, kept empty and
   never opened; a FIFO, socket or device is never opened; a regular file

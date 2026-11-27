@@ -430,22 +430,21 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   export. So the `Unknown` fallback was not seen in a built image; the
   contract matrix's T4 row and `t4_unknown_falls_back` cover it.
 
-- **A file written through `/etc/ssl/certs` replaces the image's link
-  with a directory** (measured 2026-11-27 on RHEL 9.8 and RHEL 10.2,
-  binary `00b21332`, base `rhel-bootc:9.8` and `:10.2`, podman 5.8.2).
-  On both hosts and both bases `/etc/ssl/certs` is a link to the
-  absolute `/etc/pki/tls/certs` (ca-certificates). A CA file copied in
-  through the link (`0640 root:wheel`) is recorded twice, in `config.files`
-  and `ownership.paths`, at `/etc/pki/tls/certs/<f>` and at
-  `/etc/ssl/certs/<f>`, with no record for either directory, and staged
-  at both paths. `COPY config/etc/ /etc/` then makes `/etc/ssl/certs` a
-  real directory holding only that file, so `/etc/ssl/certs/ca-bundle.crt`
-  is gone from the image (`curl --cacert` fails with error 77). The
-  ownership block's link refusal names `/etc/ssl/certs` but runs after the
-  `COPY`, finds a directory, and passes: the build succeeds. A file
-  written through `/etc/yum/vars` (a link to the relative `../dnf/vars`)
-  is recorded only at `/etc/dnf/vars/<f>`, and the image keeps
-  `/etc/yum/vars` as a link.
+- **A file written through `/etc/ssl/certs` is carried once, at
+  `/etc/pki/tls/certs`, and the image keeps the link.** On both hosts
+  and both bases `/etc/ssl/certs` is a link to the absolute
+  `/etc/pki/tls/certs` (ca-certificates). The config walk used to carry
+  a file under a directory link's name as well, and
+  `COPY config/etc/ /etc/` then made `/etc/ssl/certs` a real directory
+  holding only that file, so `/etc/ssl/certs/ca-bundle.crt` was gone
+  (measured 2026-11-27 on RHEL 9.8 and 10.2, binary `00b21332`). Now the
+  walk enters no directory link and records each file only at its real
+  path, with a scan warning for each link no package ships (see
+  [ghost-config-files](ghost-config-files.md)), and the config section
+  runs a link check over every directory the config `COPY` writes into,
+  before that `COPY`: a directory on the source host that is a link in
+  the base stops the build there. The ownership block's later check
+  could not see a link the `COPY` had already replaced.
 
 ### Booted hosts
 

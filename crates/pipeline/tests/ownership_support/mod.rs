@@ -819,8 +819,8 @@ pub fn main_host() -> Host {
         .unmanaged("/opt/lib/x", 0o644, ROOT, ROOT)
         .dangling_link("/opt/t20/missing", "/opt/t20/nowhere", APPSVC, APPSVC)
         .file("/etc/crontab", "# crontab\n", 0o644, ROOT, ROOT)
-        // T21: a config file read through an /etc directory link whose
-        // target is 0750 root:named.
+        // T21: a config file under an /etc directory link whose target
+        // is 0750 root:named.
         .dir("/etc/named-live", 0o750, ROOT, NAMED)
         .file("/etc/named-live/zones.conf", "zone {};\n", 0o640, ROOT, NAMED)
         .link("/etc/named.d", "/etc/named-live", ROOT, ROOT)

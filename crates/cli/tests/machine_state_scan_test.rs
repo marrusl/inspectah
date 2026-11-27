@@ -376,10 +376,11 @@ fn whole_file_private_keys_are_withheld_and_embedded_keys_are_not() {
     assert_marker_nowhere(&snap);
 }
 
-/// Collect case 10: aliases. A symlink to a member, a file under a
-/// directory symlink to a member directory, a hard link to a member and a
-/// symlink to the machine-id are each withheld and opened under neither
-/// name.
+/// Collect case 10: aliases. A symlink to a member, a hard link to a
+/// member and a symlink to the machine-id are each withheld and opened
+/// under neither name. A file under a directory symlink to a member
+/// directory is never walked: the walk enters no directory link, so that
+/// spelling is no row and is never opened.
 #[test]
 fn aliases_of_members_are_withheld_and_never_opened() {
     let exec = SysctlHost::new()
@@ -398,10 +399,6 @@ fn aliases_of_members_are_withheld_and_never_opened() {
             MachineStateMember::PrivateKeyFile,
         ),
         ("/etc/myapp/tls.key", MachineStateMember::PrivateKeyFile),
-        (
-            "/etc/myapp/keys/server.key",
-            MachineStateMember::PrivateKeyFile,
-        ),
         ("/etc/myapp/server.key", MachineStateMember::PrivateKeyFile),
         ("/etc/myapp/id", MachineStateMember::MachineId),
         ("/etc/machine-id", MachineStateMember::MachineId),
@@ -410,6 +407,8 @@ fn aliases_of_members_are_withheld_and_never_opened() {
         assert_eq!(row.member, member, "{path}");
         assert_never_opened(&exec, path);
     }
+    assert!(withheld(&snap, "/etc/myapp/keys/server.key").is_none());
+    assert_never_opened(&exec, "/etc/myapp/keys/server.key");
     assert_marker_nowhere(&snap);
 }
 

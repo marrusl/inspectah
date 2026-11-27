@@ -22,9 +22,12 @@ use inspectah_core::types::warnings::Warning;
 use std::collections::HashSet;
 use std::path::Path;
 use walk::{
-    dhcp_connection_paths, is_dev_artifact, is_excluded_unowned, walk_etc_recursive,
-    walk_etc_with_reasons,
+    DirectoryLink, dhcp_connection_paths, is_dev_artifact, is_excluded_unowned,
+    is_excluded_unowned_path, walk_etc_recursive, walk_etc_with_reasons,
 };
+
+/// The directory the config inspector walks.
+const ETC_DIR: &str = "/etc";
 
 use super::modernization;
 
@@ -200,7 +203,8 @@ impl Inspector for ConfigInspector {
             inspector: inspector_id,
             step: StepId::WalkingFilesystem,
         });
-        match walk_etc_with_reasons(exec, "/etc", collector.degraded()) {
+        let mut links = Vec::new();
+        match walk_etc_with_reasons(exec, "/etc", collector.degraded(), &mut links) {
             Ok(files) => {
                 for rel_path in files {
                     let abs_path = format!("/etc/{rel_path}");
@@ -213,11 +217,8 @@ impl Inspector for ConfigInspector {
                         continue;
                     };
                     // Skip already captured rpm -Va paths, and RPM-owned
-                    // ones (not modified), by the walked spelling only.
-                    // An alias whose physical file another branch
-                    // carries, or a package owns, is carried as well: the
-                    // directory link is never carried, and the
-                    // application reads the file by the alias.
+                    // ones (not modified). The walk enters no directory
+                    // link, so the walked spelling is the real path.
                     if rpm_va_paths.contains(&located.path)
                         || rpm_state.is_rpm_owned(Path::new(&located.path))
                     {
@@ -309,6 +310,18 @@ impl Inspector for ConfigInspector {
                 // /etc walk failed for other reasons — continue with what we have
             }
         }
+        // The walk enters no directory link, so nothing behind one is
+        // carried under the link's name: say so for each link no package
+        // ships, since the image then lacks it.
+        warnings.extend(
+            links
+                .iter()
+                .filter(|link| {
+                    !rpm_state.is_rpm_owned(Path::new(&link.path))
+                        && !is_excluded_unowned_path(&link.path)
+                })
+                .map(directory_link_warning),
+        );
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::WalkingFilesystem,
@@ -578,6 +591,25 @@ fn refused_path_warning(path: &str, refusal: &admit::Refusal) -> Warning {
     Warning {
         inspector: "config".into(),
         message: format!("{path} {PATH_REFUSED} {reason}."),
+        ..Default::default()
+    }
+}
+
+/// The scan warning for a directory link the walk did not enter.
+fn directory_link_warning(link: &DirectoryLink) -> Warning {
+    let (path, target) = (&link.path, &link.target);
+    let inside = target == ETC_DIR || target.starts_with(&format!("{ETC_DIR}/"));
+    let message = if inside {
+        format!(
+            "{path} is a link to {target}: its files are carried there, and the link is \
+             not. Recreate it in the image if it is needed."
+        )
+    } else {
+        format!("{path} is a link to {target}, outside /etc: the files behind it are not carried.")
+    };
+    Warning {
+        inspector: "config".into(),
+        message,
         ..Default::default()
     }
 }

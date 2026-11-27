@@ -1037,7 +1037,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | T18 | `/var/lib/app 0750 appsvc:appsvc` and a `/var` directory with `Unknown` ownership | `d /var/lib/app 0750 appsvc appsvc -`; `d <path> :0700 :root :root -` and a row; no `RUN mkdir` |
 | T19 | Audit report, HTML report, export warnings | each carries § 5.8's after-deployment text once, all four items |
 | T20 | Unmanaged symlinks owned by `appsvc` to `/etc/crontab`, to `../lib/x`, and to a missing target | `PathRecord::Symlink`; no plan entry; no `chown` or `chmod` names them |
-| T21 | A config file read through an `/etc` directory link whose target is `0750 root:named` | `PathRecord::Directory` at the link's path with the target's `0750 root:named`; `chown -h root:named` and `chmod 00750` on it in the directory block and the ownership block; both link refusals name it, so an image holding a link there stops the build |
+| T21 | A config file under an `/etc` directory link whose target is `0750 root:named` | Recorded only at its real path: nothing at the link's path; `PathRecord::Directory` at the target with `0750 root:named`, set by `chown -h root:named` and `chmod 00750` in the directory block and the ownership block; a scan warning names the link |
 | T22 | An RPM-owned custom repository file `0640`, no config twin | recorded under its path; staged `0640` |
 | T23 | A shadowed drop-in, and a config entry shadowed by a repository, both `0640` | recorded; the staged write carries `0640` |
 | T24 | A root-owned tmpfiles fragment whose only reference to `appsvc:appgrp` is a line in its content | both in `users` and `groups`; the accounts block creates both |

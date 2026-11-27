@@ -1134,13 +1134,24 @@ fn t20(m: &Matrix) {
     }
 }
 
-/// T21: a config file read through an `/etc` directory link: the link's
-/// path recorded as a directory with the target's metadata, its `chown`
-/// and `chmod` in the directory block and the ownership block, and both
-/// blocks' link refusals naming it.
+/// T21: a config file under an `/etc` directory link is recorded only at
+/// its real path. The link's spelling is not recorded or staged, so the
+/// export never writes a directory where the image may hold the link; the
+/// real directory carries the target's `0750 root:named`, and a scan
+/// warning names the link.
 fn t21(m: &Matrix) {
     let e = m.main();
-    let path = "/etc/named.d";
+    let link = "/etc/named.d";
+    let section = e.snap.ownership.as_ref().expect("an ownership section");
+    assert!(
+        !section
+            .paths
+            .keys()
+            .any(|dest| dest.as_str() == link || dest.as_str().starts_with("/etc/named.d/")),
+        "{:?}",
+        section.paths.keys().collect::<Vec<_>>()
+    );
+    let path = "/etc/named-live";
     match e.record(path) {
         PathRecord::Directory {
             host:
@@ -1157,19 +1168,28 @@ fn t21(m: &Matrix) {
         }
         other => panic!("{other:?}"),
     }
+    assert!(matches!(
+        e.record("/etc/named-live/zones.conf"),
+        PathRecord::File { .. }
+    ));
     assert_eq!(e.chown(path).as_deref(), Some("root:named"));
     assert_eq!(e.chmod(path).as_deref(), Some("00750"));
     assert_eq!(
         e.directory_set(path),
         (Some("root:named".into()), Some("00750".into()))
     );
-    for block in [e.ownership_block(), e.directory_block()] {
-        let refusal = block
-            .into_iter()
-            .find(|l| l.starts_with("RUN for p in "))
-            .expect("the link refusal");
-        assert!(refusal.split(' ').any(|w| w == path), "{refusal}");
-    }
+    assert!(
+        !e.containerfile.contains(link),
+        "the export names {link}:\n{}",
+        e.containerfile
+    );
+    assert!(
+        e.snap.warnings.iter().any(|w| w
+            .message
+            .starts_with("/etc/named.d is a link to /etc/named-live:")),
+        "{:?}",
+        e.snap.warnings
+    );
 }
 
 /// T22: an RPM-owned repository file with no config twin is recorded

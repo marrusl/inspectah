@@ -692,10 +692,9 @@ const KEYTAB_CONTENT: &str = "\u{5}\u{2}\0\0\0\u{3c}\0\u{1}\0\u{b}EXAMPLE.COM";
 /// the class's path list, so only the content can say so: neither reaches
 /// the snapshot or either export.
 ///
-/// The same files under a directory alias (`/etc/myapp/live -> .`), which
-/// the unowned walk enters, are refused by the read gate the same way:
-/// every branch reads through it, so the alias spelling is a withheld row
-/// and carries no byte of either credential.
+/// The unowned walk does not enter a directory link
+/// (`/etc/myapp/live -> .`), so the alias spelling is neither collected
+/// nor a row of its own and carries no byte of either credential.
 #[test]
 fn ghost_files_holding_a_credential_by_content_are_never_collected() {
     let snap = scan(
@@ -713,12 +712,14 @@ fn ghost_files_holding_a_credential_by_content_are_never_collected() {
     for (path, member) in [
         ("/etc/myapp/server.pem", "private_key_file"),
         ("/etc/myapp/service.kt", "kerberos_keytab"),
-        ("/etc/myapp/live/server.pem", "private_key_file"),
-        ("/etc/myapp/live/service.kt", "kerberos_keytab"),
     ] {
         assert!(entry(&snap, path).is_none(), "{path} is not collected");
         let row = withheld(&snap, path).unwrap_or_else(|| panic!("{path} is withheld"));
         assert_eq!(row.member.as_str(), member, "{path}");
+    }
+    for path in ["/etc/myapp/live/server.pem", "/etc/myapp/live/service.kt"] {
+        assert!(entry(&snap, path).is_none(), "{path} is not collected");
+        assert!(withheld(&snap, path).is_none(), "{path} is no row");
     }
     for (where_, text) in everywhere(&snap) {
         assert!(!text.contains("ghostkeymaterial"), "{where_}");
@@ -1596,13 +1597,12 @@ fn the_crypto_policy_check_never_reads_or_quotes_a_withheld_file() {
 }
 
 /// An administrator's layout: `/etc/httpd/conf.d` links to
-/// `../httpd-live`, which holds an unowned site configuration. httpd
-/// reads `/etc/httpd/conf.d/*.conf`, and the directory link itself is
-/// never carried, so the file is carried at that path, the one the
-/// application reads, and under its own name as well: both exports stage
-/// both.
+/// `../httpd-live`, which holds an unowned site configuration. A file is
+/// carried only at its real path, never again under a directory link
+/// above it: copying the link's spelling would replace a link the image
+/// holds with a directory. The link is not carried, so the scan says so.
 #[test]
-fn config_under_a_linked_directory_is_carried_at_the_path_the_application_reads() {
+fn config_under_a_linked_directory_is_carried_at_its_real_path_only() {
     const SITE: &str = "<VirtualHost *:443>\n    ServerName site.example.com\n</VirtualHost>\n";
     let snap = scan(
         sssd_host()
@@ -1613,15 +1613,94 @@ fn config_under_a_linked_directory_is_carried_at_the_path_the_application_reads(
             .file("/etc/httpd-live/site.conf", SITE)
             .link("/etc/httpd/conf.d", "../httpd-live"),
     );
-    for path in ["/etc/httpd/conf.d/site.conf", "/etc/httpd-live/site.conf"] {
-        let site = entry(&snap, path).unwrap_or_else(|| panic!("{path} is collected"));
-        assert_eq!(site.content, SITE, "{path}");
-        assert!(site.disposition.is_included(), "{path}");
-        for (export, tree) in both_exports(&snap) {
-            let staged = std::fs::read_to_string(tree.path().join("config").join(&path[1..]));
-            assert_eq!(staged.ok().as_deref(), Some(SITE), "{export}: {path}");
-        }
+    assert_staged_everywhere(&snap, "/etc/httpd-live/site.conf", SITE);
+    assert_not_carried(&snap, "/etc/httpd/conf.d/site.conf");
+    assert_link_notice(
+        &snap,
+        "/etc/httpd/conf.d is a link to /etc/httpd-live: its files are carried there, \
+         and the link is not. Recreate it in the image if it is needed.",
+    );
+}
+
+/// `/etc/ssl/certs`, ca-certificates' link to `/etc/pki/tls/certs`, with
+/// an admin's CA file written through it. The file is carried once, at
+/// `/etc/pki/tls/certs`, so the export never stages `/etc/ssl/certs` and
+/// the image keeps its link and the system trust bundle behind it. A
+/// link a package ships gets no notice.
+#[test]
+fn a_ca_file_written_through_etc_ssl_certs_is_carried_once() {
+    // Not PEM, so redaction leaves the staged content comparable.
+    const CA: &str = "site trust anchor\n";
+    let snap = scan(
+        sssd_host()
+            .file("/etc/pki/tls/certs/site-ca.pem", CA)
+            .link("/etc/ssl/certs", "/etc/pki/tls/certs")
+            .rpm_owned("/etc/ssl/certs", "ca-certificates"),
+    );
+    assert_staged_everywhere(&snap, "/etc/pki/tls/certs/site-ca.pem", CA);
+    assert_not_carried(&snap, "/etc/ssl/certs/site-ca.pem");
+    let ownership = snap.ownership.as_ref().expect("ownership");
+    assert!(
+        !ownership
+            .paths
+            .keys()
+            .any(|p| p.as_str().starts_with("/etc/ssl")),
+        "{:?}",
+        ownership.paths.keys().collect::<Vec<_>>()
+    );
+    for (export, tree) in both_exports(&snap) {
+        assert!(!tree.path().join("config/etc/ssl").exists(), "{export}");
     }
+    assert!(
+        !snap
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("/etc/ssl/certs")),
+        "{:?}",
+        snap.warnings
+    );
+}
+
+/// `/etc/app-data -> /srv/app-data`: an admin's link to a directory
+/// outside `/etc`. The files behind it are not carried, and the scan
+/// says so.
+#[test]
+fn files_behind_a_link_out_of_etc_are_not_carried_and_named() {
+    let snap = scan(
+        sssd_host()
+            .file("/srv/app-data/app.conf", "data = 1\n")
+            .link("/etc/app-data", "/srv/app-data"),
+    );
+    assert_not_carried(&snap, "/etc/app-data/app.conf");
+    assert_link_notice(
+        &snap,
+        "/etc/app-data is a link to /srv/app-data, outside /etc: the files behind it are \
+         not carried.",
+    );
+}
+
+/// No config row and no staged file at `path`, in either export.
+fn assert_not_carried(snap: &InspectionSnapshot, path: &str) {
+    assert!(entry(snap, path).is_none(), "{path} is a config row");
+    for (export, tree) in both_exports(snap) {
+        assert!(
+            !tree.path().join("config").join(&path[1..]).exists(),
+            "{export}: {path}"
+        );
+    }
+}
+
+/// One scan warning with exactly `message`.
+fn assert_link_notice(snap: &InspectionSnapshot, message: &str) {
+    assert_eq!(
+        snap.warnings
+            .iter()
+            .filter(|w| w.message == message)
+            .count(),
+        1,
+        "{message:?}: {:?}",
+        snap.warnings
+    );
 }
 
 /// A credential whose first line passes the policy-name check.
@@ -1753,12 +1832,11 @@ fn assert_staged_everywhere(snap: &InspectionSnapshot, path: &str, content: &str
 }
 
 /// `/etc/httpd/live.d -> conf.d`, and httpd told to read `live.d`. The
-/// physical files are already carried by another branch: a modified
-/// `mod_ssl` file by `rpm -Va`, an admin's `%ghost` file by the ghost
-/// branch. The directory link is never carried, so each is carried under
-/// the alias as well, the path httpd reads, with the same content.
+/// physical files are carried by another branch: a modified `mod_ssl`
+/// file by `rpm -Va`, an admin's `%ghost` file by the ghost branch. Each
+/// is carried at its real path only, never again under the link.
 #[test]
-fn an_alias_of_config_another_branch_carries_is_carried_too() {
+fn an_alias_of_config_another_branch_carries_is_not_carried_again() {
     const SSL: &str = "Listen 8443 https\nSSLProtocol -all +TLSv1.3\n";
     const GHOST: &str = "Header always set X-Site live\n";
     let snap = scan(
@@ -1776,22 +1854,17 @@ fn an_alias_of_config_another_branch_carries_is_carried_too() {
             .file("/etc/httpd/conf.d/headers.conf", GHOST)
             .link("/etc/httpd/live.d", "conf.d"),
     );
-    for (path, content) in [
-        ("/etc/httpd/conf.d/ssl.conf", SSL),
-        ("/etc/httpd/live.d/ssl.conf", SSL),
-        ("/etc/httpd/conf.d/headers.conf", GHOST),
-        ("/etc/httpd/live.d/headers.conf", GHOST),
-    ] {
-        assert_staged_everywhere(&snap, path, content);
-    }
+    assert_staged_everywhere(&snap, "/etc/httpd/conf.d/ssl.conf", SSL);
+    assert_staged_everywhere(&snap, "/etc/httpd/conf.d/headers.conf", GHOST);
+    assert_not_carried(&snap, "/etc/httpd/live.d/ssl.conf");
+    assert_not_carried(&snap, "/etc/httpd/live.d/headers.conf");
 }
 
-/// `/etc/httpd/conf.d -> .`: a link to the directory holding it, and
-/// httpd reading `conf.d/site.conf`. The walk enters the link once, so
-/// the site file is carried at the path httpd reads and under its own
-/// name, and does not go through the same link again inside it.
+/// `/etc/httpd/conf.d -> .`: a link to the directory holding it. The
+/// walk does not enter it, so the site file is carried once, at its
+/// real path.
 #[test]
-fn a_link_to_its_own_directory_is_walked_once() {
+fn a_link_to_its_own_directory_is_not_walked() {
     const SITE: &str = "<VirtualHost *:80>\n    ServerName self.example.com\n</VirtualHost>\n";
     let snap = scan(
         sssd_host()
@@ -1802,9 +1875,8 @@ fn a_link_to_its_own_directory_is_walked_once() {
             .file("/etc/httpd/site.conf", SITE)
             .link("/etc/httpd/conf.d", "."),
     );
-    for path in ["/etc/httpd/site.conf", "/etc/httpd/conf.d/site.conf"] {
-        assert_staged_everywhere(&snap, path, SITE);
-    }
+    assert_staged_everywhere(&snap, "/etc/httpd/site.conf", SITE);
+    assert_not_carried(&snap, "/etc/httpd/conf.d/site.conf");
 }
 
 /// `/etc/app/live.conf -> active.conf.<suffix>`: an admin who activated

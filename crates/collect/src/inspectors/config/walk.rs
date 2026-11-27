@@ -1,6 +1,6 @@
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::units::UNIT_TYPE_SUFFIXES;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 // ---------------------------------------------------------------------------
 // Dev-artifact filtering
@@ -317,17 +317,11 @@ pub fn walk_etc_with_reasons(
     exec: &dyn Executor,
     root: &str,
     degraded_reasons: &mut Vec<String>,
+    links: &mut Vec<DirectoryLink>,
 ) -> Result<Vec<String>, std::io::Error> {
     let mut files = Vec::new();
     let before = degraded_reasons.len();
-    walk_recursive_inner(
-        exec,
-        root,
-        "",
-        &mut Vec::new(),
-        &mut files,
-        degraded_reasons,
-    );
+    walk_recursive_inner(exec, root, "", links, &mut files, degraded_reasons);
 
     if files.is_empty() && degraded_reasons.len() > before {
         // No files and a permission error: the error was on `root` itself,
@@ -345,16 +339,30 @@ pub fn walk_etc_with_reasons(
 /// `/usr/etc`, the ostree branch), which do not feed the section's
 /// completeness and so have nowhere to put a partial-scan note.
 pub fn walk_etc_recursive(exec: &dyn Executor, root: &str) -> Result<Vec<String>, std::io::Error> {
-    walk_etc_with_reasons(exec, root, &mut Vec::new())
+    walk_etc_with_reasons(exec, root, &mut Vec::new(), &mut Vec::new())
 }
 
-/// `entered` holds each directory link the walk is inside, by where the
-/// link itself is ([`link_location`]).
+/// A link to a directory that the walk found and did not enter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryLink {
+    /// Where the link is.
+    pub path: String,
+    /// The directory its chain ends at.
+    pub target: String,
+}
+
+/// Lists the regular files below `root/rel`, relative to `root`. A link
+/// to a directory is never entered, wherever it points: a file is listed
+/// only at its real path, which the walk reaches on its own when the
+/// link points inside `root`. Copying a file under the link's spelling
+/// would make the image hold a directory where it may hold the link
+/// (`/etc/ssl/certs`, a link to `/etc/pki/tls/certs`), so each link goes
+/// to `links` instead, for the caller to name.
 fn walk_recursive_inner(
     exec: &dyn Executor,
     root: &str,
     rel: &str,
-    entered: &mut Vec<PathBuf>,
+    links: &mut Vec<DirectoryLink>,
     files: &mut Vec<String>,
     degraded_reasons: &mut Vec<String>,
 ) {
@@ -394,30 +402,17 @@ fn walk_recursive_inner(
             Ok(_) => {
                 // It's a directory — recurse if not a skip dir
                 if !SKIP_DIR_NAMES.contains(&name.as_str()) {
-                    // Skip directory symlinks that resolve outside root.
-                    // Example: /etc/httpd/modules -> /usr/lib64/httpd/modules
-                    // Files under these are RPM-owned binaries accessed via
-                    // a compat symlink — not user-modified config.
-                    if is_symlink_outside_root(exec, &child_path, root) {
+                    if exec.read_link(Path::new(&child_path)).is_ok() {
+                        // `read_dir` succeeded, so the chain resolves.
+                        if let Ok(target) = exec.resolve_final_target(Path::new(&child_path)) {
+                            links.push(DirectoryLink {
+                                path: child_path,
+                                target: target.to_string_lossy().into_owned(),
+                            });
+                        }
                         continue;
                     }
-                    // A directory link is entered, and its files listed
-                    // under the name the walk reached them by: an
-                    // application reads them there. Inside it, the same
-                    // link is not entered again, so a link to a directory
-                    // above it (`conf.d -> .`) is walked once instead of
-                    // without end.
-                    let link = link_location(exec, &dir, name);
-                    if let Some(link) = &link {
-                        if entered.contains(link) {
-                            continue;
-                        }
-                        entered.push(link.clone());
-                    }
-                    walk_recursive_inner(exec, root, &child_rel, entered, files, degraded_reasons);
-                    if link.is_some() {
-                        entered.pop();
-                    }
+                    walk_recursive_inner(exec, root, &child_rel, links, files, degraded_reasons);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -429,42 +424,6 @@ fn walk_recursive_inner(
             }
         }
     }
-}
-
-/// Returns `true` if `path` is a symlink whose resolved target is outside `root`.
-///
-/// Public for testing; primary consumer is `walk_recursive_inner`.
-///
-/// Used to skip directory symlinks like `/etc/httpd/modules` ->
-/// `/usr/lib64/httpd/modules` where the entire subtree consists of
-/// RPM-owned binaries, not user-modifiable config files.
-pub fn is_symlink_outside_root(exec: &dyn Executor, path: &str, root: &str) -> bool {
-    // Only check paths that are actually symlinks.
-    if exec.read_link(Path::new(path)).is_err() {
-        return false;
-    }
-    // Resolve the full chain to get the final target.
-    if let Ok(resolved) = exec.resolve_final_target(Path::new(path)) {
-        let resolved_str = resolved.to_string_lossy();
-        !resolved_str.starts_with(root)
-    } else {
-        // Dangling or broken symlink — skip it (nothing useful to collect).
-        true
-    }
-}
-
-/// Where the link `name` in `dir` is, with `dir` resolved, when it is a
-/// link: the same for every spelling the walk reaches it by, so
-/// `/etc/httpd/conf.d/conf.d` under `conf.d -> .` is `/etc/httpd/conf.d`.
-/// `None` for anything that is not a link. A directory that does not
-/// resolve keeps its spelling.
-fn link_location(exec: &dyn Executor, dir: &str, name: &str) -> Option<PathBuf> {
-    let path = Path::new(dir).join(name);
-    exec.read_link(&path).ok()?;
-    let here = exec
-        .resolve_final_target(Path::new(dir))
-        .unwrap_or_else(|_| PathBuf::from(dir));
-    Some(here.join(name))
 }
 
 /// Returns DHCP-managed NetworkManager connection file paths.
@@ -832,70 +791,41 @@ mod tests {
         );
     }
 
-    // ---- Symlink-aware directory skipping tests ----
+    // ---- Directory links ----
 
-    #[test]
-    fn test_is_symlink_outside_root_true() {
-        // /etc/httpd/modules -> /usr/lib64/httpd/modules (outside /etc)
-        let exec = MockExecutor::new().with_link("/etc/httpd/modules", "/usr/lib64/httpd/modules");
-        assert!(is_symlink_outside_root(&exec, "/etc/httpd/modules", "/etc"));
-    }
-
-    #[test]
-    fn test_is_symlink_outside_root_false_within_etc() {
-        // /etc/foo/link -> /etc/foo/real (stays within /etc)
-        let exec = MockExecutor::new().with_link("/etc/foo/link", "/etc/foo/real");
-        assert!(!is_symlink_outside_root(&exec, "/etc/foo/link", "/etc"));
-    }
-
-    #[test]
-    fn test_is_symlink_outside_root_not_a_symlink() {
-        // Regular directory, not a symlink
-        let exec = MockExecutor::new().with_dir("/etc/httpd/conf", vec!["httpd.conf"]);
-        assert!(!is_symlink_outside_root(&exec, "/etc/httpd/conf", "/etc"));
-    }
-
-    #[test]
-    fn test_is_symlink_outside_root_dangling() {
-        // Dangling symlink — target doesn't exist, resolve fails
-        let exec = MockExecutor::new().with_link("/etc/broken", "/nonexistent/path");
-        // Dangling link should be treated as outside (skipped)
-        assert!(is_symlink_outside_root(&exec, "/etc/broken", "/etc"));
-    }
-
-    /// A link to a directory above it is entered once, so each file
-    /// under it is listed under that name as well, and the link is not
-    /// entered again inside itself; a link to a sibling directory is
-    /// entered, inside the ancestor link as well. The mock lists each
+    /// A link to a directory above it and one to a sibling: neither is
+    /// entered, so each file is listed once, at its real path, and both
+    /// links are reported with where they end. The mock lists each
     /// spelling a real `readdir` would follow.
     #[test]
-    fn walk_enters_a_link_to_an_ancestor_once_and_one_to_a_sibling() {
+    fn walk_lists_files_at_their_real_path_and_reports_links() {
         let etc = vec!["app", "httpd", "httpd-live"];
         let exec = MockExecutor::new()
             .with_dir("/etc", etc.clone())
             .with_dir("/etc/app", vec!["app.conf", "state"])
-            .with_dir("/etc/app/state", etc.clone())
-            .with_dir("/etc/app/state/app", vec!["app.conf", "state"])
-            .with_dir("/etc/app/state/app/state", etc)
-            .with_dir("/etc/app/state/httpd", vec!["conf.d"])
-            .with_dir("/etc/app/state/httpd/conf.d", vec!["site.conf"])
-            .with_dir("/etc/app/state/httpd-live", vec!["site.conf"])
+            .with_dir("/etc/app/state", etc)
             .with_link("/etc/app/state", "/etc")
             .with_dir("/etc/httpd", vec!["conf.d"])
             .with_dir("/etc/httpd/conf.d", vec!["site.conf"])
             .with_link("/etc/httpd/conf.d", "../httpd-live")
             .with_dir("/etc/httpd-live", vec!["site.conf"]);
-        let mut files = walk_etc_recursive(&exec, "/etc").expect("the walk succeeds");
+        let mut links = Vec::new();
+        let mut files = walk_etc_with_reasons(&exec, "/etc", &mut Vec::new(), &mut links)
+            .expect("the walk succeeds");
         files.sort();
+        assert_eq!(files, ["app/app.conf", "httpd-live/site.conf"]);
+        links.sort_by(|a, b| a.path.cmp(&b.path));
         assert_eq!(
-            files,
+            links,
             [
-                "app/app.conf",
-                "app/state/app/app.conf",
-                "app/state/httpd-live/site.conf",
-                "app/state/httpd/conf.d/site.conf",
-                "httpd-live/site.conf",
-                "httpd/conf.d/site.conf",
+                DirectoryLink {
+                    path: "/etc/app/state".into(),
+                    target: "/etc".into(),
+                },
+                DirectoryLink {
+                    path: "/etc/httpd/conf.d".into(),
+                    target: "/etc/httpd-live".into(),
+                },
             ]
         );
     }
@@ -931,23 +861,6 @@ mod tests {
     }
 
     #[test]
-    fn test_walk_etc_follows_directory_symlink_within_root() {
-        // /etc/foo/link -> /etc/foo/real (stays within /etc)
-        // Should still recurse into it.
-        let exec = MockExecutor::new()
-            .with_dir("/etc", vec!["foo"])
-            .with_dir("/etc/foo", vec!["link"])
-            .with_dir("/etc/foo/link", vec!["config.conf"])
-            .with_link("/etc/foo/link", "/etc/foo/real");
-
-        let files = walk_etc_recursive(&exec, "/etc").unwrap();
-        assert!(
-            files.iter().any(|f| f == "foo/link/config.conf"),
-            "should find config.conf under within-root symlinked dir"
-        );
-    }
-
-    #[test]
     fn test_walk_etc_skips_multiple_external_symlinks() {
         // Common RHEL symlinks: modules, logs, run all point outside /etc
         let exec = MockExecutor::new()
@@ -979,24 +892,5 @@ mod tests {
             !files.iter().any(|f| f.contains("httpd.pid")),
             "should skip files under run symlink"
         );
-    }
-
-    /// A link to a directory above it is entered once and not again
-    /// inside itself. The mock lists each spelling a real `readdir`
-    /// would follow, three passes deep, so a walk that went through the
-    /// link again would find `site.conf` under a longer name.
-    #[test]
-    fn a_link_to_a_directory_above_it_is_walked_once() {
-        let entries = vec!["conf.d", "site.conf"];
-        let self_link = MockExecutor::new()
-            .with_dir("/etc", vec!["httpd"])
-            .with_dir("/etc/httpd", entries.clone())
-            .with_dir("/etc/httpd/conf.d", entries.clone())
-            .with_dir("/etc/httpd/conf.d/conf.d", entries.clone())
-            .with_dir("/etc/httpd/conf.d/conf.d/conf.d", entries)
-            .with_link("/etc/httpd/conf.d", ".");
-        let mut files = walk_etc_recursive(&self_link, "/etc").unwrap();
-        files.sort();
-        assert_eq!(files, ["httpd/conf.d/site.conf", "httpd/site.conf"]);
     }
 }
