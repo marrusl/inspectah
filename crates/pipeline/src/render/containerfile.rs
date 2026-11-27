@@ -722,12 +722,23 @@ fn place_gpg_keys(included: &[&RepoFile], staged: &StagedWrites<'_>) -> GpgPlace
 /// parent at `0755 root:root`, in a layer before the directory block.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EarlyCopies {
-    pub(crate) trees: Vec<Destination>,
+    pub(crate) trees: Vec<CopiedTree>,
     pub(crate) files: Vec<Destination>,
 }
 
+/// One `COPY config/<dir>/ /<dir>/` before the packages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CopiedTree {
+    pub(crate) root: Destination,
+    /// Every directory below `root` that the staged source holds: a
+    /// parent of a file the stager writes under `config/` there. The
+    /// `COPY` makes these and no other descendant of `root`.
+    pub(crate) dirs: std::collections::BTreeSet<Destination>,
+}
+
 /// The `COPY` lines [`packages_section_lines`] writes before the package
-/// install, from the same decisions.
+/// install, from the same decisions, each tree with the directories the
+/// staged tree it copies holds.
 pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     let mut copies = EarlyCopies::default();
     let Some(rpm) = &snap.rpm else {
@@ -735,8 +746,9 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     };
     let staged = staged_writes(snap);
     let dest = |rel: &str| Destination::new(&format!("/{rel}")).ok();
+    let mut roots: Vec<Destination> = Vec::new();
     if super::repoless::InstallRepos::from_staged(snap, &staged).custom_count() > 0 {
-        copies.trees.extend(dest(REPO_DIR));
+        roots.extend(dest(REPO_DIR));
     }
     let included: Vec<&RepoFile> = rpm
         .gpg_keys
@@ -745,14 +757,31 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
         .collect();
     let placement = place_gpg_keys(&included, &staged);
     if !placement.standard_keys.is_empty() {
-        copies.trees.extend(dest(STANDARD_GPG_DIR));
+        roots.extend(dest(STANDARD_GPG_DIR));
     }
-    copies.trees.extend(
+    roots.extend(
         placement
             .nonstandard_dirs
             .iter()
             .filter_map(|(_, safe)| dest(safe.as_deref()?)),
     );
+    copies.trees = roots
+        .into_iter()
+        .map(|root| {
+            let dirs = staged
+                .writes
+                .iter()
+                .filter(|(_, write)| write.source.in_config_tree())
+                .flat_map(|(file, _)| std::iter::successors(file.parent(), Destination::parent))
+                .filter(|dir| {
+                    dir.as_str()
+                        .strip_prefix(root.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+                .collect();
+            CopiedTree { root, dirs }
+        })
+        .collect();
     copies.files.extend(
         placement
             .root_keys
@@ -10619,6 +10648,72 @@ mod account_block_tests {
                         .any(|l| l.starts_with("- `/opt/custom/keys` (directory): ")
                             && l.contains("a deployed host keeps 0755 root:root from that COPY")),
                     "{audit}"
+                );
+            }
+
+            /// A `COPY` of a key directory makes only the directories its
+            /// staged source holds. Below `/opt/vendor`, copied for its key,
+            /// a planned directory that holds only unmanaged files is not in
+            /// that source: a later `COPY` would make it, so the block
+            /// does. A directory the staged source does hold, a config
+            /// directory below the copied `/etc/pki/vendor`, is the early
+            /// `COPY`'s.
+            #[test]
+            fn earlier_copy_covers_only_staged_directories() {
+                let mut host = based()
+                    .unmanaged("/opt/vendor/private/data", root(), root(), 0o600)
+                    .dir("/opt/vendor/private", root(), root(), 0o700)
+                    .config(
+                        "/etc/pki/vendor/conf.d/x.conf",
+                        "x\n",
+                        root(),
+                        root(),
+                        0o640,
+                    )
+                    .dir("/etc/pki/vendor/conf.d", root(), root(), 0o750);
+                for key in ["/opt/vendor/key.asc", "/etc/pki/vendor/key.asc"] {
+                    host.snap
+                        .rpm
+                        .as_mut()
+                        .expect("rpm")
+                        .gpg_keys
+                        .push(RepoFile {
+                            path: key.into(),
+                            content: "key-data".into(),
+                            disposition: FindingKind::included(),
+                            ..Default::default()
+                        });
+                }
+                let output = render(&host);
+                let install = output.find("dnf install").expect("packages");
+                for copy in [
+                    "COPY config/opt/vendor/ /opt/vendor/",
+                    "COPY config/etc/pki/vendor/ /etc/pki/vendor/",
+                ] {
+                    assert!(output.find(copy).expect(copy) < install, "{output}");
+                }
+                let run = continued(&dir_run(&output));
+                let mut made = vec![ancestor("/opt/vendor")];
+                made.extend(planned("/opt/vendor/private", "root:root", "00700"));
+                assert!(
+                    run.windows(made.len()).any(|w| w == made.as_slice()),
+                    "{}",
+                    run.join("\n")
+                );
+                assert!(
+                    !run.iter().any(|l| l.contains("/etc/pki/vendor/conf.d")),
+                    "{}",
+                    run.join("\n")
+                );
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![
+                        NoticeRow::FirstLayerDirectory {
+                            path: ExportPath::parse("/etc/pki/vendor/conf.d").expect("path"),
+                            cause: FirstLayerCause::EarlierCopy,
+                        },
+                        maybe_base("/opt/vendor/private", None),
+                    ]
                 );
             }
 

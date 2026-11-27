@@ -1892,15 +1892,17 @@ enum Shipped {
 }
 
 /// Whether a `COPY` before the packages makes `dir`: it is a tree that
-/// `COPY` writes, inside one, or a parent the `COPY` makes for its
-/// destination.
+/// `COPY` writes, a directory the tree's staged source holds, or a parent
+/// the `COPY` makes for its destination. A directory below a tree that
+/// the source does not hold (one only a later `COPY` writes into) is not
+/// made by it.
 fn early_copy_makes(early: &EarlyCopies, dir: &Destination) -> bool {
     let below = |path: &str, parent: &str| {
         path.strip_prefix(parent)
             .is_some_and(|rest| rest.starts_with('/'))
     };
     early.trees.iter().any(|tree| {
-        tree == dir || below(tree.as_str(), dir.as_str()) || below(dir.as_str(), tree.as_str())
+        tree.root == *dir || below(tree.root.as_str(), dir.as_str()) || tree.dirs.contains(dir)
     }) || early
         .files
         .iter()

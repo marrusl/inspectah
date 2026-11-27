@@ -617,13 +617,22 @@ impl StagedFileKind {
         matches!(self, Self::GeneratedUnit | Self::FlatpakService)
     }
 
+    /// Whether a file of this kind is staged under `config/` at its
+    /// destination, so a `COPY` of a `config/` directory carries it.
+    pub(crate) fn in_config_tree(self) -> bool {
+        !matches!(self, Self::DropIn | Self::FlatpakService)
+    }
+
     /// Where a file of this kind at `dest` is staged: the directory of the
     /// export it goes under, and its path below that directory.
     fn staged_at(self, output_dir: &Path, dest: &Destination) -> (PathBuf, PathBuf) {
         match self {
             Self::DropIn => (output_dir.join("drop-ins"), dest.relative().into()),
             Self::FlatpakService => (output_dir.join("flatpak"), FLATPAK_SERVICE.into()),
-            _ => (output_dir.join("config"), dest.relative().into()),
+            _ => {
+                debug_assert!(self.in_config_tree());
+                (output_dir.join("config"), dest.relative().into())
+            }
         }
     }
 }

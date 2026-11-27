@@ -163,9 +163,13 @@ owner and mode, in one `RUN` of their own, from the plan's
   write.** `early_copies` (`render/containerfile.rs`) lists the trees
   and files the repository and GPG key `COPY` lines write, from
   `place_gpg_keys`, the same decisions `packages_section_lines` renders.
-  A planned directory one of them makes first (its destination, inside
-  it, or a parent of it) is left out of the block with an `EarlierCopy`
-  row: a deployed host keeps that `COPY`'s `0755 root:root`.
+  A planned directory one of them makes first (its destination, a
+  parent of it, or a directory the copied `config/` tree holds, read from
+  the staged writes with `StagedFileKind::in_config_tree`) is left out of
+  the block with an `EarlierCopy` row: a deployed host keeps that
+  `COPY`'s `0755 root:root`. A directory below a copied tree that only a
+  later `COPY` writes into, such as unmanaged files under a key
+  directory, is not in that tree and stays in the block.
 - **Held directories, from the scan's RPM data.** `Holders::shipped`
   reads `rpm.file_ownership` for the packages that ship a path,
   `rpm.baseline_package_names` for whether the base ships it, and
