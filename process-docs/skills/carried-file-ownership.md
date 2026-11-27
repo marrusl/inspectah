@@ -141,6 +141,63 @@ right after the users block, from the plan alone:
 - A `RefusedPath` row is a `# FIXME:` through `sanitize_for_comment`;
   no command names the path.
 
+## The directory block
+
+A deployed host takes a directory's owner and mode from the first
+image layer that holds it and drops a later layer's `chown` or `chmod`
+of it; a file's arrives (measured 2026-11-27 on RHEL 10.2, bootc
+1.16.4 and ostree 2025.7, through an install and a `bootc switch` to a
+no-cache rebuild; see "Booted hosts"). So `directory_section_lines`
+(`render/containerfile.rs`) makes the carried directories, with their
+owner and mode, in one `RUN` of their own, from the plan's
+`directories` (`DirectoryBlock`, built by `Resolver::directory_block`).
+
+- **Where it sits: right after the packages block, before the sysusers
+  block and every `COPY` that writes into a carried directory.** After
+  the packages, so it claims no package's directory: an early `mkdir`
+  of bind's `/etc/named` froze it on a deployed host at the early mode,
+  against bind's `0750 root:named`, and `rpm -V` flagged it (measured on
+  RHEL 10.2). Before the sysusers block, whose override `mkdir -p`s
+  `/etc/sysusers.d`. The repository `COPY` before the packages writes
+  only `/etc/yum.repos.d`, which the base holds. A GPG key directory
+  outside `/etc/pki/rpm-gpg` is also copied before the packages; a
+  carried directory that `COPY` makes is not first made by the block.
+- **What it makes:** every planned directory neither the base nor an
+  installed package ships, decided by `Holders` from the scan's RPM
+  data: `rpm.file_ownership` names the packages that ship the path,
+  `rpm.baseline_package_names` whether the base ships it, and
+  `var_dirs::export_install_set` (the `/var` evidence's install set)
+  whether the image installs it. The render cannot see the base image,
+  so "the base has it" means "a base package ships it". With no
+  baseline, a path an uninstalled package ships is `MaybeBase`: made
+  only when missing, with a row.
+- **Parents first, never `mkdir -p`.** `ensure` holds each planned
+  directory and every ancestor up to the nearest one a base package
+  ships, sorted by path, so a parent precedes its children. Each is made
+  only when missing, with `mkdir -m 0755`: an ancestor with no record
+  was `0755 root:root` on the host. A package-shipped ancestor is only
+  made sure of. `chown -h` and the five-digit `chmod` follow for `set`,
+  the planned directories alone. The link refusal covers `set` only,
+  the `chmod` operands: a base may hold an ancestor as a link, which
+  `[ -d ]` follows, and that should not stop the build.
+- **Accounts:** the accounts block has run, so a name it or the base
+  holds resolves. A `ByNumber` subject is written by number. A local
+  account the users block creates (`Image`) does not exist yet: it is
+  written by the id that block gives it (`fixed_uid`,
+  `guaranteed_gid`), or left `root` with a `LateAccount` row when the
+  `useradd` has no `-u`.
+- **Still deploying at another layer's metadata:** a directory a base
+  package ships keeps the base's owner and mode whatever any later layer
+  does, and one an installed package ships keeps the package's. Both
+  keep their ownership block lines, so the image is right, and get a
+  `FirstLayerDirectory` row naming the package. The base's metadata on
+  a host can differ from what `podman run` of the base shows: the first
+  base layer wins (`/etc/ssh/sshd_config.d` is `755` in the image view
+  and `700` deployed).
+- **The ownership block still sets every planned directory:** a `COPY`
+  resets an existing directory's mode in the image.
+- A refused directory path is a `# FIXME:` in the block and is not made.
+
 ## `/var` lines
 
 `/var` ownership reaches a host only as `d` lines in
@@ -210,7 +267,8 @@ world-writable carried, dropped bits, numeric warning). Account-level
 facts are `rows` (provisioned users with their primary group and gid,
 provisioned groups, directory accounts, not delivered,
 uncreatable, refused sysusers file names, tmpfiles fallbacks, refused
-tmpfiles names and directory accounts, `/var` fallbacks, refused paths).
+tmpfiles names and directory accounts, `/var` fallbacks, refused paths,
+directories a deployed host does not get at the image's owner and mode).
 The accounts block, guards and overrides are their own lists, and the
 plan carries the section's ACL and capability `Detection`s whole (not
 filtered to carried paths) and whether `Image` puts local users in the
@@ -331,7 +389,7 @@ from root's containers-storage.
   `chmod 0700 /usr/share/doc` on a base directory deploys `755`. So
   the ownership block's directory `chown` and `chmod` do nothing on a
   booted host, for a directory the `COPY` created and for one the base
-  created. Base directories keep the base's metadata (`/etc/sudoers.d`
+  created, which is why the directory block exists. Base directories keep the base's metadata (`/etc/sudoers.d`
   `750`), so the `COPY` reset to `755` does not reach a host either.
   Upstream tracks this as bootc pull request 2571 (from a web search,
   not checked against bootc's source).

@@ -663,6 +663,7 @@ A file's permission bits reach the image through the staged tree, as unmanaged p
 FROM <base>                        split out of packages_section_lines
 accounts block                     system accounts, groups first
 packages block                     repo files, GPG keys, modules, groups, dnf install
+directory block                    carried directories, made with owner and mode
 sysusers block                     mirror pruning, package overrides
 drop-ins, firewall zones, scheduled tasks, config, unit state,
 non-RPM, containers                as today
@@ -696,6 +697,30 @@ RUN if ! getent group appsvc >/dev/null; then \
 - **A taken id stops the build** with a message naming the account and the id (decision 13.6). `useradd -g appsvc` takes whichever gid the group has, the base's included.
 - **Home and shell** are the host's, validated as `ExportPath`; an invalid one falls back to `/` and `/sbin/nologin`.
 - **The mirror is written only for what the block created**, at the id `getent` reports, so a base-held account or a base-held group never gets a line that disagrees with the image.
+
+**Directory block.** A deployed host takes a directory's owner and mode from the first image layer that holds it and drops a later layer's `chown` or `chmod` of it; a file's arrives (measured on RHEL 10.2 with bootc 1.16.4 and ostree 2025.7). So carried directories are made, with their owner and mode, in one `RUN` after the packages block and before the first `COPY` that writes into one (Mark Russell, 2026-11-27):
+
+```dockerfile
+# Carried directories, made with their owner and mode before any COPY
+# writes into them: a deployed bootc host keeps a directory's owner and
+# mode from the first image layer that holds it.
+RUN for p in /etc/appsvc /opt/app/lost; do \
+      [ ! -L "$p" ] || { echo "inspectah: $p is a symlink in the image" >&2; exit 1; }; \
+    done \
+ && for p in /etc/appsvc /opt/app /opt/app/lost; do \
+      [ -d "$p" ] || mkdir -m 0755 "$p"; \
+    done \
+ && chown -h appsvc:appsvc /etc/appsvc \
+ && chmod 00750 /etc/appsvc \
+ && chmod 00700 /opt/app/lost
+```
+
+- **Which directories.** Every planned directory that neither the base nor a package the image installs ships, from the scan's RPM data: `rpm.file_ownership` names the package, `rpm.baseline_package_names` says whether the base ships it, and the export's install set whether the image does. The render cannot see the base image, so a directory the base has is taken to be one a base package ships. With no base package set, a directory an uninstalled package ships may be the base's: the block makes it only when missing, with a row.
+- **After the packages**, so the block claims no package's directory: an early `mkdir` of bind's `/etc/named` froze it at the early mode on a deployed host, against the package's (measured on RHEL 10.2). The repository `COPY` before the packages writes only `/etc/yum.repos.d`, which the base holds. A GPG key directory outside `/etc/pki/rpm-gpg` is also copied before the packages, so a carried directory that `COPY` makes is not first made here.
+- **Parents first, never `mkdir -p`.** Each missing ancestor up to the nearest one the base ships is made explicitly, only when missing, at `0755 root:root`: a parent with no record had that on the host. `chown -h` and the five-digit `chmod` follow, for the planned directories only.
+- **Accounts resolve here.** The accounts block has run; a provisioned or directory account is written by number, and a local account the users block creates later by the id that block gives it, or `root` with a row when it gives none.
+- **The ownership block still sets every planned directory**, since a `COPY` resets an existing directory's mode in the image (§ 10.2 R3). A directory the base or an installed package ships keeps its ownership block lines, so the image is right, and gets a row (§ 5.8): a deployed host keeps the base's or the package's owner and mode.
+- A planned directory whose path the token set refuses is a `# FIXME:` here and is not made.
 
 **Sysusers block.** One `RUN` after the packages block. The mirror is pruned by namespace and name: its `g n` line goes when another file declares `g n`, or `u n` with no `:` in the id field (which implies the same-named group); its `u n` line goes only when another file declares `u n`. A package that declares only `g appsvc` therefore leaves the mirror's `u appsvc` in place.
 
@@ -863,6 +888,7 @@ Decision: an account a carried tmpfiles.d line names and the image lacks gets th
 - `sysusers.d` overrides the build writes, each saying it replaces the package's whole file as of the build, and that a host edit to it masks every later change to that file; and declarations whose file name could not be written, so no override pins them;
 - setuid and setgid files carried (setuid-root first) and dropped, with a stern warning row on each one carried under a numeric owner or group;
 - world-writable paths, clamped under `/etc` or carried elsewhere;
+- planned directories a deployed host does not get at the image's owner and mode (§ 5.3): one the base or an installed package ships, where the host keeps theirs, naming the package and the host's owner, group and mode; one the base may ship when its package set is unknown; one whose local account the users block creates later with no fixed id;
 - paths with ACLs or file capabilities that are not carried, and each root (and, in an aggregate, host) where the check could not run;
 - under `Image`: that local users are in the image, which is not recommended for production, and, with `preserve`, that their hashes are in an image layer.
 
@@ -947,7 +973,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | # | Case | Expected |
 |---|---|---|
 | T1 | `/etc/named.conf 0640 root:named`, `bind` carried, `named` not in the base | group `named` at the host gid in the accounts block, before the packages block; `chown -h root:named`; staged `0640` |
-| T2 | `/etc/appsvc/secret.conf 0600 appsvc:appsvc` and `/etc/appsvc 0750`, `appsvc` a system account at 985 | accounts block lines at 985 before packages; directory `chown -h` and `chmod 00750` |
+| T2 | `/etc/appsvc/secret.conf 0600 appsvc:appsvc` and `/etc/appsvc 0750`, `appsvc` a system account at 985 | accounts block lines at 985 before packages; the directory made with `chown -h appsvc:appsvc` and `chmod 00750` in the directory block, after the packages and before the first `COPY`, and the same lines in the ownership block |
 | T3 | Modified RPM config `sshd_config 0600 root:root` | staged and tar member `0600`; no `chown` line |
 | T4 | `stat` fails on a file and on a directory | `Unknown`; `root:root 0600` and `0700`; rows; never `0644` |
 | T5 | Orphan uid 4242 owner, group `appgrp` (system) | `chown -h root:appgrp`, special bits cleared, row |
@@ -968,7 +994,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | T18 | `/var/lib/app 0750 appsvc:appsvc` and a `/var` directory with `Unknown` ownership | `d /var/lib/app 0750 appsvc appsvc -`; `d <path> :0700 :root :root -` and a row; no `RUN mkdir` |
 | T19 | Audit report, HTML report, export warnings | each carries § 5.8's after-deployment text once, all four items |
 | T20 | Unmanaged symlinks owned by `appsvc` to `/etc/crontab`, to `../lib/x`, and to a missing target | `PathRecord::Symlink`; no plan entry; no `chown` or `chmod` names them |
-| T21 | A config file read through an `/etc` directory link whose target is `0750 root:named` | `PathRecord::Directory` at the link's path with the target's `0750 root:named`; `chown -h root:named` and `chmod 00750` on it; the link refusal names it, so an image holding a link there stops the build |
+| T21 | A config file read through an `/etc` directory link whose target is `0750 root:named` | `PathRecord::Directory` at the link's path with the target's `0750 root:named`; `chown -h root:named` and `chmod 00750` on it in the directory block and the ownership block; both link refusals name it, so an image holding a link there stops the build |
 | T22 | An RPM-owned custom repository file `0640`, no config twin | recorded under its path; staged `0640` |
 | T23 | A shadowed drop-in, and a config entry shadowed by a repository, both `0640` | recorded; the staged write carries `0640` |
 | T24 | A root-owned tmpfiles fragment whose only reference to `appsvc:appgrp` is a line in its content | both in `users` and `groups`; the accounts block creates both |
@@ -979,7 +1005,7 @@ Table-driven, over collector-produced snapshots from the mock executor unless st
 | T29 | An excluded config file the base also ships; a recorded directory with nothing included beneath | no plan entry for either |
 | T30 | A file with host mode `0040` | staged `0440`; `chmod 0040` after the `chown` |
 | T31 | `getfacl` absent; `getcap` finding a path under `/etc` and failing on `/opt`; an aggregate of a host with ACL findings and a host where `getfacl` is absent | `acl` has three gaps and no paths; `capabilities` keeps the `/etc` path with one `/opt` gap; the aggregate keeps the first host's paths and the second host's gaps with `host` set; notice rows name both |
-| T32 | Directory `2775 root:appgrp`; directory `1777` under `/opt`; directory `2770` whose group falls back | `chmod 02775`; `chmod 01777`; setgid dropped with a row, the directory written `chmod 00700` |
+| T32 | Directory `2775 root:appgrp`; directory `1777` under `/opt`; directory `2770` whose group falls back | `chmod 02775`; `chmod 01777`; setgid dropped with a row, the directory written `chmod 00700`; each made in the directory block with its `chmod`, its parent `/opt/t32` only made when missing |
 | T33 | Local `appuser` 1001, and a carried package that creates `appuser` at its own id | the guard's name check is rendered; R10 shows the build stops |
 | T34 | Accounts block with a group whose gid is taken | each account its own `if`; R10 shows no `useradd` ran |
 | T35 | Serde round-trips from collector-produced snapshots | `Recorded` and `Unknown`; `Named`, `Unnamed` with `host_name` absent and present; `Mode` `0000` and `7777`; all three `PathRecord` kinds; `clamp`; `Found` and `NotFound`; both `SysusersFile` and both `SysusersId` kinds; `Detection` with and without gaps, with and without `host`; map keys |
