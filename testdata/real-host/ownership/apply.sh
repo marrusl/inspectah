@@ -10,7 +10,8 @@
 # Groups, one per scan and build, so a build meant to stop does not stop
 # the others:
 #
-#   success       R1 to R6, R12, R18, and the ACL and capability plants
+#   success       R1 to R6, R12, R18, the ACL and capability plants, and
+#                 a carried directory below bind's /etc/named
 #   image-switch  R7: a tmpfiles.d line naming the local user appuser
 #   r10-uid       R10: a carried package creates appuser at another uid
 #   r10-name      R10: a system account whose name the base holds at
@@ -131,6 +132,14 @@ group_success() {
     chown appsvc:appsvc /etc/appsvc
     chmod 0750 /etc/appsvc
     plant /etc/appsvc/secret.conf appsvc:appsvc 0600 'setting = 1'
+
+    # Directory block: a carried directory below bind's /etc/named, so
+    # the block reaches /etc/named as an ancestor and the check that it
+    # keeps bind's 0750 root:named does not pass trivially.
+    mkdir -p /etc/named/t21b
+    plant /etc/named/t21b/zone.conf appsvc:appsvc 0640 'zone = 1'
+    chown appsvc:appsvc /etc/named/t21b
+    chmod 0700 /etc/named/t21b
 
     # R4, T3: a modified RPM config at 0600 root:root.
     mark_modified /etc/ssh/sshd_config

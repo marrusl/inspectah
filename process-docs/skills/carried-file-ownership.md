@@ -483,7 +483,8 @@ from root's containers-storage.
 Measured 2026-11-27 on RHEL 9.8 and RHEL 10.2 (aarch64, bootc 1.16.4,
 ostree 2025.7), with an export rendered at `020b2aa1` from the
 `apply.sh success` group plus one carried directory below bind's
-`/etc/named` (`/etc/named/t21b`, `0700 appsvc:appsvc`). Each image was
+`/etc/named` (`/etc/named/t21b`, `0700 appsvc:appsvc`), which the
+success group now plants itself. Each image was
 installed with `bootc install to-existing-root`, then moved on with
 `bootc switch` from root's containers-storage.
 
