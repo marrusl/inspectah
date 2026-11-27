@@ -41,9 +41,34 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
       mv "$f" "$m"; \
       set -- /usr/lib/sysusers.d/*.conf; [ -e "$1" ] || set --; \
       awk -v m="$m" ' \
-        FILENAME != m && $1 == "u" { u[$2] = 1; if ($3 !~ /:/) g[$2] = 1 } \
-        FILENAME != m && $1 == "g" { g[$2] = 1 } \
-        FILENAME == m && !(($1 == "u" && ($2 in u)) || ($1 == "g" && ($2 in g))) \
+        BEGIN { bs = sprintf("%c", 92); dq = sprintf("%c", 34); sq = sprintf("%c", 39); tab = sprintf("%c", 9); cr = sprintf("%c", 13) } \
+        function fields(s,    i, n, c, q, inf) { \
+          n = 0; inf = 0; i = 1; \
+          while (i <= length(s)) { \
+            c = substr(s, i, 1); \
+            if (c == " " || c == tab || c == cr) { if (inf) { E[n] = i - 1; inf = 0 }; i++; continue }; \
+            if (!inf) { n++; F[n] = ""; S[n] = i; inf = 1 }; \
+            if (c == bs) { if (i == length(s)) return -1; F[n] = F[n] substr(s, i + 1, 1); i += 2; continue }; \
+            if (c == dq || c == sq) { \
+              q = c; i++; \
+              while (1) { \
+                if (i > length(s)) return -1; \
+                c = substr(s, i, 1); \
+                if (c == q) { i++; break }; \
+                if (c == bs) { if (i == length(s)) return -1; F[n] = F[n] substr(s, i + 1, 1); i += 2; continue }; \
+                F[n] = F[n] c; i++ \
+              }; \
+              continue \
+            }; \
+            F[n] = F[n] c; i++ \
+          }; \
+          if (inf) E[n] = length(s); \
+          return n \
+        } \
+        { n = fields($0); if (n > 0 && substr($0, S[1], 1) == "#") n = 0; t = (n >= 1 ? F[1] : ""); isu = (t == "u" || t == "u!") } \
+        FILENAME != m && n >= 2 && isu { u[F[2]] = 1; if (n < 3 || index(F[3], ":") == 0) g[F[2]] = 1 } \
+        FILENAME != m && n >= 2 && t == "g" { g[F[2]] = 1 } \
+        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u)) || (t == "g" && (F[2] in g)))) \
       ' "$@" "$m" > "$f" \
         || { echo "inspectah: could not prune $f" >&2; exit 1; }; \
       rm -f "$m"; \

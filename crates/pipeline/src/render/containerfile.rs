@@ -2871,38 +2871,96 @@ fn accounts_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     section("System Accounts", body)
 }
 
+/// The `awk` lines both sysusers.d programs open with: the characters a
+/// field's quoting uses, made with `sprintf` so no quote or backslash
+/// sits in the program text; `fields`, which splits a line the way the
+/// scan's `sysusers_fields` and `systemd-sysusers` do (a `"..."` or
+/// `'...'` run is one piece of a field with its quotes removed, a
+/// backslash takes the next character as it is, and an unterminated
+/// quote or a trailing backslash refuses the line with `-1`), leaving
+/// each field unquoted in `F`, where it starts in `S` and where it ends
+/// in `E`; and a rule that parses every line into `n` fields of type `t`
+/// (`n` is 0 for a comment).
+const SYSUSERS_FIELDS_AWK: [&str; 24] = [
+    "        BEGIN { bs = sprintf(\"%c\", 92); dq = sprintf(\"%c\", 34); sq = sprintf(\"%c\", 39); tab = sprintf(\"%c\", 9); cr = sprintf(\"%c\", 13) } \\",
+    "        function fields(s,    i, n, c, q, inf) { \\",
+    "          n = 0; inf = 0; i = 1; \\",
+    "          while (i <= length(s)) { \\",
+    "            c = substr(s, i, 1); \\",
+    "            if (c == \" \" || c == tab || c == cr) { if (inf) { E[n] = i - 1; inf = 0 }; i++; continue }; \\",
+    "            if (!inf) { n++; F[n] = \"\"; S[n] = i; inf = 1 }; \\",
+    "            if (c == bs) { if (i == length(s)) return -1; F[n] = F[n] substr(s, i + 1, 1); i += 2; continue }; \\",
+    "            if (c == dq || c == sq) { \\",
+    "              q = c; i++; \\",
+    "              while (1) { \\",
+    "                if (i > length(s)) return -1; \\",
+    "                c = substr(s, i, 1); \\",
+    "                if (c == q) { i++; break }; \\",
+    "                if (c == bs) { if (i == length(s)) return -1; F[n] = F[n] substr(s, i + 1, 1); i += 2; continue }; \\",
+    "                F[n] = F[n] c; i++ \\",
+    "              }; \\",
+    "              continue \\",
+    "            }; \\",
+    "            F[n] = F[n] c; i++ \\",
+    "          }; \\",
+    "          if (inf) E[n] = length(s); \\",
+    "          return n \\",
+    "        } \\",
+];
+
+/// The per-line parse both programs run first, after
+/// [`SYSUSERS_FIELDS_AWK`]: `n` fields, `t` the type, and `isu` for a
+/// user line, `u` or `u!`.
+const SYSUSERS_PARSE_AWK: &str = "        { n = fields($0); if (n > 0 && substr($0, S[1], 1) == \"#\") n = 0; t = (n >= 1 ? F[1] : \"\"); isu = (t == \"u\" || t == \"u!\") } \\";
+
 /// The command that prunes [`ACCOUNTS_MIRROR`] by namespace and name: a
-/// `g n` line goes when another file declares `g n`, or `u n` with no
-/// `:` in its id field; a `u n` line goes only when another file
-/// declares `u n`. It names no account.
+/// `g n` line goes when another file declares `g n`, or a user line
+/// `u n` or `u! n` with no `:` in its id field; a `u n` line goes only
+/// when another file declares the user. Fields are read as the scan
+/// reads them ([`SYSUSERS_FIELDS_AWK`]). It names no account.
 fn mirror_prune_command() -> ShellCommand {
-    vec![
+    let mut command = vec![
         format!("f={ACCOUNTS_MIRROR}; m={ACCOUNTS_MIRROR_ASIDE}; \\"),
         "    if [ -e \"$f\" ]; then \\".to_string(),
         "      mv \"$f\" \"$m\"; \\".to_string(),
         format!("      set -- {PACKAGE_SYSUSERS_DIR}/*.conf; [ -e \"$1\" ] || set --; \\"),
         "      awk -v m=\"$m\" ' \\".to_string(),
-        "        FILENAME != m && $1 == \"u\" { u[$2] = 1; if ($3 !~ /:/) g[$2] = 1 } \\"
+    ];
+    command.extend(SYSUSERS_FIELDS_AWK.iter().map(|l| l.to_string()));
+    command.extend([
+        SYSUSERS_PARSE_AWK.to_string(),
+        "        FILENAME != m && n >= 2 && isu { u[F[2]] = 1; if (n < 3 || index(F[3], \":\") == 0) g[F[2]] = 1 } \\"
             .to_string(),
-        "        FILENAME != m && $1 == \"g\" { g[$2] = 1 } \\".to_string(),
-        "        FILENAME == m && !(($1 == \"u\" && ($2 in u)) || ($1 == \"g\" && ($2 in g))) \\"
+        "        FILENAME != m && n >= 2 && t == \"g\" { g[F[2]] = 1 } \\".to_string(),
+        "        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u)) || (t == \"g\" && (F[2] in g)))) \\"
             .to_string(),
         "      ' \"$@\" \"$m\" > \"$f\" \\".to_string(),
         "        || { echo \"inspectah: could not prune $f\" >&2; exit 1; }; \\".to_string(),
         "      rm -f \"$m\"; \\".to_string(),
         "      [ -s \"$f\" ] || rm -f \"$f\"; \\".to_string(),
         "    fi".to_string(),
-    ]
+    ]);
+    command
 }
 
-/// The `awk` program of one override: each planned user's uid part and
-/// each planned group's id field set to the image's id, every implied
-/// group the file does not declare appended, every other line unchanged.
-const OVERRIDE_AWK: [&str; 6] = [
+/// The `awk` program of one override, after [`SYSUSERS_FIELDS_AWK`] and
+/// [`SYSUSERS_PARSE_AWK`]: each planned user's uid part and each planned
+/// group's id field set to the image's id, every implied group the file
+/// does not declare appended, every other line unchanged. The id field
+/// is replaced in place, so the rest of the line keeps its bytes; the
+/// new field is written bare, or double-quoted when it holds a blank, a
+/// quote or a backslash.
+const OVERRIDE_AWK: [&str; 12] = [
     "        BEGIN { nu = split(users, a, \" \"); for (i = 1; i <= nu; i++) { split(a[i], kv, \"=\"); u[kv[1]] = kv[2] }; \\",
     "                ng = split(groups, b, \" \"); for (i = 1; i <= ng; i++) { split(b[i], kv, \"=\"); g[kv[1]] = kv[2]; order[i] = kv[1] } } \\",
-    "        $1 == \"u\" && ($2 in u) { c = index($3, \":\"); $3 = (c == 0 ? u[$2] : u[$2] substr($3, c)) } \\",
-    "        $1 == \"g\" && ($2 in g) { $3 = g[$2]; seen[$2] = 1 } \\",
+    "        function word(v,    i, c, w) { \\",
+    "          if (v != \"\" && index(v, \" \") == 0 && index(v, tab) == 0 && index(v, dq) == 0 && index(v, sq) == 0 && index(v, bs) == 0) return v; \\",
+    "          w = dq; for (i = 1; i <= length(v); i++) { c = substr(v, i, 1); if (c == dq || c == bs) w = w bs; w = w c }; \\",
+    "          return w dq \\",
+    "        } \\",
+    "        function put(v) { if (n >= 3) $0 = substr($0, 1, S[3] - 1) word(v) substr($0, E[3] + 1); else $0 = $0 \" \" word(v) } \\",
+    "        n >= 2 && isu && (F[2] in u) { v = (n >= 3 ? F[3] : \"-\"); c = index(v, \":\"); put(c == 0 ? u[F[2]] : u[F[2]] substr(v, c)) } \\",
+    "        n >= 2 && t == \"g\" && (F[2] in g) { put(g[F[2]]); seen[F[2]] = 1 } \\",
     "        { print } \\",
     "        END { for (i = 1; i <= ng; i++) if (!(order[i] in seen)) print \"g\", order[i], g[order[i]] } \\",
 ];
@@ -2965,6 +3023,8 @@ fn sysusers_override_command(over: &SysusersOverride) -> ShellCommand {
         pairs(&users),
         pairs(&groups)
     ));
+    command.extend(SYSUSERS_FIELDS_AWK.iter().map(|l| l.to_string()));
+    command.push(SYSUSERS_PARSE_AWK.to_string());
     command.extend(OVERRIDE_AWK.iter().map(|l| l.to_string()));
     command.push(format!(
         "      ' {PACKAGE_SYSUSERS_DIR}/{file} > {OVERRIDE_SYSUSERS_DIR}/{file} \\"
@@ -9347,6 +9407,106 @@ mod account_block_tests {
             "{stderr}"
         );
         assert_eq!(image.read("etc/sysusers.d/appsvc.conf"), None);
+    }
+
+    /// The prune and override programs read a sysusers.d line the way
+    /// the scanner does: quoted fields unquoted, `u!` a user line, and
+    /// a quoted `-:group` id field. Each package file is collected by the
+    /// scan's own index, the render plans from what it declares, and the
+    /// rendered sysusers block runs against the same file.
+    #[test]
+    fn t17_programs_read_fields_as_the_scanner_does() {
+        use inspectah_collect::accounts::index_host_accounts;
+        use inspectah_collect::executor::mock::MockExecutor;
+        use inspectah_core::traits::executor::ExecResult;
+
+        const MIRROR: &str = "g appsvc 985\nu appsvc 985:985 - /var/lib/appsvc /sbin/nologin\n";
+        let ok = |stdout: &str| ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        };
+        let cases: [(&str, &[&str], Option<&str>); 3] = [
+            (
+                "u \"appsvc\" - \"App service\" /var/lib/appsvc\n",
+                &[
+                    "u \"appsvc\" 985 \"App service\" /var/lib/appsvc",
+                    "g appsvc 985",
+                ],
+                None,
+            ),
+            (
+                "u! appsvc - \"App service\" /var/lib/appsvc\n",
+                &[
+                    "u! appsvc 985 \"App service\" /var/lib/appsvc",
+                    "g appsvc 985",
+                ],
+                None,
+            ),
+            (
+                "u appsvc \"-:appsvc\" \"App service\" /var/lib/appsvc\n",
+                &["u appsvc 985:appsvc \"App service\" /var/lib/appsvc"],
+                Some("g appsvc 985\n"),
+            ),
+        ];
+        for (package, pinned, mirror_left) in cases {
+            // Declaration collection, as the scan reads the host.
+            let passwd = format!("{APPSVC_PASSWD}\n");
+            let group = format!("{APPSVC_GROUP}\n");
+            let exec = MockExecutor::new()
+                .with_command("getent passwd", ok(&passwd))
+                .with_command("getent group", ok(&group))
+                .with_file("/etc/passwd", &passwd)
+                .with_file("/etc/group", &group)
+                .with_dir("/usr/lib/sysusers.d", vec!["appsvc.conf"])
+                .with_file("/usr/lib/sysusers.d/appsvc.conf", package);
+            let accounts = index_host_accounts(&exec);
+            let user = accounts.user(&name("appsvc"));
+            let UserLookup::Found(found) = &user else {
+                panic!("{package:?}: appsvc is not found: {user:?}");
+            };
+            assert_eq!(
+                found.declared_by,
+                unpinned("appsvc.conf"),
+                "{package:?}: the scan reads the declaration"
+            );
+            let mut host = Host::new().config(
+                "/etc/appsvc.conf",
+                "x\n",
+                named("appsvc", 985),
+                named("appsvc", 985),
+                0o640,
+            );
+            host.section().users.insert(name("appsvc"), user.clone());
+            host.section()
+                .groups
+                .insert(name("appsvc"), accounts.group(&name("appsvc")));
+            let output = host.render();
+            let script = fold(&run_after(&output, "# === System Account Declarations ==="));
+
+            if !shell_tools_present("t17_programs_read_fields_as_the_scanner_does") {
+                return;
+            }
+            let image = Image::new(&[APPSVC_PASSWD], &[APPSVC_GROUP]);
+            image.write("usr/lib/sysusers.d/inspectah-accounts.conf", MIRROR);
+            image.write("usr/lib/sysusers.d/appsvc.conf", package);
+            let (ok, stderr) = image.run(&script);
+            assert!(
+                ok,
+                "{package:?}: the sysusers RUN failed: {stderr}\n{script}"
+            );
+            let written = image
+                .read("etc/sysusers.d/appsvc.conf")
+                .unwrap_or_else(|| panic!("{package:?}: no override:\n{script}"));
+            assert_eq!(file_lines(&written), pinned, "{package:?}");
+            assert_eq!(
+                image
+                    .read("usr/lib/sysusers.d/inspectah-accounts.conf")
+                    .as_deref(),
+                mirror_left,
+                "{package:?}: the mirror keeps only what the package does not declare"
+            );
+        }
     }
 
     #[test]
