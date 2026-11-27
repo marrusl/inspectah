@@ -37,8 +37,8 @@ use super::configtree::{
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
 use super::ownership::{
-    Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind, Subject,
-    SystemAccount, SysusersOverride, VarLine, VarLineKind,
+    BlockAccount, Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind,
+    Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
 };
 use super::repoless::PackageRoute;
 use super::safety::{
@@ -173,6 +173,9 @@ fn render_containerfile_inner(
     lines.extend(from_lines(base.as_deref()));
     lines.extend(accounts_section_lines(&ownership));
     lines.extend(packages_section_lines(snap, original_includes, render_ctx));
+    // The carried directories, after the packages so none of theirs is
+    // claimed, and before the first COPY that writes into one (§ 5.3).
+    lines.extend(directory_section_lines(&ownership));
     lines.extend(sysusers_section_lines(&ownership));
 
     // bootc label for ostree-desktops base images
@@ -2995,6 +2998,89 @@ fn guard_comment(guards: &[NumericGuard]) -> [&'static str; 3] {
     }
 }
 
+/// The directory block's comment.
+const DIRECTORY_COMMENT: [&str; 3] = [
+    "# Carried directories, made with their owner and mode before any COPY",
+    "# writes into them: a deployed bootc host keeps a directory's owner and",
+    "# mode from the first image layer that holds it.",
+];
+
+/// The mode the directory block makes a missing directory with: a parent
+/// with no record had `0755 root:root` on the host.
+const MISSING_DIRECTORY_MODE: &str = "0755";
+
+/// The `RUN` refusing a link at any of `operands`, which `chmod`, having
+/// no `-h`, would act through.
+fn link_refusal(operands: &[&str]) -> ShellCommand {
+    vec![
+        format!("for p in {}; do \\", operands.join(" ")),
+        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
+            .to_string(),
+        "    done".to_string(),
+    ]
+}
+
+/// The directory block (§ 5.3), right after the packages: one `RUN` that
+/// refuses a link at any directory it sets, makes each missing directory
+/// parents first, then `chown -h` and five-digit `chmod` for the planned
+/// ones, so this layer is the first to hold them. Every line comes from
+/// the plan; a directory the token set refuses is a `# FIXME:`.
+fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
+    let block = &plan.directories;
+    let mut body = Vec::new();
+    if !block.ensure.is_empty() {
+        let set: Vec<&str> = block.set.iter().map(|d| d.path.as_str()).collect();
+        let ensure: Vec<&str> = block.ensure.iter().map(ExportPath::as_str).collect();
+        let mut commands: Vec<ShellCommand> = Vec::new();
+        if !set.is_empty() {
+            commands.push(link_refusal(&set));
+        }
+        commands.push(vec![
+            format!("for p in {}; do \\", ensure.join(" ")),
+            format!("      [ -d \"$p\" ] || mkdir -m {MISSING_DIRECTORY_MODE} \"$p\"; \\"),
+            "    done".to_string(),
+        ]);
+        let chowns = group_paths(block.set.iter().filter_map(|d| {
+            if d.owner.is_none() && d.group.is_none() {
+                return None;
+            }
+            let field = |a: &Option<BlockAccount>| {
+                a.as_ref()
+                    .map_or_else(|| "root".to_string(), BlockAccount::to_string)
+            };
+            Some((
+                format!("{}:{}", field(&d.owner), field(&d.group)),
+                d.path.as_str(),
+            ))
+        }));
+        commands.extend(
+            chowns
+                .into_iter()
+                .map(|(pair, paths)| vec![format!("chown -h {pair} {}", paths.join(" "))]),
+        );
+        let chmods = group_paths(block.set.iter().map(|d| {
+            (
+                format!("{DIRECTORY_MODE_PREFIX}{}", d.mode),
+                d.path.as_str(),
+            )
+        }));
+        commands.extend(
+            chmods
+                .into_iter()
+                .map(|(mode, paths)| vec![format!("chmod {mode} {}", paths.join(" "))]),
+        );
+        body.extend(DIRECTORY_COMMENT.map(str::to_string));
+        body.extend(run_chain(commands));
+    }
+    for dest in &block.refused {
+        body.push(format!(
+            "# FIXME: directory {} is not made here: the path cannot be named in a build instruction, so a deployed host gets the owner and mode of the layer that first holds it",
+            language_packages::sanitize_for_comment(dest.as_str())
+        ));
+    }
+    section("Carried Directories", body)
+}
+
 /// The ownership block, after the users block: one `RUN` of guards for
 /// the numeric owners, then one `RUN` that refuses any `chmod` operand
 /// that is a link in the image, `chown -h` grouped by owner and group,
@@ -3055,12 +3141,7 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     // `chmod` has no `-h`, so a link in the image stops the build rather
     // than redirect it; `chown -h` acts on a link itself.
     if !chmod_operands.is_empty() {
-        commands.push(vec![
-            format!("for p in {}; do \\", chmod_operands.join(" ")),
-            "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
-                .to_string(),
-            "    done".to_string(),
-        ]);
+        commands.push(link_refusal(&chmod_operands));
     }
     commands.extend(
         chowns
@@ -10166,6 +10247,417 @@ mod account_block_tests {
                 .into_iter()
                 .map(str::to_string)
                 .collect()
+        }
+
+        /// § 5.3's directory block: carried directories made, with their
+        /// owner and mode, in the first layer that holds them.
+        mod directory_block_tests {
+            use super::*;
+            use crate::render::ownership::{DirectoryHolder, FirstLayerCause};
+            use crate::render::ownership_notice::OwnershipNotice;
+            use inspectah_core::types::rpm::FileOwnershipEntry;
+
+            /// The comment the directory `RUN` opens with.
+            const DIRS_MARKER: &str =
+                "# Carried directories, made with their owner and mode before any";
+            const DIRS_HEADER: &str = "# === Carried Directories ===";
+
+            impl Host {
+                /// `package` ships `paths`, as `rpm -qa` lists them.
+                fn ships(mut self, package: &str, paths: &[&str]) -> Self {
+                    self.snap
+                        .rpm
+                        .as_mut()
+                        .expect("rpm")
+                        .file_ownership
+                        .push(FileOwnershipEntry {
+                            package_name: package.into(),
+                            paths: paths.iter().map(|p| p.to_string()).collect(),
+                        });
+                    self
+                }
+
+                /// The base image's package names.
+                fn base(mut self, packages: &[&str]) -> Self {
+                    self.snap.rpm.as_mut().expect("rpm").baseline_package_names =
+                        Some(packages.iter().map(|p| p.to_string()).collect());
+                    self
+                }
+            }
+
+            /// A base whose `filesystem` package ships `/etc` and `/opt`.
+            fn based() -> Host {
+                Host::new()
+                    .base(&["filesystem", "sudo"])
+                    .ships("filesystem", &["/etc", "/opt"])
+            }
+
+            fn appsvc() -> AccountRef {
+                named("appsvc", 985)
+            }
+
+            fn with_appsvc(host: Host) -> Host {
+                host.group("appsvc", 985).user(
+                    "appsvc",
+                    985,
+                    appsvc(),
+                    "/var/lib/appsvc",
+                    "/sbin/nologin",
+                )
+            }
+
+            fn dir_run(output: &str) -> Vec<&str> {
+                run_after(output, DIRS_MARKER)
+            }
+
+            fn first_layer_rows(host: &Host) -> Vec<NoticeRow> {
+                host.plan()
+                    .rows
+                    .into_iter()
+                    .filter(|r| matches!(r, NoticeRow::FirstLayerDirectory { .. }))
+                    .collect()
+            }
+
+            fn audit_rows(host: &Host) -> String {
+                OwnershipNotice::of(&host.plan())
+                    .markdown_lines()
+                    .join("\n")
+            }
+
+            /// The block sits after the package install and before the
+            /// first `COPY` after it; parents come first, an ancestor with
+            /// no record is made `0755` only when missing, and the planned
+            /// directories get `chown -h` and five-digit `chmod`.
+            #[test]
+            fn placed_after_packages_parents_first() {
+                let host = with_appsvc(
+                    based()
+                        .config(
+                            "/etc/appsvc/secret.conf",
+                            "token = x\n",
+                            appsvc(),
+                            appsvc(),
+                            0o600,
+                        )
+                        .dir("/etc/appsvc", appsvc(), appsvc(), 0o750)
+                        .unmanaged("/opt/app/lost/f", root(), root(), 0o644)
+                        .dir("/opt/app/lost", root(), root(), 0o700),
+                );
+                let output = render(&host);
+                assert_eq!(
+                    dir_run(&output),
+                    vec![
+                        "RUN for p in /etc/appsvc /opt/app/lost; do \\",
+                        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
+                        "    done \\",
+                        " && for p in /etc/appsvc /opt/app /opt/app/lost; do \\",
+                        "      [ -d \"$p\" ] || mkdir -m 0755 \"$p\"; \\",
+                        "    done \\",
+                        " && chown -h appsvc:appsvc /etc/appsvc \\",
+                        " && chmod 00750 /etc/appsvc \\",
+                        " && chmod 00700 /opt/app/lost",
+                    ],
+                    "{output}"
+                );
+                let header = output.find(DIRS_HEADER).expect("the block");
+                let install = output.find("dnf install").expect("packages");
+                let first_copy = install
+                    + output[install..]
+                        .find("\nCOPY ")
+                        .expect("a COPY after the packages");
+                assert!(install < header && header < first_copy, "{output}");
+                assert!(
+                    output.find("# === System Accounts ===").expect("accounts") < header,
+                    "{output}"
+                );
+                // The ownership block still sets them: the COPY resets an
+                // existing directory's mode in the image.
+                let run = ownership_run(&output);
+                assert!(
+                    run.iter().any(|l| l.contains("chmod 00750 /etc/appsvc")),
+                    "{}",
+                    run.join("\n")
+                );
+                assert!(first_layer_rows(&host).is_empty());
+            }
+
+            /// A directory a package the image installs ships is left to
+            /// the package: not made, still set by the ownership block,
+            /// and a row says a deployed host keeps the package's. A
+            /// directory below it is made, with the package's directory
+            /// only made sure of.
+            #[test]
+            fn package_owned_directory_excluded_with_row() {
+                let host = based()
+                    .ships("bind", &["/etc/named"])
+                    .config(
+                        "/etc/named/zone.conf",
+                        "zone {};\n",
+                        root(),
+                        named("named", 25),
+                        0o640,
+                    )
+                    .dir("/etc/named", root(), named("named", 25), 0o750)
+                    .config(
+                        "/etc/named/keys/k.conf",
+                        "key {};\n",
+                        root(),
+                        named("named", 25),
+                        0o640,
+                    )
+                    .dir("/etc/named/keys", root(), named("named", 25), 0o700)
+                    .group("named", 25);
+                let output = render(&host);
+                let run = dir_run(&output);
+                assert_eq!(
+                    run,
+                    vec![
+                        "RUN for p in /etc/named/keys; do \\",
+                        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\",
+                        "    done \\",
+                        " && for p in /etc/named /etc/named/keys; do \\",
+                        "      [ -d \"$p\" ] || mkdir -m 0755 \"$p\"; \\",
+                        "    done \\",
+                        " && chown -h root:named /etc/named/keys \\",
+                        " && chmod 00700 /etc/named/keys",
+                    ],
+                    "{output}"
+                );
+                let ownership = ownership_run(&output);
+                assert!(
+                    ownership
+                        .iter()
+                        .any(|l| l.contains("chmod 00750 /etc/named")),
+                    "{}",
+                    ownership.join("\n")
+                );
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![NoticeRow::FirstLayerDirectory {
+                        path: ExportPath::parse("/etc/named").expect("path"),
+                        cause: FirstLayerCause::Held(DirectoryHolder::Package {
+                            package: "bind".into()
+                        }),
+                    }]
+                );
+                let audit = audit_rows(&host);
+                assert!(
+                    audit
+                        .lines()
+                        .any(|l| l.starts_with("- `/etc/named` (directory): ")
+                            && l.contains("`bind`")
+                            && l.contains("the package's owner and mode")),
+                    "{audit}"
+                );
+                assert!(
+                    output.contains(
+                        "1 directory a deployed host does not get at the image's owner and mode"
+                    ),
+                    "{output}"
+                );
+            }
+
+            /// A directory the base ships keeps the base's metadata on a
+            /// deployed host whatever a later layer does: not made, still
+            /// set in the image, with a row.
+            #[test]
+            fn base_held_directory_excluded_with_row() {
+                let host = based()
+                    .ships("sudo", &["/etc/sudoers.d"])
+                    .config(
+                        "/etc/sudoers.d/ops",
+                        "ops ALL=(ALL) ALL\n",
+                        root(),
+                        root(),
+                        0o440,
+                    )
+                    .dir("/etc/sudoers.d", root(), root(), 0o750);
+                let output = render(&host);
+                assert!(!output.contains(DIRS_HEADER), "{output}");
+                assert!(
+                    ownership_run(&output)
+                        .iter()
+                        .any(|l| l.contains("chmod 00750 /etc/sudoers.d")),
+                    "{output}"
+                );
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![NoticeRow::FirstLayerDirectory {
+                        path: ExportPath::parse("/etc/sudoers.d").expect("path"),
+                        cause: FirstLayerCause::Held(DirectoryHolder::Base {
+                            package: "sudo".into()
+                        }),
+                    }]
+                );
+                let audit = audit_rows(&host);
+                assert!(
+                    audit
+                        .lines()
+                        .any(|l| l.starts_with("- `/etc/sudoers.d` (directory): ")
+                            && l.contains("`sudo`")
+                            && l.contains("the base image's owner and mode")),
+                    "{audit}"
+                );
+            }
+
+            /// With no base package set, a directory a package the image
+            /// does not install ships may be the base's: the block makes
+            /// it only when missing, and a row says the base may hold it.
+            #[test]
+            fn unknown_base_made_when_missing_with_row() {
+                let host = Host::new()
+                    .ships("sudo", &["/etc/sudoers.d"])
+                    .config(
+                        "/etc/sudoers.d/ops",
+                        "ops ALL=(ALL) ALL\n",
+                        root(),
+                        root(),
+                        0o440,
+                    )
+                    .dir("/etc/sudoers.d", root(), root(), 0o750);
+                let output = render(&host);
+                let run = dir_run(&output);
+                assert!(
+                    run.contains(&" && for p in /etc /etc/sudoers.d; do \\"),
+                    "{}",
+                    run.join("\n")
+                );
+                assert!(
+                    run.contains(&" && chmod 00750 /etc/sudoers.d"),
+                    "{}",
+                    run.join("\n")
+                );
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![NoticeRow::FirstLayerDirectory {
+                        path: ExportPath::parse("/etc/sudoers.d").expect("path"),
+                        cause: FirstLayerCause::Held(DirectoryHolder::MaybeBase {
+                            package: "sudo".into()
+                        }),
+                    }]
+                );
+            }
+
+            /// A refused directory is a `# FIXME:` in the block and is not
+            /// made; nothing else names it.
+            #[test]
+            fn refused_directory_fixme() {
+                let host = based().unmanaged("/opt/it's/x", root(), root(), 0o640).dir(
+                    "/opt/it's",
+                    root(),
+                    root(),
+                    0o700,
+                );
+                let output = render(&host);
+                let section = &output[output.find(DIRS_HEADER).expect("the block")..];
+                let section = &section[..section.find("\n\n").unwrap_or(section.len())];
+                assert_eq!(
+                    section
+                        .lines()
+                        .filter(|l| l.starts_with("# FIXME: "))
+                        .collect::<Vec<_>>(),
+                    vec![
+                        "# FIXME: directory /opt/it''s is not made here: the path cannot be named in a build instruction, so a deployed host gets the owner and mode of the layer that first holds it"
+                    ],
+                    "{output}"
+                );
+                assert!(!section.lines().any(|l| l.starts_with("RUN ")), "{output}");
+                assert!(
+                    !output.lines().any(|l| !l.starts_with('#')
+                        && l.contains("it's")
+                        && (l.contains("mkdir") || l.contains("chmod"))),
+                    "{output}"
+                );
+            }
+
+            /// A local user the users block creates later is written by the
+            /// number it gets there, since the name does not resolve yet.
+            #[test]
+            fn users_block_account_by_number() {
+                let host = based()
+                    .local_user("alice", 1001, 1001)
+                    .delivery(LocalUserDelivery::Image)
+                    .unmanaged(
+                        "/opt/alice/notes",
+                        named("alice", 1001),
+                        named("alice", 1001),
+                        0o600,
+                    )
+                    .dir(
+                        "/opt/alice",
+                        named("alice", 1001),
+                        named("alice", 1001),
+                        0o700,
+                    );
+                let output = render(&host);
+                let run = dir_run(&output);
+                assert!(
+                    run.contains(&" && chown -h 1001:1001 /opt/alice \\"),
+                    "{}",
+                    run.join("\n")
+                );
+                assert!(
+                    ownership_run(&output)
+                        .iter()
+                        .any(|l| l.contains("chown -h alice:alice /opt/alice")),
+                    "{output}"
+                );
+                assert!(first_layer_rows(&host).is_empty());
+            }
+
+            /// A local user the users block creates with no `-u` has no
+            /// number yet: the block leaves that subject `root`, and a row
+            /// says a deployed host has root for the owner.
+            #[test]
+            fn users_block_account_without_uid_stays_root() {
+                let mut host = based()
+                    .delivery(LocalUserDelivery::Image)
+                    .unmanaged(
+                        "/opt/bob/notes",
+                        named("bob", 1002),
+                        named("bob", 1002),
+                        0o600,
+                    )
+                    .dir("/opt/bob", named("bob", 1002), named("bob", 1002), 0o700)
+                    .user("bob", 1002, named("bob", 1002), "/home/bob", "/bin/bash")
+                    .group("bob", 1002);
+                host.snap
+                    .users_groups
+                    .as_mut()
+                    .expect("users section")
+                    .users
+                    .push(json!({
+                        "name": "bob", "gid": 1002,
+                        "home": "/home/bob", "shell": "/bin/bash",
+                        "primary_group": "bob", "group_gids": {"bob": 1002},
+                        "supplementary_groups": []
+                    }));
+                let output = render(&host);
+                let run = dir_run(&output);
+                assert!(
+                    run.contains(&" && chown -h root:1002 /opt/bob \\"),
+                    "{}",
+                    run.join("\n")
+                );
+                assert_eq!(
+                    first_layer_rows(&host),
+                    vec![NoticeRow::FirstLayerDirectory {
+                        path: ExportPath::parse("/opt/bob").expect("path"),
+                        cause: FirstLayerCause::LateAccount {
+                            namespace: Namespace::User,
+                            name: name("bob"),
+                        },
+                    }]
+                );
+                let audit = audit_rows(&host);
+                assert!(
+                    audit
+                        .lines()
+                        .any(|l| l.starts_with("- `/opt/bob` (directory): ")
+                            && l.contains("a deployed host has root for its owner")),
+                    "{audit}"
+                );
+            }
         }
     }
 }

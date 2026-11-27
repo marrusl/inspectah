@@ -57,6 +57,8 @@ const VAR_CONF: &str = "config/usr/lib/tmpfiles.d/inspectah-var.conf";
 const TARBALL_PREFIX: &str = "export";
 /// The Containerfile header of the package install.
 const PACKAGES_HEADER: &str = "# === Packages (";
+/// The Containerfile header of the directory block.
+const DIRECTORY_HEADER: &str = "# === Carried Directories ===";
 /// The Containerfile header of the users block.
 const USERS_HEADER: &str = "# === Users and Groups ===";
 /// The audit report's notice that a preserved hash is in an image layer.
@@ -150,22 +152,42 @@ impl Export {
 
     /// The `owner:group` the ownership block's `chown -h` gives `path`.
     fn chown(&self, path: &str) -> Option<String> {
-        self.ownership_block().into_iter().find_map(|line| {
-            let rest = line.split("chown -h ").nth(1)?;
-            let mut words = rest.trim_end_matches(" \\").split(' ');
-            let subjects = words.next()?;
-            words.any(|w| w == path).then(|| subjects.to_string())
-        })
+        operand_word(&self.ownership_block(), "chown -h ", path)
     }
 
     /// The mode the ownership block's `chmod` gives `path`.
     fn chmod(&self, path: &str) -> Option<String> {
-        self.ownership_block().into_iter().find_map(|line| {
-            let rest = line.split("chmod ").nth(1)?;
-            let mut words = rest.trim_end_matches(" \\").split(' ');
-            let mode = words.next()?;
-            words.any(|w| w == path).then(|| mode.to_string())
-        })
+        operand_word(&self.ownership_block(), "chmod ", path)
+    }
+
+    /// The directory block's lines: from its header to the next section.
+    fn directory_block(&self) -> Vec<&str> {
+        section_lines(&self.containerfile, DIRECTORY_HEADER)
+    }
+
+    /// The `owner:group` and the mode the directory block gives `path`.
+    fn directory_set(&self, path: &str) -> (Option<String>, Option<String>) {
+        let block = self.directory_block();
+        (
+            operand_word(&block, "chown -h ", path),
+            operand_word(&block, "chmod ", path),
+        )
+    }
+
+    /// The directory block sits after the package install and before
+    /// the first `COPY` after it.
+    fn assert_directory_block_placed(&self) {
+        let header = self.at(DIRECTORY_HEADER);
+        let install = self.at("dnf install");
+        let first_copy = install
+            + self.containerfile[install..]
+                .find("\nCOPY ")
+                .expect("a COPY after the packages");
+        assert!(
+            install < header && header < first_copy,
+            "{}",
+            self.containerfile
+        );
     }
 
     /// Whether the ownership block names `path` anywhere: an operand of
@@ -206,6 +228,17 @@ impl Export {
             Vec::new()
         }
     }
+}
+
+/// The word after `command` on the line of `lines` whose operands
+/// include `path`: a `chown -h` pair or a `chmod` mode.
+fn operand_word(lines: &[&str], command: &str, path: &str) -> Option<String> {
+    lines.iter().find_map(|line| {
+        let rest = line.split(command).nth(1)?;
+        let mut words = rest.trim_end_matches(" \\").split(' ');
+        let word = words.next()?;
+        words.any(|w| w == path).then(|| word.to_string())
+    })
 }
 
 /// The lines of the section `header` opens, up to the next blank line
@@ -486,8 +519,10 @@ fn t1(m: &Matrix) {
     assert_eq!(e.mode("config/etc/named.conf"), 0o640);
 }
 
-/// T2: the system account at 985 before packages; the directory's
-/// `chown -h` and five-digit `chmod`.
+/// T2: the system account at 985 before packages; the directory made
+/// with its `chown -h` and five-digit `chmod` in the directory block,
+/// after the packages and before the first `COPY`, and set again by the
+/// ownership block.
 fn t2(m: &Matrix) {
     let e = m.main();
     let packages = e.at(PACKAGES_HEADER);
@@ -498,6 +533,11 @@ fn t2(m: &Matrix) {
     );
     assert_eq!(e.chown("/etc/appsvc").as_deref(), Some("appsvc:appsvc"));
     assert_eq!(e.chmod("/etc/appsvc").as_deref(), Some("00750"));
+    e.assert_directory_block_placed();
+    assert_eq!(
+        e.directory_set("/etc/appsvc"),
+        (Some("appsvc:appsvc".into()), Some("00750".into()))
+    );
     assert_eq!(
         e.chown("/etc/appsvc/secret.conf").as_deref(),
         Some("appsvc:appsvc")
@@ -1078,7 +1118,8 @@ fn t20(m: &Matrix) {
 
 /// T21: a config file read through an `/etc` directory link: the link's
 /// path recorded as a directory with the target's metadata, its `chown`
-/// and `chmod`, and the link refusal naming it.
+/// and `chmod` in the directory block and the ownership block, and both
+/// blocks' link refusals naming it.
 fn t21(m: &Matrix) {
     let e = m.main();
     let path = "/etc/named.d";
@@ -1100,12 +1141,17 @@ fn t21(m: &Matrix) {
     }
     assert_eq!(e.chown(path).as_deref(), Some("root:named"));
     assert_eq!(e.chmod(path).as_deref(), Some("00750"));
-    let refusal = e
-        .ownership_block()
-        .into_iter()
-        .find(|l| l.starts_with("RUN for p in "))
-        .expect("the link refusal");
-    assert!(refusal.split(' ').any(|w| w == path), "{refusal}");
+    assert_eq!(
+        e.directory_set(path),
+        (Some("root:named".into()), Some("00750".into()))
+    );
+    for block in [e.ownership_block(), e.directory_block()] {
+        let refusal = block
+            .into_iter()
+            .find(|l| l.starts_with("RUN for p in "))
+            .expect("the link refusal");
+        assert!(refusal.split(' ').any(|w| w == path), "{refusal}");
+    }
 }
 
 /// T22: an RPM-owned repository file with no config twin is recorded
@@ -1349,12 +1395,36 @@ fn detection_rows(audit: &str) -> Vec<String> {
         .collect()
 }
 
-/// T32: directory special bits.
+/// T32: directory special bits, set where the directory is made and
+/// again by the ownership block.
 fn t32(m: &Matrix) {
     let e = m.main();
     assert_eq!(e.chmod("/opt/t32/shared").as_deref(), Some("02775"));
     assert_eq!(e.chmod("/opt/t32/tmp").as_deref(), Some("01777"));
     assert_eq!(e.chmod("/opt/t32/lost").as_deref(), Some("00700"));
+    assert_eq!(
+        e.directory_set("/opt/t32/shared"),
+        (Some("root:appgrp".into()), Some("02775".into()))
+    );
+    assert_eq!(
+        e.directory_set("/opt/t32/tmp"),
+        (None, Some("01777".into()))
+    );
+    assert_eq!(
+        e.directory_set("/opt/t32/lost"),
+        (None, Some("00700".into()))
+    );
+    // The parent with no record is made only when missing, before its
+    // children, and gets no chmod.
+    let ensure = e
+        .directory_block()
+        .into_iter()
+        .find(|l| l.starts_with(" && for p in "))
+        .expect("the make-missing loop");
+    let words: Vec<&str> = ensure.split(' ').collect();
+    let at = |p: &str| words.iter().position(|w| *w == p).unwrap_or(usize::MAX);
+    assert!(at("/opt/t32") < at("/opt/t32/lost"), "{ensure}");
+    assert_eq!(e.directory_set("/opt/t32").1, None);
     assert!(
         e.rows("/opt/t32/lost")
             .iter()

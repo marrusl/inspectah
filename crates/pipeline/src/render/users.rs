@@ -789,6 +789,15 @@ impl ContainerfileUserPlan {
         self.accepted.iter().any(|u| u.name.as_str() == name)
     }
 
+    /// The uid the users block's `useradd -u` gives user `name`; `None`
+    /// when the block does not create the user or writes no `-u` for it.
+    pub(crate) fn fixed_uid(&self, name: &str) -> Option<u32> {
+        self.accepted
+            .iter()
+            .find(|u| u.name.as_str() == name && u.uid > 0)
+            .map(|u| u.uid)
+    }
+
     /// The gid group `name` is guaranteed to have in the image: a group
     /// line gives the image that name with that gid or stops the build.
     /// `None` for any other group, which the image may lack, so a

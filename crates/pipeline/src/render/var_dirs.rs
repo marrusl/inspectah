@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::storage::{
     ETC_TMPFILES_PREFIX, RUN_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirBacking,
     declaring_unit_label,
@@ -134,31 +135,8 @@ struct Evidence<'a> {
     staged: StagedWrites<'a>,
     /// Every path `rpm.file_ownership` names, to its owning package.
     file_owners: HashMap<&'a str, &'a str>,
-    /// The names of the `packages_added` entries the export installs:
-    /// the included ones it installs on their own route
-    /// ([`installs_on_its_own_route`]), and the ones a leaf or carried unit
-    /// owner it installs pulls in ([`pulled_in_by_included`]) whatever their own
-    /// disposition, since dnf installs those with the leaf.
-    ///
-    /// Deliberately wider than the Containerfile's own install loop,
-    /// which also applies the leaf filter, `baseline_suppressed`, and
-    /// group-member suppression. Each of those three drops a package
-    /// that is in the built image anyway — a transitive dependency dnf
-    /// pulls in, one the base already has, one its group installs — so
-    /// counting them as carried is the correct answer, and the loop's
-    /// set would read a directory backed by a transitively installed
-    /// package as `Provision`.
-    ///
-    /// The repo-enabling demotion is the one filter that removes a
-    /// package the image will not have, so it is applied here, to the
-    /// pulled-in packages as well as the included ones. An included one
-    /// that was uploaded installs from the upload, so the demotion does
-    /// not remove it.
-    ///
-    /// Keyed by package name, because `/var` evidence names its owner by
-    /// name (`file_ownership`, `RpmOwned`). `pulled_in_by_included`
-    /// answers in `name.arch` ids, so an entry joins by its own
-    /// `name.arch` and is stored by `name`.
+    /// The names of the `packages_added` entries the export installs
+    /// ([`export_install_set`]).
     install_set: HashSet<&'a str>,
     /// `None` means no base set is known, which is not the same as an
     /// empty one: membership cannot be ruled out either way.
@@ -178,27 +156,7 @@ impl<'a> Evidence<'a> {
                         .or_insert(entry.package_name.as_str());
                 }
             }
-            let repos = super::repoless::InstallRepos::of(snap);
-            let pulled_in = pulled_in_by_included(snap, &repos);
-            install_set = rpm
-                .packages_added
-                .iter()
-                .filter(|pkg| {
-                    // Installed on the route the Containerfile renders it
-                    // by, which already applies the repo-enabling
-                    // demotion and its upload recovery, or by dnf with the
-                    // installed leaf that needs it. A pulled-in
-                    // repo-enabling package whose serving repo the export
-                    // dropped is demoted to a FIXME and never installed.
-                    installs_on_its_own_route(rpm, &repos, pkg)
-                        || (pulled_in.contains(&format!("{}.{}", pkg.name, pkg.arch))
-                            && !matches!(
-                                super::repo_enabling::repo_enabling_export(rpm, &repos, pkg),
-                                super::repo_enabling::RepoEnablingExport::Lost
-                            ))
-                })
-                .map(|pkg| pkg.name.as_str())
-                .collect();
+            install_set = export_install_set(snap, rpm);
             baseline = rpm
                 .baseline_package_names
                 .as_ref()
@@ -266,6 +224,57 @@ impl<'a> Evidence<'a> {
             None => Carriage::Unknown,
         }
     }
+}
+
+/// The names of the `packages_added` entries the export installs:
+/// the included ones it installs on their own route
+/// ([`installs_on_its_own_route`]), and the ones a leaf or carried unit
+/// owner it installs pulls in ([`pulled_in_by_included`]) whatever their own
+/// disposition, since dnf installs those with the leaf.
+///
+/// Deliberately wider than the Containerfile's own install loop,
+/// which also applies the leaf filter, `baseline_suppressed`, and
+/// group-member suppression. Each of those three drops a package
+/// that is in the built image anyway — a transitive dependency dnf
+/// pulls in, one the base already has, one its group installs — so
+/// counting them as carried is the correct answer, and the loop's
+/// set would read a directory backed by a transitively installed
+/// package as `Provision`.
+///
+/// The repo-enabling demotion is the one filter that removes a
+/// package the image will not have, so it is applied here, to the
+/// pulled-in packages as well as the included ones. An included one
+/// that was uploaded installs from the upload, so the demotion does
+/// not remove it.
+///
+/// Keyed by package name, because `/var` evidence and the ownership
+/// plan's directory check name an owner by name (`file_ownership`,
+/// `RpmOwned`). `pulled_in_by_included` answers in `name.arch` ids, so
+/// an entry joins by its own `name.arch` and is stored by `name`.
+pub(crate) fn export_install_set<'a>(
+    snap: &'a InspectionSnapshot,
+    rpm: &'a RpmSection,
+) -> HashSet<&'a str> {
+    let repos = super::repoless::InstallRepos::of(snap);
+    let pulled_in = pulled_in_by_included(snap, &repos);
+    rpm.packages_added
+        .iter()
+        .filter(|pkg| {
+            // Installed on the route the Containerfile renders it by,
+            // which already applies the repo-enabling demotion and its
+            // upload recovery, or by dnf with the installed leaf that
+            // needs it. A pulled-in repo-enabling package whose serving
+            // repo the export dropped is demoted to a FIXME and never
+            // installed.
+            installs_on_its_own_route(rpm, &repos, pkg)
+                || (pulled_in.contains(&format!("{}.{}", pkg.name, pkg.arch))
+                    && !matches!(
+                        super::repo_enabling::repo_enabling_export(rpm, &repos, pkg),
+                        super::repo_enabling::RepoEnablingExport::Lost
+                    ))
+        })
+        .map(|pkg| pkg.name.as_str())
+        .collect()
 }
 
 /// The § 3.4 table, one arm per source backing.

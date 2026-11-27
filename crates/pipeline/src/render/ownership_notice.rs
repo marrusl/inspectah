@@ -20,8 +20,9 @@ use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
-    FallbackCause, Namespace, NoticeRow, NumericVia, OwnershipPlan, PathNote, PlannedKind,
-    PlannedPath, SpecialBits, SpecialDrop, Subject, SystemAccount, Uncreatable,
+    DirectoryHolder, FallbackCause, FirstLayerCause, Namespace, NoticeRow, NumericVia,
+    OwnershipPlan, PathNote, PlannedKind, PlannedPath, SpecialBits, SpecialDrop, Subject,
+    SystemAccount, Uncreatable,
 };
 use super::users::DeliveryGap;
 use crate::export_warning::ExportWarning;
@@ -166,6 +167,7 @@ impl OwnershipNotice {
             sysusers(plan),
             special_files(plan),
             world_writable(plan),
+            first_layer_directories(plan),
             detections(plan),
             image_users(plan),
         ];
@@ -971,6 +973,92 @@ fn world_writable(plan: &OwnershipPlan) -> NoticeGroup {
     NoticeGroup {
         title: "World-Writable Paths",
         lead: None,
+        rows,
+    }
+}
+
+/// Why a deployed host does not get the image's owner and mode for a
+/// directory.
+fn first_layer_spans(cause: &FirstLayerCause) -> Row {
+    match cause {
+        FirstLayerCause::Held(DirectoryHolder::Base { package }) => vec![
+            text("the base image's package "),
+            code(package.as_str()),
+            text(" ships it, so a deployed host keeps the base image's owner and mode"),
+        ],
+        FirstLayerCause::Held(DirectoryHolder::Package { package }) => vec![
+            text("package "),
+            code(package.as_str()),
+            text(
+                ", which the image installs, ships it, so a deployed host keeps the package's owner and mode",
+            ),
+        ],
+        FirstLayerCause::Held(DirectoryHolder::MaybeBase { package }) => vec![
+            text("package "),
+            code(package.as_str()),
+            text(
+                " ships it and the image does not install it; if the base image has it, a \
+                 deployed host keeps the base image's owner and mode",
+            ),
+        ],
+        FirstLayerCause::LateAccount { namespace, name } => vec![
+            text(format!(
+                "the users block creates {} ",
+                namespace_word(*namespace)
+            )),
+            code(name.as_str()),
+            text(format!(
+                " after the directory is made, with no fixed id, so a deployed host has root for its {}",
+                subject_word(*namespace)
+            )),
+        ],
+    }
+}
+
+/// Planned directories a deployed host does not get at the image's
+/// owner and mode (§ 5.3), one row per directory.
+fn first_layer_directories(plan: &OwnershipPlan) -> NoticeGroup {
+    let mut dirs: Vec<&str> = Vec::new();
+    for r in &plan.rows {
+        if let NoticeRow::FirstLayerDirectory { path, .. } = r
+            && !dirs.contains(&path.as_str())
+        {
+            dirs.push(path.as_str());
+        }
+    }
+    let rows = dirs
+        .into_iter()
+        .map(|dir| {
+            let planned = plan.paths.iter().find(|p| p.path.as_str() == dir);
+            let mut row = vec![code(dir), text(" (directory): ")];
+            row.extend(host_spans(planned.and_then(|p| p.host.as_ref())));
+            if let Some(p) = planned {
+                row.push(text("; the image gets "));
+                row.push(code(format!(
+                    "{}:{} {}",
+                    subject_field(&p.owner),
+                    subject_field(&p.group),
+                    p.image_mode()
+                )));
+            }
+            for r in &plan.rows {
+                if let NoticeRow::FirstLayerDirectory { path, cause } = r
+                    && path.as_str() == dir
+                {
+                    row.push(text("; "));
+                    row.extend(first_layer_spans(cause));
+                }
+            }
+            row
+        })
+        .collect();
+    NoticeGroup {
+        title: "Directory Owner and Mode on a Deployed Host",
+        lead: Some(
+            "A deployed bootc host takes a directory's owner and mode from the first image \
+             layer that holds it and drops a later layer's change. Each directory here is \
+             right in the image and not on a deployed host.",
+        ),
         rows,
     }
 }
