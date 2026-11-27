@@ -592,13 +592,18 @@ pub enum BlockEntry {
     /// A planned directory: made and set when the image lacks it; when
     /// the image already holds it, the build says so and leaves it.
     Planned(BlockDirectory),
+    /// A planned directory a package the image installs ships: left
+    /// alone when it exists. A package that only lists it (`%ghost`)
+    /// does not create it, and the scan's RPM data cannot tell, so it is
+    /// made and set at its planned owner and mode when the image lacks it.
+    Held(BlockDirectory),
 }
 
 impl BlockEntry {
     pub fn path(&self) -> &ExportPath {
         match self {
             Self::Ancestor(path) => path,
-            Self::Planned(dir) => &dir.path,
+            Self::Planned(dir) | Self::Held(dir) => &dir.path,
         }
     }
 }
@@ -1710,6 +1715,7 @@ impl<'a> Resolver<'a> {
         let early = early_copies(snap);
 
         let mut planned: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
+        let mut held: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
         let mut ancestors: BTreeSet<Destination> = BTreeSet::new();
         for (dest, dir) in dirs {
             // The first layer to hold it decides: the base, then a
@@ -1728,12 +1734,20 @@ impl<'a> Resolver<'a> {
                     None
                 }
             };
+            // An installed package's directory stays in the block, made
+            // only when the package did not create it.
+            let by_package = matches!(
+                cause,
+                Some(FirstLayerCause::Held(DirectoryHolder::Package { .. }))
+            );
             if let Some(cause) = cause {
                 self.row(NoticeRow::FirstLayerDirectory {
                     path: dir.path.clone(),
                     cause,
                 });
-                continue;
+                if !by_package {
+                    continue;
+                }
             }
             // Each missing ancestor is made explicitly, never by
             // `mkdir -p`, up to the nearest one a base package ships.
@@ -1750,15 +1764,17 @@ impl<'a> Resolver<'a> {
             }
             let owner = self.block_account(Namespace::User, &dir.owner, &dir.path);
             let group = self.block_account(Namespace::Group, &dir.group, &dir.path);
-            planned.insert(
-                dest,
-                BlockDirectory {
-                    path: dir.path.clone(),
-                    owner,
-                    group,
-                    mode: dir.image_mode(),
-                },
-            );
+            let made = BlockDirectory {
+                path: dir.path.clone(),
+                owner,
+                group,
+                mode: dir.image_mode(),
+            };
+            if by_package {
+                held.insert(dest, made);
+            } else {
+                planned.insert(dest, made);
+            }
         }
         let mut entries: BTreeMap<Destination, BlockEntry> = ancestors
             .into_iter()
@@ -1768,6 +1784,10 @@ impl<'a> Resolver<'a> {
                 (dir, BlockEntry::Ancestor(path))
             })
             .collect();
+        entries.extend(
+            held.into_iter()
+                .map(|(dest, dir)| (dest, BlockEntry::Held(dir))),
+        );
         entries.extend(
             planned
                 .into_iter()

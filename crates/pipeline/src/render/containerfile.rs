@@ -3245,6 +3245,13 @@ fn block_entry_command(entry: &BlockEntry) -> ShellCommand {
                 "if [ ! -e {p} ]; then mkdir {p} && chown -h root:root {p} && chmod {ANCESTOR_DIRECTORY_MODE} {p}; fi"
             )]
         }
+        BlockEntry::Held(dir) => {
+            let p = dir.path.as_str();
+            vec![format!(
+                "if [ ! -e {p} ]; then mkdir {p} && chown -h {}:{} {p} && chmod {DIRECTORY_MODE_PREFIX}{} {p}; fi",
+                dir.owner, dir.group, dir.mode
+            )]
+        }
         BlockEntry::Planned(dir) => {
             let p = dir.path.as_str();
             vec![
@@ -10783,6 +10790,15 @@ mod account_block_tests {
                 ]
             }
 
+            /// A held directory's command: made and set at its planned
+            /// owner and mode only when the package that ships it did not
+            /// create it.
+            fn held(path: &str, owner: &str, mode: &str) -> String {
+                format!(
+                    " && if [ ! -e {path} ]; then mkdir {path} && chown -h {owner} {path} && chmod {mode} {path}; fi \\"
+                )
+            }
+
             /// An ancestor's command: made `0755 root:root` when missing.
             fn ancestor(path: &str) -> String {
                 format!(
@@ -10913,12 +10929,13 @@ mod account_block_tests {
                 let output = render(&host);
                 let mut expected =
                     link_refusal("/opt/shared /opt/shared/a /opt/shared/a/b /opt/shared/priv");
-                expected.push(ancestor("/opt/shared"));
+                expected.push(held("/opt/shared", "root:appgrp", "02775"));
                 expected.push(ancestor("/opt/shared/a"));
                 expected.extend(planned("/opt/shared/a/b", "root:root", "00700"));
                 expected.extend(planned("/opt/shared/priv", "root:root", "00750"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
-                // The package's 2775 parent is left to it, with a row.
+                // The package's 2775 parent is left to it when it exists,
+                // with a row.
                 assert_eq!(
                     certain_rows(&host),
                     vec![NoticeRow::FirstLayerDirectory {
@@ -11092,10 +11109,13 @@ mod account_block_tests {
             }
 
             /// A directory a package the image installs ships is left to
-            /// the package: not made, still set by the ownership block,
-            /// and a row says a deployed host keeps the package's. A
-            /// directory below it is made, after the package's directory
-            /// is made sure of.
+            /// the package when it exists: still set by the ownership
+            /// block, and a row says a deployed host keeps the package's.
+            /// A package that only lists it (`%ghost`) does not create it,
+            /// and the scan's RPM data cannot tell, so the block makes it
+            /// at its planned owner and mode when the image lacks it, never
+            /// at `0755 root:root`, and the row says so. A directory below
+            /// it is made after it.
             #[test]
             fn package_owned_directory_excluded_with_row() {
                 let host = based()
@@ -11119,7 +11139,7 @@ mod account_block_tests {
                     .group("named", 25);
                 let output = render(&host);
                 let mut expected = link_refusal("/etc/named /etc/named/keys");
-                expected.push(ancestor("/etc/named"));
+                expected.push(held("/etc/named", "root:named", "00750"));
                 expected.extend(planned("/etc/named/keys", "root:named", "00700"));
                 assert_eq!(continued(&dir_run(&output)), expected, "{output}");
                 let ownership = ownership_run(&output);
@@ -11145,7 +11165,11 @@ mod account_block_tests {
                         .lines()
                         .any(|l| l.starts_with("- `/etc/named` (directory): ")
                             && l.contains("`bind`")
-                            && l.contains("the package's owner and mode")),
+                            && l.contains("the package's owner and mode")
+                            && l.ends_with(
+                                "; if the package does not create it, the build makes it \
+                                 with the image's owner and mode"
+                            )),
                     "{audit}"
                 );
                 assert!(
@@ -11154,6 +11178,29 @@ mod account_block_tests {
                     ),
                     "{output}"
                 );
+            }
+
+            /// A package-held directory with nothing planned below it is
+            /// made at its planned owner and mode when the package did not
+            /// create it, too: otherwise the `COPY` of its file would make
+            /// it `0755 root:root`.
+            #[test]
+            fn package_owned_leaf_directory_made_only_when_missing() {
+                let host = based()
+                    .ships("bind", &["/etc/named"])
+                    .config(
+                        "/etc/named/zone.conf",
+                        "zone {};\n",
+                        root(),
+                        named("named", 25),
+                        0o640,
+                    )
+                    .dir("/etc/named", root(), named("named", 25), 0o750)
+                    .group("named", 25);
+                let output = render(&host);
+                let mut expected = link_refusal("/etc/named");
+                expected.push(held("/etc/named", "root:named", "00750"));
+                assert_eq!(continued(&dir_run(&output)), expected, "{output}");
             }
 
             /// A directory the base ships keeps the base's metadata on a

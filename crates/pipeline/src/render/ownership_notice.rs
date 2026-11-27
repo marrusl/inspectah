@@ -991,7 +991,8 @@ fn first_layer_spans(cause: &FirstLayerCause) -> Row {
             code(package.as_str()),
             text(
                 ", which the image installs, ships it, so a deployed host keeps the \
-                 package's owner and mode",
+                 package's owner and mode; if the package does not create it, the build \
+                 makes it with the image's owner and mode",
             ),
         ],
         FirstLayerCause::EarlierCopy => vec![text(

@@ -203,6 +203,17 @@ owner and mode, in one `RUN` of their own, from the plan's
   that holds the directory: a base package, then an early `COPY`
   (`EarlierCopy`), then an installed package, so a key directory an
   installed package also ships reads as the `COPY`'s.
+- **An installed package's directory is still in the block, made only
+  when missing** (`BlockEntry::Held`): `if [ ! -e <dir> ]`, then made and
+  set at its planned owner and mode, with no build output when it exists.
+  A package that lists a directory `%ghost` does not create it, and
+  `rpm.file_ownership` is `%{FILENAMES}` alone, with no file flags, so
+  the render cannot tell. Without this, such a directory was made at
+  `0755 root:root` (as an ancestor here, or by the later `COPY`) while its
+  `Held` row claimed the package's metadata; the row now says the build
+  makes it with the image's owner and mode if the package does not create
+  it. Base-held directories are not in the block: a base `%ghost`
+  directory is still made by the later `COPY`.
 - **Presence of the rest is decided at build time.** RPM data cannot
   prove the base lacks a directory (a base directory no package owns
   reads as unheld). So each planned directory in the block is
