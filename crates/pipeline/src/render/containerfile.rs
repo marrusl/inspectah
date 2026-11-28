@@ -46,6 +46,7 @@ use super::repoless::PackageRoute;
 use super::safety::{
     BareWord, CopyToken, ExportPath, double_quoted_word_refusal, is_shell_operand,
     is_valid_tuned_profile, operand_refusal, sanitize_shell_value, shell_operand_refusal,
+    shell_word,
 };
 use super::unit_plan::{
     GeneratedSource, OmissionReason, declined_line, generated_unit_name, is_package_installable,
@@ -824,7 +825,8 @@ fn packages_section_lines(
     let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged);
     let included_repos = install_repos.custom_count();
     if included_repos > 0 {
-        let mut body = vec![format!("COPY config/{REPO_DIR}/ /{REPO_DIR}/")];
+        let mut body = copy_guard(&staged, &format!("/{REPO_DIR}"));
+        body.push(format!("COPY config/{REPO_DIR}/ /{REPO_DIR}/"));
         let no_exclusions = std::collections::BTreeSet::new();
         let excluded = render_ctx.map_or(&no_exclusions, |c| &c.excluded_repos);
         body.extend(super::repo_owned::shared_file_lines(
@@ -870,6 +872,7 @@ fn packages_section_lines(
         // Standard-dir keys: single directory COPY, no rpm --import needed
         // (RPM automatically picks up keys in /etc/pki/rpm-gpg/)
         if !standard_keys.is_empty() {
+            gpg_body.extend(copy_guard(&staged, &format!("/{STANDARD_GPG_DIR}")));
             gpg_body.push(format!(
                 "COPY config/{STANDARD_GPG_DIR}/ /{STANDARD_GPG_DIR}/"
             ));
@@ -878,7 +881,10 @@ fn packages_section_lines(
         // Non-standard directory keys: COPY parent dir + per-key rpm --import
         for (dir, safe) in &nonstandard_dirs {
             match safe {
-                Some(safe) => gpg_body.push(format!("COPY config/{safe}/ /{safe}/")),
+                Some(safe) => {
+                    gpg_body.extend(copy_guard(&staged, &format!("/{safe}")));
+                    gpg_body.push(format!("COPY config/{safe}/ /{safe}/"));
+                }
                 None => gpg_body.push(format!(
                     "# FIXME: GPG directory path contains unsafe characters: {}",
                     super::safety::html_escape(dir)
@@ -1855,16 +1861,14 @@ fn config_section_lines(
             ));
         }
 
-        // `COPY` replaces a link in the image with the directory the
-        // tree holds, so a link there stops the build before the copy.
-        let checked = config_tree_dirs(snap, &config_roots);
-        if !checked.is_empty() {
-            cfg_body.extend(run_chain(vec![config_link_refusal(&checked)]));
-        }
         // A root is a bare COPY argument, so it is a proved `CopyToken`.
+        let staged = staged_writes(snap);
         for root in &config_roots {
             match CopyToken::parse(root) {
-                Ok(root) => cfg_body.push(format!("COPY config/{root}/ /{root}/")),
+                Ok(root) => {
+                    cfg_body.extend(copy_guard(&staged, &format!("/{root}")));
+                    cfg_body.push(format!("COPY config/{root}/ /{root}/"));
+                }
                 Err(e) => cfg_body.push(format!(
                     "# FIXME: config directory /{} not copied: {e}",
                     language_packages::sanitize_for_comment(root)
@@ -1910,44 +1914,33 @@ fn config_section_lines(
 
 /// Compute top-level directory roots from included config files in the snapshot.
 /// Used as a fallback when materialized roots aren't available (standalone rendering).
-/// Every directory below one of `roots` that the staged config tree
-/// holds a file under: where `COPY config/<root>/ /<root>/` writes. The
-/// roots themselves are the base's. Sorted, each once.
-fn config_tree_dirs(snap: &InspectionSnapshot, roots: &[String]) -> Vec<String> {
-    let mut dirs = std::collections::BTreeSet::new();
-    for (dest, write) in &staged_writes(snap).writes {
-        if !write.source.in_config_tree() {
-            continue;
-        }
-        let rel = dest.relative();
-        let Some(root) = roots
-            .iter()
-            .find(|root| rel.starts_with(&format!("{root}/")))
-        else {
-            continue;
-        };
-        let mut dir = rel;
-        while let Some((parent, _)) = dir.rsplit_once('/') {
-            if parent.len() <= root.len() {
-                break;
-            }
-            dirs.insert(format!("/{parent}"));
-            dir = parent;
-        }
-    }
-    dirs.into_iter().collect()
-}
+/// What a directory `COPY`'s guard says when a directory it writes into
+/// is a link in the image: the `COPY` would replace the link with a
+/// directory holding only the carried files.
+const COPY_REPLACES_LINK: &str = "inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the files under it in config/ to the path the link points to, or exclude them, then rebuild.";
 
-/// The `RUN` that stops the build when a directory the config `COPY`
-/// writes into is a link in the image: the `COPY` would replace the link
-/// with a directory holding only the carried files.
-fn config_link_refusal(paths: &[String]) -> ShellCommand {
-    vec![
-        format!("for p in {}; do \\", paths.join(" ")),
-        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image, and the config COPY would replace it with a directory\" >&2; exit 1; }; \\"
-            .to_string(),
-        "    done".to_string(),
-    ]
+/// The guard before `COPY config/<dest>/ <dest>/`: a `RUN` refusing a link
+/// at `dest` or at any directory below it the staged config tree writes
+/// into ([`link_checked`]), placed before the first `COPY` that writes
+/// there, since a `COPY` replaces such a link with a directory and a
+/// later check would find the directory. Empty when the tree writes
+/// nothing under `dest`.
+fn copy_guard(staged: &StagedWrites<'_>, dest: &str) -> Vec<String> {
+    let prefix = format!("{dest}/");
+    let files: Vec<&str> = staged
+        .writes
+        .iter()
+        .filter(|(d, w)| w.source.in_config_tree() && d.as_str().starts_with(&prefix))
+        .map(|(d, _)| d.as_str())
+        .collect();
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let checked = link_checked(&[dest], &files);
+    if checked.is_empty() {
+        return Vec::new();
+    }
+    run_chain(vec![link_refusal(&checked, COPY_REPLACES_LINK)])
 }
 
 fn config_copy_roots_from_snapshot(snap: &InspectionSnapshot) -> Vec<String> {
@@ -3275,12 +3268,17 @@ fn link_checked(finals: &[&str], operands: &[&str]) -> Vec<String> {
     checked.into_iter().collect()
 }
 
-/// The `RUN` refusing a link at any of `paths` ([`link_checked`]).
-fn link_refusal(paths: &[String]) -> ShellCommand {
+/// What the ownership and directory blocks' guards say about a link.
+const LINK_IN_IMAGE: &str = "inspectah: $p is a symlink in the image";
+
+/// The `RUN` refusing a link at any of `paths` ([`link_checked`]), echoing
+/// `message`. Each path is one shell word, quoted when it needs it, so a
+/// staged directory name is never shell syntax.
+fn link_refusal(paths: &[String], message: &str) -> ShellCommand {
+    let words: Vec<String> = paths.iter().map(|p| shell_word(p)).collect();
     vec![
-        format!("for p in {}; do \\", paths.join(" ")),
-        "      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image\" >&2; exit 1; }; \\"
-            .to_string(),
+        format!("for p in {}; do \\", words.join(" ")),
+        format!("      [ ! -L \"$p\" ] || {{ echo \"{message}\" >&2; exit 1; }}; \\"),
         "    done".to_string(),
     ]
 }
@@ -3338,7 +3336,7 @@ fn directory_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         let checked = link_checked(&made, &made);
         let mut commands: Vec<ShellCommand> = Vec::new();
         if !checked.is_empty() {
-            commands.push(link_refusal(&checked));
+            commands.push(link_refusal(&checked, LINK_IN_IMAGE));
         }
         commands.extend(block.entries.iter().map(block_entry_command));
         body.extend(DIRECTORY_COMMENT.map(str::to_string));
@@ -3424,7 +3422,7 @@ fn ownership_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     // a link in a directory above their operand.
     let checked = link_checked(&chmod_operands, &operands);
     if !checked.is_empty() {
-        commands.push(link_refusal(&checked));
+        commands.push(link_refusal(&checked, LINK_IN_IMAGE));
     }
     commands.extend(
         chowns
@@ -5945,15 +5943,23 @@ RUN dnf install -y \
             .take_while(|l| !l.is_empty())
             .collect();
         assert!(gpg[0].contains("GPG Keys (3)"), "{output}");
-        assert_eq!(
-            gpg[1..],
+        // Each directory COPY follows the guard for the directories it
+        // writes into.
+        let guard = |dirs: &str| {
             [
-                "COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/",
-                "COPY config/opt/custom/keys/ /opt/custom/keys/",
-                "RUN rpm --import /opt/custom/keys/signing-key.asc",
-            ],
-            "{output}"
-        );
+                format!("RUN for p in {dirs}; do \\"),
+                format!(
+                    "      [ ! -L \"$p\" ] || {{ echo \"{COPY_REPLACES_LINK}\" >&2; exit 1; }}; \\"
+                ),
+                "    done".to_string(),
+            ]
+        };
+        let mut expected: Vec<String> = guard("/etc/pki /etc/pki/rpm-gpg").to_vec();
+        expected.push("COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/".into());
+        expected.extend(guard("/opt/custom /opt/custom/keys"));
+        expected.push("COPY config/opt/custom/keys/ /opt/custom/keys/".into());
+        expected.push("RUN rpm --import /opt/custom/keys/signing-key.asc".into());
+        assert_eq!(gpg[1..], expected, "{output}");
         assert!(!output.contains("//"), "{output}");
         assert!(!output.contains("/./"), "{output}");
     }
@@ -10095,11 +10101,26 @@ mod account_block_tests {
             );
         }
 
+        /// The guard a directory `COPY` gets: what it echoes when a
+        /// directory it writes into is a link in the image.
+        const COPY_GUARD_ECHO: &str = "[ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the files under it in config/ to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\";
+
+        /// The `RUN` lines of the guard that opens with `opening`, up to
+        /// its `done`.
+        fn guard_lines<'a>(output: &'a str, opening: &str) -> Vec<&'a str> {
+            let lines: Vec<&str> = output.lines().collect();
+            let start = lines
+                .iter()
+                .position(|l| l.starts_with(opening))
+                .unwrap_or_else(|| panic!("no guard {opening:?}:\n{output}"));
+            lines[start..=start + 2].to_vec()
+        }
+
         /// `COPY config/etc/ /etc/` replaces a link in the image with the
         /// directory the staged tree holds (measured on RHEL 9.8 and
         /// 10.2 with `/etc/ssl/certs`), so the link check for every
         /// directory under `/etc` the tree writes into runs before that
-        /// `COPY`, and stops the build there.
+        /// `COPY`, stops the build there, and says how to recover.
         #[test]
         fn config_copy_is_preceded_by_its_link_check() {
             let output = render(&Host::new().config(
@@ -10114,13 +10135,57 @@ mod account_block_tests {
                 .find("RUN for p in /etc/ssl /etc/ssl/certs ")
                 .unwrap_or_else(|| panic!("no link check:\n{output}"));
             assert!(check < copy, "{output}");
-            assert!(
-                output[check..copy].contains(
-                    "[ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image, \
-                     and the config COPY would replace it with a directory\" >&2; exit 1; }; \\"
-                ),
+            assert!(output[check..copy].contains(COPY_GUARD_ECHO), "{output}");
+        }
+
+        /// A staged directory name holding shell syntax or a space is one
+        /// quoted word in the guard's loop, never a command substitution
+        /// or two words.
+        #[test]
+        fn copy_guard_quotes_every_directory() {
+            let output = render(&Host::new().config(
+                "/etc/my app/$(id)/x.conf",
+                "x\n",
+                root(),
+                root(),
+                0o644,
+            ));
+            let guard = guard_lines(&output, "RUN for p in '/etc/my app'");
+            assert_eq!(
+                guard[0], "RUN for p in '/etc/my app' '/etc/my app/$(id)' /etc/yum.repos.d; do \\",
                 "{output}"
             );
+        }
+
+        /// A key outside the standard directory is copied with its whole
+        /// staged directory before the packages, so that `COPY` is the
+        /// first to write into a directory below it: its guard comes
+        /// before it and names the nested directory, so a base link there
+        /// stops the build before any `COPY` can replace it.
+        #[test]
+        fn an_early_key_directory_copy_is_guarded_first() {
+            let mut host =
+                Host::new().config("/etc/ssl/certs/site-ca.pem", "ca\n", root(), root(), 0o644);
+            host.snap
+                .rpm
+                .as_mut()
+                .expect("rpm")
+                .gpg_keys
+                .push(RepoFile {
+                    path: "/etc/ssl/vendor.asc".into(),
+                    content: "key-data".into(),
+                    disposition: FindingKind::included(),
+                    ..Default::default()
+                });
+            let output = render(&host);
+            let copy = output
+                .find("COPY config/etc/ssl/ /etc/ssl/")
+                .unwrap_or_else(|| panic!("no early key COPY:\n{output}"));
+            let check = output
+                .find("RUN for p in /etc/ssl /etc/ssl/certs; do \\")
+                .unwrap_or_else(|| panic!("no guard for the key directory:\n{output}"));
+            assert!(check < copy, "{output}");
+            assert!(output[check..copy].contains(COPY_GUARD_ECHO), "{output}");
         }
 
         #[test]
