@@ -93,9 +93,13 @@ visibly; never put one back on a silent list.
    against the carriable rules, then the resolved path and inode against
    `CarriableIdentity` (`CarriableAlias`); a hit opens nothing;
 2. reads two bytes and refuses a keytab header (`05 01`, `05 02`), on a
-   regular file only; when the first byte is a DER SEQUENCE tag (`0x30`),
+   regular file only; when those bytes can open a SEQUENCE in any
+   spelling the classifier reads (`opens_der_sequence`: `30`, or a
+   multi-byte universal constructed tag such as `3f 10` or `3f 80`),
    reads up to `DER_HEAD_MAX` (16 KiB) and refuses a DER private key or a
-   PKCS#12 archive (`der_credential`, below). Keep the two-byte read
+   PKCS#12 archive (`der_credential`, below). `der_credential` starts
+   with the same predicate, so the sniff and the classifier cannot
+   disagree; never sniff the first byte by hand. Keep the two-byte read
    first: `a_keytab_anywhere_is_refused_by_its_header` pins it;
 3. reads the file and refuses a whole-file private key
    (`is_whole_file_private_key`), dropping the string.
@@ -255,30 +259,56 @@ The rules:
   `1.2.840.113549.1.5` or PKCS#12 PBE `1.2.840.113549.1.12.1`, ... },
   OCTET STRING } and nothing after.
 - PKCS#1 RSA: SEQUENCE { INTEGER 0, eight more INTEGERs } and nothing
-  after (two-prime only).
+  after, or multi-prime (RFC 8017 A.1.2): SEQUENCE { INTEGER 1, eight
+  more INTEGERs, `otherPrimeInfos` SEQUENCE { SEQUENCE { INTEGER, ... },
+  ... } } and nothing after.
+- Traditional DSA (`openssl pkey -traditional`): SEQUENCE { INTEGER 0,
+  p, q, g, y, x } and nothing after, where the INTEGER lengths are a DSA
+  key's: p at least 64 bytes (512 bits), q at least 20 bytes and shorter
+  than p, g and y no longer than p, x no longer than q. Six INTEGERs from
+  another schema that fit those sizes are still withheld; that fails
+  toward keeping a file out.
 - SEC1 EC: SEQUENCE { INTEGER 1, OCTET STRING, optional `[0]`, optional
   `[1]` } and nothing after.
 - PKCS#12 PFX: SEQUENCE { INTEGER 3, SEQUENCE { `pkcs7-data` or
-  `pkcs7-signedData` OID, ... } }, definite or BER indefinite lengths
-  (Java and Windows write indefinite ones). Member `Pkcs12Archive`,
+  `pkcs7-signedData` OID, ... } } (Java and Windows write indefinite
+  lengths). Member `Pkcs12Archive`,
   withheld whatever it holds, truststores included, because an encrypted
   archive hides its entries (Mark Russell, 2026-11-25); its step
   `SupplyPkcs12Archive` says so on every surface.
 
 A certificate, CRL or `SubjectPublicKeyInfo` opens with SEQUENCE {
 SEQUENCE ... } whose inner first element is not an OID, or puts a BIT
-STRING after the AlgorithmIdentifier, so none matches. The reader takes
-single-byte tags and at most four length octets, reads only headers and
-the small INTEGER and OID values, never allocates from a declared length
-and never recurses; a cut-off key whose identifying headers were read is
-still a key. `Pkcs12Archive` is the only member in
+STRING after the AlgorithmIdentifier, so none matches.
+
+The reader takes every BER spelling OpenSSL imports, because a key
+OpenSSL loads is a key whatever its encoding: indefinite lengths at any
+level it reads (outer SEQUENCE, AlgorithmIdentifier, `otherPrimeInfos`,
+SEC1's `[0]` and `[1]`), a constructed OCTET STRING (`0x24`) wherever an
+OCTET STRING is read, long-form lengths with leading zero octets
+(`30 85 00 00 00 04 14`), and tag numbers under 31 written in the
+multi-byte form, with or without leading `0x80` octets (`3f 10` and
+`3f 80 10` are SEQUENCE, `1f 02` is INTEGER), in any class. `der_tag`
+normalizes the tag; `der_header` bounds a length by its value with
+checked arithmetic, never by how many octets spell it, and takes an
+indefinite length on a constructed tag only. To step over an indefinite
+element, `element_end` walks to its end-of-contents octets inside the
+prefix with a depth counter: no stack, no recursion, at least two bytes
+forward a step. It reads only headers and the small INTEGER and OID
+values and never allocates from a declared length; a cut-off key whose
+identifying headers were read is still a key, but an indefinite element
+the check must step over has to end inside the prefix. `Pkcs12Archive` is the only member in
 `MachineStateMember::BY_CONTENT_ONLY`: no path rule names it, and
 `every_member_is_the_target_of_a_rule` exempts exactly that list. The
 fixtures are in `crates/core/testdata/der-credentials/`, generated with
 OpenSSL as its README records; tests reference them by literal
 `include_bytes!` paths, since the docs-only path check refuses an
 `include_bytes!(concat!(...))`. Test the classes in
-`der_keys_and_pkcs12_archives_are_found_by_structure`, the gate in
+`der_keys_and_pkcs12_archives_are_found_by_structure`, the BER spellings
+and the DSA and multi-prime keys in
+`ber_spellings_and_more_key_kinds_are_found` (every positive also passes
+the gate's two-byte sniff, and `der_reader_is_total` checks that for
+random input), the gate in
 `screen_test.rs`, the `/etc` route in
 `der_keys_and_pkcs12_archives_anywhere_are_refused_like_pem_keys` and
 both exports, raw and redacted, in
