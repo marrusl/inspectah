@@ -367,9 +367,13 @@ the base the Containerfile builds on, built once per snapshot by
 `base_release` from `target_image`, so `--base-image` decides it and every
 surface and refine's view agree. Read the target, never `os_release`: a
 RHEL 9 host scanned with a RHEL 10 base renders a RHEL 10 Containerfile.
-`BaseRelease::of_image` reads only the repository (`rhel9/rhel-bootc`,
-`rhel10/rhel-bootc`, any registry, tag or digest); anything else, a
-derived image included, is `Unmeasured`. Only `NvmeHostId` uses it today:
+`BaseRelease::of_image` reads only the repository and requires all of it
+to equal `rhel9/rhel-bootc` or `rhel10/rhel-bootc` (any registry or a
+short name, tag or digest). The first component is the registry only when
+it holds a `.` or `:` or is `localhost`, so a nested path such as
+`registry.example/team/rhel10/rhel-bootc` is another repository; matching
+just the last two components read that derived image as RHEL 10 and
+dropped the step. Anything else is `Unmeasured`. Only `NvmeHostId` uses it today:
 owed (`RegenerateNvmeHostId`) on a RHEL 9 base or an unmeasured one,
 because the RHEL 9 base bakes one id into every machine, and automatic
 (`FirmwareUuid`) on RHEL 10.

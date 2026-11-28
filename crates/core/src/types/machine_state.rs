@@ -283,32 +283,43 @@ pub enum BaseRelease {
 
 impl BaseRelease {
     /// The base release for the target image reference, the one the
-    /// Containerfile's `FROM` names. Only the repository is read: a
-    /// `rhelN/rhel-bootc` repository on any registry, tagged or pinned by
-    /// digest, is that release's base. Any other image, a derived one
-    /// included, is not measured.
+    /// Containerfile's `FROM` names. Only the repository is read, and all
+    /// of it must match: `rhel9/rhel-bootc` or `rhel10/rhel-bootc` on any
+    /// registry, or as a short name, tagged or pinned by digest, is that
+    /// release's base. Any other repository, a derived image nested under
+    /// another path included, is not measured.
     pub fn of_image(image_ref: &str) -> Self {
         let name = image_ref.split('@').next().unwrap_or(image_ref);
-        let repository = match name.rfind('/') {
+        let name = match name.rfind('/') {
             Some(slash) => name[slash..]
                 .find(':')
                 .map_or(name, |colon| &name[..slash + colon]),
             None => name,
         };
-        let mut segments = repository.rsplit('/');
-        if segments.next() != Some(RHEL_BOOTC_IMAGE) {
-            return Self::Unmeasured;
-        }
-        match segments.next() {
-            Some("rhel9") => Self::El9,
-            Some("rhel10") => Self::El10,
+        let repository = match name.split_once('/') {
+            Some((host, path)) if is_registry_host(host) => path,
+            _ => name,
+        };
+        match repository {
+            RHEL9_BOOTC_REPOSITORY => Self::El9,
+            RHEL10_BOOTC_REPOSITORY => Self::El10,
             _ => Self::Unmeasured,
         }
     }
 }
 
-/// The image name of the RHEL bootc base under each `rhelN` namespace.
-const RHEL_BOOTC_IMAGE: &str = "rhel-bootc";
+/// The RHEL 9 bootc base repository, without its registry.
+const RHEL9_BOOTC_REPOSITORY: &str = "rhel9/rhel-bootc";
+/// The RHEL 10 bootc base repository, without its registry.
+const RHEL10_BOOTC_REPOSITORY: &str = "rhel10/rhel-bootc";
+
+/// Whether an image reference's first path component names a registry
+/// rather than the start of the repository, by the container image
+/// reference rule: it holds a `.` or a `:` (a domain, a port, an IPv6
+/// address), or it is `localhost`.
+fn is_registry_host(component: &str) -> bool {
+    component.contains(['.', ':']) || component == "localhost"
+}
 
 /// How refine offers to carry a member anyway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -579,6 +590,35 @@ mod tests {
             ("quay.io/example/base:latest", BaseRelease::Unmeasured),
             (
                 "quay.io/example/base@sha256:0123456789abcdef",
+                BaseRelease::Unmeasured,
+            ),
+            // Any registry: localhost, a port, an IPv6 host, uppercase host
+            // and tag, or no tag at all.
+            ("localhost/rhel10/rhel-bootc:10.2", BaseRelease::El10),
+            ("[fd00::1]:5000/rhel9/rhel-bootc:9.6", BaseRelease::El9),
+            (
+                "REGISTRY.REDHAT.IO/rhel9/rhel-bootc:LATEST",
+                BaseRelease::El9,
+            ),
+            ("registry.redhat.io/rhel10/rhel-bootc", BaseRelease::El10),
+            (
+                "registry.redhat.io/RHEL9/rhel-bootc:9.6",
+                BaseRelease::Unmeasured,
+            ),
+            // A short name is the same repository on whichever registry
+            // the search list resolves it to.
+            ("rhel9/rhel-bootc:9.8", BaseRelease::El9),
+            ("rhel-bootc:9.8", BaseRelease::Unmeasured),
+            // A nested path is another repository, a derived image here,
+            // however it ends.
+            (
+                "registry.example/team/rhel10/rhel-bootc:derived",
+                BaseRelease::Unmeasured,
+            ),
+            ("quay.io/org/rhel9/rhel-bootc", BaseRelease::Unmeasured),
+            ("team/rhel10/rhel-bootc:derived", BaseRelease::Unmeasured),
+            (
+                "localhost:5000/team/rhel9/rhel-bootc@sha256:0123456789abcdef",
                 BaseRelease::Unmeasured,
             ),
         ];
