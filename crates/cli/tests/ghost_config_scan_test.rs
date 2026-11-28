@@ -2214,8 +2214,9 @@ const HOSTNAME_MARKER: &str = "alias-leak-host.example.com";
 
 /// Other names for a carriable machine-state member, and for an ordinary
 /// file. A link that resolves to a member, directly or through another
-/// link, a hard link of the member's file, and, where the member's own
-/// path is a link, the file it resolves to, are withheld as that member: no config row holds
+/// link, a hard link or a bind mount of the member's file, and, where the
+/// member's own path is a link, the file it resolves to, are withheld as
+/// that member: no config row holds
 /// the member's content under the link's name, refine cannot include it,
 /// and neither export stages it, even with the member itself included.
 /// Another name for an ordinary file is still carried with its content.
@@ -2270,6 +2271,14 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
         Case {
             name: "hard link of hostname",
             host: hostname().hard_link("/etc/myapp/node-name", "/etc/hostname"),
+            member_path: "/etc/hostname",
+            member: CarriableMember::Hostname,
+            marker: HOSTNAME_MARKER,
+            aliases: &["/etc/myapp/node-name"],
+        },
+        Case {
+            name: "bind mount of hostname",
+            host: hostname().bind_mount_file("/etc/myapp/node-name", "/etc/hostname"),
             member_path: "/etc/hostname",
             member: CarriableMember::Hostname,
             marker: HOSTNAME_MARKER,
@@ -2354,8 +2363,8 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
     }
 
     // A link or a hard link to an ordinary file under another name is
-    // carried, as before, and so is a file with one link beside a member
-    // with two.
+    // carried, as before, and so is a file with one link beside a hard
+    // linked member: only the member's own inode marks another name.
     const OTHER: &str = "workers = 4\n";
     let snap = scan(
         hostname()

@@ -1094,18 +1094,20 @@ pub struct MachineStateScreen {
 /// - the file the member's own path resolves to, when that path is a
 ///   link (`/etc/hostname -> /etc/hn.real` makes `/etc/hn.real` the
 ///   member's content under another name), and every link to it;
-/// - a hard link of the member's file, matched by `(dev, ino)`.
+/// - a hard link or a bind mount of the member's file, matched by
+///   `(dev, ino)`.
 ///
 /// Only a regular file counts: a member that is missing, or whose path
 /// is a link to `/dev/null` or to a directory, names no file another path
-/// could share. A file with one link has no other hard link, so only one
-/// with more is kept by inode.
+/// could share. The inode is kept whatever the file's link count: a bind
+/// mount of the file leaves it at one, and a hard link made after the
+/// build raises it.
 #[derive(Debug, Clone, Default)]
 struct CarriableIdentity {
     /// The path each member's own path resolves to, where that differs
     /// from the member's own path.
     real: HashMap<PathBuf, CarriableMember>,
-    /// The `(dev, ino)` of each member's file that has more than one link.
+    /// The `(dev, ino)` of each member's file.
     inodes: HashMap<(u64, u64), CarriableMember>,
 }
 
@@ -1132,12 +1134,10 @@ impl CarriableIdentity {
             {
                 identity.real.entry(resolved).or_insert(member);
             }
-            if meta.nlink > 1 {
-                identity
-                    .inodes
-                    .entry((meta.dev, meta.ino))
-                    .or_insert(member);
-            }
+            identity
+                .inodes
+                .entry((meta.dev, meta.ino))
+                .or_insert(member);
         }
         identity
     }
@@ -1151,10 +1151,7 @@ impl CarriableIdentity {
     ) -> Option<CarriableMember> {
         resolved
             .and_then(|r| self.real.get(r).copied())
-            .or_else(|| {
-                meta.filter(|m| m.nlink > 1)
-                    .and_then(|m| self.inodes.get(&(m.dev, m.ino)).copied())
-            })
+            .or_else(|| meta.and_then(|m| self.inodes.get(&(m.dev, m.ino)).copied()))
     }
 }
 
@@ -1630,7 +1627,8 @@ impl<'a> ScreenedExecutor<'a> {
     /// and inode add withheld answers; they also find another name for a
     /// carriable member ([`Screened::CarriableAlias`]): a link to the
     /// member's own path, the file that path resolves to when it is a
-    /// link, or a hard link of the member's file ([`CarriableIdentity`]).
+    /// link, or a hard link or bind mount of the member's file
+    /// ([`CarriableIdentity`]).
     /// The member's own path stays [`Screened::Carriable`] whatever it
     /// resolves to. With a [`gap`](Self::gap), every path is withheld.
     pub fn screen(&self, path: &str) -> Screened {

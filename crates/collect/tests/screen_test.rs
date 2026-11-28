@@ -186,9 +186,10 @@ fn the_gate_refuses_another_name_for_a_carriable_member() {
     );
 }
 
-/// The other two ways a path names a carriable member's file: a hard link
-/// of it under another name, and, where the member's own path is a link,
-/// the file it resolves to (and any other name for that file). Each
+/// The other ways a path names a carriable member's file: a hard link of
+/// it under another name, a bind mount of it (the same inode, with one
+/// link), and, where the member's own path is a link, the file it
+/// resolves to (and any other name for that file). Each
 /// screens as an alias of the member and is refused unopened, while the
 /// member's own path still reads through its link. A member that is
 /// missing, or that is a link to a device or a directory, gives nothing
@@ -198,7 +199,20 @@ fn the_gate_refuses_another_name_for_a_carriable_member() {
 fn the_gate_refuses_a_hard_link_or_the_link_target_of_a_carriable_member() {
     /// Each other name for the member's file, with the member.
     type Aliases = &'static [(&'static str, CarriableMember)];
-    let cases: [(&str, MockExecutor, Aliases, &str, &str); 3] = [
+    let cases: [(&str, MockExecutor, Aliases, &str, &str); 4] = [
+        (
+            "bind mount of the member",
+            MockExecutor::new()
+                .with_file("/etc/hostname", "host1\n")
+                .with_file_bind_mount("/etc/myapp/node-name", "/etc/hostname")
+                .with_link("/etc/node-link", "/etc/myapp/node-name"),
+            &[
+                ("/etc/myapp/node-name", CarriableMember::Hostname),
+                ("/etc/node-link", CarriableMember::Hostname),
+            ],
+            "/etc/hostname",
+            "host1\n",
+        ),
         (
             "hard link of the member",
             MockExecutor::new()
@@ -240,6 +254,18 @@ fn the_gate_refuses_a_hard_link_or_the_link_target_of_a_carriable_member() {
             "auth\n",
         ),
     ];
+    // A bind mount shares the member's inode and leaves it one link, so
+    // the link count cannot tell the screen another name exists.
+    let (member, bound) = {
+        let exec = &cases[0].1;
+        (
+            exec.file_metadata(Path::new("/etc/hostname")).unwrap(),
+            exec.file_metadata(Path::new("/etc/myapp/node-name"))
+                .unwrap(),
+        )
+    };
+    assert_eq!((member.dev, member.ino), (bound.dev, bound.ino));
+    assert_eq!((member.nlink, bound.nlink), (1, 1));
     for (case, exec, aliases, member_path, content) in cases {
         let exec = exec
             .with_file("/etc/app.conf", "listen = 1\n")

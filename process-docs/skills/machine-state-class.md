@@ -31,14 +31,15 @@ A member is either:
   member's own but names its file: one that resolves to the member's
   path (a link, a chain of links, a directory link above it:
   `/etc/myhost -> hostname`, `app.service.d/override.conf ->
-  /etc/hostname`); a hard link of the member's file
+  /etc/hostname`); a hard link or bind mount of the member's file
   (`/etc/myapp/node-name` sharing `/etc/hostname`'s inode); and, when
   the member's own path is itself a link (`/etc/hostname ->
   /etc/hn.real`), the file it resolves to and every other name for
   that file. The last two come from `CarriableIdentity`, built once per
   scan beside the withheld inode set by statting each carriable rule's
   path: the resolved path where it differs from the member's own, and
-  the `(dev, ino)` where the file has more than one link. Only a regular
+  the `(dev, ino)` whatever the link count, since a bind mount leaves it
+  at one and a hard link made after the build raises it. Only a regular
   file counts, so a missing member or one linked to `/dev/null` or a
   directory matches nothing. A withheld answer wins over an alias.
   Carriable rules are `Exact` (`every_carriable_rule_names_one_path`);

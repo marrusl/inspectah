@@ -58,6 +58,10 @@ pub struct MockExecutor {
     /// Hard links: each path here names the same file as the path it maps
     /// to, so it reads that file's content and shares its inode.
     hard_links: HashMap<String, String>,
+    /// The hard-link paths that are file bind mounts
+    /// ([`MockExecutor::with_file_bind_mount`]): they add nothing to their
+    /// file's link count.
+    file_bind_mounts: HashSet<String>,
     /// Permission and type bits a test set for a file.
     modes: HashMap<String, u32>,
     /// Owner ids (uid, gid) a test set for a path: a file, a directory or
@@ -127,6 +131,7 @@ impl MockExecutor {
             commands: HashMap::new(),
             files: HashMap::new(),
             hard_links: HashMap::new(),
+            file_bind_mounts: HashSet::new(),
             modes: HashMap::new(),
             owners: HashMap::new(),
             read_log: Mutex::new(Vec::new()),
@@ -179,6 +184,15 @@ impl MockExecutor {
     pub fn with_hard_link(mut self, path: &str, target: &str) -> Self {
         self.hard_links.insert(path.to_string(), target.to_string());
         self
+    }
+
+    /// Register `path` as a bind mount of the registered file `source`:
+    /// like a hard link it reads `source`'s content and shares its inode,
+    /// but it leaves `source`'s link count as it was, as a real bind mount
+    /// does. Its mount id is not modelled.
+    pub fn with_file_bind_mount(mut self, path: &str, source: &str) -> Self {
+        self.file_bind_mounts.insert(path.to_string());
+        self.with_hard_link(path, source)
     }
 
     /// Set the type and permission bits `file_metadata` reports for a
@@ -638,8 +652,8 @@ impl Executor for MockExecutor {
         };
         let nlink = 1 + self
             .hard_links
-            .values()
-            .filter(|t| **t == canonical)
+            .iter()
+            .filter(|(p, t)| **t == canonical && !self.file_bind_mounts.contains(*p))
             .count() as u64;
         // A bind mount is the directory it mounts.
         let inode_of = self

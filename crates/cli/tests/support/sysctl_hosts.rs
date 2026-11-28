@@ -76,6 +76,9 @@ pub struct SysctlHost {
     byte_files: BTreeMap<String, Vec<u8>>,
     /// Hard links: each path names the same file as its target.
     hard_links: BTreeMap<String, String>,
+    /// File bind mounts: each path names the same file as its source,
+    /// which keeps one link.
+    bound_files: BTreeMap<String, String>,
     /// Files whose read fails with an error kind.
     file_errors: BTreeMap<String, std::io::ErrorKind>,
     links: BTreeMap<String, String>,
@@ -137,6 +140,14 @@ impl SysctlHost {
     pub fn hard_link(mut self, path: &str, target: &str) -> Self {
         self.list(path);
         self.hard_links.insert(path.into(), target.into());
+        self
+    }
+
+    /// `path` as a bind mount of the registered file `source`: the same
+    /// file, whose link count stays one.
+    pub fn bind_mount_file(mut self, path: &str, source: &str) -> Self {
+        self.list(path);
+        self.bound_files.insert(path.into(), source.into());
         self
     }
 
@@ -314,6 +325,9 @@ impl SysctlHost {
         }
         for (path, target) in &self.hard_links {
             mock = mock.with_hard_link(path, target);
+        }
+        for (path, source) in &self.bound_files {
+            mock = mock.with_file_bind_mount(path, source);
         }
         for (path, kind) in &self.file_errors {
             mock = mock.with_file_error(path, *kind);
