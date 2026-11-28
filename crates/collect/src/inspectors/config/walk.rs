@@ -830,6 +830,45 @@ mod tests {
         );
     }
 
+    /// A chain of directory links: neither link is entered, and each is
+    /// reported with where the whole chain ends.
+    #[test]
+    fn walk_reports_each_link_of_a_chain_with_its_end() {
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["a", "b", "real"])
+            .with_dir("/etc/a", vec!["x.conf"])
+            .with_dir("/etc/b", vec!["x.conf"])
+            .with_link("/etc/a", "b")
+            .with_link("/etc/b", "real")
+            .with_dir("/etc/real", vec!["x.conf"]);
+        let mut links = Vec::new();
+        let files = walk_etc_with_reasons(&exec, "/etc", &mut Vec::new(), &mut links)
+            .expect("the walk succeeds");
+        assert_eq!(files, ["real/x.conf"]);
+        let ends: Vec<(&str, &str)> = links
+            .iter()
+            .map(|l| (l.path.as_str(), l.target.as_str()))
+            .collect();
+        assert_eq!(ends, [("/etc/a", "/etc/real"), ("/etc/b", "/etc/real")]);
+    }
+
+    /// Two links pointing at each other: no directory is readable through
+    /// them, so the walk lists each name as an entry and returns, entering
+    /// neither and reporting no directory link.
+    #[test]
+    fn walk_ends_on_a_link_cycle() {
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["loop1", "loop2"])
+            .with_link("/etc/loop1", "loop2")
+            .with_link("/etc/loop2", "loop1");
+        let mut links = Vec::new();
+        let mut files = walk_etc_with_reasons(&exec, "/etc", &mut Vec::new(), &mut links)
+            .expect("the walk succeeds");
+        files.sort();
+        assert_eq!(files, ["loop1", "loop2"]);
+        assert!(links.is_empty(), "{links:?}");
+    }
+
     #[test]
     fn test_walk_etc_skips_directory_symlink_outside_root() {
         // /etc/httpd/modules is a symlink to /usr/lib64/httpd/modules.
