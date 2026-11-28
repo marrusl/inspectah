@@ -162,10 +162,9 @@ pub trait Executor: Send + Sync {
     /// What the regular file `path` resolves to starts with, for a
     /// caller that decides from a file's magic number whether to look at
     /// it any further (the non-RPM ELF walk, before it spawns `readelf`).
-    /// Returns no bytes. The file is opened once, without waiting on it,
-    /// and read only if the open handle is a regular file
-    /// ([`HostRead::open_regular`]); a FIFO or device is an
-    /// `InvalidInput` error. Through the machine-state gate the path and
+    /// Returns no bytes. Only a regular file is opened for reading, never
+    /// waited on ([`HostRead::open_regular`]); a FIFO or device is an
+    /// `InvalidInput` error, never opened. Through the machine-state gate the path and
     /// then the open file's inode are screened before anything is read.
     fn file_magic(&self, path: &Path) -> io::Result<FileMagic>;
     fn file_exists(&self, path: &Path) -> bool;
@@ -221,13 +220,15 @@ pub trait HostRead: Executor {
     /// At most `n` bytes from the start of the file.
     fn read_head(&self, path: &Path, n: usize) -> io::Result<Vec<u8>>;
 
-    /// The file `path` resolves to, opened once without waiting on it
-    /// (`O_NONBLOCK`, `O_NOCTTY`), with the metadata of the open handle
-    /// (`fstat`). Another file can take the path between a caller's
-    /// screen of it and the open; the handle's metadata says which file
-    /// was opened, so the caller screens that before it reads. A handle
-    /// that is not a regular file is closed unread with
-    /// [`not_a_regular_file`].
+    /// The regular file `path` resolves to, open for reading, with the
+    /// metadata of the read handle (`fstat`). The real executor pins the
+    /// target with `O_PATH` and opens it for I/O, through that pinned
+    /// handle and without waiting on it, only if it is a regular file:
+    /// opening a device can act on it. Anything else is refused unopened
+    /// with [`not_a_regular_file`]; off Linux nothing is opened. Another
+    /// file can take the path between a caller's screen of it and the
+    /// open; the handle's metadata says which file was opened, so the
+    /// caller screens that before it reads.
     fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)>;
 
     /// Every entry name in `path` as the bytes the directory holds, which

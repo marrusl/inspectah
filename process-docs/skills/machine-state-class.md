@@ -125,11 +125,17 @@ recovers it. Rules for a collector:
   magic number asks `Executor::file_magic`, which returns a `FileMagic`
   (`Elf`, `ArArchive`, `Other`) and never bytes. No byte cap makes a
   prefix safe: a whole DER EC key fits in eight bytes. The gate screens
-  the path as `read_file` does, opens it once (`open_regular`:
-  `O_NONBLOCK`, then `fstat` of the handle, regular files only), and
-  screens the handle's `(dev, ino)` against the withheld and carriable
-  identities before reading, so a FIFO, device or member file swapped in
-  after the path screen is refused unread and never waited on. The
+  the path as `read_file` does, then `open_regular` pins the target with
+  `O_PATH` (no driver open: opening a watchdog arms it, a tape rewinds on
+  close), refuses it by that handle's `fstat` unless it is a regular
+  file, and reopens the pinned object, never the path, through
+  `/proc/self/fd/<n>` with `O_NONBLOCK`, checking the read handle has the
+  pinned `(dev, ino)`; without `/proc`, and off Linux, nothing is opened.
+  The gate screens the handle's `(dev, ino)` against the withheld and
+  carriable identities before reading, so a FIFO, device or member file
+  swapped in after the path screen is refused unread, and a FIFO or
+  device is never opened. The pin calls `open(2)`: std's `custom_flags`
+  drops `O_PATH` on musl, whose `O_ACCMODE` includes it. The
   gate's own reads are the inventory's raw listings and mount ids, the
   keytab sniff, the magic-number check and `screen_payload`'s streaming
   read.

@@ -5,7 +5,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use inspectah_core::traits::executor::{
-    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, not_a_regular_file,
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
 };
 use std::io;
 use std::io::Read;
@@ -393,7 +393,7 @@ impl Executor for RealExecutor {
     }
 
     /// Through [`HostRead::open_regular`], so a FIFO or device at the
-    /// path is never waited on or read.
+    /// path is never opened, waited on or read.
     fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
         let (_, mut file) = self.open_regular(path)?;
         FileMagic::read(&mut file)
@@ -477,21 +477,10 @@ impl HostRead for RealExecutor {
         Ok(head)
     }
 
-    /// `O_NONBLOCK` makes opening a FIFO with no writer return at once
-    /// instead of blocking, and `O_NOCTTY` keeps a terminal from becoming
-    /// the scan's controlling one; the `fstat` of the handle then refuses
-    /// both before any read. Neither flag changes how a regular file
-    /// reads.
+    /// Through [`open_pinned_regular`]: nothing but a regular file is
+    /// ever opened for I/O, and off Linux nothing is.
     fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-            .open(path)?;
-        let meta = file_metadata_of(&file.metadata()?);
-        if !meta.is_regular() {
-            return Err(not_a_regular_file(path));
-        }
+        let (meta, file) = open_pinned_regular(path, open_for_read)?;
         Ok((meta, Box::new(file)))
     }
 
@@ -508,6 +497,87 @@ impl HostRead for RealExecutor {
     fn mount_id(&self, path: &Path) -> Option<u64> {
         mount_id_of(path)
     }
+}
+
+/// Open `path` for reading. `O_NONBLOCK` keeps a FIFO with no writer
+/// from blocking the open and `O_NOCTTY` keeps a terminal from becoming
+/// the scan's controlling one. Neither changes how a regular file reads.
+fn open_for_read(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+}
+
+/// The regular file `path` resolves to, links followed, open for reading
+/// with the metadata of the read handle. Opening a device for I/O can
+/// act on it: an open arms a watchdog and an auto-rewind tape rewinds on
+/// close. So the target is first pinned with `O_PATH`, which runs no
+/// driver open, and refused by the pinned handle's `fstat` unless it is
+/// a regular file. Only then is that object, never the path, which
+/// another file can take meanwhile, reopened through
+/// `/proc/self/fd/<n>` by `open`, and the read handle must be the
+/// pinned `(dev, ino)`. Without `/proc` nothing is opened; the caller
+/// skips the file.
+#[cfg(target_os = "linux")]
+fn open_pinned_regular(
+    path: &Path,
+    open: impl FnOnce(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<(FileMetadata, std::fs::File)> {
+    use inspectah_core::traits::executor::not_a_regular_file;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    // Works around std dropping `O_PATH` from `custom_flags` on musl, the
+    // static release target: std masks custom flags with `!O_ACCMODE`,
+    // and musl's `O_ACCMODE` includes `O_PATH`, so the open becomes a
+    // plain read-only one (measured with Rust 1.100.0 on
+    // aarch64-unknown-linux-musl; no upstream issue found). Hence
+    // `open(2)` itself.
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `c_path` is a NUL-terminated path that outlives the call;
+    // the flags take no mode argument.
+    let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `open` just returned `fd`, valid and owned by nothing else.
+    let pinned = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    let meta = file_metadata_of(&pinned.metadata()?);
+    if !meta.is_regular() {
+        return Err(not_a_regular_file(path));
+    }
+    let file = open(Path::new(&format!("/proc/self/fd/{}", pinned.as_raw_fd()))).map_err(
+        |err| match err.kind() {
+            io::ErrorKind::NotFound => io::Error::other(format!(
+                "/proc/self/fd is unavailable, not opened: {}",
+                path.display()
+            )),
+            _ => err,
+        },
+    )?;
+    let read = file_metadata_of(&file.metadata()?);
+    if (read.dev, read.ino) != (meta.dev, meta.ino) {
+        return Err(io::Error::other(format!(
+            "opened another file than the one pinned: {}",
+            path.display()
+        )));
+    }
+    Ok((read, file))
+}
+
+/// No `O_PATH` off Linux to pin a file with before opening it, so
+/// nothing is opened and the caller skips the file. inspectah scans only
+/// Linux hosts.
+#[cfg(not(target_os = "linux"))]
+fn open_pinned_regular(
+    path: &Path,
+    _open: impl FnOnce(&Path) -> io::Result<std::fs::File>,
+) -> io::Result<(FileMetadata, std::fs::File)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!("no O_PATH pin off Linux, not opened: {}", path.display()),
+    ))
 }
 
 /// The mount id the kernel reports for `path`: the `mnt_id` line of
@@ -560,8 +630,9 @@ mod tests {
 
     /// `file_magic` names an ELF file and an `ar` archive by their magic
     /// numbers, and anything else, an eight-byte DER key included, as
-    /// `Other`. A FIFO with no writer and a device are refused once
-    /// opened, unread: the call returns instead of blocking on the FIFO.
+    /// `Other`. A FIFO with no writer and a device are refused unopened:
+    /// the call returns instead of blocking on the FIFO.
+    #[cfg(target_os = "linux")]
     #[test]
     fn file_magic_reads_only_a_regular_file_and_never_waits() {
         let exec = RealExecutor::new();
@@ -603,6 +674,105 @@ mod tests {
                 special.display()
             );
         }
+    }
+
+    /// What is at the path is pinned with `O_PATH` and only a regular
+    /// file is ever opened for I/O, and then through its pinned handle:
+    /// a device, a link to one, a FIFO and a directory never reach the
+    /// opener, so a watchdog is never armed and a tape never rewound. A
+    /// regular file, directly or through a link, is opened once through
+    /// `/proc/self/fd`. An open that yields another file than the pinned
+    /// one, or no file because `/proc` is missing, is refused.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_regular_opens_only_a_pinned_regular_file_for_io() {
+        use std::cell::RefCell;
+        let tmp = tempfile::tempdir().expect("a temp directory");
+        let file = tmp.path().join("tool");
+        let other = tmp.path().join("other");
+        std::fs::write(&file, b"content").unwrap();
+        std::fs::write(&other, b"different").unwrap();
+        let fifo = tmp.path().join("fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c_path` is a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        let to_device = tmp.path().join("to-device");
+        std::os::unix::fs::symlink("/dev/null", &to_device).unwrap();
+        let to_file = tmp.path().join("to-file");
+        std::os::unix::fs::symlink(&file, &to_file).unwrap();
+
+        for special in [
+            Path::new("/dev/null"),
+            to_device.as_path(),
+            fifo.as_path(),
+            tmp.path(),
+        ] {
+            let opened = RefCell::new(Vec::new());
+            let err = open_pinned_regular(special, |p: &Path| {
+                opened.borrow_mut().push(p.to_path_buf());
+                open_for_read(p)
+            })
+            .expect_err("not a regular file");
+            assert_eq!(
+                err.kind(),
+                io::ErrorKind::InvalidInput,
+                "{}",
+                special.display()
+            );
+            assert!(opened.borrow().is_empty(), "{}", special.display());
+        }
+
+        for regular in [file.as_path(), to_file.as_path()] {
+            let opened = RefCell::new(Vec::new());
+            let (meta, mut handle) = open_pinned_regular(regular, |p: &Path| {
+                opened.borrow_mut().push(p.to_path_buf());
+                open_for_read(p)
+            })
+            .expect("a regular file");
+            let opened = opened.into_inner();
+            assert_eq!(opened.len(), 1, "{}", regular.display());
+            assert!(
+                opened[0].starts_with("/proc/self/fd"),
+                "{}",
+                opened[0].display()
+            );
+            let want = std::fs::metadata(&file).unwrap();
+            assert_eq!((meta.dev, meta.ino), (want.dev(), want.ino()));
+            let mut content = String::new();
+            handle.read_to_string(&mut content).unwrap();
+            assert_eq!(content, "content");
+        }
+
+        let swapped = open_pinned_regular(&file, |_: &Path| open_for_read(&other))
+            .expect_err("another file than the pinned one");
+        assert_eq!(swapped.kind(), io::ErrorKind::Other);
+        let no_proc = open_pinned_regular(&file, |_: &Path| {
+            Err(io::Error::from(io::ErrorKind::NotFound))
+        })
+        .expect_err("no /proc/self/fd");
+        assert_eq!(no_proc.kind(), io::ErrorKind::Other);
+    }
+
+    /// Off Linux there is no `O_PATH` to pin a file with, so nothing is
+    /// opened for I/O: even a regular file is skipped.
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn open_regular_opens_nothing_off_linux() {
+        let tmp = tempfile::tempdir().expect("a temp directory");
+        let file = tmp.path().join("tool");
+        std::fs::write(&file, b"\x7fELF").unwrap();
+        for path in [file.as_path(), Path::new("/dev/null")] {
+            let mut opened = 0;
+            let err = open_pinned_regular(path, |p: &Path| {
+                opened += 1;
+                open_for_read(p)
+            })
+            .expect_err("skipped");
+            assert_eq!(err.kind(), io::ErrorKind::Unsupported, "{}", path.display());
+            assert_eq!(opened, 0, "{}", path.display());
+        }
+        let err = RealExecutor::new().file_magic(&file).expect_err("skipped");
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
     }
 
     /// `symlink_metadata` reports a link as itself and `file_metadata`
