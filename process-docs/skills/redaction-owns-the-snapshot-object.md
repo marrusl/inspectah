@@ -141,9 +141,11 @@ masks the user before `PROXY_CRED_RE`'s password, as two edits, and the
 latter reads userinfo exactly as `PROXY_CRED_RE` does, so the two never
 disagree on what is userinfo. Wherever a URL pattern reads a password
 (PostgreSQL and MongoDB take one with a space or tab in it), the user
-name before it is masked too (`user_name_before_password`): a password
-detector that recognizes userinfo and leaves its user name shipped
-`abc123` from `postgres://abc123:two words@db`. A network-path reference
+name before it is masked too (`user_name_before_password`), whole, from
+`://` to the password's `:` with any `@` in it: a password detector
+that recognizes userinfo and leaves its user name shipped `abc123` from
+`postgres://abc123:two words@db`, and rejecting a name with an `@` in
+it shipped `123` from `postgres://abc@123:two words@db`. A network-path reference
 that is a value (`url=//user@host`, after `=`, `: `, a quote, or as the
 whole text) is masked as a URL is. The finding is `url_user_name` and
 does not call the name a token or a secret.

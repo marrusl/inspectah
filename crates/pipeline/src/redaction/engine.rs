@@ -1615,13 +1615,15 @@ fn is_url_password_pattern(pat: &SecretPattern) -> bool {
 }
 
 /// The user name before the password a URL pattern matched in `line`
-/// from `from`, whose password starts at `password`: the text between
-/// the match's last `://` before it and the `:` just before the
-/// password. `None` when no `:` opens the password (a JDBC match takes
-/// the whole authority already), the user name is empty (`redis://:pw@`)
-/// or it holds whitespace, `/`, `?`, `#` or `@`, which a pattern that
-/// read a port, path or query as user information
-/// (`postgres://host/db?u=a:b@c`) would otherwise mask as a name.
+/// from `from`, whose password starts at `password`: all of the text
+/// between the match's last `://` before it and the `:` just before the
+/// password, any `@` in it included, since the pattern read everything
+/// up to that `:` as the user name (`postgres://abc@123:two words@db`).
+/// `None` when no `:` opens the password (a JDBC match takes the whole
+/// authority already), the user name is empty (`redis://:pw@`) or it
+/// holds whitespace, `/`, `?` or `#`, which a pattern that read a path
+/// or query as user information (`postgres://host/db?u=a:b@c`) would
+/// otherwise mask as a name.
 fn user_name_before_password(line: &str, from: usize, password: usize) -> Option<Range<usize>> {
     let colon = password.checked_sub(1)?;
     if line.as_bytes().get(colon) != Some(&b':') {
@@ -1630,7 +1632,7 @@ fn user_name_before_password(line: &str, from: usize, password: usize) -> Option
     let start = from + line.get(from..colon)?.rfind("://")? + "://".len();
     let name = &line[start..colon];
     let is_name = !name.is_empty()
-        && !name.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@'));
+        && !name.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#'));
     is_name.then_some(start..colon)
 }
 
@@ -6623,13 +6625,17 @@ baseurl = https://cdn.redhat.com
             "postgresql://abc123:tab\tbed@db/app",
             "mongodb://abc123:two words@db/app",
             "mongodb+srv://abc123:tab\tbed@cluster.example.com",
+            "postgres://abc@123:two words@db/app",
+            "mongodb://abc@123:two words@db/app",
         ];
+        // Every part of a user name, including one that holds an `@`.
+        let user_name_parts = ["abc", "123"];
         for url in cases {
             let input = format!("url={url}\n");
             let mut snap = config_snapshot("/etc/app/app.conf", &input);
             redact(&mut snap, &RedactOptions::default());
             let out = &snap.config.as_ref().unwrap().files[0].content;
-            for secret in ["abc123", "two words", "tab\tbed"] {
+            for secret in user_name_parts.iter().chain(&["two words", "tab\tbed"]) {
                 assert!(
                     !out.contains(secret),
                     "{secret:?} survives {url:?}: {out:?}"
@@ -6638,9 +6644,14 @@ baseurl = https://cdn.redhat.com
             assert!(out.contains("://[REDACTED]:REDACTED_"), "{out:?}");
 
             let (text, _) = redact_payload(&input, "/opt/app/app.conf").expect("redacted");
-            assert!(!text.contains("abc123"), "{text:?}");
             let (masked, _) = mask_url_user_names(url, "/srv/app");
-            assert!(!masked.contains("abc123"), "{masked:?}");
+            for part in user_name_parts {
+                assert!(!text.contains(part), "{part:?} survives {url:?}: {text:?}");
+                assert!(
+                    !masked.contains(part),
+                    "{part:?} survives {url:?}: {masked:?}"
+                );
+            }
         }
     }
 
