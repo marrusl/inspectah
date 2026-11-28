@@ -186,6 +186,21 @@ impl Inspector for ConfigInspector {
                 Err(admit::Unreadable::Special | admit::Unreadable::NotAFile) => {}
             }
         }
+        // A package link whose target rpm reports changed (`L`): the image
+        // gets the package's target, so the scan names it, wherever it is.
+        // A link to /dev/null under /etc is carried above as a mask, and
+        // an authselect PAM link is written again by `authselect select`.
+        for entry in rpm_state.verification_results().unwrap_or_default() {
+            let (path, flags) = (entry.path.as_str(), entry.flags.as_str());
+            if !link_target_changed(flags)
+                || (is_inside_etc(path) && is_rpm_owned_dev_null_link(exec, path, flags))
+                || is_authselect_pam_link(exec, path, flags)
+            {
+                continue;
+            }
+            let target = exec.read_link(Path::new(path)).ok();
+            warnings.push(repointed_package_link_warning(path, target.as_deref()));
+        }
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::ApplyingRpmVerification,
@@ -639,6 +654,32 @@ fn directory_link_warning(link: &DirectoryLink, carried: Option<usize>) -> Warni
     }
 }
 
+/// Where the readLink flag `L` sits in an `rpm -Va` flags field
+/// (`SM5DLUGTP`).
+const RPM_VA_LINK_FLAG: usize = 4;
+
+/// Whether `rpm -Va` reports the target of a package's link changed.
+fn link_target_changed(flags: &str) -> bool {
+    flags.as_bytes().get(RPM_VA_LINK_FLAG) == Some(&b'L')
+}
+
+/// The scan warning for a package link whose target was changed on the
+/// host; `target` is the host's target when it could be read.
+fn repointed_package_link_warning(path: &str, target: Option<&str>) -> Warning {
+    let changed = match target {
+        Some(target) => format!("its target was changed on the host, to {target}."),
+        None => "its target was changed on the host.".to_string(),
+    };
+    Warning {
+        inspector: "config".into(),
+        message: format!(
+            "{path} is a link a package ships, and {changed} The image gets the package's link \
+             target: recreate the host's link in the image if it is needed."
+        ),
+        ..Default::default()
+    }
+}
+
 fn withheld_link_warning(path: &str, target: &str) -> Warning {
     Warning {
         inspector: "config".into(),
@@ -891,10 +932,10 @@ const PAM_D_PREFIX: &str = "/etc/pam.d/";
 /// only the size and digest columns, so a flags string whose only flag is
 /// `L` is already `RpmOwnedDefault` and already dropped a few lines below
 /// this call. This rule is therefore a guard on the classification rather
-/// than the filter that does the work today, and deleting it changes no
-/// output. It is kept because the premise it defends -- that the link is
-/// never the subject -- does not depend on which columns
-/// `classify_rpm_va_kind` happens to read.
+/// than the filter that does the work today. It is kept because the
+/// premise it defends -- that the link is never the subject -- does not
+/// depend on which columns `classify_rpm_va_kind` happens to read. It
+/// also keeps such a link out of the repointed-link scan warning.
 fn is_authselect_pam_link(exec: &dyn Executor, path: &str, flags: &str) -> bool {
     if !path.starts_with(PAM_D_PREFIX) {
         return false;
@@ -923,8 +964,8 @@ const DEV_NULL: &str = "/dev/null";
 /// The mask is then lost. Its content is read as for any entry, which for
 /// `/dev/null` is empty, so the image gets an empty file of the same name.
 ///
-/// A link re-pointed to any other file is not covered: carrying it needs
-/// a decision the spec leaves to the defaults work.
+/// A link re-pointed to any other file is not carried; it gets a scan
+/// warning instead ([`repointed_package_link_warning`]).
 fn is_rpm_owned_dev_null_link(exec: &dyn Executor, path: &str, flags: &str) -> bool {
     flags.contains('L')
         && exec

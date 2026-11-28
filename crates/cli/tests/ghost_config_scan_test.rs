@@ -1747,6 +1747,79 @@ fn a_package_link_out_of_etc_is_not_named() {
     );
 }
 
+/// Package links an administrator repointed, which `rpm -Va` reports
+/// with the `L` flag: a file link and a directory link under `/etc`, and
+/// a link outside it. The image gets the package's link target, so the
+/// scan names each one, with the host's target when it can be read.
+#[test]
+fn a_package_link_with_a_changed_target_is_named() {
+    let snap = scan(
+        sssd_host()
+            .file("/etc/alternatives-site/java", "")
+            .link("/etc/app/java", "/etc/alternatives-site/java")
+            .rpm_owned("/etc/app/java", "app")
+            .rpm_va("....L....", "/etc/app/java")
+            .file("/srv/httpd-logs/access_log", "GET /\n")
+            .link("/etc/httpd/logs", "/srv/httpd-logs")
+            .rpm_owned("/etc/httpd/logs", "httpd")
+            .rpm_va("....L....", "/etc/httpd/logs")
+            .file("/opt/tool/bin/tool", "")
+            .link("/usr/bin/tool", "/opt/tool/bin/tool")
+            .rpm_owned("/usr/bin/tool", "tool")
+            .rpm_va("....L....", "/usr/bin/tool")
+            .link("/etc/app/hidden", "/etc/app/elsewhere")
+            .link_error("/etc/app/hidden", std::io::ErrorKind::PermissionDenied)
+            .rpm_owned("/etc/app/hidden", "app")
+            .rpm_va("....L....", "/etc/app/hidden"),
+    );
+    for (path, target) in [
+        ("/etc/app/java", "/etc/alternatives-site/java"),
+        ("/etc/httpd/logs", "/srv/httpd-logs"),
+        ("/usr/bin/tool", "/opt/tool/bin/tool"),
+    ] {
+        assert_link_notice(
+            &snap,
+            &format!(
+                "{path} is a link a package ships, and its target was changed on the host, to \
+                 {target}. The image gets the package's link target: recreate the host's link \
+                 in the image if it is needed."
+            ),
+        );
+    }
+    assert_link_notice(
+        &snap,
+        "/etc/app/hidden is a link a package ships, and its target was changed on the host. \
+         The image gets the package's link target: recreate the host's link in the image if \
+         it is needed.",
+    );
+    assert_not_carried(&snap, "/etc/app/java");
+}
+
+/// A package link rpm verifies unchanged gets no notice, and neither
+/// does one under `/etc` repointed to `/dev/null`, which is carried as
+/// the mask it is.
+#[test]
+fn an_unmodified_or_masked_package_link_is_not_named() {
+    let snap = scan(
+        sssd_host()
+            .file("/etc/alternatives-site/java", "")
+            .link("/etc/app/java", "/etc/alternatives-site/java")
+            .rpm_owned("/etc/app/java", "app")
+            .link("/etc/app/masked.conf", "/dev/null")
+            .rpm_owned("/etc/app/masked.conf", "app")
+            .rpm_va("....L....", "/etc/app/masked.conf"),
+    );
+    assert!(entry(&snap, "/etc/app/masked.conf").is_some());
+    assert!(
+        !snap
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("/etc/app/")),
+        "{:?}",
+        snap.warnings
+    );
+}
+
 /// `/etc/app-live -> /etc/rpm/app`: the target is inside `/etc` but on
 /// the walk's exclusion list, so nothing behind the link is carried, and
 /// the notice says so instead of promising the files are carried at the

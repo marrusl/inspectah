@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **The scan names package links an administrator repointed**: when `rpm -Va` reports that the target of a link a package ships was changed, the scan says so, with the host's target when it can read it. The image gets the package's target, so recreate the host's link if it is needed.
 - **Refine shows each carried file's source-host ownership**: configuration, repository, GPG key, firewall zone, drop-in and unmanaged file rows show the owner, group and mode the scan recorded on the source host, read-only. A row says when the scan narrowed a world-writable mode, and when it recorded no ownership.
 
 ### Changed

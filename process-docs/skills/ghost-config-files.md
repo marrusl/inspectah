@@ -196,7 +196,7 @@ walk, orphans, authselect's edited files) runs both:
   directory the walk reaches by its own name, and one out of `/etc` holds
   nothing the section carries. Each link goes to the walk's `links`
   list instead, and the inspector names links in scan warnings, after
-  every branch has collected. A link a package owns is never named:
+  every branch has collected. A link a package owns is not named here:
   the package puts it in the image, and a target out of `/etc` is
   runtime or package data (httpd's `logs`, `modules` and `run`). A link
   no package owns is named:
@@ -207,6 +207,18 @@ walk, orphans, authselect's edited files) runs both:
     Recreate it in the image if it is needed.", or, when nothing was
     (the target is excluded, `/etc/rpm/...`, or empty), "no file under
     it is carried, and neither is the link."
+- **A package link an administrator repointed is named.** `rpm -Va`
+  reports it with `L` in the fifth flag column and nothing in the size
+  or digest columns, so no branch carries it, and the image gets the
+  package's target. Every such row, file or directory link, in `/etc`
+  or anywhere else, gets a scan warning: "<path> is a link a package
+  ships, and its target was changed on the host, to <target>. The image
+  gets the package's link target: recreate the host's link in the image
+  if it is needed." The target is the host's `readlink`; when it cannot
+  be read, the ", to <target>" part is left out. Notice only: the link
+  is never carried. Not named: a link under `/etc` to `/dev/null`,
+  carried as a mask, and an authselect link in `/etc/pam.d`, which
+  `authselect select` writes again.
 - **The collector records every entry at its real path,** whichever
   branch found it (`ConfigCollector::real_path`, through
   `admit::locate`): an `rpm -Va` row or a `%ghost` file rpm lists
