@@ -1074,14 +1074,88 @@ pub enum ScreenBypass {
 }
 
 /// The `(dev, ino)` of every host file the withheld rules' `Exact`, `Glob`
-/// and `Prefix` patterns match, with its member. Built once per scan.
+/// and `Prefix` patterns match, with its member, and the identity of each
+/// carriable member's file ([`CarriableIdentity`]). Built once per scan.
 #[derive(Debug, Clone, Default)]
 pub struct MachineStateScreen {
     inodes: HashMap<(u64, u64), MachineStateMember>,
+    carriable: CarriableIdentity,
     /// Where the build could not list every matching file, if it could
     /// not. The gate then withholds everything ([`ScreenedExecutor::screen`]),
     /// and the scan refuses to run ([`ScreenedExecutor::gap`]).
     gap: Option<ScreenGap>,
+}
+
+/// The file each carriable member present on the host names, so another
+/// name for that file screens as the member's alias whatever kind of
+/// name it is. A symlink to the member's own path is caught by resolving
+/// the path; these catch the two names resolution cannot:
+///
+/// - the file the member's own path resolves to, when that path is a
+///   link (`/etc/hostname -> /etc/hn.real` makes `/etc/hn.real` the
+///   member's content under another name), and every link to it;
+/// - a hard link of the member's file, matched by `(dev, ino)`.
+///
+/// Only a regular file counts: a member that is missing, or whose path
+/// is a link to `/dev/null` or to a directory, names no file another path
+/// could share. A file with one link has no other hard link, so only one
+/// with more is kept by inode.
+#[derive(Debug, Clone, Default)]
+struct CarriableIdentity {
+    /// The path each member's own path resolves to, where that differs
+    /// from the member's own path.
+    real: HashMap<PathBuf, CarriableMember>,
+    /// The `(dev, ino)` of each member's file that has more than one link.
+    inodes: HashMap<(u64, u64), CarriableMember>,
+}
+
+impl CarriableIdentity {
+    /// Stats each carriable rule's path, through its links. Opens nothing.
+    fn build(exec: &dyn Executor) -> Self {
+        let mut identity = Self::default();
+        for (rule, target) in RULES {
+            let RuleTarget::Carriable(member) = *target else {
+                continue;
+            };
+            let PathMatch::Exact(own) = *rule else {
+                continue;
+            };
+            let own = Path::new(own);
+            let Ok(meta) = exec.file_metadata(own) else {
+                continue;
+            };
+            if !meta.is_regular() {
+                continue;
+            }
+            if let Ok(resolved) = exec.resolve_final_target(own)
+                && resolved != own
+            {
+                identity.real.entry(resolved).or_insert(member);
+            }
+            if meta.nlink > 1 {
+                identity
+                    .inodes
+                    .entry((meta.dev, meta.ino))
+                    .or_insert(member);
+            }
+        }
+        identity
+    }
+
+    /// The member whose file a path names, by the path it resolves to or
+    /// by its inode.
+    fn member_of(
+        &self,
+        resolved: Option<&Path>,
+        meta: Option<&FileMetadata>,
+    ) -> Option<CarriableMember> {
+        resolved
+            .and_then(|r| self.real.get(r).copied())
+            .or_else(|| {
+                meta.filter(|m| m.nlink > 1)
+                    .and_then(|m| self.inodes.get(&(m.dev, m.ino)).copied())
+            })
+    }
 }
 
 /// Why the screen could not list every file a withheld rule matches.
@@ -1147,7 +1221,10 @@ impl MachineStateScreen {
     /// not enumerated: that would take a walk of `/etc`, and a keytab
     /// linked under another name is caught by its header.
     pub fn build(exec: &dyn HostRead) -> Self {
-        let mut screen = Self::default();
+        let mut screen = Self {
+            carriable: CarriableIdentity::build(exec),
+            ..Self::default()
+        };
         let mut budget = SCREEN_MAX_ENTRIES;
         for (rule, target) in RULES {
             let RuleTarget::Withheld(member) = *target else {
@@ -1550,9 +1627,11 @@ impl<'a> ScreenedExecutor<'a> {
     }
 
     /// Logical path, resolved path, then inode. Opens nothing. Resolution
-    /// and inode add withheld answers; resolution also finds another name
-    /// for a carriable member ([`Screened::CarriableAlias`]). The
-    /// member's own path stays [`Screened::Carriable`] whatever it
+    /// and inode add withheld answers; they also find another name for a
+    /// carriable member ([`Screened::CarriableAlias`]): a link to the
+    /// member's own path, the file that path resolves to when it is a
+    /// link, or a hard link of the member's file ([`CarriableIdentity`]).
+    /// The member's own path stays [`Screened::Carriable`] whatever it
     /// resolves to. With a [`gap`](Self::gap), every path is withheld.
     pub fn screen(&self, path: &str) -> Screened {
         if let Some(gap) = &self.screen.gap {
@@ -1562,23 +1641,25 @@ impl<'a> ScreenedExecutor<'a> {
         if let Some(RuleTarget::Withheld(member)) = by_path {
             return Screened::Withheld(member);
         }
-        let by_target = self
-            .inner
-            .resolve_final_target(Path::new(path))
-            .ok()
+        let resolved = self.inner.resolve_final_target(Path::new(path)).ok();
+        let by_target = resolved
+            .as_ref()
             .and_then(|resolved| classify_path(&resolved.to_string_lossy()));
         if let Some(RuleTarget::Withheld(member)) = by_target {
             return Screened::Withheld(member);
         }
-        if let Ok(meta) = self.inner.file_metadata(Path::new(path))
-            && let Some(member) = self.screen.member_by_inode(&meta)
-        {
+        let meta = self.inner.file_metadata(Path::new(path)).ok();
+        if let Some(member) = meta.as_ref().and_then(|m| self.screen.member_by_inode(m)) {
             return Screened::Withheld(member);
         }
         match (by_path, by_target) {
             (Some(RuleTarget::Carriable(member)), _) => Screened::Carriable(member),
             (_, Some(RuleTarget::Carriable(member))) => Screened::CarriableAlias(member),
-            _ => Screened::Ordinary,
+            _ => self
+                .screen
+                .carriable
+                .member_of(resolved.as_deref(), meta.as_ref())
+                .map_or(Screened::Ordinary, Screened::CarriableAlias),
         }
     }
 
@@ -1952,6 +2033,18 @@ mod tests {
         ];
         for (path, want) in cases {
             assert_eq!(classify_path(path).map(RuleTarget::member), *want, "{path}");
+        }
+    }
+
+    /// [`CarriableIdentity`] stats each carriable rule's one path, so a
+    /// carriable rule that matched more than one path would leave its
+    /// other files out of the identity set.
+    #[test]
+    fn every_carriable_rule_names_one_path() {
+        for (rule, target) in RULES {
+            if let RuleTarget::Carriable(member) = target {
+                assert!(matches!(rule, Exact(_)), "{member:?}: {rule:?}");
+            }
         }
     }
 

@@ -120,6 +120,8 @@ pub struct UnitHost {
     files: BTreeMap<String, String>,
     file_errors: BTreeMap<String, std::io::ErrorKind>,
     links: BTreeMap<String, String>,
+    /// Hard links, each to a registered file.
+    hard_links: BTreeMap<String, String>,
     link_errors: BTreeMap<String, std::io::ErrorKind>,
     dirs: BTreeMap<String, BTreeSet<String>>,
     /// Directories whose listing fails part way, each with the entries
@@ -475,6 +477,14 @@ impl UnitHost {
         self
     }
 
+    /// `path` as a hard link of the registered file `target`, listed in
+    /// its directory.
+    pub fn hard_link(mut self, path: &str, target: &str) -> Self {
+        self.list(path);
+        self.hard_links.insert(path.into(), target.into());
+        self
+    }
+
     /// A path, listed in its directory, whose link read fails with `kind`,
     /// and so does any resolution of a chain through it, as on a host where
     /// the link cannot be read.
@@ -689,6 +699,9 @@ impl UnitHost {
         }
         for (path, kind) in &this.file_errors {
             mock = mock.with_file_error(path, *kind);
+        }
+        for (path, target) in &this.hard_links {
+            mock = mock.with_hard_link(path, target);
         }
         for (path, target) in &this.links {
             mock = mock.with_link(path, target);

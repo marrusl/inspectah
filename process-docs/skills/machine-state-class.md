@@ -25,12 +25,24 @@ A member is either:
   `FindingKind::MachineState { member, include: false }`; overridable at
   `warn` or `plain`. `with_include` keeps the variant. Only the
   member's own path holds that entry (`validate` refuses one anywhere
-  else). Another name for a carriable member, any path that is not the
-  member's own but resolves to it (a link, a chain of links, a directory
-  link above it: `/etc/myhost -> hostname`,
-  `app.service.d/override.conf -> /etc/hostname`), screens as
+  else). Another name for a carriable member screens as
   `Screened::CarriableAlias`, and the gate's `read_file` refuses it as
-  that member, unopened. That one answer serves every collector: the
+  that member, unopened. Another name is any path that is not the
+  member's own but names its file: one that resolves to the member's
+  path (a link, a chain of links, a directory link above it:
+  `/etc/myhost -> hostname`, `app.service.d/override.conf ->
+  /etc/hostname`); a hard link of the member's file
+  (`/etc/myapp/node-name` sharing `/etc/hostname`'s inode); and, when
+  the member's own path is itself a link (`/etc/hostname ->
+  /etc/hn.real`), the file it resolves to and every other name for
+  that file. The last two come from `CarriableIdentity`, built once per
+  scan beside the withheld inode set by statting each carriable rule's
+  path: the resolved path where it differs from the member's own, and
+  the `(dev, ino)` where the file has more than one link. Only a regular
+  file counts, so a missing member or one linked to `/dev/null` or a
+  directory matches nothing. A withheld answer wins over an alias.
+  Carriable rules are `Exact` (`every_carriable_rule_names_one_path`);
+  a pattern rule would need the identity build to list its files. That one answer serves every collector: the
   config walk records the alias as a `WithheldConfigEntry` of the member
   that refine cannot include, and the units, sysctl, Compose and every
   other reader treat it as any refusal. Never resolve a carriable link
@@ -77,7 +89,8 @@ visibly; never put one back on a silent list.
    ancestor directory links count) and the `(dev, ino)` against every file
    the withheld `Exact`, `Glob` and `Prefix` rules match on the host
    (`MachineStateScreen::build`, stat only), and the resolved path
-   against the carriable rules (`CarriableAlias`); a hit opens nothing;
+   against the carriable rules, then the resolved path and inode against
+   `CarriableIdentity` (`CarriableAlias`); a hit opens nothing;
 2. reads two bytes and refuses a keytab header (`05 01`, `05 02`), on a
    regular file only;
 3. reads the file and refuses a whole-file private key

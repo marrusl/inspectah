@@ -186,6 +186,124 @@ fn the_gate_refuses_another_name_for_a_carriable_member() {
     );
 }
 
+/// The other two ways a path names a carriable member's file: a hard link
+/// of it under another name, and, where the member's own path is a link,
+/// the file it resolves to (and any other name for that file). Each
+/// screens as an alias of the member and is refused unopened, while the
+/// member's own path still reads through its link. A member that is
+/// missing, or that is a link to a device or a directory, gives nothing
+/// another path can match, and an ordinary file with one link, or a hard
+/// link pair of ordinary files, stays ordinary.
+#[test]
+fn the_gate_refuses_a_hard_link_or_the_link_target_of_a_carriable_member() {
+    /// Each other name for the member's file, with the member.
+    type Aliases = &'static [(&'static str, CarriableMember)];
+    let cases: [(&str, MockExecutor, Aliases, &str, &str); 3] = [
+        (
+            "hard link of the member",
+            MockExecutor::new()
+                .with_file("/etc/hostname", "host1\n")
+                .with_hard_link("/etc/myapp/node-name", "/etc/hostname")
+                .with_link("/etc/node-link", "/etc/myapp/node-name"),
+            &[
+                ("/etc/myapp/node-name", CarriableMember::Hostname),
+                ("/etc/node-link", CarriableMember::Hostname),
+            ],
+            "/etc/hostname",
+            "host1\n",
+        ),
+        (
+            "the member is a link",
+            MockExecutor::new()
+                .with_file("/etc/hn.real", "host1\n")
+                .with_link("/etc/hostname", "/etc/hn.real")
+                .with_link("/etc/hn-other", "hn.real")
+                .with_hard_link("/etc/hn.copy", "/etc/hn.real"),
+            &[
+                ("/etc/hn.real", CarriableMember::Hostname),
+                ("/etc/hn-other", CarriableMember::Hostname),
+                ("/etc/hn.copy", CarriableMember::Hostname),
+            ],
+            "/etc/hostname",
+            "host1\n",
+        ),
+        (
+            "the member is a link through a directory link",
+            MockExecutor::new()
+                .with_file("/etc/auth-live/switchable-auth", "auth\n")
+                .with_link("/etc/authselect", "/etc/auth-live"),
+            &[(
+                "/etc/auth-live/switchable-auth",
+                CarriableMember::AuthselectSwitchable,
+            )],
+            "/etc/authselect/switchable-auth",
+            "auth\n",
+        ),
+    ];
+    for (case, exec, aliases, member_path, content) in cases {
+        let exec = exec
+            .with_file("/etc/app.conf", "listen = 1\n")
+            .with_file("/etc/a.conf", "a = 1\n")
+            .with_hard_link("/etc/b.conf", "/etc/a.conf");
+        let gate = ScreenedExecutor::new(&exec);
+        for &(path, member) in aliases {
+            assert_eq!(
+                gate.screen(path),
+                Screened::CarriableAlias(member),
+                "{case}: {path}"
+            );
+            let err = gate.read_file(Path::new(path)).expect_err(path);
+            assert_eq!(
+                refusal(&err),
+                Some(MachineStateMember::Carriable(member)),
+                "{case}: {path}"
+            );
+            assert_eq!(
+                gate.screen_payload(path).unwrap(),
+                Screened::Withheld(MachineStateMember::Carriable(member)),
+                "{case}: {path}"
+            );
+            assert!(!exec.was_read(path), "{case}: {path} was opened");
+        }
+        assert!(
+            matches!(gate.screen(member_path), Screened::Carriable(_)),
+            "{case}"
+        );
+        assert_eq!(
+            gate.read_file(Path::new(member_path)).unwrap(),
+            content,
+            "{case}"
+        );
+        for ordinary in ["/etc/app.conf", "/etc/a.conf", "/etc/b.conf"] {
+            assert_eq!(gate.screen(ordinary), Screened::Ordinary, "{case}");
+        }
+    }
+
+    // A missing member, and members that are links to a device or a
+    // directory, leave every other path ordinary.
+    let exec = MockExecutor::new()
+        .with_file("/dev/null", "")
+        .with_file_mode("/dev/null", 0o020_666)
+        .with_link("/etc/hostname", "/dev/null")
+        .with_link("/etc/systemd/system/app.service", "/dev/null")
+        .with_dir("/etc/auth-dir", vec!["pam.conf"])
+        .with_file("/etc/auth-dir/pam.conf", "auth\n")
+        .with_link("/etc/authselect/switchable-auth", "/etc/auth-dir");
+    let gate = ScreenedExecutor::new(&exec);
+    for path in [
+        "/dev/null",
+        "/etc/systemd/system/app.service",
+        "/etc/auth-dir",
+        "/etc/auth-dir/pam.conf",
+        "/etc/salt/minion_id",
+    ] {
+        assert!(
+            !matches!(gate.screen(path), Screened::CarriableAlias(_)),
+            "{path}"
+        );
+    }
+}
+
 /// The subscription section reads entitlement certificates on purpose,
 /// through the one named bypass.
 #[test]

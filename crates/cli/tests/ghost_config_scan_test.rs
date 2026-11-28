@@ -2212,12 +2212,13 @@ fn a_live_link_to_an_rpm_backup_copy_is_carried() {
 /// A line only the host's `/etc/hostname` holds.
 const HOSTNAME_MARKER: &str = "alias-leak-host.example.com";
 
-/// Links under another name to a carriable machine-state member, and one
-/// to an ordinary file. A link that resolves to a member, directly or
-/// through another link, is withheld as that member: no config row holds
+/// Other names for a carriable machine-state member, and for an ordinary
+/// file. A link that resolves to a member, directly or through another
+/// link, a hard link of the member's file, and, where the member's own
+/// path is a link, the file it resolves to, are withheld as that member: no config row holds
 /// the member's content under the link's name, refine cannot include it,
 /// and neither export stages it, even with the member itself included.
-/// A link to an ordinary file is still carried with its content.
+/// Another name for an ordinary file is still carried with its content.
 #[test]
 fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
     use inspectah_core::types::machine_state::{CarriableMember, MachineStateMember};
@@ -2265,6 +2266,24 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
             member: CarriableMember::Hostname,
             marker: HOSTNAME_MARKER,
             aliases: &["/etc/app/node-name", "/etc/node-name"],
+        },
+        Case {
+            name: "hard link of hostname",
+            host: hostname().hard_link("/etc/myapp/node-name", "/etc/hostname"),
+            member_path: "/etc/hostname",
+            member: CarriableMember::Hostname,
+            marker: HOSTNAME_MARKER,
+            aliases: &["/etc/myapp/node-name"],
+        },
+        Case {
+            name: "hostname is a link",
+            host: SysctlHost::new()
+                .file("/etc/hn.real", &format!("{HOSTNAME_MARKER}\n"))
+                .link("/etc/hostname", "/etc/hn.real"),
+            member_path: "/etc/hostname",
+            member: CarriableMember::Hostname,
+            marker: HOSTNAME_MARKER,
+            aliases: &["/etc/hn.real"],
         },
     ];
     for Case {
@@ -2334,12 +2353,20 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
         }
     }
 
-    // A link to an ordinary file under another name is carried, as before.
+    // A link or a hard link to an ordinary file under another name is
+    // carried, as before, and so is a file with one link beside a member
+    // with two.
+    const OTHER: &str = "workers = 4\n";
     let snap = scan(
-        SysctlHost::new()
+        hostname()
+            .hard_link("/etc/myapp/node-name", "/etc/hostname")
             .file("/etc/app.conf", APP)
-            .link("/etc/app-live.conf", "app.conf"),
+            .link("/etc/app-live.conf", "app.conf")
+            .file("/etc/other.conf", OTHER)
+            .hard_link("/etc/other-copy.conf", "/etc/other.conf"),
     );
     assert_staged_everywhere(&snap, "/etc/app-live.conf", APP);
     assert_staged_everywhere(&snap, "/etc/app.conf", APP);
+    assert_staged_everywhere(&snap, "/etc/other.conf", OTHER);
+    assert_staged_everywhere(&snap, "/etc/other-copy.conf", OTHER);
 }

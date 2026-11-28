@@ -871,11 +871,11 @@ const HOSTNAME_MARKER: &str = "alias-leak-host.example.com";
 /// A line only the host's `/etc/authselect/switchable-auth` holds.
 const SWITCHABLE_MARKER: &str = "# alias-leak switchable-auth marker";
 
-/// A drop-in linked to a carriable member, unowned or a package's link
-/// that `rpm -Va` reports only as a changed target (`....L....`), through
-/// the units inspector as well as the config walk. The gate refuses the
-/// read as the member, so there is no `units.drop_ins` row and a
-/// degraded reason names it; the unowned link is a withheld config row of
+/// A drop-in linked to a carriable member, unowned (a symlink or a hard
+/// link) or a package's link that `rpm -Va` reports only as a changed
+/// target (`....L....`), through the units inspector as well as the
+/// config walk. The gate refuses the read as the member, so there is no
+/// `units.drop_ins` row and a degraded reason names it; the unowned link is a withheld config row of
 /// the member, and the packaged one, which the config inspector never
 /// admits, is no config row at all. The snapshot validates, and neither
 /// export stages the drop-in or holds the member's content outside the
@@ -907,6 +907,13 @@ fn a_drop_in_linked_to_a_carriable_member_is_left_out_by_the_units_inspector() {
             switchable().link(ALIAS_DROP_IN, "/etc/authselect/switchable-auth"),
             CarriableMember::AuthselectSwitchable,
             SWITCHABLE_MARKER,
+            true,
+        ),
+        (
+            "unowned hard link, hostname",
+            hostname().hard_link(ALIAS_DROP_IN, "/etc/hostname"),
+            CarriableMember::Hostname,
+            HOSTNAME_MARKER,
             true,
         ),
         (
