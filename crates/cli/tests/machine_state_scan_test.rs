@@ -317,6 +317,43 @@ fn a_modified_iqn_is_a_machine_state_entry() {
     assert!(entry.content.contains("iqn.1994-05"));
 }
 
+/// Collect case 6, beneath a link: `/etc/iscsi -> /etc/iscsi-live` and
+/// rpm listing the IQN at `/etc/iscsi/initiatorname.iscsi`. The entry is
+/// recorded at its real path, and the class the listed spelling names
+/// still holds it there, excluded by default.
+#[test]
+fn a_modified_iqn_beneath_a_linked_directory_stays_a_machine_state_entry() {
+    let snap = scan_with(
+        SysctlHost::new()
+            .rpm_owned("/etc/iscsi/initiatorname.iscsi", "iscsi-initiator-utils")
+            .rpm_va("S.5....T.", "/etc/iscsi/initiatorname.iscsi")
+            .file(
+                "/etc/iscsi-live/initiatorname.iscsi",
+                "InitiatorName=iqn.1994-05.com.redhat:host1\n",
+            )
+            .link("/etc/iscsi", "/etc/iscsi-live"),
+        std_inspectors(),
+    );
+    let files = &snap.config.as_ref().unwrap().files;
+    assert!(
+        !files
+            .iter()
+            .any(|f| f.path == "/etc/iscsi/initiatorname.iscsi"),
+        "{files:?}"
+    );
+    let entry = files
+        .iter()
+        .find(|f| f.path == "/etc/iscsi-live/initiatorname.iscsi")
+        .expect("the IQN is an entry at its real path");
+    assert_eq!(
+        entry.disposition,
+        FindingKind::MachineState {
+            member: CarriableMember::IscsiInitiatorName,
+            include: false
+        }
+    );
+}
+
 /// Collect case 9: whole-file private keys in every form the tools write
 /// are withheld at an ordinary path; a certificate alone and a
 /// configuration file with an embedded key stay ordinary entries.

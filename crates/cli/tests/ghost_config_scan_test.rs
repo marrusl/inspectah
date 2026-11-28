@@ -1780,6 +1780,33 @@ fn a_link_to_a_sibling_of_etc_is_outside_it() {
     );
 }
 
+/// `/etc/init.d -> rc.d/init.d` with a modified packaged script rpm lists
+/// at `/etc/init.d/custom` and no systemd unit for it. The entry is
+/// recorded at its real path, and the SysVinit advisory, found under the
+/// link's spelling, still lands on that entry.
+#[test]
+fn a_modernization_advisory_finds_the_entry_at_its_real_path() {
+    let snap = scan(
+        sssd_host()
+            .rpm_owned("/etc/init.d/custom", "custom-svc")
+            .rpm_va("S.5....T.", "/etc/init.d/custom")
+            .file("/etc/rc.d/init.d/custom", "#!/bin/sh\necho custom\n")
+            .link("/etc/init.d", "rc.d/init.d")
+            .rpm_owned("/etc/init.d", "chkconfig"),
+    );
+    assert_not_carried(&snap, "/etc/init.d/custom");
+    let row = entry(&snap, "/etc/rc.d/init.d/custom").expect("collected at its real path");
+    assert!(
+        matches!(
+            &row.disposition,
+            inspectah_core::types::FindingKind::Advisory { rationale, .. }
+                if rationale.contains("SysVinit script")
+        ),
+        "{:?}",
+        row.disposition
+    );
+}
+
 /// No config row and no staged file at `path`, in either export.
 fn assert_not_carried(snap: &InspectionSnapshot, path: &str) {
     assert!(entry(snap, path).is_none(), "{path} is a config row");

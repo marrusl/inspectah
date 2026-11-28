@@ -95,8 +95,10 @@ impl<'e> ConfigCollector<'e> {
 
     /// The ordinary or class entry recorded at `path`, to change its
     /// disposition (the modernization and authselect passes).
+    /// Looked up by its real path, the one the entry is recorded under.
     pub fn entry_mut(&mut self, path: &str) -> Option<&mut ConfigFileEntry> {
-        self.section.files.iter_mut().find(|f| f.path == path)
+        let real = self.real_path(path);
+        self.section.files.iter_mut().find(|f| f.path == real)
     }
 
     /// The ordinary entries collected so far.
@@ -104,9 +106,9 @@ impl<'e> ConfigCollector<'e> {
         &self.section.files
     }
 
-    /// Whether `path` is a withheld row.
+    /// Whether `path` is a withheld row, by its real path.
     pub fn is_withheld(&self, path: &str) -> bool {
-        let k = key(path);
+        let k = key(&self.real_path(path));
         self.section.withheld.iter().any(|w| key(&w.path) == k)
     }
 
@@ -136,7 +138,7 @@ impl<'e> ConfigCollector<'e> {
             self.withhold(&c, member);
             return Ok(None);
         }
-        let carriable = carriable_member(c.path);
+        let carriable = carriable_member_of(&c, requested);
         let readable = admit::readable(self.exec, c.read)?;
         let read = if readable == admit::Readable::DevNullMask {
             Ok(String::new())
@@ -188,7 +190,7 @@ impl<'e> ConfigCollector<'e> {
             self.withhold(&c, member);
             return;
         }
-        if let Some(member) = carriable_member(c.path) {
+        if let Some(member) = carriable_member_of(&c, requested) {
             self.withhold(&c, MachineStateMember::Carriable(member));
             return;
         }
@@ -253,6 +255,17 @@ impl<'e> ConfigCollector<'e> {
             .last_mut()
             .expect("an entry was just pushed")
     }
+}
+
+/// The carriable member a candidate is by its real path or by the
+/// spelling the branch asked for: recording an entry at its real path
+/// must not drop the class a link's spelling names
+/// (`/etc/iscsi/initiatorname.iscsi` under `/etc/iscsi -> /etc/iscsi-live`).
+fn carriable_member_of(
+    c: &Candidate<'_>,
+    requested: &str,
+) -> Option<inspectah_core::types::machine_state::CarriableMember> {
+    carriable_member(c.path).or_else(|| carriable_member(requested))
 }
 
 /// The carriable member a path is by its own spelling.
