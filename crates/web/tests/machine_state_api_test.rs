@@ -224,12 +224,11 @@ async fn fleet_class_rows_and_key_edits_are_refused_over_http() {
     .await;
 }
 
-/// The NVMe host id row carries its own notice, the audit report's text,
-/// in place of its member's generic first-boot line; a member whose
-/// generic line holds carries none.
+/// On a RHEL 9 host the NVMe host id row owes the regenerate step, as the
+/// audit report says, and the view's step list carries it; the IQN row
+/// keeps its first-boot notice.
 #[tokio::test]
-async fn the_nvme_host_id_row_carries_the_audit_reports_notice() {
-    use inspectah_core::types::machine_state::{CarriableMember, MachineStateMember};
+async fn the_nvme_host_id_row_is_owed_on_rhel_9() {
     const HOSTNQN: &str = "/etc/nvme/hostnqn";
     let snap = scan_with(
         SysctlHost::new()
@@ -251,13 +250,24 @@ async fn the_nvme_host_id_row_carries_the_audit_reports_notice() {
             .unwrap_or_else(|| panic!("a view row for {path}: {view}"))
             .clone()
     };
-    let expected = inspectah_pipeline::render::machine_state::member_notice(
-        MachineStateMember::Carriable(CarriableMember::NvmeHostId),
-    )
-    .expect("the NVMe host id member has its own notice");
     let nvme = row(HOSTNQN);
-    assert_eq!(nvme["member_notice"], expected, "{nvme}");
-    assert!(!expected.contains("first boot"), "{expected}");
+    assert_eq!(nvme["notice"]["kind"], "owed", "{nvme}");
+    assert_eq!(nvme["notice"]["step"], "regenerate_nvme_host_id", "{nvme}");
+    assert!(
+        nvme["notice"]["command"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("nvme gen-hostnqn")),
+        "{nvme}"
+    );
+    let steps = view["machine_state_steps"]
+        .as_array()
+        .expect("the step list");
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["step"] == "regenerate_nvme_host_id" && s["paths"][0] == HOSTNQN),
+        "{steps:?}"
+    );
     let iqn = row(IQN);
-    assert!(iqn.get("member_notice").is_none(), "{iqn}");
+    assert_eq!(iqn["notice"]["by"], "first_boot", "{iqn}");
 }

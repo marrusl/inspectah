@@ -638,6 +638,7 @@ pub(crate) fn shadowed_config_paths(
 /// `item_id`, so a correct client never posts it.
 pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> {
     use inspectah_core::types::machine_state::OverrideLevel;
+    let base = inspectah_pipeline::render::machine_state::base_release(snap);
     inspectah_pipeline::render::machine_state::class_rows(snap)
         .into_iter()
         .map(|row| {
@@ -655,8 +656,7 @@ pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> 
                 content_captured: row.content_captured,
                 mode: row.mode.map(|m| format!("{m:04o}")),
                 size: row.size,
-                notice: row.member.notice().into(),
-                member_notice: inspectah_pipeline::render::machine_state::member_notice(row.member),
+                notice: row.member.notice(base).into(),
                 item_id: (override_level != OverrideLevel::Never).then(|| ItemId::Config {
                     path: row.path.to_string(),
                 }),

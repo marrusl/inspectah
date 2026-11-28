@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::machine_state::{
-    CarriableMember, MachineStateMember, OverrideLevel, ProvisioningNotice, ProvisioningStep,
+    BaseRelease, MachineStateMember, OverrideLevel, ProvisioningNotice, ProvisioningStep,
 };
 
 use super::comment::escape_comment_text;
@@ -30,16 +30,6 @@ const NOTICE_PATH_MAX: usize = 200;
 
 /// How a deployed machine gets a kernel argument the image leaves out.
 const KARGS_INSTALL_STEP: &str = "bootc install to-disk --karg";
-
-/// The audit report's notice for the NVMe host id files. Their member's
-/// [`ProvisioningNotice`] says first boot recreates them, which is false on
-/// a RHEL 9 bootc base: it bakes one identity into the image and nothing
-/// regenerates it. This text says what holds on both RHEL 9 and RHEL 10
-/// until the member's notice itself is corrected.
-const NVME_HOST_ID_NOTICE: &str = "the RHEL 9 bootc base image ships its own \
-     /etc/nvme/hostnqn and hostid, so every machine built from it shares one NVMe host \
-     identity until you delete both files in the Containerfile or write new ones at \
-     provisioning. RHEL 10 derives it from each machine's firmware UUID";
 
 /// One machine-state row, from any of the snapshot's three class lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,12 +90,13 @@ pub fn class_rows(snap: &InspectionSnapshot) -> Vec<ClassRow<'_>> {
 /// order. Automatic and `None` notices are not steps, and an overridden
 /// row owes nothing.
 pub fn provisioning_steps(snap: &InspectionSnapshot) -> Vec<(ProvisioningStep, Vec<&str>)> {
+    let base = base_release(snap);
     let mut steps: BTreeMap<ProvisioningStep, Vec<&str>> = BTreeMap::new();
     for row in class_rows(snap) {
         if row.included {
             continue;
         }
-        if let ProvisioningNotice::Owed { step } = row.member.notice() {
+        if let ProvisioningNotice::Owed { step } = row.member.notice(base) {
             steps.entry(step).or_default().push(row.path);
         }
     }
@@ -115,10 +106,19 @@ pub fn provisioning_steps(snap: &InspectionSnapshot) -> Vec<(ProvisioningStep, V
 /// How many class rows left out of the image owe no step: recreated
 /// without operator action, or needed by nothing.
 pub fn automatic_count(snap: &InspectionSnapshot) -> usize {
+    let base = base_release(snap);
     class_rows(snap)
         .iter()
-        .filter(|r| !r.included && !matches!(r.member.notice(), ProvisioningNotice::Owed { .. }))
+        .filter(|r| {
+            !r.included && !matches!(r.member.notice(base), ProvisioningNotice::Owed { .. })
+        })
         .count()
+}
+
+/// The bootc base release the scanned host maps to, which some members'
+/// notices depend on.
+pub fn base_release(snap: &InspectionSnapshot) -> BaseRelease {
+    BaseRelease::of(snap.os_release.as_ref())
 }
 
 /// How many class rows the export leaves out.
@@ -309,6 +309,7 @@ pub fn audit_table(snap: &InspectionSnapshot) -> Vec<String> {
     if rows.is_empty() {
         return Vec::new();
     }
+    let base = base_release(snap);
     let mut lines = vec![
         format!("#### Machine state ({})", rows.len()),
         String::new(),
@@ -327,10 +328,8 @@ pub fn audit_table(snap: &InspectionSnapshot) -> Vec<String> {
         };
         let notice = if row.included {
             "included in the image by override".to_string()
-        } else if let Some(text) = member_notice(row.member) {
-            text.to_string()
         } else {
-            notice_text(row.member.notice())
+            notice_text(row.member.notice(base))
         };
         let file = if row.content_captured {
             "contents captured".to_string()
@@ -353,14 +352,6 @@ pub fn audit_table(snap: &InspectionSnapshot) -> Vec<String> {
 }
 
 /// A notice as one line of prose.
-/// The member's own notice, in place of its [`ProvisioningNotice`]'s
-/// generic line, when that line is wrong for it. The audit report prints
-/// it and refine's view sends it, so the two say the same.
-pub fn member_notice(member: MachineStateMember) -> Option<&'static str> {
-    (member == MachineStateMember::Carriable(CarriableMember::NvmeHostId))
-        .then_some(NVME_HOST_ID_NOTICE)
-}
-
 pub fn notice_text(notice: ProvisioningNotice) -> String {
     use inspectah_core::types::machine_state::RecreatedBy;
     match notice {
@@ -374,6 +365,9 @@ pub fn notice_text(notice: ProvisioningNotice) -> String {
         ProvisioningNotice::Automatic {
             by: RecreatedBy::CarriedSetting,
         } => "rewritten from a setting the image carries".to_string(),
+        ProvisioningNotice::Automatic {
+            by: RecreatedBy::FirmwareUuid,
+        } => "derived from each machine's firmware UUID".to_string(),
         ProvisioningNotice::None => "not needed in the image".to_string(),
     }
 }
@@ -519,12 +513,14 @@ mod tests {
         assert_eq!(notices[1], notice);
     }
 
-    /// Nothing recreates the NVMe host id on a RHEL 9 bootc host, so its
-    /// row says what the base image does instead; other first-boot rows
-    /// keep their text.
-    #[test]
-    fn the_nvme_host_id_row_does_not_claim_first_boot_recreates_it() {
+    /// The snapshot of [`snap`] on `os`, with `/etc/nvme/hostnqn` left out.
+    fn snap_with_nvme(id: &str, version_id: &str) -> InspectionSnapshot {
         let mut snap = snap();
+        snap.os_release = Some(inspectah_core::types::os::OsRelease {
+            id: id.into(),
+            version_id: version_id.into(),
+            ..Default::default()
+        });
         snap.config.as_mut().unwrap().files.push(ConfigFileEntry {
             path: "/etc/nvme/hostnqn".into(),
             disposition: FindingKind::MachineState {
@@ -533,19 +529,80 @@ mod tests {
             },
             ..Default::default()
         });
-        let table = audit_table(&snap);
-        let row = |path: &str| {
-            table
-                .iter()
-                .find(|l| l.contains(path))
-                .unwrap_or_else(|| panic!("{path}: {table:?}"))
-                .clone()
-        };
-        let nvme = row("/etc/nvme/hostnqn");
-        assert!(nvme.contains(NVME_HOST_ID_NOTICE), "{nvme}");
+        snap
+    }
+
+    fn table_row(snap: &InspectionSnapshot, path: &str) -> String {
+        let table = audit_table(snap);
+        table
+            .iter()
+            .find(|l| l.contains(path))
+            .unwrap_or_else(|| panic!("{path}: {table:?}"))
+            .clone()
+    }
+
+    /// Nothing gives a machine built from the RHEL 9 bootc base its own
+    /// NVMe host id, so a RHEL 9 host owes the step on every surface and
+    /// the count of files recreated without operator action leaves it out.
+    #[test]
+    fn the_nvme_host_id_is_an_owed_step_on_rhel_9() {
+        let snap = snap_with_nvme("rhel", "9.8");
+        let nvme = table_row(&snap, "/etc/nvme/hostnqn");
+        assert!(
+            nvme.contains("at provisioning: nvme gen-hostnqn > /etc/nvme/hostnqn"),
+            "{nvme}"
+        );
         assert!(!nvme.contains("first boot"), "{nvme}");
         assert!(!nvme.contains('\u{2014}'), "{nvme}");
-        assert!(row("/etc/machine-id").contains("recreated at first boot"));
+        let steps = provisioning_steps(&snap);
+        assert_eq!(
+            steps.last(),
+            Some(&(
+                ProvisioningStep::RegenerateNvmeHostId,
+                vec!["/etc/nvme/hostnqn"]
+            ))
+        );
+        // The IQN and machine-id only: the NVMe file is owed.
+        assert_eq!(automatic_count(&snap), 2);
+        let md = provisioning_markdown(&snap).join("\n");
+        assert!(
+            md.contains("2 other machine-state files are recreated without operator action."),
+            "{md}"
+        );
+        assert!(
+            md.contains("- `nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)`: `/etc/nvme/hostnqn`"),
+            "{md}"
+        );
+        assert!(
+            containerfile_lines(&snap)
+                .iter()
+                .any(|l| l.contains("nvme gen-hostnqn")),
+        );
+        assert!(
+            left_out_notice(&snap)
+                .unwrap()
+                .text()
+                .ends_with("insights-client --register, nvme gen-hostnqn > /etc/nvme/hostnqn.")
+        );
+        assert!(table_row(&snap, "/etc/machine-id").contains("recreated at first boot"));
+    }
+
+    /// RHEL 10 derives the NVMe host id from each machine's firmware, so
+    /// nothing is owed for it and it counts as recreated.
+    #[test]
+    fn the_nvme_host_id_is_automatic_on_rhel_10() {
+        let snap = snap_with_nvme("rhel", "10.2");
+        let nvme = table_row(&snap, "/etc/nvme/hostnqn");
+        assert!(
+            nvme.contains("derived from each machine's firmware UUID"),
+            "{nvme}"
+        );
+        assert!(
+            provisioning_steps(&snap)
+                .iter()
+                .all(|(step, _)| *step != ProvisioningStep::RegenerateNvmeHostId)
+        );
+        assert_eq!(automatic_count(&snap), 3);
     }
 
     #[test]

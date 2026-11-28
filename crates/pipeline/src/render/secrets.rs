@@ -246,6 +246,7 @@ impl Carriage {
                     .map(|d| d.as_str().to_owned()),
             );
         }
+        let base = super::machine_state::base_release(snap);
         let machine_state = class_rows(snap)
             .into_iter()
             .filter_map(|row| {
@@ -253,7 +254,7 @@ impl Carriage {
                 let advice = if row.included {
                     SupplyAdvice::MachineStateCarried
                 } else {
-                    match row.member.notice() {
+                    match row.member.notice(base) {
                         ProvisioningNotice::Owed { step } => SupplyAdvice::MachineStateOwed(step),
                         ProvisioningNotice::Automatic { .. } => SupplyAdvice::MachineStateAutomatic,
                         ProvisioningNotice::None => SupplyAdvice::MachineStateNotNeeded,

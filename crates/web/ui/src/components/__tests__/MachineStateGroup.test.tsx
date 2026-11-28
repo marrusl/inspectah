@@ -6,7 +6,7 @@
  * with one class file per override level and notice kind.
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MachineStateGroup } from "../MachineStateGroup";
 import type { MachineStateRowDto, ViewResponse } from "../../api/types";
@@ -146,34 +146,31 @@ describe("MachineStateGroup", () => {
     expect(rowEl(TUNED)).toHaveTextContent("Not needed in the image");
   });
 
-  it("shows a member's own notice in place of the generic line", async () => {
+  it("shows the NVMe host id as owed or derived, as its notice says", async () => {
     // The recorded scan has no NVMe files; the member shares the iSCSI
-    // name's class and first-boot notice, so derive its row from that one.
-    const nvme: MachineStateRowDto = {
+    // name's class, so derive its rows from that one. No member id is
+    // special in the client: the server sends the release-aware notice.
+    const command =
+      "nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)";
+    const owed: MachineStateRowDto = {
       ...row(VIEW.machine_state, IQN),
       path: NVME_HOSTNQN,
       member: "nvme_host_id",
-      member_notice: "the member's own notice, from the server",
+      notice: { kind: "owed", step: "regenerate_nvme_host_id", command },
     };
-    expect(nvme.notice).toEqual({ kind: "automatic", by: "first_boot" });
-    await renderExpanded([...VIEW.machine_state, nvme]);
+    await renderExpanded([...VIEW.machine_state, owed]);
+    expect(rowEl(NVME_HOSTNQN)).toHaveTextContent(`At provisioning: ${command}`);
     expect(rowEl(NVME_HOSTNQN)).not.toHaveTextContent("first boot");
-    expect(rowEl(NVME_HOSTNQN)).toHaveTextContent(
-      "The member's own notice, from the server",
-    );
-    expect(rowEl(SSH_KEY)).toHaveTextContent("Recreated at first boot");
-  });
+    cleanup();
 
-  it("shows the generic line when no member notice is sent", async () => {
-    // No member id is special in the client: without `member_notice`,
-    // the NVMe row reads as its notice says.
-    const nvme: MachineStateRowDto = {
-      ...row(VIEW.machine_state, IQN),
-      path: NVME_HOSTNQN,
-      member: "nvme_host_id",
+    const derived: MachineStateRowDto = {
+      ...owed,
+      notice: { kind: "automatic", by: "firmware_uuid" },
     };
-    await renderExpanded([...VIEW.machine_state, nvme]);
-    expect(rowEl(NVME_HOSTNQN)).toHaveTextContent("Recreated at first boot");
+    await renderExpanded([...VIEW.machine_state, derived]);
+    expect(rowEl(NVME_HOSTNQN)).toHaveTextContent(
+      "Derived from each machine's firmware UUID",
+    );
     expect(rowEl(SSH_KEY)).toHaveTextContent("Recreated at first boot");
   });
 

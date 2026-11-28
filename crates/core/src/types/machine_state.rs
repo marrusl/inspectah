@@ -15,6 +15,7 @@
 
 use super::aggregate::AggregatePrevalence;
 use super::config::ConfigFileKind;
+use super::os::OsRelease;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Why a file belongs to one machine rather than to the image.
@@ -182,13 +183,14 @@ impl MachineStateMember {
         }
     }
 
-    /// What replaces the file on a machine deployed from the image. Derived
-    /// from the member, never stored, so no snapshot can carry a notice
-    /// that disagrees with its member.
-    pub const fn notice(self) -> ProvisioningNotice {
+    /// What replaces the file on a machine deployed from an image built
+    /// on `base`. Derived from the member and the scanned host's release,
+    /// never stored, so no snapshot can carry a notice that disagrees with
+    /// its member.
+    pub const fn notice(self, base: BaseRelease) -> ProvisioningNotice {
         use ProvisioningNotice::{Automatic, None as NoNotice, Owed};
         use ProvisioningStep as Step;
-        use RecreatedBy::{CarriedSetting, FirstBoot, Provisioning};
+        use RecreatedBy::{CarriedSetting, FirmwareUuid, FirstBoot, Provisioning};
         match self {
             Self::MachineId => Automatic { by: FirstBoot },
             Self::InsightsState => Owed {
@@ -223,7 +225,12 @@ impl MachineStateMember {
                 CarriableMember::Syspurpose => Owed {
                     step: Step::SubscriptionRegister,
                 },
-                CarriableMember::NvmeHostId => Automatic { by: FirstBoot },
+                CarriableMember::NvmeHostId => match base {
+                    BaseRelease::El10 => Automatic { by: FirmwareUuid },
+                    BaseRelease::El9 | BaseRelease::Unmeasured => Owed {
+                        step: Step::RegenerateNvmeHostId,
+                    },
+                },
                 CarriableMember::AuthselectSwitchable => Automatic { by: CarriedSetting },
                 CarriableMember::GrubTuned => NoNotice,
             },
@@ -252,6 +259,41 @@ impl<'de> Deserialize<'de> for MachineStateMember {
         Self::from_name(&name).ok_or_else(|| {
             serde::de::Error::custom(format!("unknown machine-state member: {name:?}"))
         })
+    }
+}
+
+/// The bootc base release a scanned host maps to, as far as a member's
+/// notice depends on it. Only the NVMe host id differs today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseRelease {
+    /// A RHEL 9 base, which a RHEL 8 or 9 host maps to. `nvme-cli`'s
+    /// install scriptlet writes `/etc/nvme/hostnqn` and `hostid` when the
+    /// base is composed, and nothing on a deployed machine rewrites them,
+    /// so every machine built from it shares one NVMe host identity.
+    El9,
+    /// A RHEL 10 base. It ships no NVMe host id files, and libnvme derives
+    /// the identity from each machine's firmware UUID.
+    El10,
+    /// Any other base, or a snapshot with no release. Not measured, so a
+    /// member whose notice depends on the release owes its step: writing
+    /// a machine's own id is safe whatever the base does.
+    Unmeasured,
+}
+
+impl BaseRelease {
+    /// The base release for a scanned host's os-release.
+    pub fn of(os_release: Option<&OsRelease>) -> Self {
+        let Some(os) = os_release else {
+            return Self::Unmeasured;
+        };
+        if os.id != "rhel" {
+            return Self::Unmeasured;
+        }
+        match os.version_id.split('.').next() {
+            Some("8" | "9") => Self::El9,
+            Some("10") => Self::El10,
+            _ => Self::Unmeasured,
+        }
     }
 }
 
@@ -290,6 +332,7 @@ pub enum ProvisioningStep {
     ResignSshHostCerts,
     DeliverPrivateKey,
     RebootstrapConfigAgent,
+    RegenerateNvmeHostId,
 }
 
 impl ProvisioningStep {
@@ -301,6 +344,7 @@ impl ProvisioningStep {
         Self::ResignSshHostCerts,
         Self::DeliverPrivateKey,
         Self::RebootstrapConfigAgent,
+        Self::RegenerateNvmeHostId,
     ];
 
     /// The step as display text.
@@ -312,6 +356,7 @@ impl ProvisioningStep {
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "re-issue the key, or deliver it at deploy time",
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
+            Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
     }
 
@@ -325,9 +370,16 @@ impl ProvisioningStep {
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "deliver the private keys at deploy time",
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
+            Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
     }
 }
+
+/// How a machine gets its own NVMe host id: what `nvme-cli`'s install
+/// scriptlet runs, on the deployed machine instead of at compose time.
+/// `nvme gen-hostnqn` derives the NQN from the machine's firmware UUID.
+const NVME_HOST_ID_STEP: &str =
+    "nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)";
 
 /// What recreates a file without the operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +391,9 @@ pub enum RecreatedBy {
     Provisioning,
     /// The tool that wrote it reruns from a setting the image carries.
     CarriedSetting,
+    /// Nothing writes it: the identity is derived from the machine's
+    /// firmware UUID.
+    FirmwareUuid,
 }
 
 /// A configuration file the scan found and whose content the snapshot
@@ -432,15 +487,76 @@ mod tests {
 
     #[test]
     fn notices_serialize_with_their_kind() {
-        let owed = MachineStateMember::KerberosKeytab.notice();
+        let owed = MachineStateMember::KerberosKeytab.notice(BaseRelease::El9);
         assert_eq!(
             serde_json::to_string(&owed).unwrap(),
             r#"{"kind":"owed","step":"realm_join"}"#
         );
-        let auto = MachineStateMember::Carriable(CarriableMember::IscsiInitiatorName).notice();
+        let auto = MachineStateMember::Carriable(CarriableMember::IscsiInitiatorName)
+            .notice(BaseRelease::El9);
         assert_eq!(
             serde_json::to_string(&auto).unwrap(),
             r#"{"kind":"automatic","by":"first_boot"}"#
+        );
+    }
+
+    fn os(id: &str, version_id: &str) -> OsRelease {
+        OsRelease {
+            id: id.into(),
+            version_id: version_id.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_base_release_follows_the_scanned_hosts_rhel_major() {
+        let cases = [
+            (Some(os("rhel", "8.10")), BaseRelease::El9),
+            (Some(os("rhel", "9.8")), BaseRelease::El9),
+            (Some(os("rhel", "10.2")), BaseRelease::El10),
+            (Some(os("rhel", "11.0")), BaseRelease::Unmeasured),
+            (Some(os("centos", "10")), BaseRelease::Unmeasured),
+            (Some(os("fedora", "44")), BaseRelease::Unmeasured),
+            (Some(os("rhel", "")), BaseRelease::Unmeasured),
+            (None, BaseRelease::Unmeasured),
+        ];
+        for (os, expected) in cases {
+            assert_eq!(BaseRelease::of(os.as_ref()), expected, "{os:?}");
+        }
+    }
+
+    /// The RHEL 9 base bakes one NVMe host id into every machine, so a
+    /// machine owes its own; RHEL 10 derives it from the firmware. No other
+    /// member's notice depends on the release.
+    #[test]
+    fn the_nvme_host_id_is_owed_unless_the_base_derives_it() {
+        let nvme = MachineStateMember::Carriable(CarriableMember::NvmeHostId);
+        let owed = ProvisioningNotice::Owed {
+            step: ProvisioningStep::RegenerateNvmeHostId,
+        };
+        assert_eq!(nvme.notice(BaseRelease::El9), owed);
+        assert_eq!(nvme.notice(BaseRelease::Unmeasured), owed);
+        assert_eq!(
+            nvme.notice(BaseRelease::El10),
+            ProvisioningNotice::Automatic {
+                by: RecreatedBy::FirmwareUuid
+            }
+        );
+        let others = MachineStateMember::WITHHELD.iter().copied().chain(
+            CarriableMember::ALL
+                .iter()
+                .copied()
+                .map(MachineStateMember::Carriable),
+        );
+        for member in others.filter(|m| *m != nvme) {
+            let notice = member.notice(BaseRelease::El9);
+            assert_eq!(member.notice(BaseRelease::El10), notice, "{member:?}");
+            assert_eq!(member.notice(BaseRelease::Unmeasured), notice, "{member:?}");
+        }
+        assert!(
+            ProvisioningStep::RegenerateNvmeHostId
+                .command()
+                .starts_with("nvme gen-hostnqn")
         );
     }
 }

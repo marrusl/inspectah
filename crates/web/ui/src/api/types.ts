@@ -77,10 +77,15 @@ export type ProvisioningStep =
   | "insights_register"
   | "resign_ssh_host_certs"
   | "deliver_private_key"
-  | "rebootstrap_config_agent";
+  | "rebootstrap_config_agent"
+  | "regenerate_nvme_host_id";
 
 /** Rust: RecreatedBy. */
-export type RecreatedBy = "first_boot" | "provisioning" | "carried_setting";
+export type RecreatedBy =
+  | "first_boot"
+  | "provisioning"
+  | "carried_setting"
+  | "firmware_uuid";
 
 /** Rust: ProvisioningNoticeDto, tagged on `kind`. */
 export type ProvisioningNoticeDto =
@@ -90,9 +95,8 @@ export type ProvisioningNoticeDto =
 
 /**
  * One machine-state row (Rust: `MachineStateRowDto`). The control comes
- * from `override`, the notice line from `member_notice` when present and
- * otherwise `notice`, the metadata line from `content_captured`, `mode`
- * and `size`.
+ * from `override`, the notice line from `notice`, the metadata line from
+ * `content_captured`, `mode` and `size`.
  */
 export interface MachineStateRowDto {
   path: string;
@@ -108,12 +112,6 @@ export interface MachineStateRowDto {
   /** Withheld rows only. */
   size: number | null;
   notice: ProvisioningNoticeDto;
-  /**
-   * The member's own notice, which replaces `notice`'s generic line, in
-   * the audit report's words (lower case first). Absent for every member
-   * whose generic line holds.
-   */
-  member_notice?: string;
   /** The `SetInclude` target. Absent exactly when `override` is `never`. */
   item_id?: ItemIdConfig;
 }

@@ -65,18 +65,11 @@ const AUTOMATIC_LINES: Record<string, string> = {
   first_boot: "Recreated at first boot",
   provisioning: "Set at provisioning by the installer, cloud-init or DHCP",
   carried_setting: "Rewritten from a setting the image carries",
+  firmware_uuid: "Derived from each machine's firmware UUID",
 };
 
-/**
- * A row's notice line before any override: what replaces the file. The
- * member's own notice, when the server sends one, wins over the generic
- * line; it arrives as the audit report's table cell, lower case first.
- */
+/** A row's notice line before any override: what replaces the file. */
 function replacementLine(row: MachineStateRowDto): string {
-  if (row.member_notice) {
-    const text = row.member_notice;
-    return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-  }
   const notice = row.notice;
   switch (notice.kind) {
     case "owed":
