@@ -43,6 +43,24 @@ A member is either:
   link's spelling (`/etc/iscsi -> /etc/iscsi-live`) is withheld at its
   real path, unread.
 
+Measured 2026-11-28, binary `d815a368`, `rhel10` (RHEL 10.2) after
+driftify standard, `/etc/hostname` set to a marker name, then four
+links planted before a plain scan:
+
+| Link | Snapshot | Exports and image |
+|---|---|---|
+| `/etc/myapp/node-name -> /etc/hostname` | no row: the target is package-owned, so `is_rpm_owned_via_symlink` keeps it out of the unowned walk | not staged, absent |
+| `chronyd.service.d/override.conf -> /etc/hostname` | no drop-in or config row; one Units warning `machine-state file left out: <path>` (the scan counts Units as degraded) | not staged, absent |
+| `/etc/sysctl.d/90-alias.conf -> /etc/authselect/switchable-auth` | `config.withheld` row, member `authselect_switchable`; the sysctl section names it as not captured | not staged, absent |
+| `/etc/myapp/real.conf -> real-target.conf` (control) | included config row with the target's content | staged and carried as a regular file |
+
+The scan export and an unchanged refine export both built, and the
+COPY-source check found nothing missing. Neither image holds the
+hostname marker under `/etc`, `/usr/etc`, `/usr/lib/sysctl.d` or
+`/usr/lib/systemd`. Refine answers `SetInclude` on the sysctl alias
+with 422 `not carried: ... machine-state file (authselect_switchable)`,
+and on the other two with 422 `unknown target`.
+
 To add a member: a variant on `MachineStateMember` (or `CarriableMember`),
 its `reason`, `notice` and JSON name in `types/machine_state.rs`, then a
 rule. The tests fail until every variant has a rule and an answer.

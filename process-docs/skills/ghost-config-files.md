@@ -503,9 +503,14 @@ build printed, at its `RUN authselect select ... --force` step,
   driftify) and `authselect check` says `Current configuration is
   valid.` (exit 0). The cost is the two lines and one more file in the
   select's backup under `/var/lib/authselect/backups/`.
-- Fixed since: the walk no longer collects the link (see the generated
-  files bullet above), so the export stages no `pam.d/switchable-auth`.
-  Not yet re-measured on a host.
+- Measured fixed, 2026-11-28, binary `d815a368`, `rhel10` after
+  driftify standard (`sssd` with `with-faillock`): the snapshot has no
+  `pam.d/switchable-auth` row and the scan export and an unchanged
+  refine export stage nothing there. Both builds' `authselect select
+  sssd with-faillock --force` step printed no `[error]` line. In both
+  images `/etc/pam.d/switchable-auth` is a link to
+  `/etc/authselect/switchable-auth`, `authselect current` names `sssd`
+  and `with-faillock`, and `authselect check` is valid (exit 0).
 - RHEL 9.8 does not have the file. The stock test host and
   `rhel-bootc:9.8` are not configured with authselect (`authselect
   current` exits 2) and the export renders no select line; after
