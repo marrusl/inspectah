@@ -402,8 +402,13 @@ file is dropped there, but nothing on that host loads it either.
   from the repointed-link notice. The test is name for name
   (`pam.d/<name>` resolving to `/etc/authselect/<name>`, a generated
   file), not "any link into `/etc/authselect/`": an admin's link into a
-  custom profile, or an alias of a generated file under another name, is
-  not recreated by `select` and is still collected.
+  custom profile is not recreated by `select` and is still collected.
+  An alias whose target is an `AUTHSELECT_GENERATED` file, such as
+  `/etc/authselect/system-auth`, is rejected at admission (`admit.rs`
+  `readable`: the target classifies as generated, so it is
+  `LinkToWithheld`). An alias of `switchable-auth` under another name is
+  collected: its target is a machine-state member, not in
+  `AUTHSELECT_GENERATED`.
   `/etc/authselect/switchable-auth` itself is the `authselect_switchable`
   machine-state member, recorded and excluded by default. It is not in
   `AUTHSELECT_GENERATED`, because that list also drives the `authselect
