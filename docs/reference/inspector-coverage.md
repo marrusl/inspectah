@@ -654,11 +654,17 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
 - **Structure preservation**: a redacted secret becomes a token of the
   form `REDACTED_<KIND>_<N>`, such as `REDACTED_PASSWORD_1`, and the key
   and delimiter before it stay. A PostgreSQL, MongoDB or Redis URI
-  keeps its scheme, user and host, and only the password is replaced. A
+  keeps its scheme and host, its password becomes a token and its user
+  name `[REDACTED]`. A
   JDBC URL that carries a credential keeps only its scheme:
   `jdbc:mysql://REDACTED_JDBCPASSWORD_1`. A credential value is replaced
   up to the next whitespace, and a quoted value or JSON string whole with its quotes, so a
   quoted, JSON or XML value can lose its closing quote, brace or tag. See [Known limitations](known-limitations.html).
+- **URL user names**: the user name in any URL
+  (`https://alice@host/`, `https://alice:pw@host/`) becomes `[REDACTED]`,
+  whatever it looks like, because a token used as a user name can look
+  like an ordinary name. A URL with no user name is unchanged, and
+  `--no-redaction` keeps every user name.
 - **Inspector hints**: inspectors emit `RedactionHint` values to flag
   content they know is sensitive (e.g., sudoers env vars matching secret
   patterns, SSH key material). The redaction engine uses these hints to

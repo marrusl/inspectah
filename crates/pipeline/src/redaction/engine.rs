@@ -172,35 +172,43 @@ static PROXY_PASSWORD_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("proxy_password line regex")
 });
 
-/// Compiled regex for username-only token remotes: `://token@host`.
-/// Matches URLs where the username looks like a token (known prefixes or
-/// long alphanumeric strings) with no colon/password separator.
-/// Captures three groups:
+/// Compiled regex for a URL user name with no password: `://user@host`.
+/// Every user name is masked, whatever it looks like (Mark Russell,
+/// 2026-11-25): a test for "looks like a token" let short, dotted,
+/// percent-encoded and base64 tokens through. Captures three groups:
 ///   1. `://` (scheme separator)
-///   2. the token value (username portion), running on through any later
-///      `@` of the authority, as [`PROXY_CRED_RE`]'s password does
+///   2. the user name, running on through any later `@` of the
+///      authority, as [`PROXY_CRED_RE`]'s password does
 ///   3. `@` (delimiter before host)
-static TOKEN_USERNAME_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"(://)({TOKEN_USER_NAME}(?:@[^/?#@\s]*)*)(@)"))
-        .expect("token username regex")
+///
+/// The user name holds no `/`, `?`, `#` or whitespace, so an `@` in a
+/// path or query (`https://host/a@b`) is never taken for userinfo.
+static URL_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(://)([^:/?#@\s]+(?:@[^/?#@\s]*)*)(@)").expect("URL user name regex")
 });
 
-/// A user name that looks like a token: a known token prefix, or a long
-/// run of letters, digits, `_` and `-`.
-const TOKEN_USER_NAME: &str = r"(?:ghp_[A-Za-z0-9_]{36,}|gho_[A-Za-z0-9_]{36,}|glpat-[A-Za-z0-9_\-]{20,}|github_pat_[A-Za-z0-9_]{22,}|[A-Za-z0-9_\-]{20,})";
+/// Compiled regex for a URL user name with a password after it:
+/// `://user:password@host`, or an empty one, `://user:@host`.
+/// [`PROXY_CRED_RE`] masks the password; this masks the user name, as
+/// capture group 2. Both read userinfo alike: the user name is
+/// [`PROXY_CRED_RE`]'s, and the password part reads to the authority's
+/// last `@`, or to the line's first, so a host name before a port
+/// (`://host:8081/`) with no `@` after it is not taken for a user name.
+static URL_USER_NAME_WITH_PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(://)([^:/@\s]+)(:(?:[^/?#\s]*|[^@\s]*)@)")
+        .expect("URL user name with password regex")
+});
 
-/// Compiled regex for a token user name with a password after it:
-/// `://token:x-oauth-basic@host`, or an empty one, `://token:@host`.
-/// [`PROXY_CRED_RE`] masks the password; the token is a credential too, so
-/// this masks it, as capture group 2. The password part reads to the
-/// authority's last `@`, or to the line's first, as [`PROXY_CRED_RE`]'s
-/// does, so a long host name before a port (`://long-host-name:8081/`)
-/// with no `@` after it is not taken for a token.
-static TOKEN_WITH_PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(
-        r"(://)({TOKEN_USER_NAME})(:(?:[^/?#\s]*|[^@\s]*)@)"
-    ))
-    .expect("token with password regex")
+/// A user name another scrubber already wrote as its placeholder for the
+/// whole user information: [`URL_USERINFO_PLACEHOLDER`] (repo and
+/// manifest URLs), [`COMPOSE_REDACTED_MARKER`] or a `REDACTED_<KIND>_<N>`
+/// token. Masking it again would report that scrubber's credential twice
+/// and, on a second `redact`, flip the placeholder back and forth.
+///
+/// [`URL_USERINFO_PLACEHOLDER`]: inspectah_core::redaction::URL_USERINFO_PLACEHOLDER
+static USER_INFO_PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:REDACTED|<REDACTED>|REDACTED_[A-Z0-9]+_[0-9]+)$")
+        .expect("user information placeholder regex")
 });
 
 /// A value that is one URL and nothing else: a scheme, `://` and no
@@ -1440,24 +1448,30 @@ fn proxy_credential_parts(
     (passwords, key_values)
 }
 
-/// The token user names in `line`, in order: every `://token@` URL, and
-/// every token before a password, `://token:password@`.
-fn token_username_edits(line: &str, source_path: &str) -> Vec<CredentialEdit> {
+/// The URL user names in `line`, in order: every `://user@` URL, and
+/// every user name before a password, `://user:password@`.
+fn url_user_name_edits(line: &str, source_path: &str) -> Vec<CredentialEdit> {
     let finding = RedactionFinding {
         path: source_path.to_string(),
-        source: "token_credential".into(),
+        source: "url_user_name".into(),
         kind: RedactionKind::Inline,
-        pattern: "token_username".into(),
-        remediation: "Remove embedded token from URL; use credential helpers or SSH keys"
+        pattern: "url_user_name".into(),
+        remediation: "User name in a URL masked; supply it at deploy time with the URL's \
+                      other credentials"
             .to_string(),
         line: None,
         replacement: None,
         detection_method: DetectionMethod::Pattern,
         confidence: Some(Confidence::High),
-        finding_kind: Some(FindingKind::Password),
+        finding_kind: Some(FindingKind::GenericCredential),
     };
-    let mut edits = credential_edits(&TOKEN_USERNAME_RE, line, &finding);
-    edits.extend(credential_edits(&TOKEN_WITH_PASSWORD_RE, line, &finding));
+    let mut edits = credential_edits(&URL_USER_NAME_RE, line, &finding);
+    edits.extend(credential_edits(
+        &URL_USER_NAME_WITH_PASSWORD_RE,
+        line,
+        &finding,
+    ));
+    edits.retain(|e| !USER_INFO_PLACEHOLDER_RE.is_match(&line[e.range.clone()]));
     edits.sort_by_key(|e| e.range.start);
     edits
 }
@@ -1483,21 +1497,18 @@ pub fn mask_proxy_credentials<'a>(
     (masked, edits.into_iter().map(|e| e.finding).collect())
 }
 
-/// Mask username-only token credentials in URLs.
-///
-/// Catches `://ghp_xxx@github.com`, `://glpat-xxx@gitlab.com`, and generic
-/// long alphanumeric usernames (>= 20 chars) used as tokens, with no
-/// password or before one (`://token:x-oauth-basic@`, `://token:@`), which
-/// `mask_proxy_credentials()` masks apart. Every token on the line is
-/// masked, each with its own finding.
+/// Mask every user name in a URL's user information, whatever it looks
+/// like, with no password or before one (`://user:password@`,
+/// `://user:@`), whose password `mask_proxy_credentials()` masks apart.
+/// Every user name on the line is masked, each with its own finding.
 ///
 /// Returns the line, borrowed when nothing matched, and one finding per
-/// token masked.
-pub fn mask_token_username<'a>(
+/// user name masked.
+pub fn mask_url_user_names<'a>(
     line: &'a str,
     source_path: &str,
 ) -> (Cow<'a, str>, Vec<RedactionFinding>) {
-    let edits = token_username_edits(line, source_path);
+    let edits = url_user_name_edits(line, source_path);
     let masked = apply_credential_edits(line, &edits);
     (masked, edits.into_iter().map(|e| e.finding).collect())
 }
@@ -2108,8 +2119,8 @@ fn line_edit(line: &str, masked: &str) -> (Range<usize>, String) {
 
 /// The edits that mask a credential in a URL's user information on each
 /// line of `content`, as the git remote pass masks a remote: every
-/// password ([`mask_proxy_credentials`]) and every token standing as the
-/// user name ([`mask_token_username`]). The generic patterns cover such a
+/// password ([`mask_proxy_credentials`]) and every user name
+/// ([`mask_url_user_names`]). The generic patterns cover such a
 /// password for a few schemes only. Each edit is read off the original
 /// line, so it never decides what the pattern pass sees.
 ///
@@ -2149,12 +2160,12 @@ fn url_credential_edits(content: &str, path: &str) -> (Vec<PayloadEdit>, Vec<Red
 }
 
 /// Every URL credential in `line`, in order and apart: each password
-/// ([`mask_proxy_credentials`]) and each token standing as the user name
-/// ([`mask_token_username`]), overlaps merged
+/// ([`mask_proxy_credentials`]) and each user name
+/// ([`mask_url_user_names`]), overlaps merged
 /// ([`merge_credential_edits`]).
 fn url_credentials_in_line(line: &str, path: &str) -> Vec<CredentialEdit> {
     let (mut url, key_values) = proxy_credential_parts(line, path);
-    url.extend(token_username_edits(line, path));
+    url.extend(url_user_name_edits(line, path));
     merge_credential_edits(line, url, key_values)
 }
 
@@ -2633,7 +2644,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     }
 
     // Scan proxy lines for embedded credentials: the URL pass, NOT the
-    // generic one, so a password and a token user name are both masked
+    // generic one, so a password and a user name are both masked
     // and the line keeps its form.
     if let Some(ref mut network) = snapshot.network {
         for entry in &mut network.proxy {
@@ -2815,8 +2826,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             ));
         }
 
-        // Git remote URLs — scan for embedded credentials (user:pass@host
-        // and token-as-username ://token@host patterns)
+        // Git remote URLs: scan for embedded credentials (user:pass@host
+        // and the user name of every ://user@host)
         for item in &mut nrs.items {
             // Language-package manifests (requirements.txt, package.json,
             // package-lock.json, Gemfile, Gemfile.lock) carry registry URLs
@@ -2921,8 +2932,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     item.git_remote = masked.into_owned();
                     all_findings.extend(findings);
                 }
-                // Username-only token remotes: ://ghp_xxx@host, ://glpat-xxx@host
-                let (masked, findings) = mask_token_username(&item.git_remote, &item.path);
+                // Every user name: ://git@host, ://ghp_xxx@host
+                let (masked, findings) = mask_url_user_names(&item.git_remote, &item.path);
                 if !findings.is_empty() {
                     item.git_remote = masked.into_owned();
                     all_findings.extend(findings);
@@ -3957,9 +3968,14 @@ baseurl = https://cdn.redhat.com
             assert_eq!(redact_string(input), want);
             assert_eq!(scan_content(input, "/etc/app.conf").len(), 1, "{input:?}");
 
+            // `redact` also masks every URL user name, which the pattern
+            // pass alone leaves.
             let mut snap = config_snapshot("/etc/app/app.conf", input);
             redact(&mut snap, &RedactOptions::default());
-            assert_eq!(snap.config.as_ref().unwrap().files[0].content, want);
+            assert_eq!(
+                snap.config.as_ref().unwrap().files[0].content,
+                mask_url_user_names(want, "").0
+            );
             let written = serde_json::to_string(&snap).unwrap();
             for secret in secrets {
                 assert!(!written.contains(secret), "{secret:?} in {written}");
@@ -5795,7 +5811,7 @@ baseurl = https://cdn.redhat.com
             ),
         ];
         for (input, want, count) in token_cases {
-            let (out, findings) = mask_token_username(&input, PATH);
+            let (out, findings) = mask_url_user_names(&input, PATH);
             assert_eq!(out, want, "{input}");
             assert_eq!(findings.len(), count, "{input}");
         }
@@ -5935,7 +5951,7 @@ baseurl = https://cdn.redhat.com
     }
 
     /// A URL credential in a kernel argument is that argument's secret,
-    /// password or token user name alike: its whole value becomes one
+    /// password or user name alike: its whole value becomes one
     /// token, as a credential parameter's does, so the kargs file leaves
     /// the argument out and names it as owed. A URL with no credential is
     /// carried as written.
@@ -5947,7 +5963,7 @@ baseurl = https://cdn.redhat.com
              ignition.config.url=https://{token}@h/c.ign \
              inst.stage2=https://mirror.example/os/ quiet"
         );
-        assert_eq!(scan_content(&cmdline, KERNEL_CMDLINE_PATH).len(), 2);
+        assert_eq!(scan_content(&cmdline, KERNEL_CMDLINE_PATH).len(), 3);
         let redacted = redacted_kernel_cmdline(&cmdline);
         for secret in ["cmdlinepw8812", token, "u:", "@host"] {
             assert!(!redacted.contains(secret), "{secret}: {redacted}");
@@ -5975,7 +5991,7 @@ baseurl = https://cdn.redhat.com
     }
 
     /// The URL credential edits a payload takes: one per credential, mixed
-    /// password and token forms alike, each with its own finding on the
+    /// password and user name forms alike, each with its own finding on the
     /// right line, and none of the secrets left in the output.
     #[test]
     fn test_url_credential_edits_are_one_per_credential() {
@@ -5986,7 +6002,7 @@ baseurl = https://cdn.redhat.com
         );
         let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env");
         assert!(unedited.is_empty());
-        assert_eq!(edits.len(), 4);
+        assert_eq!(edits.len(), 7);
         let sources: Vec<&str> = edits
             .iter()
             .map(|e| {
@@ -5997,16 +6013,16 @@ baseurl = https://cdn.redhat.com
             })
             .collect();
         assert_eq!(
-            sources.iter().filter(|s| **s == "token_credential").count(),
-            1,
+            sources.iter().filter(|s| **s == "url_user_name").count(),
+            4,
             "{sources:?}"
         );
         let (out, findings) = apply_payload_edits(&content, edits);
-        assert_eq!(findings.len(), 4);
+        assert_eq!(findings.len(), 7);
         for secret in ["pw1", "pw2", token] {
             assert!(!out.contains(secret), "{secret} survives: {out}");
         }
-        assert_eq!(out.matches("[REDACTED]").count(), 4, "{out}");
+        assert_eq!(out.matches("[REDACTED]").count(), 7, "{out}");
 
         // Passwords and a token holding an `@`: still one edit each, and
         // no tail of any left behind.
@@ -6015,12 +6031,12 @@ baseurl = https://cdn.redhat.com
         );
         let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env");
         assert!(unedited.is_empty());
-        assert_eq!(edits.len(), 3);
+        assert_eq!(edits.len(), 5);
         let (out, findings) = apply_payload_edits(&content, edits);
-        assert_eq!(findings.len(), 3);
+        assert_eq!(findings.len(), 5);
         assert_eq!(
             out,
-            "M=https://a:[REDACTED]@h1/x@y https://[REDACTED]@h2 https://b:[REDACTED]@h3?u=v@w\n"
+            "M=https://[REDACTED]:[REDACTED]@h1/x@y https://[REDACTED]@h2 https://[REDACTED]:[REDACTED]@h3?u=v@w\n"
         );
     }
 
@@ -6041,33 +6057,40 @@ baseurl = https://cdn.redhat.com
     }
 
     /// A user name with a raw `?` or `#` is malformed, but its password is
-    /// still masked, as it was before the last-`@` rule; an empty user
-    /// name is masked too. Each runs through the git remote's sequential
-    /// maskers and through the payload pass.
+    /// still masked, as it was before the last-`@` rule, and so is the
+    /// user name; the password beside an empty user name is masked too.
+    /// Each runs through the payload pass; the password masker alone
+    /// leaves the user name.
     #[test]
     fn test_url_password_masked_under_any_user_name() {
         let cases = [
             (
                 "https://u?name:qmarkpw8812@host/r",
                 "https://u?name:[REDACTED]@host/r",
+                "https://[REDACTED]:[REDACTED]@host/r",
+                2,
             ),
             (
                 "https://u#name:hashpw8812@host/r",
                 "https://u#name:[REDACTED]@host/r",
+                "https://[REDACTED]:[REDACTED]@host/r",
+                2,
             ),
             (
                 "https://:emptyuserpw8812@host/r",
                 "https://:[REDACTED]@host/r",
+                "https://:[REDACTED]@host/r",
+                1,
             ),
         ];
-        for (input, want) in cases {
+        for (input, password_masked, want, count) in cases {
             let (out, findings) = mask_proxy_credentials(input, "/etc/environment");
-            assert_eq!(out, want, "{input}");
+            assert_eq!(out, password_masked, "{input}");
             assert_eq!(findings.len(), 1, "{input}");
             let (text, findings) =
                 redact_payload(&format!("M={input}\n"), "/opt/app/.env").expect("redacted");
             assert_eq!(text, format!("M={want}\n"), "{input}");
-            assert_eq!(findings.len(), 1, "{input}");
+            assert_eq!(findings.len(), count, "{input}");
         }
     }
 
@@ -6101,12 +6124,113 @@ baseurl = https://cdn.redhat.com
             assert_eq!(findings.len(), count, "{input}");
             // The git remote pass masks the password, then the token.
             let (masked, _) = mask_proxy_credentials(&input, "/srv/app");
-            let (masked, _) = mask_token_username(&masked, "/srv/app");
+            let (masked, _) = mask_url_user_names(&masked, "/srv/app");
             assert_eq!(masked, want, "{input}");
         }
-        // A long host name before a port is no token user name.
+        // A long host name before a port is no user name.
         let host = "https://artifactory-prod-server01:8081/r";
-        assert_eq!(mask_token_username(host, "/srv/app").0, host);
+        assert_eq!(mask_url_user_names(host, "/srv/app").0, host);
+    }
+
+    /// Every URL user name is masked, whatever it looks like: a plain
+    /// name, a short token, a JWT, a percent-encoded or base64 value. One
+    /// rule, so a token that does not look like one never ships. A URL
+    /// with no user information, an empty user name, or an `@` in its
+    /// path, query or outside a URL is left alone.
+    #[test]
+    fn test_every_url_user_name_is_masked() {
+        let cases: &[(&str, &str, usize)] = &[
+            ("https://alice@host/", "https://[REDACTED]@host/", 1),
+            ("https://abc123@host/r", "https://[REDACTED]@host/r", 1),
+            (
+                "https://eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln_x-y@host/r",
+                "https://[REDACTED]@host/r",
+                1,
+            ),
+            (
+                "https://me%40corp.example@host/",
+                "https://[REDACTED]@host/",
+                1,
+            ),
+            ("https://YWJjZGVmZw==@host/", "https://[REDACTED]@host/", 1),
+            ("https://YWJjZA=@host/", "https://[REDACTED]@host/", 1),
+            // Beside a password, the user name alone: the password is
+            // the proxy masker's.
+            (
+                "https://alice:s3cret@host/",
+                "https://[REDACTED]:s3cret@host/",
+                1,
+            ),
+            ("https://alice:@host/", "https://[REDACTED]:@host/", 1),
+            // Every URL on the line.
+            (
+                "M=https://alice@h1 https://bob@h2/r ssh://git@h3/r.git",
+                "M=https://[REDACTED]@h1 https://[REDACTED]@h2/r ssh://[REDACTED]@h3/r.git",
+                3,
+            ),
+            // No user information: unchanged.
+            ("https://host/", "https://host/", 0),
+            ("https://@host/", "https://@host/", 0),
+            ("https://:pw@host/", "https://:pw@host/", 0),
+            ("https://host:8443/r", "https://host:8443/r", 0),
+            (
+                "https://host/x@y?to=a@b#c@d",
+                "https://host/x@y?to=a@b#c@d",
+                0,
+            ),
+            (
+                "https://host/r mail bob@example.com",
+                "https://host/r mail bob@example.com",
+                0,
+            ),
+            ("owner=bob@example.com", "owner=bob@example.com", 0),
+        ];
+        for &(input, want, count) in cases {
+            let (out, findings) = mask_url_user_names(input, "/srv/app");
+            assert_eq!(out, want, "{input}");
+            assert_eq!(findings.len(), count, "{input}");
+        }
+
+        // Through the URL pass, the password beside the user name is
+        // masked too, each its own finding.
+        let (text, findings) =
+            redact_payload("url=https://alice:s3cret@host/r\n", "/opt/app/remote.cfg")
+                .expect("redacted");
+        assert_eq!(text, "url=https://[REDACTED]:[REDACTED]@host/r\n");
+        assert_eq!(findings.len(), 2, "{findings:#?}");
+    }
+
+    /// A user name's finding says a user name was masked, not that a
+    /// token was found: the name is not necessarily a secret.
+    #[test]
+    fn test_url_user_name_finding_does_not_claim_a_token() {
+        let (_, findings) = mask_url_user_names("https://alice@host/", "/srv/app");
+        let [finding] = findings.as_slice() else {
+            panic!("one finding: {findings:#?}");
+        };
+        assert_eq!(finding.source, "url_user_name");
+        assert_eq!(finding.pattern, "url_user_name");
+        assert!(
+            !finding.remediation.to_lowercase().contains("token"),
+            "{}",
+            finding.remediation
+        );
+    }
+
+    /// An unmanaged symlink whose target URL carries a user name is
+    /// withheld, its target masked, as one carrying a password is; a
+    /// target URL with no user name is not.
+    #[test]
+    fn test_link_target_with_a_url_user_name_is_withheld() {
+        let (masked, finding) =
+            screen_link_target("/opt/app/current", "https://alice@host.example/repo")
+                .expect("withheld");
+        assert_eq!(masked, "https://[REDACTED]@host.example/repo");
+        assert_eq!(finding.pattern, "credential_link_target");
+        assert_eq!(
+            screen_link_target("/opt/app/current", "https://host.example/a@b"),
+            None
+        );
     }
 
     /// Two credentials whose ranges partly overlap are masked as one span
@@ -6140,9 +6264,9 @@ baseurl = https://cdn.redhat.com
         MERGE_STEPS.with(|n| n.set(0));
         let (text, findings) = redact_payload(&line, "/opt/app/.env").expect("redacted");
         let steps = MERGE_STEPS.with(std::cell::Cell::get);
-        assert_eq!(findings.len(), 3 * PAIRS);
+        assert_eq!(findings.len(), 4 * PAIRS);
         assert!(!text.contains("deploytoken"));
-        // Three credentials per unit, each touched a few times.
+        // Four credentials per unit, each touched a few times.
         assert!(steps <= 12 * PAIRS, "{steps} merge steps for {PAIRS} units");
     }
 
@@ -7014,14 +7138,14 @@ baseurl = https://cdn.redhat.com
             "redis host must be preserved, got: {content}"
         );
 
-        // Scheme prefixes must be preserved
+        // Scheme prefixes must be preserved; every user name is masked
         assert!(
-            content.contains("mongodb://admin:"),
-            "mongo scheme+user must be preserved, got: {content}"
+            content.contains("mongodb://[REDACTED]:"),
+            "mongo scheme must be preserved, user masked, got: {content}"
         );
         assert!(
-            content.contains("postgresql://u:"),
-            "postgres scheme+user must be preserved, got: {content}"
+            content.contains("postgresql://[REDACTED]:"),
+            "postgres scheme must be preserved, user masked, got: {content}"
         );
         assert!(
             content.contains("redis://:"),
@@ -8013,11 +8137,18 @@ baseurl = https://cdn.redhat.com
             let once = redact_string(input).into_owned();
             assert_eq!(&once, want, "{input:?}");
 
+            // `redact` also masks every URL user name the URL pass reads
+            // in the input, which the pattern pass alone leaves.
+            let want_snapshot = if mask_url_user_names(input, "").1.is_empty() {
+                Cow::Borrowed(*want)
+            } else {
+                mask_url_user_names(want, "").0
+            };
             let mut snap = config_snapshot("/etc/sysconfig/app", input);
             redact(&mut snap, &RedactOptions::default());
             assert_eq!(
-                &snap.config.as_ref().unwrap().files[0].content,
-                want,
+                snap.config.as_ref().unwrap().files[0].content,
+                want_snapshot,
                 "{input:?}"
             );
             assert!(!snap.redactions.is_empty(), "{input:?}");
@@ -8426,11 +8557,15 @@ baseurl = https://cdn.redhat.com
         let (text, findings) = redact_payload(line, "/opt/mixed/app.conf").expect("redacted");
         assert_eq!(
             text,
-            "mongodb://u:REDACTED_MONGODBPASSWORD_1@db https://REDACTED_AWSKEY_1@host/\n"
+            "mongodb://[REDACTED]:REDACTED_MONGODBPASSWORD_1@db https://REDACTED_AWSKEY_1@host/\n"
         );
         let mut patterns: Vec<_> = findings.iter().map(|f| f.pattern.as_str()).collect();
         patterns.sort_unstable();
-        assert_eq!(patterns, ["awskey", "mongodbpassword"], "{findings:#?}");
+        assert_eq!(
+            patterns,
+            ["awskey", "mongodbpassword", "url_user_name"],
+            "{findings:#?}"
+        );
     }
 
     /// Edits that overlap are applied as one, over all their bytes, and a
@@ -8557,7 +8692,7 @@ PORT=8080
 ";
         let (out, findings) = run(SnapshotText::EnvFile, "opt/app/.env", env);
         assert!(!out.contains("orchid92"), "{out}");
-        assert!(out.contains("https://deploy:"), "{out}");
+        assert!(out.contains("https://[REDACTED]:"), "{out}");
         assert!(out.ends_with("@api.example.test/v1\nPORT=8080\n"), "{out}");
         assert!(!findings.is_empty());
 

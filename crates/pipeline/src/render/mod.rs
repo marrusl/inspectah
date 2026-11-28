@@ -582,7 +582,7 @@ mod tests {
         } = FirewallDirectRule::default();
         let ProxyEntry {
             source: _, // identifier: the file path
-            line: _,   // scrubbed: the URL pass, passwords and token user names
+            line: _,   // scrubbed: the URL pass, passwords and user names
         } = ProxyEntry::default();
 
         // `storage`.

@@ -817,7 +817,7 @@ fn lone_compose_files_mask_url_credentials() {
 fn placeholder_form(f: &inspectah_core::types::redaction::RedactionFinding) -> String {
     match f.source.as_str() {
         "pattern" => format!("REDACTED_{}_", f.pattern.to_uppercase()),
-        "proxy_credential" | "token_credential" => "[REDACTED]".into(),
+        "proxy_credential" | "url_user_name" => "[REDACTED]".into(),
         other => panic!("{}: no placeholder form for source {other}: {f:#?}", f.path),
     }
 }
@@ -827,7 +827,7 @@ fn placeholder_form(f: &inspectah_core::types::redaction::RedactionFinding) -> S
 /// no rule for is the URL masker's row alone; one the patterns also match
 /// (a `mongodb://` password) is the pattern's row alone, because the
 /// merged edit writes the pattern token and the masker's `[REDACTED]` is
-/// never in the file.
+/// never in the file. The user name beside each is a row of its own.
 #[test]
 fn each_url_credential_is_one_row_naming_a_shipped_placeholder() {
     let url_env = format!("SERVICE_URL=https://deploy:{URL_PASSWORD}@api.example.test/v1\n");
@@ -850,12 +850,12 @@ fn each_url_credential_is_one_row_naming_a_shipped_placeholder() {
             .collect()
     };
     let url_rows = rows(URL_ENV);
-    assert_eq!(url_rows.len(), 1, "{url_rows:#?}");
+    assert_eq!(url_rows.len(), 2, "{url_rows:#?}");
     let mongo_line: Vec<_> = rows(ENV_PATH)
         .into_iter()
         .filter(|f| f.line == Some(2))
         .collect();
-    assert_eq!(mongo_line.len(), 1, "{mongo_line:#?}");
+    assert_eq!(mongo_line.len(), 2, "{mongo_line:#?}");
 
     for (via, tree) in [("scan", scan_tree.path()), ("refine", refine_tree.path())] {
         for (path, findings) in [(URL_ENV, &url_rows), (ENV_PATH, &rows(ENV_PATH))] {
@@ -923,9 +923,10 @@ fn mixed_url_credentials_on_one_line_each_name_a_shipped_placeholder() {
             .filter(|f| f.path.trim_start_matches('/') == &path[1..])
             .filter(|f| f.kind == inspectah_core::types::redaction::RedactionKind::Inline)
             .collect();
+        // The password, the AWS key and the `mongodb://` user name.
         assert_eq!(
             inline.len(),
-            2,
+            3,
             "{path}: one row per credential: {inline:#?}"
         );
         for (via, tree) in [("scan", scan_tree.path()), ("refine", refine_tree.path())] {
@@ -966,7 +967,8 @@ fn every_url_credential_on_one_line_ships_masked() {
         "MIRRORS=https://a:{first}@h1.example.test https://b:{second}@h2.example.test \
          https://{token}@git.example.test/repo https://c:{at_head}@{at_tail}@h3.example.test\n"
     );
-    let credentials = MULTI_SECRETS.len() + 1;
+    // And the user names `a`, `b` and `c`.
+    let credentials = MULTI_SECRETS.len() + 1 + 3;
     let (exec, root) = host_of(&[
         (MULTI_ENV, line.clone().into_bytes()),
         (MULTI_CONF, line.into_bytes()),
@@ -1013,6 +1015,52 @@ fn every_url_credential_on_one_line_ships_masked() {
             );
         }
     }
+}
+
+const USER_NAME_CONF: &str = "/opt/remote/remote.conf";
+const PLAIN_USER_NAME: &str = "plainuser7731";
+
+/// A URL user name is masked whatever it looks like, a plain name too, so
+/// no export holds it; `--no-redaction` ships it as the host had it.
+#[test]
+fn url_user_names_ship_masked_unless_redaction_is_off() {
+    let line = format!("url=https://{PLAIN_USER_NAME}@git.example.test/r\n");
+    let (exec, root) = host_of(&[(USER_NAME_CONF, line.clone().into_bytes())]);
+
+    let Exported {
+        snap,
+        scan_tree,
+        session,
+        _packed,
+    } = export(&exec, root.path(), false);
+    let refine_tree = export_session(&session);
+    let mut all = vec![(
+        "snapshot".to_string(),
+        serde_json::to_vec(&snap).expect("the snapshot serializes"),
+    )];
+    all.extend(files(scan_tree.path()));
+    all.extend(files(refine_tree.path()));
+    for (where_, bytes) in &all {
+        assert!(!contains(bytes, PLAIN_USER_NAME), "{where_} holds it");
+    }
+    let shipped = std::fs::read_to_string(
+        scan_tree
+            .path()
+            .join("unmanaged")
+            .join(&USER_NAME_CONF[1..]),
+    )
+    .expect("it ships");
+    assert_eq!(shipped, "url=https://[REDACTED]@git.example.test/r\n");
+
+    let Exported { scan_tree, .. } = export(&exec, root.path(), true);
+    let shipped = std::fs::read(
+        scan_tree
+            .path()
+            .join("unmanaged")
+            .join(&USER_NAME_CONF[1..]),
+    )
+    .expect("it ships");
+    assert_eq!(shipped, line.into_bytes());
 }
 
 /// One host file per credential class the redaction rework closed, each

@@ -86,7 +86,7 @@ password (`SENTINEL-URL-*`) in each covered field and checks the
 serialized snapshot and every exported file for it. Other
 URL forms have dedicated scrubs in `redact()`: manifests use
 `scrub_manifest_auth` first, git remotes `mask_proxy_credentials` and
-`mask_token_username` in turn, and `.repo`
+`mask_url_user_names` in turn, and `.repo`
 files and their Configuration rows `scrub_repo_urls`, which applies core's `scrub_repo_credentials`: a
 URL begins at each `scheme://`, and its credential runs to the last `@`
 before the first `/` or `?` of its option value, reading on through the
@@ -106,7 +106,7 @@ several credentials (`MIRRORS=https://a:pw1@h1 https://b:pw2@h2`), so a
 masker over credential text takes every match: `captures_iter`,
 `find_iter` or `replace_all`, never `Regex::replace`, `find` or
 `captures`, which stop at the first and ship the rest raw. The URL
-maskers (`mask_proxy_credentials`, `mask_token_username`) once used
+maskers (`mask_proxy_credentials`, then a token user name masker) once used
 `Regex::replace` and leaked the second URL's password into the snapshot
 and both exports. Each credential is its own edit carrying its own
 finding, so the payload merge reports one row per credential. Test a
@@ -132,11 +132,19 @@ user name may be empty (`https://:pw@host`) or malformed
 (`https://u?name:pw@host`), and excluding `?` and `#` from it to bound
 the authority left those passwords raw.
 
-**A token user name is masked with or without a password after it.**
-`https://<token>:x-oauth-basic@host` and `https://<token>:@host` carry
-the token as the credential; masking only the password, or matching only
-a token followed by `@`, shipped the token. `TOKEN_WITH_PASSWORD_RE`
-masks the token and `PROXY_CRED_RE` the password, as two edits.
+**Every URL user name is masked, with or without a password after it**
+(Mark Russell, 2026-11-25). Never test whether a user name "looks like a
+token": that heuristic let short, dotted (JWT), percent-encoded and
+base64 tokens through, and `screen_link_target` inherited the miss.
+`URL_USER_NAME_RE` masks `://user@`, `URL_USER_NAME_WITH_PASSWORD_RE`
+masks the user before `PROXY_CRED_RE`'s password, as two edits, and the
+latter reads userinfo exactly as `PROXY_CRED_RE` does, so the two never
+disagree on what is userinfo. A user name that is already another
+scrubber's whole-userinfo placeholder (`REDACTED`, `<REDACTED>`,
+`REDACTED_<KIND>_<N>`) is skipped: masking it again reported that
+credential twice and made a second `redact` rewrite `REDACTED` to
+`[REDACTED]` and back. The finding is `url_user_name` and does not call
+the name a token or a secret.
 
 **Overlapping credential edits merge; an edit is dropped only when
 another covers all of it.** `merge_credential_edits` unions partly

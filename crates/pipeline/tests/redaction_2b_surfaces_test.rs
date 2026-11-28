@@ -41,9 +41,9 @@ fn proxy_url_with_password_masked_inline() {
         "masked line must contain [REDACTED], got: {masked_line}"
     );
 
-    // Full URL structure must be preserved
+    // Full URL structure must be preserved; the user name is masked too
     assert!(
-        masked_line.contains("http_proxy=http://admin:[REDACTED]@proxy.corp.com:8080"),
+        masked_line.contains("http_proxy=http://[REDACTED]:[REDACTED]@proxy.corp.com:8080"),
         "URL structure must be preserved, got: {masked_line}"
     );
 

@@ -566,7 +566,7 @@ fn replaced_with(f: &RedactionFinding) -> String {
         }
         "shadow" => "`REDACTED_SHADOWHASH_<N>`".into(),
         "mount_options" => "`REDACTED_MOUNT_PASSWORD_<N>`".into(),
-        "proxy_credential" | "token_credential" => "`[REDACTED]`".into(),
+        "proxy_credential" | "url_user_name" => "`[REDACTED]`".into(),
         "repo_url_credential" | "manifest_auth" => "`REDACTED` in the URL".into(),
         "compose_env" => "`<REDACTED>`".into(),
         _ => "a `REDACTED` placeholder".into(),

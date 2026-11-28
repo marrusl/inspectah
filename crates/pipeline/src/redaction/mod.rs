@@ -2,5 +2,5 @@ pub mod engine;
 pub(crate) mod patterns;
 
 pub use engine::{
-    RedactOptions, Sensitivity, mask_token_username, redact, redact_string, scan_content,
+    RedactOptions, Sensitivity, mask_url_user_names, redact, redact_string, scan_content,
 };
