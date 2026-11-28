@@ -38,20 +38,30 @@ So every writer of a variant-kind disposition sets the **path**:
 - `SelectVariant` only changes `variant_selection`; the pass moves the
   include. Both op orders give the same projection.
 
-Language environments have no `variant_selection` field: selecting one
-includes it and excludes every other variant of the same environment
-(`materialize_language_env_variants`). On a single host, a row's
-`SetInclude` on `LanguageEnv` sets the disposition of the item whose
-`language_ecosystem()` (the renderer's, derived from `method`) and path
-match. Never key a language row on `lang`: the collector leaves it empty
+Language environments have no `variant_selection` field. Their include
+is one decision per environment, the last `SetInclude` or `SelectVariant`
+on it (selecting one includes it), recorded in
+`VariantProjectionState::language_env_include`. After replay,
+`materialize_language_env_variants` gives that include to exactly one
+variant, the selected one or, with no selection, the first (the merge's
+most prevalent), and excludes the rest. So an include never installs two
+variants over the same staged manifests, and an explicit exclusion holds
+even when a selection was made earlier. The variants are the items
+`is_language_env_at` matches, the item whose `language_ecosystem()` (the
+renderer's, derived from `method`) and path match the target. On a single
+host that is one item, and the row's `SetInclude` sets it directly. Never key a language row on `lang`: the collector leaves it empty
 on venvs and lockfile projects and sets it on bare ELF binaries, which is
 how the view once hid environments the export installed.
-A language environment's identity is **ecosystem plus path**, the merge's
-`identity_key`, not the path alone: an npm and a gem environment in one
-directory are separate items. Their selections live in
-`VariantProjectionState::selected_language_env`, keyed by that identity,
-and `validate_select` matches the same identity. Keying them by path lets
-one ecosystem's selection exclude, or overwrite, the other's.
+A language environment's identity is **ecosystem plus path**, not the
+path alone: an npm and a gem environment in one directory are separate
+items. Their selections live in
+`VariantProjectionState::selected_language_env`, keyed by the merge's
+`identity_key`, and `validate_select` matches the same identity. Keying
+them by path lets one ecosystem's selection exclude, or overwrite, the
+other's. The merge spells a Python venv, an npm manifest project and a
+system gem set as `other`, so the include pass groups by the renderer's
+ecosystem instead; grouping by `identity_key` would leave every variant
+of a venv included.
 
 Single-host snapshots have one entry per path (`Only`), so the pass leaves
 them alone. A group with no `Selected` entry is also left alone.

@@ -7,7 +7,6 @@ use inspectah_core::repo_ownership::OwnedKind;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
-use inspectah_core::types::nonrpm::NonRpmItem;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
 use inspectah_pipeline::build::extract::{
@@ -19,12 +18,11 @@ use inspectah_pipeline::render::configtree::{unmanaged_file_withheld, unmanaged_
 use inspectah_pipeline::render::containerfile::{
     render_containerfile, render_containerfile_with_originals,
 };
-use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
 use inspectah_pipeline::render::unmanaged::PayloadModes;
 
-use crate::aggregate::variant_ops::{self, VariantProjectionState};
+use crate::aggregate::variant_ops::{self, VariantProjectionState, is_language_env_at};
 use crate::baseline_summary::{BaselineSummary, derive_baseline_summary};
 use crate::classify::{classify_configs, classify_packages};
 use crate::group_state::{self, GroupEvalContext, derive_group_state};
@@ -444,14 +442,6 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
         // Item kinds without locked field or not yet handled: not lockable
         _ => false,
     }
-}
-
-/// Whether `item` is the language environment a `LanguageEnv` or
-/// `LanguagePackage` target names. The ecosystem is the renderer's
-/// (`language_ecosystem`), the same one the web view keys its rows by, so
-/// a row's include and pins reach the item the export renders.
-fn is_language_env_at(item: &NonRpmItem, ecosystem: &str, path: &str) -> bool {
-    item.path == path && language_ecosystem(item) == Some(ecosystem)
 }
 
 /// § 8: a generated unit is carried only with the cron job it was
@@ -3218,6 +3208,10 @@ impl RefineSession {
                                     }
                                 }
                             }
+                            // Every variant here; on a fleet aggregate
+                            // `materialize_language_env_variants` then
+                            // hands the include to one variant, after any
+                            // selection replayed before or after this op.
                             ItemId::LanguageEnv { ecosystem, path } => {
                                 if let Some(ref mut nrs) = snap.non_rpm_software {
                                     for item in nrs
@@ -3228,6 +3222,12 @@ impl RefineSession {
                                         item.disposition = FindingKind::from_bool(*include);
                                     }
                                 }
+                                variant_ops::apply_language_env_include(
+                                    &mut variant_state,
+                                    ecosystem,
+                                    path,
+                                    *include,
+                                );
                             }
                             // Phase 2-3 item kinds: not yet handled
                             _ => {}

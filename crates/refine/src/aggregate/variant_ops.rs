@@ -20,6 +20,7 @@ use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::nonrpm::NonRpmItem;
 use inspectah_core::types::units::SystemdDropIn;
+use inspectah_pipeline::render::language_packages::language_ecosystem;
 
 use crate::types::{ContentHash, ItemId, RefineError};
 
@@ -38,6 +39,20 @@ pub struct VariantProjectionState {
     /// an npm and a gem environment in one directory are separate items
     /// with independent selections.
     pub selected_language_env: HashMap<String, ContentHash>,
+    /// language_env_include[(ecosystem, path)] = the language environment's
+    /// include, as the last `SetInclude` or `SelectVariant` on it left it.
+    /// The ecosystem is the renderer's (`is_language_env_at`), the one a
+    /// row and a `SetInclude` name. Applied after replay to one variant
+    /// only (`materialize_language_env_variants`).
+    pub language_env_include: HashMap<(String, String), bool>,
+}
+
+/// Whether `item` is the language environment a `LanguageEnv` or
+/// `LanguagePackage` target names. The ecosystem is the renderer's
+/// (`language_ecosystem`), the same one the web view keys its rows by, so
+/// a row's include and pins reach the item the export renders.
+pub fn is_language_env_at(item: &NonRpmItem, ecosystem: &str, path: &str) -> bool {
+    item.path == path && language_ecosystem(item) == Some(ecosystem)
 }
 
 /// The identity of a language environment: its ecosystem plus its path,
@@ -76,15 +91,31 @@ pub fn item_path(item_id: &ItemId) -> Option<&str> {
 /// Apply a SelectVariant op to the projection state.
 ///
 /// Records which variant hash should be Selected for the given path, or,
-/// for a language environment, for its ecosystem at that path.
+/// for a language environment, for its ecosystem at that path. Selecting
+/// a language environment also includes it.
 pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target: &ContentHash) {
     if let ItemId::LanguageEnv { ecosystem, path } = item_id {
+        let identity = language_env_identity(ecosystem, path);
+        state.selected_language_env.insert(identity, target.clone());
         state
-            .selected_language_env
-            .insert(language_env_identity(ecosystem, path), target.clone());
+            .language_env_include
+            .insert((ecosystem.clone(), path.clone()), true);
     } else if let Some(path) = item_path(item_id) {
         state.selected.insert(path.to_string(), target.clone());
     }
+}
+
+/// Record a `SetInclude` on a language environment, so materialization
+/// can give that include to one variant after replay.
+pub fn apply_language_env_include(
+    state: &mut VariantProjectionState,
+    ecosystem: &str,
+    path: &str,
+    include: bool,
+) {
+    state
+        .language_env_include
+        .insert((ecosystem.to_string(), path.to_string()), include);
 }
 
 /// Apply an EditVariant op to the projection state.
@@ -452,7 +483,10 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
     affected_paths.extend(state.discarded.keys().cloned());
     affected_paths.extend(state.selected.keys().cloned());
 
-    if affected_paths.is_empty() && state.selected_language_env.is_empty() {
+    if affected_paths.is_empty()
+        && state.selected_language_env.is_empty()
+        && state.language_env_include.is_empty()
+    {
         return;
     }
 
@@ -788,13 +822,27 @@ fn materialize_compose_variants(
     }
 }
 
-/// Materialize variant state for the language environment section (select-only).
+/// Materialize variant state for the language environment section.
 ///
-/// LanguageEnv items are structured carriers (package lists) — no user
-/// variants or discards. Only applies selection flags based on
-/// `state.selected_language_env`, whose key is the environment's identity
-/// (ecosystem plus path). Variant keys are computed via
-/// `AggregateMergeable::content_variant_key`.
+/// LanguageEnv items are structured carriers (package lists) with no
+/// `variant_selection` field and no user variants or discards. An
+/// environment's include is one decision, the last `SetInclude` or
+/// `SelectVariant` on it (`state.language_env_include`), and it goes to
+/// exactly one variant: the selected one (`state.selected_language_env`,
+/// matched via `AggregateMergeable::content_variant_key`), or with no
+/// selection the first, which is the merge's most prevalent. Every other
+/// variant of that ecosystem at the path is excluded, or two `npm ci`
+/// blocks would install over the same staged manifests. Running after
+/// replay, this also keeps an explicit exclusion that a selection made
+/// earlier would otherwise undo.
+///
+/// The variants are the items `SetInclude` reached, by the renderer's
+/// ecosystem (`is_language_env_at`), not the merge's `identity_key`: the
+/// merge spells a Python venv, an npm manifest project and a system gem
+/// set as `other`, so grouping by it would leave their variants all
+/// included. Another ecosystem at the same path keeps its own
+/// disposition. A single variant keeps the disposition the replay gave
+/// it.
 fn materialize_language_env_variants(
     snap: &mut InspectionSnapshot,
     state: &VariantProjectionState,
@@ -805,37 +853,33 @@ fn materialize_language_env_variants(
         return;
     };
 
-    for (identity, selected_hash) in &state.selected_language_env {
+    for ((ecosystem, path), include) in &state.language_env_include {
         let variants: Vec<usize> = nrs
             .items
             .iter()
             .enumerate()
-            .filter(|(_, e)| is_language_env_variant(e, identity))
+            .filter(|(_, e)| is_language_env_at(e, ecosystem, path))
             .map(|(i, _)| i)
             .collect();
-
-        // LanguageEnv items don't have a variant_selection field on NonRpmItem,
-        // so selection is tracked via the aggregate prevalence metadata.
-        // The UI uses the selected hash to highlight the chosen variant.
-        // A single variant needs no selection (implicitly Only).
         if variants.len() < 2 {
             continue;
         }
 
-        // Selecting a language environment is what includes it (there is
-        // no path toggle for this kind), so the choice is exclusive within
-        // the environment: the selected variant is included and every other
-        // variant of the same ecosystem at the path is excluded, or two
-        // environments would both reach the Containerfile. Another
-        // ecosystem at the same path is a separate environment and keeps
-        // its own disposition.
+        let identity = language_env_identity(ecosystem, path);
+        let carrier = match state.selected_language_env.get(&identity) {
+            Some(selected_hash) => variants.iter().copied().find(|&idx| {
+                nrs.items[idx]
+                    .content_variant_key()
+                    .and_then(|key| ContentHash::new(key.into_owned()).ok())
+                    .is_some_and(|hash| hash == *selected_hash)
+            }),
+            None => variants.first().copied(),
+        };
         for &idx in &variants {
-            let is_selected = nrs.items[idx]
-                .content_variant_key()
-                .and_then(|key| ContentHash::new(key.into_owned()).ok())
-                .is_some_and(|hash| hash == *selected_hash);
             let item = &mut nrs.items[idx];
-            item.disposition = item.disposition.with_include(is_selected);
+            item.disposition = item
+                .disposition
+                .with_include(*include && Some(idx) == carrier);
         }
     }
 }
@@ -899,8 +943,8 @@ fn materialize_unmanaged_file_variants(
 ///
 /// Covers every kind with a `variant_selection` field: config files,
 /// drop-ins, quadlets, compose files and unmanaged files. Language
-/// environments carry no such field; their selection includes them
-/// directly (`materialize_language_env_variants`). A path with a single
+/// environments carry no such field; `materialize_language_env_variants`
+/// gives their include to one variant. A path with a single
 /// entry, or with no `Selected` entry (a single-host snapshot), is left
 /// as it is.
 pub fn carry_path_include(snap: &mut InspectionSnapshot) {
@@ -992,7 +1036,7 @@ mod tests {
         // Two pip envs at the same path with different package lists.
         let item_a = NonRpmItem {
             path: "/opt/app/venv".into(),
-            method: "pip list".into(),
+            method: inspectah_core::util::METHOD_PIP_DIST_INFO.into(),
             disposition: FindingKind::included(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),
@@ -1003,7 +1047,7 @@ mod tests {
         };
         let item_b = NonRpmItem {
             path: "/opt/app/venv".into(),
-            method: "pip list".into(),
+            method: inspectah_core::util::METHOD_PIP_DIST_INFO.into(),
             disposition: FindingKind::included(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),
@@ -1049,6 +1093,10 @@ mod tests {
         assert!(
             items[1].disposition.is_included(),
             "selected variant should have include=true"
+        );
+        assert!(
+            !items[0].disposition.is_included(),
+            "the other variant should have include=false"
         );
     }
 

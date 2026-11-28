@@ -6785,3 +6785,270 @@ async fn software_batch_toggle_excludes_language_environments_from_the_export() 
         );
     }
 }
+
+// ── Language environment variants on a fleet aggregate ─────────────
+
+const WEBAPP_INSTALL: &str = "RUN cd /opt/webapp && npm ci --production";
+
+/// A fleet aggregate whose hosts disagree on the npm project at
+/// `opt/webapp`: two variants of one environment, each on some hosts, so
+/// the merge leaves both excluded. Each variant's lockfile names it, so
+/// the staged manifest tells which one the export installs. Carries a
+/// redaction state so `from_tarball`, which a restored session reloads
+/// through, accepts it.
+fn language_variant_snapshot() -> InspectionSnapshot {
+    use inspectah_core::types::aggregate::{AggregatePrevalence, AggregateSnapshotMeta};
+    use inspectah_core::types::redaction::RedactionState;
+    use inspectah_core::util::METHOD_NPM_LOCKFILE;
+
+    let hosts: Vec<String> = (1..=5).map(|i| format!("web-0{i}")).collect();
+    let variant = |express: &str, lock: &str, on: &[String]| NonRpmItem {
+        path: "opt/webapp".into(),
+        name: "webapp".into(),
+        method: METHOD_NPM_LOCKFILE.into(),
+        confidence: "high".into(),
+        disposition: FindingKind::excluded(),
+        packages: vec![PipPackage {
+            name: "express".into(),
+            version: express.into(),
+            pinned: true,
+        }],
+        manifest_files: [
+            ("package.json".to_string(), "{}".to_string()),
+            ("package-lock.json".to_string(), lock.to_string()),
+        ]
+        .into_iter()
+        .collect(),
+        aggregate: Some(AggregatePrevalence {
+            count: on.len() as i32,
+            total: hosts.len() as i32,
+            hosts: on.to_vec(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "web-tier".into(),
+        host_count: hosts.len(),
+        hostnames: hosts.clone(),
+        merged_at: "2026-11-28T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+    });
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![
+            variant("4.18.2", r#"{"name":"webapp-a"}"#, &hosts[..3]),
+            variant("4.19.0", r#"{"name":"webapp-b"}"#, &hosts[3..]),
+        ],
+        ..Default::default()
+    });
+    snap.redaction_state = Some(RedactionState::FullyRedacted {
+        redacted_by: "inspectah-test".into(),
+        config_hash: "abc".into(),
+    });
+    snap
+}
+
+/// The `SelectVariant` hash of the `opt/webapp` variant at `index`.
+fn webapp_variant_hash(index: usize) -> String {
+    use inspectah_core::aggregate::merge::AggregateMergeable;
+    let snap = language_variant_snapshot();
+    let item = &snap.non_rpm_software.as_ref().unwrap().items[index];
+    item.content_variant_key().unwrap().into_owned()
+}
+
+fn webapp_include(include: bool) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "Op",
+        "op": "SetInclude",
+        "target": {
+            "item_id": {"kind": "LanguageEnv", "key": {"ecosystem": "npm", "path": "opt/webapp"}},
+            "include": include
+        }
+    })
+}
+
+fn webapp_select(index: usize) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "Op",
+        "op": "SelectVariant",
+        "target": {
+            "item_id": {"kind": "LanguageEnv", "key": {"ecosystem": "npm", "path": "opt/webapp"}},
+            "target": webapp_variant_hash(index)
+        }
+    })
+}
+
+/// What the downloaded export installs at `opt/webapp`: how many active
+/// `npm ci` lines its Containerfile carries, and the staged lockfile.
+async fn webapp_export(app: &axum::Router) -> (usize, Option<String>) {
+    let (status, _, body) = post_tarball(app).await;
+    assert_eq!(status, StatusCode::OK);
+    let containerfile =
+        String::from_utf8(tarball_member(&body, "Containerfile").expect("Containerfile")).unwrap();
+    let installs = containerfile
+        .lines()
+        .filter(|l| *l == WEBAPP_INSTALL)
+        .count();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(body.as_slice()));
+    let mut lockfile = None;
+    for entry in archive.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let path = entry.path().unwrap().to_string_lossy().into_owned();
+        if path.contains("/language-packages/npm/") && path.ends_with("/package-lock.json") {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            lockfile = Some(text);
+        }
+    }
+    (installs, lockfile)
+}
+
+/// Writes `snap` as a scan tarball at `path`, the file a session
+/// autosaves beside and restores from.
+fn write_scan_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
+    let json = serde_json::to_vec(snap).unwrap();
+    let gz = flate2::write::GzEncoder::new(
+        std::fs::File::create(path).unwrap(),
+        flate2::Compression::default(),
+    );
+    let mut tar = tar::Builder::new(gz);
+    let mut header = tar::Header::new_gnu();
+    header.set_path("inspection-snapshot.json").unwrap();
+    header.set_size(json.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    tar.append(&header, json.as_slice()).unwrap();
+    tar.into_inner().unwrap().finish().unwrap();
+}
+
+/// Applies `ops` to an autosaving session over the variant aggregate,
+/// then returns that live session's app and one restored from its
+/// session file, which replays the saved history.
+async fn live_and_restored_webapp(
+    tmp: &tempfile::TempDir,
+    ops: &[serde_json::Value],
+) -> (axum::Router, axum::Router) {
+    let tarball = tmp.path().join("fleet.tar.gz");
+    write_scan_tarball(&tarball, &language_variant_snapshot());
+    let live = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new_with_tarball(
+            language_variant_snapshot(),
+            tarball.clone(),
+        ))),
+    }));
+    for op in ops {
+        let (status, body) = post_json(&live, "/api/op", op.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{op}: {body}");
+    }
+    let restored = RefineSession::resume_from(&tarball)
+        .expect("the session file restores")
+        .expect("the live session autosaved");
+    let restored = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(restored)),
+    }));
+    (live, restored)
+}
+
+/// Including an environment whose hosts disagree includes one variant,
+/// the merge's most prevalent, never every variant: two `npm ci` blocks
+/// would install over the same staged manifests. Holds after a restore.
+#[tokio::test]
+async fn including_a_language_environment_installs_one_variant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, restored) = live_and_restored_webapp(&tmp, &[webapp_include(true)]).await;
+    for (which, app) in [("live", &live), ("restored", &restored)] {
+        let (installs, lockfile) = webapp_export(app).await;
+        assert_eq!(installs, 1, "{which}");
+        assert_eq!(
+            lockfile.as_deref(),
+            Some(r#"{"name":"webapp-a"}"#),
+            "{which}"
+        );
+    }
+}
+
+/// An explicit exclusion outlives the variant selection: after selecting
+/// a variant, turning the environment off takes the install out of the
+/// downloaded Containerfile, and turning it back on installs the
+/// selected variant, not the merge's. Holds after a restore.
+#[tokio::test]
+async fn excluding_a_selected_language_variant_removes_the_install() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, restored) =
+        live_and_restored_webapp(&tmp, &[webapp_select(1), webapp_include(false)]).await;
+    for (which, app) in [("live", &live), ("restored", &restored)] {
+        assert_eq!(webapp_export(app).await, (0, None), "{which}");
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let (live, restored) = live_and_restored_webapp(
+        &tmp,
+        &[
+            webapp_select(1),
+            webapp_include(false),
+            webapp_include(true),
+        ],
+    )
+    .await;
+    for (which, app) in [("live", &live), ("restored", &restored)] {
+        assert_eq!(
+            webapp_export(app).await,
+            (1, Some(r#"{"name":"webapp-b"}"#.to_string())),
+            "{which}"
+        );
+    }
+}
+
+/// The same holds for a Python venv, whose merge identity is not its
+/// ecosystem (`python venv` merges as `other`): the Software group's
+/// include reaches the venv by the identity its row uses and installs one
+/// variant.
+#[tokio::test]
+async fn including_the_software_group_installs_one_venv_variant() {
+    use inspectah_core::util::METHOD_PYTHON_VENV;
+    const VENV_INSTALL: &str = "RUN python3 -m venv /opt/app/venv \\";
+
+    let variant = |flask: &str| NonRpmItem {
+        path: "opt/app/venv".into(),
+        name: "venv".into(),
+        method: METHOD_PYTHON_VENV.into(),
+        confidence: "high".into(),
+        disposition: FindingKind::excluded(),
+        packages: vec![PipPackage {
+            name: "flask".into(),
+            version: flask.into(),
+            pinned: true,
+        }],
+        manifest_files: [("requirements.txt".to_string(), format!("flask=={flask}\n"))]
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let mut snap = language_variant_snapshot();
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![variant("2.0"), variant("3.0")],
+        ..Default::default()
+    });
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    }));
+
+    let (status, body) = post_json(
+        &app,
+        "/api/batch-toggle/software",
+        serde_json::json!({"include": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = post_tarball(&app).await;
+    assert_eq!(status, StatusCode::OK);
+    let containerfile =
+        String::from_utf8(tarball_member(&body, "Containerfile").expect("Containerfile")).unwrap();
+    assert_eq!(
+        containerfile.lines().filter(|l| *l == VENV_INSTALL).count(),
+        1,
+        "{containerfile}"
+    );
+}
