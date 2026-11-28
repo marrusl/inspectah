@@ -119,14 +119,20 @@ recovers it. Rules for a collector:
   `Command::new` and `RealExecutor::new` in collect. `RealExecutor` has a
   private field and no `Default`, so it cannot be built by literal either.
   `run_scan` builds the only one and wraps it at once.
-- `HostRead` (`read_head`, `read_dir_raw`, `open_read`, `mount_id`) is
-  not on `Executor`, and the gate does not implement it. A collector's
-  one partial read is `Executor::read_file_prefix`, for magic numbers:
-  the gate screens it as `read_file`, opens only a regular file, and caps
-  it at `FILE_PREFIX_MAX` (16) bytes, too few to carry a credential past
-  the whole-content check. The gate's own reads are the inventory's raw
-  listings and mount ids, the keytab sniff and `screen_payload`'s
-  streaming read.
+- `HostRead` (`read_head`, `open_regular`, `read_dir_raw`, `open_read`,
+  `mount_id`) is not on `Executor`, and the gate does not implement it:
+  no collector can make a partial or raw read. A collector that needs a
+  magic number asks `Executor::file_magic`, which returns a `FileMagic`
+  (`Elf`, `ArArchive`, `Other`) and never bytes. No byte cap makes a
+  prefix safe: a whole DER EC key fits in eight bytes. The gate screens
+  the path as `read_file` does, opens it once (`open_regular`:
+  `O_NONBLOCK`, then `fstat` of the handle, regular files only), and
+  screens the handle's `(dev, ino)` against the withheld and carriable
+  identities before reading, so a FIFO, device or member file swapped in
+  after the path screen is refused unread and never waited on. The
+  gate's own reads are the inventory's raw listings and mount ids, the
+  keytab sniff, the magic-number check and `screen_payload`'s streaming
+  read.
 - A unit file or drop-in refusal is recorded through `unit_read_failure`
   (units inspector), so it reads `machine-state file left out: <path>`
   like every other collector's; the RPM section's repo and `gpgkey=` key

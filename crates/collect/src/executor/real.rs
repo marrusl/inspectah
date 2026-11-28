@@ -4,7 +4,9 @@
 // (`crates/collect/clippy.toml`). Its own tests build it.
 #![allow(clippy::disallowed_methods)]
 
-use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMetadata, HostRead};
+use inspectah_core::traits::executor::{
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, not_a_regular_file,
+};
 use std::io;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -390,18 +392,11 @@ impl Executor for RealExecutor {
         std::fs::read_to_string(path)
     }
 
-    /// Opens with `O_NONBLOCK`, so a path that became a FIFO after the
-    /// caller's regular-file check fails to read instead of blocking.
-    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut head = Vec::with_capacity(n);
-        std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)?
-            .take(n as u64)
-            .read_to_end(&mut head)?;
-        Ok(head)
+    /// Through [`HostRead::open_regular`], so a FIFO or device at the
+    /// path is never waited on or read.
+    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
+        let (_, mut file) = self.open_regular(path)?;
+        FileMagic::read(&mut file)
     }
 
     fn file_exists(&self, path: &Path) -> bool {
@@ -482,6 +477,24 @@ impl HostRead for RealExecutor {
         Ok(head)
     }
 
+    /// `O_NONBLOCK` makes opening a FIFO with no writer return at once
+    /// instead of blocking, and `O_NOCTTY` keeps a terminal from becoming
+    /// the scan's controlling one; the `fstat` of the handle then refuses
+    /// both before any read. Neither flag changes how a regular file
+    /// reads.
+    fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open(path)?;
+        let meta = file_metadata_of(&file.metadata()?);
+        if !meta.is_regular() {
+            return Err(not_a_regular_file(path));
+        }
+        Ok((meta, Box::new(file)))
+    }
+
     fn read_dir_raw(&self, path: &Path) -> io::Result<Vec<std::ffi::OsString>> {
         std::fs::read_dir(path)?
             .map(|entry| entry.map(|e| e.file_name()))
@@ -543,6 +556,53 @@ mod tests {
         let proc = exec.mount_id(Path::new("/proc")).expect("a mount id");
         assert_ne!(exec.mount_id(Path::new("/")), Some(proc));
         assert_eq!(exec.mount_id(&tmp.path().join("missing")), None);
+    }
+
+    /// `file_magic` names an ELF file and an `ar` archive by their magic
+    /// numbers, and anything else, an eight-byte DER key included, as
+    /// `Other`. A FIFO with no writer and a device are refused once
+    /// opened, unread: the call returns instead of blocking on the FIFO.
+    #[test]
+    fn file_magic_reads_only_a_regular_file_and_never_waits() {
+        let exec = RealExecutor::new();
+        let tmp = tempfile::tempdir().expect("a temp directory");
+        let cases: [(&str, &[u8], FileMagic); 5] = [
+            ("tool", b"\x7fELF\x02\x01\x01\x00rest", FileMagic::Elf),
+            (
+                "libvendor.a",
+                b"!<arch>\n/               ",
+                FileMagic::ArArchive,
+            ),
+            (
+                "ec.der",
+                &[0x30, 0x06, 0x02, 0x01, 0x01, 0x04, 0x01, 0x01],
+                FileMagic::Other,
+            ),
+            ("short", b"\x7fE", FileMagic::Other),
+            ("empty", b"", FileMagic::Other),
+        ];
+        for (name, bytes, magic) in cases {
+            std::fs::write(tmp.path().join(name), bytes).unwrap();
+            assert_eq!(
+                exec.file_magic(&tmp.path().join(name)).unwrap(),
+                magic,
+                "{name}"
+            );
+        }
+
+        let fifo = tmp.path().join("fifo");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `c_path` is a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        for special in [fifo.as_path(), Path::new("/dev/null")] {
+            let err = exec.file_magic(special).expect_err("not a regular file");
+            assert_eq!(
+                err.kind(),
+                io::ErrorKind::InvalidInput,
+                "{}",
+                special.display()
+            );
+        }
     }
 
     /// `symlink_metadata` reports a link as itself and `file_metadata`

@@ -8,7 +8,7 @@ use inspectah_core::machine_state::{
     KEYTAB_HEADER_LEN, ScreenBypass, Screened, ScreenedExecutor, refusal, validate,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::traits::executor::{ExecResult, Executor, FILE_PREFIX_MAX};
+use inspectah_core::traits::executor::{ExecResult, Executor, FileMagic};
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
@@ -491,23 +491,29 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
     assert_snapshot_validates(section);
 }
 
-/// The prefix read refuses a withheld path and its hard link unopened,
-/// never opens a FIFO, and returns at most `FILE_PREFIX_MAX` bytes of an
-/// ordinary file however many are asked for.
+/// Eight bytes, a whole DER EC private key (`SEQUENCE { INTEGER 1,
+/// OCTET STRING 01 }`): any prefix long enough for a magic number can
+/// hold one, which is why the magic-number read returns no bytes.
+const SEC1_MINIMAL: &[u8] = &[0x30, 0x06, 0x02, 0x01, 0x01, 0x04, 0x01, 0x01];
+
+/// The magic-number read refuses a withheld path and its hard link
+/// unopened, refuses a FIFO without reading it, and answers for an
+/// ordinary file with a [`FileMagic`] alone: an eight-byte key at an
+/// ordinary path is `Other`, and no byte of it reaches the caller.
 #[test]
-fn the_prefix_read_screens_and_is_capped() {
+fn the_magic_read_screens_the_path_and_returns_no_bytes() {
     let exec = host_with_key()
         .with_dir("/opt", vec!["app"])
-        .with_dir("/opt/app", vec!["k", "fifo", "big"])
+        .with_dir("/opt/app", vec!["k", "fifo", "blob", "tool", "libv.a"])
         .with_hard_link("/opt/app/k", "/etc/pki/tls/private/server.key")
         .with_special_file("/opt/app/fifo")
-        .with_file("/opt/app/big", &"x".repeat(4096));
+        .with_file_bytes("/opt/app/blob", SEC1_MINIMAL)
+        .with_file_bytes("/opt/app/tool", b"\x7fELF\x02\x01\x01\x00")
+        .with_file_bytes("/opt/app/libv.a", b"!<arch>\n/   ");
     let gate = ScreenedExecutor::new(&exec);
 
     for path in ["/etc/pki/tls/private/server.key", "/opt/app/k"] {
-        let err = gate
-            .read_file_prefix(Path::new(path), 4)
-            .expect_err("withheld");
+        let err = gate.file_magic(Path::new(path)).expect_err("withheld");
         assert_eq!(
             refusal(&err),
             Some(MachineStateMember::PrivateKeyFile),
@@ -515,14 +521,61 @@ fn the_prefix_read_screens_and_is_capped() {
         );
         assert!(!exec.was_read(path), "{path}");
     }
-    assert!(
-        gate.read_file_prefix(Path::new("/opt/app/fifo"), 4)
-            .is_err()
-    );
-    let head = gate
-        .read_file_prefix(Path::new("/opt/app/big"), 4096)
-        .expect("an ordinary file");
-    assert_eq!(head.len(), FILE_PREFIX_MAX);
+    let err = gate
+        .file_magic(Path::new("/opt/app/fifo"))
+        .expect_err("a FIFO");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert!(!exec.was_read("/opt/app/fifo"));
+    for (path, magic) in [
+        ("/opt/app/blob", FileMagic::Other),
+        ("/opt/app/tool", FileMagic::Elf),
+        ("/opt/app/libv.a", FileMagic::ArArchive),
+    ] {
+        assert_eq!(gate.file_magic(Path::new(path)).unwrap(), magic, "{path}");
+    }
+}
+
+/// Another file takes an ordinary path between the gate's screen of it
+/// and the open: a FIFO, the withheld key, the hostname. The gate checks
+/// the file it opened, not the path it screened, so the FIFO is refused
+/// without a read or a wait, and the key and hostname are refused as
+/// their members, unread.
+#[test]
+fn the_magic_read_screens_the_file_it_opens() {
+    const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00";
+    let exec = host_with_key()
+        .with_file("/etc/hostname", "host1\n")
+        .with_dir("/srv", vec!["pipe"])
+        .with_special_file("/srv/pipe")
+        .with_dir("/opt", vec!["app"])
+        .with_dir("/opt/app", vec!["fifo", "key", "name"])
+        .with_file_bytes("/opt/app/fifo", ELF)
+        .with_file_bytes("/opt/app/key", ELF)
+        .with_file_bytes("/opt/app/name", ELF)
+        .with_swap_at_open("/opt/app/fifo", "/srv/pipe")
+        .with_swap_at_open("/opt/app/key", "/etc/pki/tls/private/server.key")
+        .with_swap_at_open("/opt/app/name", "/etc/hostname");
+    let gate = ScreenedExecutor::new(&exec);
+
+    let cases = [
+        ("/opt/app/fifo", None),
+        ("/opt/app/key", Some(MachineStateMember::PrivateKeyFile)),
+        (
+            "/opt/app/name",
+            Some(MachineStateMember::Carriable(CarriableMember::Hostname)),
+        ),
+    ];
+    for (path, member) in cases {
+        assert_eq!(gate.screen(path), Screened::Ordinary, "{path}");
+        let err = gate.file_magic(Path::new(path)).expect_err("swapped");
+        assert_eq!(refusal(&err), member, "{path}");
+        if member.is_none() {
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{path}");
+        }
+        assert!(!exec.was_read(path), "{path}: {:?}", exec.read_log());
+    }
+    assert!(!exec.was_read("/etc/pki/tls/private/server.key"));
+    assert!(!exec.was_read("/etc/hostname"));
 }
 
 /// Collect case 31, the collect half: a hard link in `/opt` to a private
@@ -911,8 +964,11 @@ impl Executor for RootedHost {
         std::fs::read_to_string(self.on_disk(path))
     }
 
-    fn read_file_prefix(&self, _path: &Path, _n: usize) -> std::io::Result<Vec<u8>> {
-        unimplemented!("the inventory does not read a file prefix")
+    fn file_magic(
+        &self,
+        _path: &Path,
+    ) -> std::io::Result<inspectah_core::traits::executor::FileMagic> {
+        unimplemented!("the inventory does not read a magic number")
     }
 
     fn file_exists(&self, path: &Path) -> bool {
@@ -988,6 +1044,16 @@ impl inspectah_core::traits::executor::HostRead for RootedHost {
             .take(n as u64)
             .read_to_end(&mut head)?;
         Ok(head)
+    }
+
+    fn open_regular(
+        &self,
+        _path: &Path,
+    ) -> std::io::Result<(
+        inspectah_core::traits::executor::FileMetadata,
+        Box<dyn std::io::Read + '_>,
+    )> {
+        unimplemented!("the inventory does not open a file to read its magic number")
     }
 
     fn read_dir_raw(&self, path: &Path) -> std::io::Result<Vec<std::ffi::OsString>> {

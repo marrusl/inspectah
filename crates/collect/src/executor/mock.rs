@@ -1,4 +1,6 @@
-use inspectah_core::traits::executor::{ExecResult, Executor, FileKind, FileMetadata, HostRead};
+use inspectah_core::traits::executor::{
+    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, not_a_regular_file,
+};
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -36,6 +38,9 @@ pub enum ReadKind {
     Full,
     /// `read_head` ([`HostRead`]).
     Head,
+    /// One read through an [`HostRead::open_regular`] handle; the
+    /// record's `bytes` is what that read returned.
+    Opened,
     /// `open_read` ([`HostRead`]); the record's `bytes` is the file's
     /// length, all of which the reader yields.
     Stream,
@@ -67,7 +72,8 @@ pub struct MockExecutor {
     /// Owner ids (uid, gid) a test set for a path: a file, a directory or
     /// a link itself.
     owners: HashMap<String, (u32, u32)>,
-    /// Every `read_file`, `read_head` and `open_read` call, in order.
+    /// Every `read_file`, `read_head` and `open_read` call, and every read
+    /// through an `open_regular` handle, in order.
     read_log: Mutex<Vec<ReadRecord>>,
     dirs: HashMap<String, Vec<String>>,
     /// Entry names that are not UTF-8, by directory, listed after the
@@ -87,6 +93,9 @@ pub struct MockExecutor {
     /// Whether `mount_id` answers. Off, it returns `None` for every path,
     /// as a host whose mount ids cannot be read does.
     mount_ids_known: bool,
+    /// Paths that open another registered path
+    /// ([`MockExecutor::with_swap_at_open`]).
+    swapped_at_open: HashMap<String, String>,
     /// Paths that are a FIFO, socket or device ([`FileKind::Special`]).
     /// Reading one panics: a collector must never open such a path.
     specials: HashSet<String>,
@@ -141,6 +150,7 @@ impl MockExecutor {
             links: HashMap::new(),
             bind_mounts: HashMap::new(),
             mount_ids_known: true,
+            swapped_at_open: HashMap::new(),
             specials: HashSet::new(),
             dangling_links: HashSet::new(),
             timeout_commands: HashMap::new(),
@@ -355,6 +365,17 @@ impl MockExecutor {
         self
     }
 
+    /// Make [`HostRead::open_regular`] of `path` open the registered
+    /// `replacement` instead, while every stat, resolution and listing
+    /// still sees what is registered at `path`: another file taking the
+    /// path between a caller's screen of it and its open. Reads through
+    /// the handle are logged under `path`, as asked for.
+    pub fn with_swap_at_open(mut self, path: &str, replacement: &str) -> Self {
+        self.swapped_at_open
+            .insert(path.to_string(), replacement.to_string());
+        self
+    }
+
     /// Register a symlink whose target does not exist. `read_link`
     /// returns `target` and `resolve_final_target` fails with `NotFound`,
     /// as `canonicalize` does on a real host. A plain [`with_link`] to an
@@ -519,13 +540,14 @@ impl Executor for MockExecutor {
         })
     }
 
-    /// A registered file or directory exists, as `Path::exists` says for
-    /// both on a real host.
-    /// As [`HostRead::read_head`], logged as a head read.
-    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>> {
-        self.read_head(path, n)
+    /// As the real executor: through [`HostRead::open_regular`].
+    fn file_magic(&self, path: &Path) -> io::Result<FileMagic> {
+        let (_, mut file) = self.open_regular(path)?;
+        FileMagic::read(&mut file)
     }
 
+    /// A registered file or directory exists, as `Path::exists` says for
+    /// both on a real host.
     fn file_exists(&self, path: &Path) -> bool {
         let key = path.to_str().unwrap_or("");
         self.files.contains_key(key)
@@ -729,6 +751,39 @@ impl HostRead for MockExecutor {
         Ok(head)
     }
 
+    /// Opens the path, or what [`MockExecutor::with_swap_at_open`] put
+    /// there. A special file is refused as the real open's `fstat` check
+    /// refuses it, without the panic a read of one gives; an injected
+    /// read error fails the open. Nothing is logged until the handle is
+    /// read.
+    fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)> {
+        let key = path.to_str().unwrap_or("");
+        let opened = Path::new(self.swapped_at_open.get(key).map_or(key, String::as_str));
+        let physical = self.resolve(opened, true)?;
+        if self.specials.contains(physical.to_str().unwrap_or("")) {
+            return Err(not_a_regular_file(path));
+        }
+        if let Some(&error_kind) = self.file_errors.get(opened.to_str().unwrap_or("")) {
+            return Err(io::Error::new(error_kind, path.display().to_string()));
+        }
+        let meta = self.file_metadata(opened)?;
+        if !meta.is_regular() {
+            return Err(not_a_regular_file(path));
+        }
+        let Some((_, bytes)) = self.content_of(opened) else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                path.display().to_string(),
+            ));
+        };
+        let handle = MockHandle {
+            exec: self,
+            path: path.to_path_buf(),
+            content: io::Cursor::new(bytes.clone()),
+        };
+        Ok((meta, Box::new(handle)))
+    }
+
     fn read_dir_raw(&self, path: &Path) -> io::Result<Vec<std::ffi::OsString>> {
         let key = path.to_str().unwrap_or("");
         let raw = self.raw_dir_entries.get(key);
@@ -778,6 +833,22 @@ impl HostRead for MockExecutor {
                 .find_map(|dir| self.bind_mounts.get(dir.to_str()?).map(|(_, id)| *id))
                 .unwrap_or(MOCK_ROOT_MOUNT),
         )
+    }
+}
+
+/// An open file from [`HostRead::open_regular`]: each read is logged as
+/// [`ReadKind::Opened`] under the path that was asked for.
+struct MockHandle<'a> {
+    exec: &'a MockExecutor,
+    path: PathBuf,
+    content: io::Cursor<Vec<u8>>,
+}
+
+impl io::Read for MockHandle<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = io::Read::read(&mut self.content, buf)?;
+        self.exec.log_read(&self.path, ReadKind::Opened, n);
+        Ok(n)
     }
 }
 

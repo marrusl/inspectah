@@ -1,6 +1,6 @@
 use inspectah_core::machine_state::{Screened, ScreenedExecutor};
 use inspectah_core::ownership_recorder::OwnershipRecorder;
-use inspectah_core::traits::executor::Executor;
+use inspectah_core::traits::executor::{Executor, FileMagic};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
 };
@@ -488,23 +488,20 @@ fn extract_semver(text: &str) -> Option<String> {
     None
 }
 
-/// The four bytes every ELF file starts with.
-const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
-
 /// Whether `path` resolves to a regular file that starts with the ELF
 /// magic number. The walk asks this before it spawns `readelf` or `file`,
 /// which on a tree of scripts, licences and message catalogues would
 /// otherwise cost two processes per file. A link is followed, as
-/// `readelf` follows it. Anything else (a FIFO, which opening could block
-/// on, a dangling link, an unreadable or short file, a machine-state file
-/// the gate refuses) is not an ELF file and is skipped without a warning,
-/// as `readelf` failing on it was.
+/// `readelf` follows it. Anything else (a FIFO or device, a dangling
+/// link, an unreadable or short file, a machine-state file the gate
+/// refuses) is not an ELF file and is skipped without a warning, as
+/// `readelf` failing on it was. The stat first keeps what is a FIFO or
+/// device at walk time from being opened at all; `file_magic` checks the
+/// file it opens.
 fn has_elf_magic(exec: &dyn Executor, path: &str) -> bool {
     let path = Path::new(path);
     exec.file_metadata(path).is_ok_and(|m| m.is_regular())
-        && exec
-            .read_file_prefix(path, ELF_MAGIC.len())
-            .is_ok_and(|head| head == ELF_MAGIC)
+        && matches!(exec.file_magic(path), Ok(FileMagic::Elf))
 }
 
 /// Check if a file is an ELF binary using the `file` command.

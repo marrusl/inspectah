@@ -1641,11 +1641,10 @@ VARIANT_ID="workstation"
             ))
         }
 
-        fn read_file_prefix(
+        fn file_magic(
             &self,
             _path: &std::path::Path,
-            _n: usize,
-        ) -> Result<Vec<u8>, std::io::Error> {
+        ) -> Result<inspectah_core::traits::executor::FileMagic, std::io::Error> {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "not found",
@@ -1723,6 +1722,19 @@ VARIANT_ID="workstation"
 
     impl inspectah_core::traits::executor::HostRead for ScanTestExecutor {
         fn read_head(&self, _path: &std::path::Path, _n: usize) -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "not found",
+            ))
+        }
+
+        fn open_regular(
+            &self,
+            _path: &std::path::Path,
+        ) -> std::io::Result<(
+            inspectah_core::traits::executor::FileMetadata,
+            Box<dyn std::io::Read + '_>,
+        )> {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "not found",

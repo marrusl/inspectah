@@ -78,10 +78,51 @@ impl FileMetadata {
     }
 }
 
-/// The most bytes [`Executor::read_file_prefix`] returns through the
-/// machine-state gate: enough for any magic number, too few to carry a
-/// credential past the gate's whole-content check.
-pub const FILE_PREFIX_MAX: usize = 16;
+/// What a regular file's first bytes say it is: the whole answer
+/// [`Executor::file_magic`] gives. No byte of the file reaches the
+/// caller, because any prefix long enough to hold a magic number can
+/// hold a whole credential (an eight-byte DER EC key, for one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileMagic {
+    /// The ELF magic number, `\x7fELF`.
+    Elf,
+    /// The `ar` archive magic, `!<arch>\n`: a static library, whose
+    /// members are usually ELF objects `readelf` reads.
+    ArArchive,
+    /// Anything else, a file shorter than either magic number included.
+    Other,
+}
+
+impl FileMagic {
+    const ELF: &[u8] = b"\x7fELF";
+    const AR: &[u8] = b"!<arch>\n";
+    /// The most bytes a classification reads: the longer magic number.
+    const HEAD_LEN: u64 = 8;
+
+    /// Reads at most eight bytes from the start of `file` and says what
+    /// they are. For an executor's [`Executor::file_magic`], which keeps
+    /// the bytes to itself.
+    pub fn read(file: &mut dyn io::Read) -> io::Result<Self> {
+        let mut head = Vec::new();
+        io::Read::read_to_end(&mut io::Read::take(file, Self::HEAD_LEN), &mut head)?;
+        Ok(if head.starts_with(Self::ELF) {
+            Self::Elf
+        } else if head.starts_with(Self::AR) {
+            Self::ArArchive
+        } else {
+            Self::Other
+        })
+    }
+}
+
+/// The error for a path whose open handle is not a regular file
+/// ([`HostRead::open_regular`]).
+pub fn not_a_regular_file(path: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("not a regular file: {}", path.display()),
+    )
+}
 
 pub trait Executor: Send + Sync {
     fn run(&self, cmd: &str, args: &[&str]) -> ExecResult;
@@ -118,14 +159,15 @@ pub trait Executor: Send + Sync {
 
     fn read_file(&self, path: &Path) -> io::Result<String>;
 
-    /// At most `n` bytes from the start of a regular file, as raw bytes:
-    /// for a caller that decides from a file's magic number whether to
-    /// look at it any further (the non-RPM ELF walk reads four). The
-    /// caller checks that the path resolves to a regular file first, since
-    /// opening a FIFO with no writer blocks. Through the machine-state
-    /// gate a withheld path is refused unopened and `n` is capped at
-    /// [`FILE_PREFIX_MAX`].
-    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>>;
+    /// What the regular file `path` resolves to starts with, for a
+    /// caller that decides from a file's magic number whether to look at
+    /// it any further (the non-RPM ELF walk, before it spawns `readelf`).
+    /// Returns no bytes. The file is opened once, without waiting on it,
+    /// and read only if the open handle is a regular file
+    /// ([`HostRead::open_regular`]); a FIFO or device is an
+    /// `InvalidInput` error. Through the machine-state gate the path and
+    /// then the open file's inode are screened before anything is read.
+    fn file_magic(&self, path: &Path) -> io::Result<FileMagic>;
     fn file_exists(&self, path: &Path) -> bool;
     fn read_dir(&self, path: &Path) -> io::Result<Vec<String>>;
 
@@ -169,15 +211,24 @@ pub trait Executor: Send + Sync {
 /// A host executor the machine-state read gate can wrap
 /// ([`crate::machine_state::ScreenedExecutor`]). The real and mock
 /// executors implement it; the gate does not, so no inspector holds a
-/// value it can call these on. Apart from the capped magic-number read
-/// ([`Executor::read_file_prefix`]), the gate's own reads are the only
-/// partial and raw reads a scan makes: the inventory's raw listings, the
-/// two-byte keytab sniff, and the unmanaged payload check
+/// value it can call these on. The gate's own reads are the only partial
+/// and raw reads a scan makes: the inventory's raw listings, the two-byte
+/// keytab sniff, the magic-number check behind [`Executor::file_magic`],
+/// and the unmanaged payload check
 /// ([`crate::machine_state::ScreenedExecutor::screen_payload`]), which
 /// reads a file to its end a buffer at a time.
 pub trait HostRead: Executor {
     /// At most `n` bytes from the start of the file.
     fn read_head(&self, path: &Path, n: usize) -> io::Result<Vec<u8>>;
+
+    /// The file `path` resolves to, opened once without waiting on it
+    /// (`O_NONBLOCK`, `O_NOCTTY`), with the metadata of the open handle
+    /// (`fstat`). Another file can take the path between a caller's
+    /// screen of it and the open; the handle's metadata says which file
+    /// was opened, so the caller screens that before it reads. A handle
+    /// that is not a regular file is closed unread with
+    /// [`not_a_regular_file`].
+    fn open_regular(&self, path: &Path) -> io::Result<(FileMetadata, Box<dyn io::Read + '_>)>;
 
     /// Every entry name in `path` as the bytes the directory holds, which
     /// need not be UTF-8, and never a partial listing, as
