@@ -8,6 +8,7 @@ use inspectah_core::types::nonrpm::{
 use inspectah_core::types::redaction::{
     Confidence, DetectionMethod, RedactionFinding, RedactionKind, RedactionState,
 };
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
@@ -46,7 +47,8 @@ pub struct PayloadModes(BTreeMap<String, u32>);
 impl PayloadModes {
     /// The plan's staged modes for `snap`.
     pub fn of(snap: &InspectionSnapshot) -> Self {
-        let plan = OwnershipPlan::from_snapshot(snap);
+        // The staged file modes only, which no upload changes.
+        let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::new());
         Self(
             plan.staged_file_modes()
                 .into_iter()

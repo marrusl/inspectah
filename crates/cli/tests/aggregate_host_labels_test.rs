@@ -84,7 +84,10 @@ fn audit_renders_host_labels_literally() {
         ..Default::default()
     };
 
-    assert_eq!(parsed_host_list(&render_audit(&snap)), hostnames);
+    assert_eq!(
+        parsed_host_list(&render_audit(&snap, &Default::default())),
+        hostnames
+    );
 }
 
 /// A file every host carries with the same content.
@@ -225,7 +228,10 @@ fn collected_hosts_aggregate_with_distinct_labels() {
         let (x, y) = (own("/etc/own-x.conf"), own("/etc/own-y.conf"));
         assert_ne!(x, y, "each unnamed host keeps its own file");
 
-        assert_eq!(parsed_host_list(&render_audit(&merged)), labels);
+        assert_eq!(
+            parsed_host_list(&render_audit(&merged, &Default::default())),
+            labels
+        );
         attributions.push((x, y));
     }
     assert_eq!(

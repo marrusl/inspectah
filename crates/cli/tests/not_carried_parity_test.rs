@@ -612,7 +612,7 @@ fn the_fixture_is_baseline_backed_and_has_a_not_carried_list() {
         "the collector classified leaves"
     );
 
-    let listed: Vec<String> = not_carried_packages(&scan_snapshot)
+    let listed: Vec<String> = not_carried_packages(&scan_snapshot, &Default::default())
         .iter()
         .map(|p| p.display_name())
         .collect();
@@ -857,6 +857,7 @@ fn all_export_warnings(session: &RefineSession) -> Vec<ExportWarning> {
 pub(crate) fn export_warnings(session: &RefineSession) -> Vec<ExportWarning> {
     let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
         &session.snapshot_projected(),
+        &Default::default(),
     );
     let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(&plan);
     all_export_warnings(session)
@@ -956,7 +957,10 @@ fn the_notice_leads_a_failure_from_the_same_export() {
         // The ownership entries come between the two; their own tests
         // cover them.
         let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(
-            &inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(&projected),
+            &inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
+                &projected,
+                &Default::default(),
+            ),
         );
         let warnings: Vec<ExportWarning> = warnings
             .into_iter()
@@ -1110,7 +1114,8 @@ fn the_projections_unit_owners_are_the_ones_the_notice_names() {
             );
         }
 
-        let notice = not_carried_notice(&session.snapshot_projected()).expect("a notice");
+        let notice = not_carried_notice(&session.snapshot_projected(), &Default::default())
+            .expect("a notice");
         assert_eq!(
             decisions.not_carried_notice.as_ref(),
             Some(&notice),
@@ -1360,7 +1365,7 @@ fn excluding_the_leaf_keeps_the_unit_owner_it_pulled_in() {
 /// then the same `not_carried_notice` call and `Display` the command
 /// prints.
 fn scan_stderr_lines(snapshot: &InspectionSnapshot) -> Vec<String> {
-    not_carried_notice(snapshot)
+    not_carried_notice(snapshot, &Default::default())
         .iter()
         .map(ToString::to_string)
         .collect()
@@ -1376,7 +1381,7 @@ fn the_scan_prints_no_notice_when_it_carries_every_unit_owner() {
     let mut snapshot = scan_export(collected(&host_mock()), dir.path());
     assert_eq!(scan_stderr_lines(&snapshot), Vec::<String>::new());
     assert_eq!(
-        not_carried_packages(&snapshot)
+        not_carried_packages(&snapshot, &Default::default())
             .iter()
             .map(|p| p.display_name())
             .collect::<Vec<_>>(),
@@ -1414,7 +1419,7 @@ fn the_scan_prints_nothing_without_not_carried_unit_owners() {
     let dir = tempfile::tempdir().expect("tempdir");
     let snapshot = scan_export(snapshot, dir.path());
     assert!(
-        !not_carried_packages(&snapshot).is_empty(),
+        !not_carried_packages(&snapshot, &Default::default()).is_empty(),
         "the list is not empty, or the absence proves nothing"
     );
     assert_eq!(scan_stderr_lines(&snapshot), Vec::<String>::new());
@@ -1484,6 +1489,7 @@ fn the_fleet_export_notices_the_unit_owners_its_merge_drops() {
     let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(
         &inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
             &session.snapshot_projected(),
+            &Default::default(),
         ),
     );
     assert_eq!(ownership.len(), 2, "the aggregate carries a fallback");

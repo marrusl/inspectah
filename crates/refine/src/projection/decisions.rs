@@ -42,13 +42,16 @@ use crate::types::{RefinedDropIn, RefinedServiceState};
 /// baseline summary from the session's public API.
 pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     let snap = session.snapshot_projected();
+    // The uploads the export proves, from the same verification, so the
+    // view says what the export installs.
+    let uploads = &session.render_context().verified_uploads;
 
     // Classify units → tuple of (states, dropins), then attach what the
     // export does with each: the plan and the stager's decision, computed
     // once each over the projected snapshot, as the export computes them.
     let (states, dropins) = classify_services(&snap);
     let staged = staged_writes(&snap);
-    let plan = plan_units(&snap, &staged);
+    let plan = plan_units(&snap, &staged, uploads);
     let withheld = WithheldIndex::new(&staged);
     let unit_states = unit_state_views(&snap, states, &plan);
     let unit_dropins = drop_in_views(&snap, dropins, &withheld);
@@ -76,13 +79,13 @@ pub fn project_decisions(session: &RefineSession) -> DecisionProjection {
     // The export's `# Not carried` list and notice, from the same
     // projected snapshot it renders from and from one list, so the rows
     // that own an enabled unit are the packages the notice names.
-    let not_carried_list = not_carried_packages(&snap);
+    let not_carried_list = not_carried_packages(&snap, uploads);
     let not_carried_notice = not_carried_notice_for(&not_carried_list);
     let not_carried = not_carried_list.iter().map(not_carried_row).collect();
 
     // The carried tmpfiles.d lines the export names for an account the
     // image lacks, as its Containerfile and audit reports name them.
-    let tmpfiles_missing_owners = missing_owners(&snap);
+    let tmpfiles_missing_owners = missing_owners(&snap, uploads);
 
     // Users/groups from projected snapshot
     let preserved_hash_in_image = preserved_hash_in_image(&snap);

@@ -23,6 +23,7 @@ use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::machine_state::MachineStateMember;
 use inspectah_core::types::nonrpm::{PayloadRedaction, UncheckedPayload, UnmanagedFile};
 use inspectah_core::types::units::{UNIT_TYPE_SUFFIXES, UnitName};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use regex::Regex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -1363,7 +1364,8 @@ pub fn write_config_tree(
     // file the staged copy's mode (spec § 5.2); generated content, which
     // the plan has no entry for, is 0644.
     let staged = staged_writes(snap);
-    let plan = OwnershipPlan::from_snapshot(snap);
+    // The staged file modes only, which no upload changes.
+    let plan = OwnershipPlan::from_snapshot(snap, &VerifiedUploads::new());
     let modes = plan.staged_file_modes();
     let mut stager = Stager::default();
     for (dest, write) in &staged.writes {

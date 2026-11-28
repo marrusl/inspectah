@@ -565,7 +565,7 @@ fn a_default_grub_secret_never_reaches_the_advisory_or_any_output() {
         texts.push(("finding".into(), rationale.clone()));
         texts.push((
             "audit".into(),
-            inspectah_pipeline::render::audit::render_audit(&snap),
+            inspectah_pipeline::render::audit::render_audit(&snap, &Default::default()),
         ));
         texts.push((
             "refine view".into(),

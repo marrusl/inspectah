@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::ownership::{AccountRef, Detection, Ownership};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use serde::Serialize;
 
 use super::md_literal::{literal_text, md_code};
@@ -176,9 +177,10 @@ impl OwnershipNotice {
         }
     }
 
-    /// The notice for `snap`'s own plan.
-    pub fn from_snapshot(snap: &InspectionSnapshot) -> Self {
-        Self::of(&OwnershipPlan::from_snapshot(snap))
+    /// The notice for `snap`'s own plan, given the uploads the export
+    /// proved.
+    pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+        Self::of(&OwnershipPlan::from_snapshot(snap, uploads))
     }
 
     pub fn is_empty(&self) -> bool {

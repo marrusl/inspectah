@@ -8,6 +8,7 @@ use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::selinux::{FcontextRule, ModuleOrigin};
 use inspectah_core::types::units::{UnitName, UnitState};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::unit_plan::plan_units;
 use inspectah_pipeline::render::var_dirs::effective_var_backing;
@@ -98,13 +99,15 @@ pub fn project_ref_version_changes(snap: &InspectionSnapshot) -> RefVersionChang
 ///
 /// Omitted/advisory data comes from `plan_units` in the pipeline crate.
 /// Warnings are filtered from `snap.warnings` where `inspector == "units"`.
-pub fn project_ref_services(snap: &InspectionSnapshot) -> RefServices {
+///
+/// `uploads` are the uploads the export proved.
+pub fn project_ref_services(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> RefServices {
     let svc = match &snap.units {
         Some(s) => s,
         None => return RefServices::default(),
     };
 
-    let render_plan = plan_units(snap, &staged_writes(snap));
+    let render_plan = plan_units(snap, &staged_writes(snap), uploads);
 
     let matched_set: HashSet<&str> = svc
         .inventory
@@ -515,7 +518,7 @@ pub fn project_ref_network(snap: &InspectionSnapshot) -> RefNetwork {
 ///
 /// Extracts fstab entries, mount points, LVM volumes, /var directories,
 /// and credential references.
-pub fn project_ref_storage(snap: &InspectionSnapshot) -> RefStorage {
+pub fn project_ref_storage(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> RefStorage {
     let st = match &snap.storage {
         Some(s) => s,
         None => return RefStorage::default(),
@@ -563,7 +566,7 @@ pub fn project_ref_storage(snap: &InspectionSnapshot) -> RefStorage {
     // too: the first filter anyone adds to `effective_var_backing`
     // would otherwise drop the tail of this projection, in the web view,
     // with nothing saying so.
-    let outcomes = effective_var_backing(snap);
+    let outcomes = effective_var_backing(snap, uploads);
     assert_eq!(
         st.var_directories.len(),
         outcomes.len(),
@@ -1008,14 +1011,18 @@ fn project_ref_selinux(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
 /// Build a complete reference projection from a snapshot.
 ///
 /// Orchestrates all per-section extractors into a single `ReferenceProjection`.
-pub fn project_reference(snap: &InspectionSnapshot) -> ReferenceProjection {
+/// `uploads` are the uploads the export proved.
+pub fn project_reference(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> ReferenceProjection {
     ReferenceProjection {
-        services: project_ref_services(snap),
+        services: project_ref_services(snap, uploads),
         version_changes: project_ref_version_changes(snap),
         containers: project_ref_containers(snap),
         kernel_boot: project_ref_kernel_boot(snap),
         network: project_ref_network(snap),
-        storage: project_ref_storage(snap),
+        storage: project_ref_storage(snap, uploads),
         scheduled_tasks: project_ref_scheduled_tasks(snap),
         non_rpm_software: project_ref_non_rpm(snap),
         selinux: project_ref_selinux(snap),
@@ -1166,7 +1173,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert!(result.divergent.is_empty());
         assert!(result.preset_matched_with_dropins.is_empty());
@@ -1211,7 +1218,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.divergent.len(), 1);
         assert_eq!(result.divergent[0].unit, "firewalld.service");
@@ -1256,7 +1263,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.preset_matched_with_dropins.len(), 1);
         assert_eq!(
@@ -1298,7 +1305,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         // No drop-in means matched unit is suppressed entirely.
         assert!(result.preset_matched_with_dropins.is_empty());
@@ -1339,7 +1346,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.preset_unknown_enabled.len(), 1);
         assert_eq!(
@@ -1382,7 +1389,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.standalone_dropins.len(), 1);
         assert_eq!(result.standalone_dropins[0].unit, "phantom.service");
@@ -1436,7 +1443,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.divergent.len(), 1);
         assert_eq!(result.divergent[0].dropin_contents.len(), 1);
@@ -1499,7 +1506,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         // firewalld is divergent
         assert_eq!(result.divergent.len(), 1);
@@ -1543,7 +1550,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.warnings.len(), 1);
         assert_eq!(result.warnings[0].unit, "ghost.service");
@@ -1576,7 +1583,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_services(&snap);
+        let result = project_ref_services(&snap, &Default::default());
 
         assert_eq!(result.divergent.len(), 1);
         assert_eq!(result.divergent[0].current_state, UnitState::Masked);
@@ -2287,7 +2294,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert!(result.fstab_entries.is_empty());
         assert!(result.mount_points.is_empty());
@@ -2303,7 +2310,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert!(result.fstab_entries.is_empty());
         assert!(result.mount_points.is_empty());
@@ -2328,7 +2335,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.fstab_entries.len(), 1);
         assert_eq!(result.fstab_entries[0].device, "/dev/sda1");
@@ -2359,7 +2366,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.fstab_entries.len(), 1);
         assert!(!result.fstab_entries[0].include);
@@ -2385,7 +2392,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.mount_points.len(), 1);
         assert_eq!(result.mount_points[0].target, "/var/log");
@@ -2408,7 +2415,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.lvm_volumes.len(), 1);
         assert_eq!(result.lvm_volumes[0].vg_name, "rhel");
@@ -2434,7 +2441,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.var_directories.len(), 1);
         assert_eq!(result.var_directories[0].path, "/var/lib/pgsql");
@@ -2458,7 +2465,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.credential_refs.len(), 1);
         assert_eq!(
@@ -2517,7 +2524,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_ref_storage(&snap);
+        let result = project_ref_storage(&snap, &Default::default());
 
         assert_eq!(result.fstab_entries.len(), 2);
         assert_eq!(result.fstab_entries[1].device, "UUID=abcd-1234");
@@ -3145,7 +3152,7 @@ mod tests {
     fn test_project_reference_empty_snapshot() {
         let snap = InspectionSnapshot::default();
 
-        let result = project_reference(&snap);
+        let result = project_reference(&snap, &Default::default());
 
         assert!(result.scheduled_tasks.is_empty());
         assert!(result.non_rpm_software.is_empty());
@@ -3179,7 +3186,7 @@ mod tests {
             ..Default::default()
         };
 
-        let result = project_reference(&snap);
+        let result = project_reference(&snap, &Default::default());
 
         assert_eq!(result.scheduled_tasks.len(), 1);
         assert_eq!(result.non_rpm_software.len(), 1);

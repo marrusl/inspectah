@@ -515,7 +515,7 @@ fn smoke_readme_findings() {
 #[test]
 fn audit_scheduled_section() {
     let snap = snapshot_with_scheduled_tasks();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains("## Scheduled Tasks"),
         "must contain Scheduled Tasks heading"
@@ -530,7 +530,7 @@ fn audit_scheduled_section() {
 #[test]
 fn audit_config_section() {
     let snap = snapshot_with_config_files();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains("## Configuration Files"),
         "must contain Configuration Files heading"
@@ -541,7 +541,7 @@ fn audit_config_section() {
 #[test]
 fn audit_selinux_section() {
     let snap = snapshot_with_selinux();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains("## Security & Access Control"),
         "must contain Security & Access Control heading"
@@ -557,7 +557,7 @@ fn audit_selinux_section() {
 #[test]
 fn audit_nonrpm_section() {
     let snap = snapshot_with_nonrpm();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains("## Non-RPM Software"),
         "must contain Non-RPM Software heading"
@@ -642,7 +642,7 @@ fn audit_reboot_detected_from_generated_units() {
         ..Default::default()
     });
 
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains("@reboot"),
         "audit must detect @reboot from GeneratedTimerUnit.cron_expr"
@@ -678,7 +678,7 @@ fn audit_no_false_reboot_from_cronjob_source() {
         ..Default::default()
     });
 
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         !md.contains("@reboot"),
         "audit must NOT warn about @reboot when no generated unit has cron_expr=@reboot"
@@ -692,7 +692,7 @@ fn audit_no_false_reboot_from_cronjob_source() {
 #[test]
 fn audit_no_content_for_missing_scheduled() {
     let snap = InspectionSnapshot::new();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         !md.contains("## Scheduled Tasks"),
         "audit must not produce Scheduled Tasks heading when section is None"
@@ -772,7 +772,7 @@ fn pam_and_audit_travel_through_the_config_tree() {
         "audit rule content must be preserved"
     );
 
-    let report = audit::render_audit(&snap);
+    let report = audit::render_audit(&snap, &Default::default());
     assert!(
         report.contains("### Configuration Files"),
         "the audit report must carry a Configuration Files section:\n{report}"
@@ -818,7 +818,7 @@ fn pam_and_audit_travel_through_the_config_tree() {
             .exists(),
         "an excluded audit rule must stay out of the tarball"
     );
-    let flipped_report = audit::render_audit(&flipped);
+    let flipped_report = audit::render_audit(&flipped, &Default::default());
     assert!(
         flipped_report.contains("`/etc/pam.d/custom-sshd` (pam)"),
         "the included PAM entry must be listed under Configuration Files:\n{flipped_report}"

@@ -645,7 +645,7 @@ fn var_fragment(path: &str, backing: VarDirBacking) -> String {
         ..Default::default()
     });
     let dir = tempfile::tempdir().expect("tempdir");
-    write_tmpfiles_conf(&snap, dir.path()).expect("tmpfiles fragment");
+    write_tmpfiles_conf(&snap, dir.path(), &Default::default()).expect("tmpfiles fragment");
     std::fs::read_to_string(
         dir.path()
             .join("config/usr/lib/tmpfiles.d/inspectah-var.conf"),

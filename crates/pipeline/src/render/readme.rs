@@ -3,6 +3,7 @@
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::units::{OrdinaryKind, UnitKind, UnitState};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::baseline_fmt;
 use super::containerfile::base_image_from_snapshot;
@@ -342,7 +343,10 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     // `systemctl` line means on the target, stated whenever the plan
     // carries at least one command. A section holding only declined
     // commands carries none.
-    let plan = super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap));
+    // Only the scan writes a README, and a scan proves no upload.
+    let no_uploads = VerifiedUploads::new();
+    let plan =
+        super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap), &no_uploads);
     if !plan.planned.is_empty() {
         lines.push("## Unit state".into());
         lines.push(String::new());
@@ -364,7 +368,7 @@ pub fn render_readme(snap: &InspectionSnapshot) -> String {
     // The renderer decides which directories produce a line, so the table
     // asks it rather than re-deriving the condition.
     {
-        let has_tmpfiles = super::containerfile::render_tmpfiles_conf(snap).is_some();
+        let has_tmpfiles = super::containerfile::render_tmpfiles_conf(snap, &no_uploads).is_some();
         if has_tmpfiles {
             lines.push(
                 "| `config/usr/lib/tmpfiles.d/inspectah-var.conf` | /var directory ownership provisioning |"

@@ -290,7 +290,7 @@ pub(crate) fn useradd(users: UserGroupSection, names: &[&str]) -> InspectionSnap
 }
 
 fn section(snap: &InspectionSnapshot) -> String {
-    users::render_containerfile_users(snap).join("\n")
+    users::render_containerfile_users(snap, &Default::default()).join("\n")
 }
 
 /// The lines a build runs.

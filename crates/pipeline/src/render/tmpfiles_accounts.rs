@@ -16,6 +16,7 @@
 //! account neither delivers, and a name the export may not write.
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use serde::{Deserialize, Serialize};
 
 use super::md_literal::md_code;
@@ -81,8 +82,9 @@ type LineKey = (String, usize);
 
 /// Every carried tmpfiles.d line whose user or group the image lacks, in
 /// file order, from `snap`'s ownership plan.
-pub fn missing_owners(snap: &InspectionSnapshot) -> Vec<MissingOwner> {
-    missing_owners_in(&OwnershipPlan::from_snapshot(snap))
+/// `uploads` are the uploads the export proved.
+pub fn missing_owners(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<MissingOwner> {
+    missing_owners_in(&OwnershipPlan::from_snapshot(snap, uploads))
 }
 
 /// [`missing_owners`] from a plan already built: one entry per line,
@@ -131,8 +133,8 @@ pub fn missing_owners_in(plan: &OwnershipPlan) -> Vec<MissingOwner> {
 
 /// The audit report subsection that names each line, under
 /// Configuration Files. Empty when there is none.
-pub(crate) fn audit_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let missing = missing_owners(snap);
+pub(crate) fn audit_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
+    let missing = missing_owners(snap, uploads);
     if missing.is_empty() {
         return Vec::new();
     }

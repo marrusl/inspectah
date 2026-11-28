@@ -303,8 +303,8 @@ fn an_instance_file_of_its_own_outranks_the_template() {
     }
     let mut scanned = run.snapshot.clone();
     apply_scan_package_defaults(&mut scanned);
-    assert_eq!(not_carried_packages(&scanned).len(), 1);
-    assert_eq!(not_carried_notice(&scanned), None);
+    assert_eq!(not_carried_packages(&scanned, &Default::default()).len(), 1);
+    assert_eq!(not_carried_notice(&scanned, &Default::default()), None);
 }
 
 // ── A carried owner's dependencies ───────────────────────────────────
@@ -383,7 +383,8 @@ fn an_owner_needing_a_repo_the_image_does_not_enable_is_not_carried_by_default()
 
         let mut scanned = run.snapshot.clone();
         apply_scan_package_defaults(&mut scanned);
-        let notice = not_carried_notice(&scanned).expect("the scan notices agent");
+        let notice =
+            not_carried_notice(&scanned, &Default::default()).expect("the scan notices agent");
         assert!(
             notice.text().contains(&notice_entry),
             "{case}: {}",
@@ -2089,7 +2090,7 @@ fn a_fleet_does_not_list_an_owner_a_kept_leaf_pulls_in() {
 #[test]
 fn the_fleet_hosts_notice_their_owner_once_excluded() {
     let snapshot = collected(daemon_host("enabled"));
-    assert_eq!(not_carried_notice(&snapshot), None);
+    assert_eq!(not_carried_notice(&snapshot, &Default::default()), None);
     let mut session = RefineSession::new(snapshot);
     set_package(&mut session, "daemon", "x86_64", false);
     assert_eq!(projected_not_carried(&session), ["daemon"]);

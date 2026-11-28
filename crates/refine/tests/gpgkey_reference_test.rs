@@ -209,7 +209,7 @@ fn carries_its_repo_enabling_package(entries: KeyEntries) {
         "{entries:?}: no false not-carried FIXME:\n{containerfile}"
     );
 
-    let audit = render::audit::render_audit(&snap);
+    let audit = render::audit::render_audit(&snap, &Default::default());
     assert!(
         audit.contains("| epel-release | epel | yes |"),
         "{entries:?}: the audit report says the export carries it:\n{audit}"
@@ -386,7 +386,7 @@ fn a_key_the_base_image_ships_is_shown_but_not_copied() {
         "a key the base image ships is not a dropped file:\n{containerfile}"
     );
 
-    let audit = render::audit::render_audit(&snap);
+    let audit = render::audit::render_audit(&snap, &Default::default());
     assert!(
         audit.contains("| corp-release | corp-a | yes |"),
         "the audit report says the export carries corp-release's repo:\n{audit}"

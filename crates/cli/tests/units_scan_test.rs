@@ -5183,7 +5183,7 @@ fn t21_every_systemctl_command_in_the_containerfile_is_planned() {
     );
     let snap = with_flatpak_app(with_tuned_activation(scan(host)));
 
-    let plan = plan_units(&snap, &staged_writes(&snap));
+    let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
     let mut planned: Vec<(String, String, Option<String>)> = plan
         .planned
         .iter()
@@ -11284,7 +11284,10 @@ fn an_uninterpretable_value_is_reported_without_its_value() {
         "refine's view holds the credential"
     );
     let sections = inspectah_web::adapter::build_web_sections(
-        &inspectah_refine::projection::project_reference(&session.snapshot_projected()),
+        &inspectah_refine::projection::project_reference(
+            &session.snapshot_projected(),
+            &Default::default(),
+        ),
     );
     let sections = serde_json::to_string(&sections).expect("the sections serialize");
     assert!(
@@ -13944,7 +13947,8 @@ fn assert_fleet_advisory(
         }
     }
     let staged = inspectah_pipeline::render::configtree::staged_writes(snap);
-    let plan = inspectah_pipeline::render::unit_plan::plan_units(snap, &staged);
+    let plan =
+        inspectah_pipeline::render::unit_plan::plan_units(snap, &staged, &Default::default());
     let why =
         plan.declined
             .iter()

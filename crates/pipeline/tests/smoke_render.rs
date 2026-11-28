@@ -370,7 +370,7 @@ fn kernelboot_configs_in_config_tree() {
 #[test]
 fn all_sections_in_audit_report() {
     let snap = snapshot_all_sections();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
 
     // Services state changes appear
     assert!(
@@ -2249,14 +2249,14 @@ fn audit_fcontext_section_shows_the_command_the_block_emits() {
         FcontextFileType::All,
         HTTPD_TYPE,
     )]);
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains(&sel::rule1_rendered("/opt/app(/.*)?", "", HTTPD_ARGS)),
         "the audit must carry the rule's command verbatim, not a paraphrase of it:\n{md}"
     );
 
     // Paired absence: with no rules collected there is no section to carry it.
-    let empty = audit::render_audit(&sel::snapshot_rules(Vec::new()));
+    let empty = audit::render_audit(&sel::snapshot_rules(Vec::new()), &Default::default());
     assert!(
         !empty.contains(FCONTEXT_HEADING),
         "a snapshot with no file context rules must render no fcontext section:\n{empty}"
@@ -2269,7 +2269,7 @@ fn audit_names_the_two_kinds_of_excluded_row_differently() {
         excluded_label("/opt/partial", Some(partial_prevalence())),
         excluded_label("/opt/shared", Some(contested_prevalence())),
     ]);
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
 
     let partial = lines_naming(&md, "/opt/partial").join("\n");
     let contested = lines_naming(&md, "/opt/shared").join("\n");
@@ -2289,10 +2289,13 @@ fn audit_names_the_two_kinds_of_excluded_row_differently() {
     // Paired absence: the same row with no content variants. `aggregate_count`
     // is the only discriminator, so if it is ignored this report is identical
     // to the one above and "disagree" survives.
-    let uncontested = audit::render_audit(&sel::snapshot_rules(vec![
-        excluded_label("/opt/partial", Some(partial_prevalence())),
-        excluded_label("/opt/shared", Some(partial_prevalence())),
-    ]));
+    let uncontested = audit::render_audit(
+        &sel::snapshot_rules(vec![
+            excluded_label("/opt/partial", Some(partial_prevalence())),
+            excluded_label("/opt/shared", Some(partial_prevalence())),
+        ]),
+        &Default::default(),
+    );
     assert!(
         !uncontested.contains("disagree"),
         "no row here has content variants, so nothing may be reported as contested:\n{uncontested}"
@@ -2305,7 +2308,7 @@ fn audit_lists_excluded_rows_rather_than_filtering_them() {
         sel::label("/opt/kept(/.*)?", FcontextFileType::All, HTTPD_TYPE),
         excluded_label("/opt/dropped", Some(contested_prevalence())),
     ]);
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
     assert!(
         md.contains("/opt/dropped"),
         "an excluded rule that vanishes from the report makes the exclusion invisible:\n{md}"
@@ -2316,11 +2319,14 @@ fn audit_lists_excluded_rows_rather_than_filtering_them() {
     );
 
     // Paired absence: drop the row from the snapshot and it leaves the report.
-    let without = audit::render_audit(&sel::snapshot_rules(vec![sel::label(
-        "/opt/kept(/.*)?",
-        FcontextFileType::All,
-        HTTPD_TYPE,
-    )]));
+    let without = audit::render_audit(
+        &sel::snapshot_rules(vec![sel::label(
+            "/opt/kept(/.*)?",
+            FcontextFileType::All,
+            HTTPD_TYPE,
+        )]),
+        &Default::default(),
+    );
     assert!(
         !without.contains("/opt/dropped"),
         "a rule the snapshot does not carry must not appear:\n{without}"
@@ -2341,7 +2347,7 @@ fn audit_counts_decisions_where_the_containerfile_counts_what_it_carries() {
     ];
     let snap = sel::snapshot_rules(rules.clone());
     assert!(
-        audit::render_audit(&snap).contains("- **File context rules:** 3"),
+        audit::render_audit(&snap, &Default::default()).contains("- **File context rules:** 3"),
         "the count line counts the three decision-bearing rules"
     );
     assert!(
@@ -2355,14 +2361,14 @@ fn audit_counts_decisions_where_the_containerfile_counts_what_it_carries() {
     let mut more_noise = rules.clone();
     more_noise.push(sel::unparsed("nor is this one"));
     assert!(
-        audit::render_audit(&sel::snapshot_rules(more_noise))
+        audit::render_audit(&sel::snapshot_rules(more_noise), &Default::default())
             .contains("- **File context rules:** 3"),
         "an unparsed line is not a decision and must not move the count"
     );
     let mut more_rules = rules;
     more_rules.push(excluded_label("/opt/d", None));
     assert!(
-        audit::render_audit(&sel::snapshot_rules(more_rules))
+        audit::render_audit(&sel::snapshot_rules(more_rules), &Default::default())
             .contains("- **File context rules:** 4"),
         "a fourth decision-bearing rule must move the count"
     );
@@ -2375,11 +2381,10 @@ fn audit_names_the_fcontext_source() {
         FcontextFileType::All,
         HTTPD_TYPE,
     )];
-    let sorted = audit::render_audit(&sel::snapshot(
-        rules.clone(),
-        FcontextSource::SemanageList,
-        Vec::new(),
-    ));
+    let sorted = audit::render_audit(
+        &sel::snapshot(rules.clone(), FcontextSource::SemanageList, Vec::new()),
+        &Default::default(),
+    );
     assert!(
         sorted.contains("sorted by expression"),
         "a sorted source must say the order is not insertion order:\n{sorted}"
@@ -2387,11 +2392,10 @@ fn audit_names_the_fcontext_source() {
 
     // Paired absence: the policy store preserves insertion order, so the
     // caveat must not appear.
-    let stored = audit::render_audit(&sel::snapshot(
-        rules,
-        FcontextSource::PolicyStore,
-        Vec::new(),
-    ));
+    let stored = audit::render_audit(
+        &sel::snapshot(rules, FcontextSource::PolicyStore, Vec::new()),
+        &Default::default(),
+    );
     assert!(
         !stored.contains("sorted by expression"),
         "a policy-store source carries no sorting caveat:\n{stored}"
@@ -2403,7 +2407,7 @@ fn audit_names_the_fcontext_source() {
 /// cause loses the fact entirely.
 #[test]
 fn audit_reports_a_synthesis_the_block_never_adds() {
-    let md = audit::render_audit(&unneeded_synthesis_snapshot());
+    let md = audit::render_audit(&unneeded_synthesis_snapshot(), &Default::default());
     assert!(
         md.contains("not applied") && md.contains("nothing is left needing it"),
         "an unemitted synthesis must be reported as not applied, with its cause:\n{md}"
@@ -2415,7 +2419,7 @@ fn audit_reports_a_synthesis_the_block_never_adds() {
 
     // Paired positive: the same synthesis with a surviving trigger is
     // reported as the command the block runs, and carries no cause.
-    let applied = audit::render_audit(&needed_synthesis_snapshot());
+    let applied = audit::render_audit(&needed_synthesis_snapshot(), &Default::default());
     assert!(
         applied.contains(ADD_EQUAL),
         "an emitted synthesis must be reported as the command it is:\n{applied}"
@@ -2838,7 +2842,7 @@ fn audit_fcontext_section_matches_its_transcription_whole() {
         sel::rule2_rendered("/var/srv", "/srv")
     );
     assert_eq!(
-        audit_fcontext_section(&audit::render_audit(&host_snapshot())),
+        audit_fcontext_section(&audit::render_audit(&host_snapshot(), &Default::default())),
         expected_spec_fixture
     );
 
@@ -2854,7 +2858,10 @@ fn audit_fcontext_section_matches_its_transcription_whole() {
          ```sh\n{host_rule}\n```"
     );
     assert_eq!(
-        audit_fcontext_section(&audit::render_audit(&conflict_snapshot())),
+        audit_fcontext_section(&audit::render_audit(
+            &conflict_snapshot(),
+            &Default::default()
+        )),
         expected_conflict
     );
 }
@@ -2915,7 +2922,7 @@ fn both_report_surfaces_word_a_row_identically() {
         conflict_snapshot(),
         unneeded_synthesis_snapshot(),
     ] {
-        let md = audit::render_audit(&snap);
+        let md = audit::render_audit(&snap, &Default::default());
         let html = html_of(&snap);
         for row in inspectah_pipeline::render::selinux::fcontext_summaries(&snap) {
             let text = inspectah_pipeline::render::selinux::summary_disposition(&row);
@@ -2947,7 +2954,7 @@ fn the_conflict_sentence_reaches_all_three_surfaces() {
         "the Containerfile's FIXME does not carry {cause:?}"
     );
     assert!(
-        audit::render_audit(&snap).contains(cause),
+        audit::render_audit(&snap, &Default::default()).contains(cause),
         "the audit report does not carry {cause:?}"
     );
     assert!(

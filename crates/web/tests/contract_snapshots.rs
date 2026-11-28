@@ -478,7 +478,7 @@ fn a_locked_excluded_config_pointer_row_decides_as_config() {
         }],
     });
 
-    let row = build_web_sections(&project_reference(&snap))
+    let row = build_web_sections(&project_reference(&snap, &Default::default()))
         .into_iter()
         .find(|s| s.id == "kernel_boot")
         .expect("kernel_boot section")
@@ -513,7 +513,7 @@ fn a_locked_excluded_config_pointer_row_decides_as_config() {
 
 /// The Storage section's items for a snapshot's reference projection.
 fn storage_items(snap: &InspectionSnapshot) -> Vec<ContextItem> {
-    build_web_sections(&project_reference(snap))
+    build_web_sections(&project_reference(snap, &Default::default()))
         .into_iter()
         .find(|s| s.id == "storage")
         .expect("storage section")
@@ -827,7 +827,7 @@ fn summary_detail(items: &[ContextItem]) -> String {
 
 /// The `empty_reason` of every section an empty snapshot produces.
 fn empty_reasons(snap: &InspectionSnapshot) -> Vec<(String, Option<String>)> {
-    build_web_sections(&project_reference(snap))
+    build_web_sections(&project_reference(snap, &Default::default()))
         .into_iter()
         .map(|s| (s.id, s.empty_reason))
         .collect()
@@ -885,7 +885,10 @@ fn a_collected_but_empty_section_is_zero_drift() {
 /// A section with rows carries no `empty_reason` at all.
 #[test]
 fn a_populated_section_has_no_empty_reason() {
-    let sections = build_web_sections(&project_reference(&contract_snapshot()));
+    let sections = build_web_sections(&project_reference(
+        &contract_snapshot(),
+        &Default::default(),
+    ));
     let empty: Vec<&str> = sections
         .iter()
         .filter(|s| s.empty_reason.is_some())

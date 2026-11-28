@@ -54,7 +54,8 @@ pub enum PackageRoute<'a> {
     Repoless,
 }
 
-/// The route for `pkg`, given the uploads this export proved.
+/// The route for `pkg`, given the uploads this export proved, which
+/// `repos` carries ([`InstallRepos::uploads`]).
 ///
 /// [`PackageRoute::Repoless`] covers both an included cached RPM, which
 /// also installs by path in the combined install, and the advice-only
@@ -69,20 +70,21 @@ pub enum PackageRoute<'a> {
 /// [`PackageRoute::Repoless`]. The lost route is read from the snapshot's
 /// repo files and this export's staging, never from the annotation, so
 /// refine's demotion annotation does not change it. A cached RPM is not an operator decision, so
-/// it does not outrank the disabled repo. A path with no uploads, the scan
-/// tarball or refine before any upload, passes an empty map. `repos` is
-/// the export's [`InstallRepos`], built once from the same snapshot.
+/// it does not outrank the disabled repo. `repos` is the export's
+/// [`InstallRepos`], built once from the same snapshot and the same proved
+/// uploads; a path with none, the scan tarball, a fleet or refine before
+/// any upload, builds it with an empty map. The package's `uploaded` flag
+/// plays no part: it deserializes from the snapshot and proves nothing.
 pub fn route_for<'a>(
     rpm: &RpmSection,
-    repos: &InstallRepos,
+    repos: &'a InstallRepos,
     pkg: &PackageEntry,
-    verified: &'a VerifiedUploads,
 ) -> PackageRoute<'a> {
     let lost = repos.lost_route(pkg);
     if pkg.repoless_annotation.is_empty() && lost.is_none() {
         return PackageRoute::ByName;
     }
-    if let Some(upload) = verified.get(&format!("{}.{}", pkg.name, pkg.arch)) {
+    if let Some(upload) = repos.uploads.get(&format!("{}.{}", pkg.name, pkg.arch)) {
         return PackageRoute::Upload(upload);
     }
     if let Some(id) = lost {
@@ -117,14 +119,14 @@ pub fn write_cached_rpms(
     let Some(rpm) = &snap.rpm else {
         return Ok(refused);
     };
-    let repos = InstallRepos::of(snap);
-    let no_uploads = VerifiedUploads::new();
+    // The scan tarball: nothing is uploaded, so nothing is proved.
+    let repos = InstallRepos::of(snap, &VerifiedUploads::new());
     let dest_dir = render_dir.join("repoless-packages");
     for pkg in &rpm.packages_added {
         let Some(cache_path) = &pkg.cache_path else {
             continue;
         };
-        if route_for(rpm, &repos, pkg, &no_uploads) != PackageRoute::Repoless {
+        if route_for(rpm, &repos, pkg) != PackageRoute::Repoless {
             continue;
         }
         let nevra_filename = format!(
@@ -257,16 +259,27 @@ pub struct InstallRepos {
     /// The dnf the build runs, which decides which signature options a
     /// section's keys depend on ([`BuildDnf::for_host`]).
     dnf: BuildDnf,
+    /// The staged uploads this export proved, the only evidence that an
+    /// upload installs ([`PackageRoute::Upload`]). Owned rather than
+    /// borrowed so the set carries no lifetime into the many places that
+    /// hold one; it is as small as the operator's upload count.
+    uploads: VerifiedUploads,
 }
 
 impl InstallRepos {
-    /// The set for `snap`, from the stager's own decision.
-    pub fn of(snap: &InspectionSnapshot) -> Self {
-        Self::from_staged(snap, &staged_writes(snap))
+    /// The set for `snap` and the uploads this export proved, from the
+    /// stager's own decision.
+    pub fn of(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+        Self::from_staged(snap, &staged_writes(snap), uploads)
     }
 
-    /// The set for `snap`, given its [`staged_writes`].
-    pub fn from_staged(snap: &InspectionSnapshot, staged: &StagedWrites<'_>) -> Self {
+    /// The set for `snap` and the uploads this export proved, given its
+    /// [`staged_writes`].
+    pub fn from_staged(
+        snap: &InspectionSnapshot,
+        staged: &StagedWrites<'_>,
+        uploads: &VerifiedUploads,
+    ) -> Self {
         let custom = snap.rpm.as_ref().map_or(0, |rpm| {
             rpm.repo_files
                 .iter()
@@ -313,6 +326,7 @@ impl InstallRepos {
             spellings,
             lost: BTreeSet::new(),
             dnf: BuildDnf::for_host(snap.os_release.as_ref()),
+            uploads: uploads.clone(),
         };
         if let Some(rpm) = snap.rpm.as_ref() {
             // What dnf reads when the package phase installs: the staged
@@ -390,6 +404,11 @@ impl InstallRepos {
         }
         self.route_section(pkg)
             .filter(|section| self.lost.contains(section))
+    }
+
+    /// The staged uploads this export proved, by `name.arch`.
+    pub(crate) fn uploads(&self) -> &VerifiedUploads {
+        &self.uploads
     }
 
     /// The dnf the build runs, from the source host's distro
@@ -628,12 +647,12 @@ pub(crate) fn repoless_plan(
 
     let empty = VerifiedUploads::new();
     let verified = render_ctx.map_or(&empty, |c| &c.verified_uploads);
-    let repos = InstallRepos::of(snap);
+    let repos = InstallRepos::of(snap, verified);
 
     // A package that installs by name, or from its host-disabled repo,
     // renders in the packages section instead, so it is not offered here.
     for pkg in &rpm_section.packages_added {
-        match route_for(rpm_section, &repos, pkg, verified) {
+        match route_for(rpm_section, &repos, pkg) {
             PackageRoute::Upload(upload) => plan.local.push(uploaded_rpm(pkg, upload)),
             PackageRoute::Repoless => plan_repoless(pkg, advised, &mut plan),
             // A lost route's FIXME is printed by the packages section, for
@@ -1129,9 +1148,8 @@ mod tests {
         let routed = matches!(
             route_for(
                 rpm,
-                &InstallRepos::of(snap),
-                &rpm.packages_added[0],
-                &VerifiedUploads::new()
+                &InstallRepos::of(snap, &Default::default()),
+                &rpm.packages_added[0]
             ),
             PackageRoute::DisabledRepo(_)
         );
@@ -1265,9 +1283,8 @@ mod tests {
                     let what = format!("{layout}, {wanted}, {order}");
                     match route_for(
                         rpm,
-                        &InstallRepos::of(&snap),
+                        &InstallRepos::of(&snap, &Default::default()),
                         &rpm.packages_added[0],
-                        &VerifiedUploads::new(),
                     ) {
                         PackageRoute::DisabledRepo(id) => {
                             assert_eq!(id.as_str(), wanted, "{what}: routed id")
@@ -1586,13 +1603,8 @@ mod tests {
             inspectah_core::repo_ownership::settle_repo_ownership(&mut snap);
             assert_eq!(routes_and_renders_enablerepo(&snap), expected, "{what}");
             let rpm = snap.rpm.as_ref().expect("an rpm section");
-            let uploads = VerifiedUploads::new();
-            let route = route_for(
-                rpm,
-                &InstallRepos::of(&snap),
-                &rpm.packages_added[0],
-                &uploads,
-            );
+            let repos = InstallRepos::of(&snap, &VerifiedUploads::new());
+            let route = route_for(rpm, &repos, &rpm.packages_added[0]);
             assert_eq!(
                 matches!(route, PackageRoute::Repoless),
                 !expected,
@@ -1653,7 +1665,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            route_for(&rpm, &InstallRepos::of(&snap), pkg, &VerifiedUploads::new()),
+            route_for(&rpm, &InstallRepos::of(&snap, &Default::default()), pkg),
             PackageRoute::Repoless
         );
     }
@@ -1902,10 +1914,9 @@ mod tests {
                     file.verified_base_owner = Some("site-repos".into());
                 }
             }
-            let repos = InstallRepos::of(&snap);
+            let repos = InstallRepos::of(&snap, &Default::default());
             let rpm = snap.rpm.as_ref().unwrap();
-            let none = VerifiedUploads::new();
-            let route = route_for(rpm, &repos, &rpm.packages_added[0], &none);
+            let route = route_for(rpm, &repos, &rpm.packages_added[0]);
             assert_eq!(
                 matches!(route, PackageRoute::LostRepo(_)),
                 c.lost,
@@ -1940,16 +1951,15 @@ mod tests {
                 pkg_upper.name = "upper-tool".into();
                 let mut snap = snapshot_with(&pkg_lower, files);
                 snap.rpm.as_mut().unwrap().packages_added.push(pkg_upper);
-                let repos = InstallRepos::of(&snap);
+                let repos = InstallRepos::of(&snap, &Default::default());
                 let rpm = snap.rpm.as_ref().unwrap();
-                let none = VerifiedUploads::new();
                 assert_eq!(
-                    route_for(rpm, &repos, &rpm.packages_added[0], &none),
+                    route_for(rpm, &repos, &rpm.packages_added[0]),
                     PackageRoute::LostRepo(SectionId::new("site")),
                     "{lost_in} then {kept_in}"
                 );
                 assert_eq!(
-                    route_for(rpm, &repos, &rpm.packages_added[1], &none),
+                    route_for(rpm, &repos, &rpm.packages_added[1]),
                     PackageRoute::ByName,
                     "{lost_in} then {kept_in}"
                 );
@@ -2112,7 +2122,7 @@ mod tests {
         for include_custom in [true, false] {
             let snap = routing_fixture(40, include_custom);
             let rpm = snap.rpm.as_ref().expect("an rpm section");
-            let repos = InstallRepos::of(&snap);
+            let repos = InstallRepos::of(&snap, &Default::default());
             let expected: BTreeSet<SectionId> = reference_candidates(rpm)
                 .into_iter()
                 .filter(|section| route_lost_per_candidate(rpm, &repos, section))
@@ -2144,7 +2154,7 @@ mod tests {
         let rpm = snap.rpm.as_ref().expect("an rpm section");
         let staged = staged_writes(&snap);
         parse_count::reset();
-        let repos = InstallRepos::from_staged(&snap, &staged);
+        let repos = InstallRepos::from_staged(&snap, &staged, &Default::default());
         let parses = parse_count::get();
         let staged_files = repos.staged_files().count();
         assert!(staged_files > 0, "the fixture stages repo files");

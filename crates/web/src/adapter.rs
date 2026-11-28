@@ -2177,8 +2177,10 @@ mod tests {
                 ..Default::default()
             });
 
-            let section =
-                web_storage_section(&inspectah_refine::projection::project_ref_storage(&snap));
+            let section = web_storage_section(&inspectah_refine::projection::project_ref_storage(
+                &snap,
+                &Default::default(),
+            ));
             let item = section
                 .items
                 .iter()
@@ -2377,7 +2379,7 @@ mod tests {
         use inspectah_refine::projection::project_reference;
 
         let snap = InspectionSnapshot::new();
-        let ref_proj = project_reference(&snap);
+        let ref_proj = project_reference(&snap, &Default::default());
         let sections = build_web_sections(&ref_proj);
 
         assert_eq!(sections.len(), 8, "must return exactly 8 sections");
@@ -2405,7 +2407,7 @@ mod tests {
         use inspectah_refine::projection::project_reference;
 
         let snap = InspectionSnapshot::new();
-        let ref_proj = project_reference(&snap);
+        let ref_proj = project_reference(&snap, &Default::default());
         let sections = build_web_sections(&ref_proj);
 
         let expected_names = [

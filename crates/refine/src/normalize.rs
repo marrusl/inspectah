@@ -123,8 +123,9 @@ fn collect_dep_tree_names(tree: &serde_json::Value) -> std::collections::HashSet
 pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &[RefinedPackage]) {
     // Built before the loop: it reads repo and config file dispositions,
     // which this function does not change. They must already be settled:
-    // `RefineSession::new` normalizes them first.
-    let repos = InstallRepos::of(snapshot);
+    // `RefineSession::new` normalizes them first. Normalization runs
+    // before any upload exists, so the routes are asked with none.
+    let repos = InstallRepos::of(snapshot, &VerifiedUploads::new());
     let rpm = match snapshot.rpm.as_mut() {
         Some(r) => r,
         None => return,
@@ -201,11 +202,8 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
         // A package whose repo the export no longer carries, such as one
         // whose key an aggregate narrowed out, is not of unknown origin
         // either: it keeps its default and renders the demotion FIXME.
-        //
-        // Normalization runs before any upload exists, so the route is
-        // asked with none.
         if !matches!(
-            route_for(rpm, &repos, &rpm.packages_added[i], &VerifiedUploads::new()),
+            route_for(rpm, &repos, &rpm.packages_added[i]),
             PackageRoute::ByName | PackageRoute::DisabledRepo(_) | PackageRoute::LostRepo(_)
         ) {
             rpm.packages_added[i].disposition = FindingKind::excluded();
@@ -217,7 +215,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
     // pulls it in. The pipeline decides which those are from the snapshot
     // alone; it never names a package the trust gate excluded, an
     // aggregate's or an anaconda-classified one.
-    let unit_owners = default_carried_unit_owners(snapshot);
+    let unit_owners = default_carried_unit_owners(snapshot, &VerifiedUploads::new());
     if let Some(rpm) = snapshot.rpm.as_mut() {
         for i in site {
             let pkg = &mut rpm.packages_added[i];

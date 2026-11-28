@@ -632,7 +632,7 @@ fn test_planted_secret_absent_from_audit_report() {
     let mut snapshot = snapshot_with_all_planted_secrets();
     redact(&mut snapshot, &RedactOptions::default());
 
-    let audit = render_audit(&snapshot);
+    let audit = render_audit(&snapshot, &Default::default());
 
     for secret in PLANTED_SECRETS {
         assert!(

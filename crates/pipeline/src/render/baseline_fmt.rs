@@ -428,7 +428,7 @@ mod tests {
             ..Default::default()
         });
         let readme = crate::render::readme::render_readme(&snap);
-        let audit = crate::render::audit::render_audit(&snap);
+        let audit = crate::render::audit::render_audit(&snap, &Default::default());
 
         // Both must contain the same baseline metadata
         assert!(readme.contains("centos-bootc:stream9"));

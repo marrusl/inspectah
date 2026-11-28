@@ -2044,3 +2044,100 @@ fn test_carried_unit(
     CarriedUnit::try_from(UnitSubject::new(name, fragment).expect("file is the unit"))
         .expect("a test unit is carried")
 }
+
+// -- what an unproved upload installs (decisions view against export) ------
+
+/// The dependency of the repo-less leaf, and the unit it owns.
+const DEP: &str = "epel-lib";
+const DEP_UNIT: &str = "epel-lib.service";
+
+/// [`repoless_snapshot`] with leaf data, a baseline, and an auto
+/// dependency of `epel-release` that owns an enabled unit. Whether the
+/// dependency is in the image follows from whether `epel-release` is.
+fn repoless_leaf_with_a_dependency() -> InspectionSnapshot {
+    use inspectah_core::types::units::{
+        CarriedUnit, PresetDefault, UnitFragment, UnitSection, UnitState, UnitStateChange,
+        UnitSubject,
+    };
+    let mut snap = repoless_snapshot();
+    let rpm = snap.rpm.as_mut().unwrap();
+    rpm.packages_added.push(PackageEntry {
+        name: DEP.into(),
+        version: "1".into(),
+        release: "1.el9".into(),
+        arch: "noarch".into(),
+        source_repo: "appstream".into(),
+        disposition: FindingKind::included(),
+        ..Default::default()
+    });
+    rpm.leaf_packages = Some(vec![CANONICAL.into()]);
+    rpm.auto_packages = Some(vec![format!("{DEP}.noarch")]);
+    rpm.leaf_dep_tree = serde_json::json!({ CANONICAL: [format!("{DEP}.noarch")] });
+    rpm.baseline_package_names = Some(vec!["bash".into()]);
+    let name: inspectah_core::types::units::UnitName = DEP_UNIT.to_owned().try_into().unwrap();
+    let fragment = UnitFragment::Vendor {
+        file: name.clone(),
+        owning_package: Some(DEP.into()),
+    };
+    let unit = CarriedUnit::try_from(UnitSubject::new(name, fragment).unwrap()).unwrap();
+    snap.units = Some(UnitSection {
+        state_changes: vec![
+            UnitStateChange::new(unit, UnitState::Enabled, Some(PresetDefault::Disable)).unwrap(),
+        ],
+        inventory: vec![],
+        drop_ins: vec![],
+        mount_findings: Vec::new(),
+        manual_links: Vec::new(),
+        undetermined_installs: Vec::new(),
+        default_target: None,
+        enabled_on_any_host: Vec::new(),
+    });
+    snap
+}
+
+/// The decisions view says what the export does with an upload: the
+/// `uploaded` flag alone, on an upload the export cannot prove, installs
+/// nothing, so the leaf's excluded dependency is not pulled in. Its unit
+/// is declined in the view and omitted in the export, and it is listed as
+/// not carried in both. With the upload proved, neither declines the unit
+/// nor lists the dependency.
+#[test]
+fn the_decisions_view_and_the_export_agree_about_an_unproved_upload() {
+    // `(case, the upload is proved)`.
+    for (what, proved) in [("unproved", false), ("proved", true)] {
+        let mut h = Harness::with_snapshot(repoless_leaf_with_a_dependency());
+        if proved {
+            h.upload(EXACT_RPM, b"exact").unwrap();
+        } else {
+            let outside = h.tmp.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join(EXACT_RPM), b"sentinel").unwrap();
+            h.claim_upload(&outside.join(EXACT_RPM), None);
+        }
+        h.include_all();
+        h.set_include(DEP, "noarch", false);
+        assert!(h.entry("epel-release").uploaded, "{what}: the flag is set");
+
+        let decisions = h.session.decisions();
+        let row = decisions
+            .unit_states
+            .iter()
+            .find(|row| row.unit.as_str() == DEP_UNIT)
+            .expect("the unit has a row");
+        let listed: Vec<&str> = decisions
+            .not_carried
+            .iter()
+            .map(|row| row.display_name.as_str())
+            .collect();
+
+        let (out, _) = h.export(None);
+        let cf = containerfile(&out);
+        let omitted = cf.contains(&format!("# Omitted: {DEP_UNIT}"));
+        let exported_listed = cf.lines().any(|l| l == format!("#   {DEP}"));
+
+        assert_eq!(row.declined.is_some(), !proved, "{what}: the view\n{cf}");
+        assert_eq!(omitted, !proved, "{what}: the export\n{cf}");
+        assert_eq!(listed == [DEP], !proved, "{what}: {listed:?}");
+        assert_eq!(exported_listed, !proved, "{what}: the export\n{cf}");
+    }
+}

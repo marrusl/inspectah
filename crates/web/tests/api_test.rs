@@ -972,7 +972,7 @@ fn generated_backup_exported(state: &AppState) -> (bool, bool, bool) {
             .keys()
             .any(|d| d.as_str() == format!("/etc/systemd/system/{name}"))
     };
-    let enabled = plan_units(&snap, &staged)
+    let enabled = plan_units(&snap, &staged, &Default::default())
         .scheduled
         .iter()
         .any(|p| p.name().as_str() == "cron-backup.timer");

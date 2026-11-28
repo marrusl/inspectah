@@ -32,6 +32,7 @@ use inspectah_core::types::repo::{
     self as repo, RepoId, RepoSectionDef, SectionId, parse_repo_sections, section_spelling,
 };
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::repoless::InstallRepos;
 
@@ -166,7 +167,8 @@ pub(crate) fn serving_loss(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Opt
         .map(|s| s.id.as_str().to_owned())
         .collect();
     let restore = first_restoring(snap, serving.chain(owned), |proposed| {
-        let repos = InstallRepos::of(proposed);
+        // Repo loss only, which no upload changes.
+        let repos = InstallRepos::of(proposed, &VerifiedUploads::new());
         proposed.rpm.as_ref().is_some_and(|rpm| {
             matches!(
                 repo_enabling_export(rpm, &repos, pkg),
@@ -189,7 +191,8 @@ pub(crate) fn serving_loss(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Opt
 /// exact section.
 pub(crate) fn lost_route_loss(snap: &InspectionSnapshot, section: &SectionId) -> ServingLoss {
     let restore = first_restoring(snap, [section.as_str().to_owned()], |proposed| {
-        !InstallRepos::of(proposed).is_lost(section)
+        // Repo loss only, which no upload changes.
+        !InstallRepos::of(proposed, &VerifiedUploads::new()).is_lost(section)
     });
     ServingLoss {
         id: RepoId::new(section.as_str()),
@@ -452,7 +455,8 @@ pub(crate) fn owned_repo_file_name<'a>(rpm: &'a RpmSection, pkg: &PackageEntry) 
 /// so a demoted package renders the same FIXME as on a path that never
 /// annotates it.
 pub fn demote_lost_routes(snap: &mut InspectionSnapshot) {
-    let repos = InstallRepos::of(snap);
+    // Repo loss only, which no upload changes.
+    let repos = InstallRepos::of(snap, &VerifiedUploads::new());
     let demoted: Vec<(usize, String)> = {
         let read: &InspectionSnapshot = snap;
         let Some(rpm) = read.rpm.as_ref() else {
@@ -524,7 +528,11 @@ mod tests {
             };
             let rpm = snap.rpm.as_ref().expect("an rpm section");
             assert_eq!(
-                keys_included(rpm, &InstallRepos::of(&snap), [KEY].into_iter()),
+                keys_included(
+                    rpm,
+                    &InstallRepos::of(&snap, &Default::default()),
+                    [KEY].into_iter()
+                ),
                 present,
                 "{name}"
             );
@@ -567,7 +575,7 @@ mod tests {
         };
         let rpm = snap.rpm.as_ref().expect("an rpm section");
         assert!(matches!(
-            repo_enabling_export(rpm, &InstallRepos::of(&snap), &pkg),
+            repo_enabling_export(rpm, &InstallRepos::of(&snap, &Default::default()), &pkg),
             RepoEnablingExport::Served
         ));
     }

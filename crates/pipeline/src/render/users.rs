@@ -3,6 +3,7 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::comment::LINE_TERMINATORS;
@@ -253,7 +254,9 @@ impl<'a> ProvisioningDelivery<'a> {
             // users block creates (the osbuild workaround in
             // `render_blueprint_toml`), so that user's own group is not
             // written at a fixed id by both renderers.
-            let in_image = ContainerfileUserPlan::from_snapshot(snap);
+            // Accounts only: the home rules, the one part an upload
+            // changes, are not read here.
+            let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
             let fleet = snap.aggregate_meta.is_some();
             for u in &ug.users {
                 let Ok(name) = AccountName::parse(str_field(u, "name")) else {
@@ -471,7 +474,9 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
     // `usermod` for a user the image has and passes the gid as an int,
     // which `subprocess` rejects, so bootc-image-builder aborts. Seen on
     // osbuild 191; `useradd` in the same stage converts it with `str()`.
-    let in_image = ContainerfileUserPlan::from_snapshot(snap);
+    // Accounts only: the home rules, the one part an upload changes, are
+    // not read here.
+    let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
 
     // Groups first, then users, in the walk's order: the same accounts
     // as the kickstart.
@@ -615,7 +620,9 @@ pub(crate) const PRESERVED_HASH_NOTICE: &str = "Local user delivery is set to Im
 /// both audit reports and in refine, so a refused user, or one with no
 /// crypt hash, never draws it.
 pub fn preserved_hash_in_image(snap: &InspectionSnapshot) -> bool {
-    ContainerfileUserPlan::from_snapshot(snap).writes_preserved_hash()
+    // The password choice only: the home rules, the one part an upload
+    // changes, are not read here.
+    ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new()).writes_preserved_hash()
 }
 
 /// The next lines of the block: what happens to these accounts on a host
@@ -718,8 +725,10 @@ struct RefusedUser {
 impl ContainerfileUserPlan {
     /// Build the plan from every delivered user, in snapshot order, when
     /// the section's delivery is `Image`; under `Provisioning` the plan
-    /// is empty and the Containerfile creates no user.
-    pub(crate) fn from_snapshot(snap: &InspectionSnapshot) -> Self {
+    /// is empty and the Containerfile creates no user. `uploads` are the
+    /// uploads the export proved, which decide whether a package that
+    /// carries a home's `/var` rule installs ([`var_fragment_paths`]).
+    pub(crate) fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
         let mut accepted: Vec<PlannedUser> = Vec::new();
         let mut refused: Vec<RefusedUser> = Vec::new();
         // The gid each accepted user's groups have, to refuse a later user
@@ -740,7 +749,7 @@ impl ContainerfileUserPlan {
                 Ok(mut user) => {
                     user.home_rule = home_rule(user.home.as_ref(), |path| {
                         var_rules
-                            .get_or_insert_with(|| var_fragment_paths(snap))
+                            .get_or_insert_with(|| var_fragment_paths(snap, uploads))
                             .contains(path)
                     });
                     for (group, gid) in &user.named_groups {
@@ -1091,8 +1100,8 @@ fn home_rule(home: Option<&ExportPath>, var_rule: impl FnOnce(&str) -> bool) -> 
 
 /// The `/var` directories the export has a creator or an active rule
 /// for: an effective backing of `Carried` or `Provision`.
-fn var_fragment_paths(snap: &InspectionSnapshot) -> HashSet<String> {
-    super::var_dirs::effective_var_backing(snap)
+fn var_fragment_paths(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> HashSet<String> {
+    super::var_dirs::effective_var_backing(snap, uploads)
         .into_iter()
         .filter(|o| {
             matches!(
@@ -1157,8 +1166,12 @@ fn useradd_line(user: &PlannedUser) -> String {
 /// Order: the delivery and update comments, group lines, `useradd` lines (each refused
 /// user's FIXME in its place), `chpasswd`, the home file, the keys
 /// comment. Nothing is written under `/home` or `/var` at build time.
-pub fn render_containerfile_users(snap: &InspectionSnapshot) -> Vec<String> {
-    let body = ContainerfileUserPlan::from_snapshot(snap).body();
+/// `uploads` are the uploads the export proved.
+pub fn render_containerfile_users(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<String> {
+    let body = ContainerfileUserPlan::from_snapshot(snap, uploads).body();
     super::containerfile::section("Users and Groups", body)
 }
 
@@ -1330,7 +1343,7 @@ mod tests {
     #[test]
     fn containerfile_useradd_with_groups_and_password() {
         let snap = snap_with(vec![test_user()], vec![test_group()]);
-        let lines = render_containerfile_users(&snap);
+        let lines = render_containerfile_users(&snap, &Default::default());
         let output = lines.join("\n");
 
         // Every group the user names gets a line with the host's gid.
@@ -1378,7 +1391,7 @@ mod tests {
             groups: vec![serde_json::json!({"name": "bob", "gid": 1001, "source": "custom"})],
             ..Default::default()
         });
-        let output = render_containerfile_users(&snap).join("\n");
+        let output = render_containerfile_users(&snap, &Default::default()).join("\n");
         assert!(
             output.contains("RUN useradd -M -u 1001 -g bob -s '/bin/bash' -d '/home/bob' bob"),
             "{output}"
@@ -1399,9 +1412,9 @@ mod tests {
             .as_mut()
             .expect("users")
             .local_user_delivery = LocalUserDelivery::Provisioning;
-        let lines = render_containerfile_users(&snap);
+        let lines = render_containerfile_users(&snap, &Default::default());
         assert!(lines.is_empty(), "provisioning should produce no output");
-        let plan = ContainerfileUserPlan::from_snapshot(&snap);
+        let plan = ContainerfileUserPlan::from_snapshot(&snap, &Default::default());
         assert!(!plan.creates_user("alice"));
         assert_eq!(plan.guaranteed_gid("alice"), None);
     }
@@ -1409,7 +1422,7 @@ mod tests {
     #[test]
     fn containerfile_no_users_groups_produces_empty() {
         let snap = InspectionSnapshot::new();
-        let lines = render_containerfile_users(&snap);
+        let lines = render_containerfile_users(&snap, &Default::default());
         assert!(lines.is_empty());
     }
 
@@ -1444,7 +1457,7 @@ mod tests {
             ..Default::default()
         });
 
-        let output = render_containerfile_users(&snap).join("\n");
+        let output = render_containerfile_users(&snap, &Default::default()).join("\n");
         assert!(
             output.contains("groupadd -g 1000 alice"),
             "alice's group needed for useradd: {output}"
@@ -1521,7 +1534,7 @@ mod tests {
             user["group_gids"] = json!({"mallory": 1002, "wheel": 10, "docker": 1010});
             user[field] = value.clone();
             let snap = snap_with(vec![user, test_user()], vec![test_group()]);
-            let cf = render_containerfile_users(&snap).join("\n");
+            let cf = render_containerfile_users(&snap, &Default::default()).join("\n");
             let active = active_lines(&cf);
             let what = format!("{field} = {value}");
 

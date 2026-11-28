@@ -28,6 +28,7 @@ use inspectah_core::types::repo::parse_repo_sections;
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::selinux::{ModuleOrigin, is_boolean_name, is_module_name};
 use inspectah_core::types::units::UnitAction;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 
@@ -119,6 +120,10 @@ fn render_containerfile_inner(
     let base = base_image_from_snapshot(snap);
     let base_str = base.as_deref().unwrap_or("");
     let mut lines: Vec<String> = Vec::new();
+    // The uploads this render proved: the only evidence that an upload
+    // installs, for every section that asks what the image installs.
+    let no_uploads = VerifiedUploads::new();
+    let uploads = render_ctx.map_or(&no_uploads, |c| &c.verified_uploads);
 
     // Subscription mount instructions — show before any other build content
     if snap.preserved_subscription {
@@ -172,7 +177,7 @@ fn render_containerfile_inner(
     // 1. FROM, the system accounts carried files need, then the packages
     //    (repos + GPG + modules + groups + packages) and the sysusers.d
     //    declarations of those accounts (spec § 5.3).
-    let ownership = OwnershipPlan::from_snapshot(snap);
+    let ownership = OwnershipPlan::from_snapshot(snap, uploads);
     lines.extend(from_lines(base.as_deref()));
     lines.extend(accounts_section_lines(&ownership));
     lines.extend(packages_section_lines(snap, original_includes, render_ctx));
@@ -211,7 +216,7 @@ fn render_containerfile_inner(
             "# FIXME: scheduled_tasks data may be incomplete (inspector returned degraded)".into(),
         );
     }
-    lines.extend(scheduled_tasks_section_lines(snap));
+    lines.extend(scheduled_tasks_section_lines(snap, uploads));
 
     // 5. Config files
     if is_degraded(&snap.completeness, InspectorId::Config) {
@@ -225,7 +230,7 @@ fn render_containerfile_inner(
     if units_degraded {
         lines.push(UNITS_DEGRADED_FIXME.into());
     }
-    lines.extend(unit_state_section_lines(snap));
+    lines.extend(unit_state_section_lines(snap, uploads));
 
     // 6. Non-RPM software
     if is_degraded(&snap.completeness, InspectorId::NonRpmSoftware) {
@@ -241,7 +246,7 @@ fn render_containerfile_inner(
             "# FIXME: containers data may be incomplete (inspector returned degraded)".into(),
         );
     }
-    lines.extend(containers_section_lines(snap));
+    lines.extend(containers_section_lines(snap, uploads));
 
     // 7b. Compose stacks (reference-only comment block)
     lines.extend(compose_comment_lines(snap));
@@ -252,7 +257,7 @@ fn render_containerfile_inner(
             "# FIXME: users_groups data may be incomplete (inspector returned degraded)".into(),
         );
     }
-    lines.extend(super::users::render_containerfile_users(snap));
+    lines.extend(super::users::render_containerfile_users(snap, uploads));
 
     // 8b. Ownership: after every COPY and every account the image gets,
     //     so each `chown` names an account that exists (spec § 5.3).
@@ -279,8 +284,13 @@ fn render_containerfile_inner(
     lines.extend(secrets_comment_lines(snap));
 
     // 12b. /var directory provisioning (tmpfiles.d)
-    let tmpfiles_staged = var_conf(snap, &ownership).is_some();
-    lines.extend(var_dir_section_lines(snap, &ownership, tmpfiles_staged));
+    let tmpfiles_staged = var_conf(snap, &ownership, uploads).is_some();
+    lines.extend(var_dir_section_lines(
+        snap,
+        &ownership,
+        tmpfiles_staged,
+        uploads,
+    ));
 
     // 13. Epilogue
     lines.extend(tmpfiles_lines());
@@ -750,7 +760,11 @@ pub(crate) fn early_copies(snap: &InspectionSnapshot) -> EarlyCopies {
     let staged = staged_writes(snap);
     let dest = |rel: &str| Destination::new(&format!("/{rel}")).ok();
     let mut roots: Vec<Destination> = Vec::new();
-    if super::repoless::InstallRepos::from_staged(snap, &staged).custom_count() > 0 {
+    // Only the repo count is read, which no upload changes.
+    if super::repoless::InstallRepos::from_staged(snap, &staged, &VerifiedUploads::new())
+        .custom_count()
+        > 0
+    {
         roots.extend(dest(REPO_DIR));
     }
     let included: Vec<&RepoFile> = rpm
@@ -822,7 +836,9 @@ fn packages_section_lines(
     // withholds is not under `config/`, and the config section below names
     // it in a FIXME.
     let staged = staged_writes(snap);
-    let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged);
+    let no_uploads = VerifiedUploads::new();
+    let verified = render_ctx.map_or(&no_uploads, |c| &c.verified_uploads);
+    let install_repos = super::repoless::InstallRepos::from_staged(snap, &staged, verified);
     let included_repos = install_repos.custom_count();
     if included_repos > 0 {
         let mut body = copy_guard(&staged, &format!("/{REPO_DIR}"));
@@ -1075,13 +1091,11 @@ fn packages_section_lines(
         .map(|v| v.iter().cloned().collect())
         .unwrap_or_default();
 
-    let no_uploads = inspectah_core::types::verified_upload::VerifiedUploads::new();
-    let verified = render_ctx.map_or(&no_uploads, |c| &c.verified_uploads);
     let pulled_in = super::unit_plan::leaf_tree_pulled_in(rpm, &install_repos);
     let leaf_pulled_in = super::unit_plan::pulled_in_by_installed_leaves(rpm, &install_repos);
     let no_operator_includes = OperatorIncludes::default();
     let operator_includes = render_ctx.map_or(&no_operator_includes, |c| &c.operator_includes);
-    let unit_owners = named_unit_owners(snap, operator_includes);
+    let unit_owners = named_unit_owners(snap, verified, operator_includes);
 
     let installable_packages: Vec<&PackageEntry> = rpm
         .packages_added
@@ -1100,7 +1114,7 @@ fn packages_section_lines(
             // and an operator's exclusion both still read as excluded.
             if pulled_in.contains(&canonical_package_id(&pkg.name, &pkg.arch))
                 && matches!(
-                    super::repoless::route_for(rpm, &install_repos, pkg, verified),
+                    super::repoless::route_for(rpm, &install_repos, pkg),
                     PackageRoute::DisabledRepo(_)
                 )
             {
@@ -1177,7 +1191,7 @@ fn packages_section_lines(
         std::collections::BTreeMap::new();
 
     for pkg in &installable_packages {
-        let route = super::repoless::route_for(rpm, &install_repos, pkg, verified);
+        let route = super::repoless::route_for(rpm, &install_repos, pkg);
         // Suppress packages whose name is covered by a renderable group,
         // except one from a disabled repo: the group transaction does not
         // enable that repo, so it cannot install the member.
@@ -1392,7 +1406,7 @@ fn packages_section_lines(
         ));
     }
 
-    lines.extend(not_carried_lines(snap));
+    lines.extend(not_carried_lines(snap, verified));
 
     // A package the export installs from its bundled RPM needs no
     // follow-up: the TODO would ask for the RPM this file installs. Nor
@@ -1464,8 +1478,8 @@ fn packages_section_lines(
 /// would end the comment and turn the rest into an active instruction.
 /// Exclusion keeps these packages away from the install-token checks, so
 /// nothing upstream has screened them.
-fn not_carried_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let list = export_not_carried_packages(snap);
+fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
+    let list = export_not_carried_packages(snap, uploads);
     if list.is_empty() {
         return Vec::new();
     }
@@ -1507,8 +1521,11 @@ const UNITS_DEGRADED_FIXME: &str =
 /// The unit state section (§ 10.1), its mount advisories (§ 10.6)
 /// included: empty when the plan has no line to write, so a caller can ask
 /// whether the export has one.
-pub(crate) fn unit_state_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
-    let plan = plan_units(snap, &staged_writes(snap));
+pub(crate) fn unit_state_section_lines(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<String> {
+    let plan = plan_units(snap, &staged_writes(snap), uploads);
     section("Systemd Unit State", unit_state_lines(&plan))
 }
 
@@ -1633,7 +1650,10 @@ fn timer_file_stem(timer: &inspectah_core::types::scheduled::SystemdTimer) -> St
         .unwrap_or_else(|| timer.name.clone())
 }
 
-fn scheduled_tasks_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
+fn scheduled_tasks_section_lines(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<String> {
     let st = match &snap.scheduled_tasks {
         Some(s) => s,
         None => return Vec::new(),
@@ -1661,7 +1681,7 @@ fn scheduled_tasks_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
     let mut body = Vec::new();
     let staged = staged_writes(snap);
-    let plan = plan_units(snap, &staged);
+    let plan = plan_units(snap, &staged, uploads);
 
     // The generated units the plan enables are copied here, before their
     // enable (§ 10.7).
@@ -2027,7 +2047,7 @@ fn crypto_policy_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
 // --- Containers section ---
 
-fn containers_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
+fn containers_section_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
     let mut lines = Vec::new();
     let containers = match &snap.containers {
         Some(c) => c,
@@ -2061,7 +2081,7 @@ fn containers_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         // COPY and its enable sit together here, after the unit state
         // section, only when the plan enables it; a declined request is
         // named here.
-        let plan = plan_units(snap, &staged_writes(snap));
+        let plan = plan_units(snap, &staged_writes(snap), uploads);
         if !plan.workloads.is_empty() {
             body.push("# Flatpak applications: installed on first boot via oneshot service".into());
         }
@@ -2720,17 +2740,24 @@ fn unresolved_fixme_lines(
 /// would duplicate it.
 ///
 /// Returns `None` when no directory produces a line.
-pub(crate) fn render_tmpfiles_conf(snap: &InspectionSnapshot) -> Option<String> {
-    var_conf(snap, &OwnershipPlan::from_snapshot(snap))
+pub(crate) fn render_tmpfiles_conf(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Option<String> {
+    var_conf(snap, &OwnershipPlan::from_snapshot(snap, uploads), uploads)
 }
 
 /// [`render_tmpfiles_conf`] for a render that already holds its plan.
-fn var_conf(snap: &InspectionSnapshot, plan: &OwnershipPlan) -> Option<String> {
+fn var_conf(
+    snap: &InspectionSnapshot,
+    plan: &OwnershipPlan,
+    uploads: &VerifiedUploads,
+) -> Option<String> {
     let storage = snap.storage.as_ref()?;
     let var_lines = var_lines_by_path(plan);
     let mut lines = Vec::new();
 
-    for (d, outcome) in var_dirs_by_path(storage, snap) {
+    for (d, outcome) in var_dirs_by_path(storage, snap, uploads) {
         match &outcome.outcome {
             EffectiveBacking::Carried => {}
             EffectiveBacking::Provision { lost } => {
@@ -2780,6 +2807,7 @@ fn var_lines_by_path(plan: &OwnershipPlan) -> std::collections::HashMap<&str, &V
 fn var_dirs_by_path<'a>(
     storage: &'a inspectah_core::types::storage::StorageSection,
     snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
 ) -> Vec<(
     &'a inspectah_core::types::storage::VarDirectory,
     VarDirOutcome,
@@ -2787,7 +2815,7 @@ fn var_dirs_by_path<'a>(
     let mut dirs: Vec<_> = storage
         .var_directories
         .iter()
-        .zip(effective_var_backing(snap))
+        .zip(effective_var_backing(snap, uploads))
         .inspect(|(d, outcome)| debug_assert_eq!(d.path, outcome.path))
         .collect();
     dirs.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
@@ -2798,6 +2826,7 @@ fn var_dir_section_lines(
     snap: &InspectionSnapshot,
     plan: &OwnershipPlan,
     tmpfiles_staged: bool,
+    uploads: &VerifiedUploads,
 ) -> Vec<String> {
     let storage = match &snap.storage {
         Some(s) => s,
@@ -2815,7 +2844,7 @@ fn var_dir_section_lines(
         );
     }
 
-    for (d, outcome) in var_dirs_by_path(storage, snap) {
+    for (d, outcome) in var_dirs_by_path(storage, snap, uploads) {
         // A provisioned directory's line is in the tmpfiles.d conf.
         if let EffectiveBacking::Unresolved { creator, reason } = &outcome.outcome {
             let Ok(path) = ExportPath::parse(&d.path) else {
@@ -3765,7 +3794,7 @@ mod tests {
         let demoted = !snap.rpm.as_ref().expect("an rpm section").packages_added[0]
             .repoless_annotation
             .is_empty();
-        let audit = crate::render::audit::render_audit(snap);
+        let audit = crate::render::audit::render_audit(snap, &Default::default());
         let carried = audit.lines().any(|l| l == "| epel-release | epel | yes |");
         let not_carried = audit.lines().any(|l| l == "| epel-release | epel | no |");
         assert_eq!(installed, fixme.is_none(), "install or FIXME:\n{output}");
@@ -4026,6 +4055,51 @@ mod tests {
         }
     }
 
+    /// A repo-enabling leaf, `epel-release`, demoted because the export
+    /// drops its serving repo, with an excluded dependency, `openh264`,
+    /// from a host-disabled repo that owns an enabled unit. `uploaded` is
+    /// the leaf's flag only: whether the upload is proved is the render
+    /// context's.
+    fn demoted_epel_leaf(uploaded: bool) -> InspectionSnapshot {
+        let mut snap = snapshot_with_packages(&["epel-release", "openh264"]);
+        make_epel_repo_enabling(&mut snap, "epel-release");
+        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded();
+        {
+            let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+            rpm.repo_files
+                .push(repo_file(DISABLED_REPO_PATH, DISABLED_REPO_CONTENT, true));
+            rpm.packages_added[0].uploaded = uploaded;
+            rpm.packages_added[1].disposition = FindingKind::excluded();
+            rpm.baseline_package_names = Some(vec!["bash".into()]);
+            rpm.leaf_packages = Some(vec!["epel-release.x86_64".into()]);
+            rpm.auto_packages = Some(vec!["openh264.x86_64".into()]);
+            rpm.leaf_dep_tree = serde_json::json!({ "epel-release.x86_64": ["openh264.x86_64"] });
+        }
+        make_disabled_repo_package(&mut snap, "openh264", DISABLED_REPO_ID);
+        super::super::repo_enabling::demote_lost_routes(&mut snap);
+        snap.units = Some(inspectah_core::types::units::UnitSection {
+            state_changes: vec![
+                inspectah_core::types::units::UnitStateChange::new(
+                    test_carried_unit(
+                        "openh264.service".to_owned().try_into().unwrap(),
+                        Some("openh264".into()),
+                    ),
+                    inspectah_core::types::units::UnitState::Enabled,
+                    Some(inspectah_core::types::units::PresetDefault::Disable),
+                )
+                .unwrap(),
+            ],
+            inventory: vec![],
+            drop_ins: vec![],
+            mount_findings: Vec::new(),
+            manual_links: Vec::new(),
+            undetermined_installs: Vec::new(),
+            default_target: None,
+            enabled_on_any_host: Vec::new(),
+        });
+        snap
+    }
+
     /// A demoted repo-enabling leaf the operator uploaded installs from the
     /// upload, so dnf resolves its dependencies: an excluded dependency
     /// from a host-disabled repo is still named in that repo's
@@ -4036,47 +4110,6 @@ mod tests {
     fn an_uploaded_demoted_leaf_still_pulls_in_its_dependencies() {
         const UPLOAD: &str = "epel-release-9-1.el9.x86_64.rpm";
         const ENABLEREPO: &str = "RUN dnf install -y --enablerepo=epel-cisco-openh264 \\";
-
-        let host = |uploaded: bool| {
-            let mut snap = snapshot_with_packages(&["epel-release", "openh264"]);
-            make_epel_repo_enabling(&mut snap, "epel-release");
-            repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded();
-            {
-                let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
-                rpm.repo_files
-                    .push(repo_file(DISABLED_REPO_PATH, DISABLED_REPO_CONTENT, true));
-                rpm.packages_added[0].uploaded = uploaded;
-                rpm.packages_added[1].disposition = FindingKind::excluded();
-                rpm.baseline_package_names = Some(vec!["bash".into()]);
-                rpm.leaf_packages = Some(vec!["epel-release.x86_64".into()]);
-                rpm.auto_packages = Some(vec!["openh264.x86_64".into()]);
-                rpm.leaf_dep_tree =
-                    serde_json::json!({ "epel-release.x86_64": ["openh264.x86_64"] });
-            }
-            make_disabled_repo_package(&mut snap, "openh264", DISABLED_REPO_ID);
-            super::super::repo_enabling::demote_lost_routes(&mut snap);
-            snap.units = Some(inspectah_core::types::units::UnitSection {
-                state_changes: vec![
-                    inspectah_core::types::units::UnitStateChange::new(
-                        test_carried_unit(
-                            "openh264.service".to_owned().try_into().unwrap(),
-                            Some("openh264".into()),
-                        ),
-                        inspectah_core::types::units::UnitState::Enabled,
-                        Some(inspectah_core::types::units::PresetDefault::Disable),
-                    )
-                    .unwrap(),
-                ],
-                inventory: vec![],
-                drop_ins: vec![],
-                mount_findings: Vec::new(),
-                manual_links: Vec::new(),
-                undetermined_installs: Vec::new(),
-                default_target: None,
-                enabled_on_any_host: Vec::new(),
-            });
-            snap
-        };
 
         // Uploaded: the leaf installs from the upload.
         let mut ctx = RenderContext::default();
@@ -4089,7 +4122,7 @@ mod tests {
                 uploaded_version: None,
             },
         );
-        let output = render_containerfile(&host(true), None, Some(&ctx));
+        let output = render_containerfile(&demoted_epel_leaf(true), None, Some(&ctx));
         assert!(
             output.contains(&format!("    /tmp/{UPLOAD} \\")),
             "the leaf installs from its upload:\n{output}"
@@ -4108,7 +4141,11 @@ mod tests {
         assert!(!output.contains("# Omitted: openh264.service"), "{output}");
 
         // The control: no upload, so the leaf is a FIXME only.
-        let output = render_containerfile(&host(false), None, Some(&RenderContext::default()));
+        let output = render_containerfile(
+            &demoted_epel_leaf(false),
+            None,
+            Some(&RenderContext::default()),
+        );
         assert!(output.contains("# FIXME: re-include repo epel"), "{output}");
         assert!(!output.contains(ENABLEREPO), "{output}");
         assert!(!output.lines().any(|l| l == "    openh264 \\"), "{output}");
@@ -4116,6 +4153,141 @@ mod tests {
             output.contains("# Omitted: openh264.service (package 'openh264' is not carried"),
             "{output}"
         );
+    }
+
+    /// A repo-less leaf, `vendor-tool`, carrying what refine records for an
+    /// upload (`uploaded`, `repoless_cached` and the staged `cache_path`),
+    /// with an excluded auto dependency, `libvendor`, that owns an enabled
+    /// unit.
+    fn repoless_uploaded_leaf() -> InspectionSnapshot {
+        let mut snap = snapshot_with_packages(&["vendor-tool", "libvendor"]);
+        let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
+        {
+            let tool = &mut rpm.packages_added[0];
+            tool.source_repo = "@commandline".into();
+            tool.version = "1.0".into();
+            tool.release = "1.el9".into();
+            tool.repoless_annotation = "No repo source \u{2014} manual resolution needed".into();
+            tool.uploaded = true;
+            tool.repoless_cached = true;
+            tool.cache_path = Some("/staging/vendor-tool-1.0-1.el9.x86_64.rpm".into());
+        }
+        rpm.packages_added[1].disposition = FindingKind::excluded();
+        rpm.baseline_package_names = Some(vec!["bash".into()]);
+        rpm.leaf_packages = Some(vec!["vendor-tool.x86_64".into()]);
+        rpm.auto_packages = Some(vec!["libvendor.x86_64".into()]);
+        rpm.leaf_dep_tree = serde_json::json!({ "vendor-tool.x86_64": ["libvendor.x86_64"] });
+        snap.units = Some(inspectah_core::types::units::UnitSection {
+            state_changes: vec![
+                inspectah_core::types::units::UnitStateChange::new(
+                    test_carried_unit(
+                        "libvendor.service".to_owned().try_into().unwrap(),
+                        Some("libvendor".into()),
+                    ),
+                    inspectah_core::types::units::UnitState::Enabled,
+                    Some(inspectah_core::types::units::PresetDefault::Disable),
+                )
+                .unwrap(),
+            ],
+            inventory: vec![],
+            drop_ins: vec![],
+            mount_findings: Vec::new(),
+            manual_links: Vec::new(),
+            undetermined_installs: Vec::new(),
+            default_target: None,
+            enabled_on_any_host: Vec::new(),
+        });
+        snap
+    }
+
+    /// An `uploaded` flag is not an upload: only one the export proved
+    /// installs. With the upload proved, the leaf installs from it, so dnf
+    /// resolves its excluded dependency, which keeps its unit and is not
+    /// listed as not carried. With the flag alone, the Containerfile
+    /// renders the leaf as a FIXME and installs nothing, so the dependency
+    /// is not credited as pulled in: its unit is omitted and the
+    /// not-carried block lists it. Both for a repo-less leaf and for a
+    /// repo-enabling leaf demoted for a dropped repo.
+    #[test]
+    fn an_upload_counts_only_when_the_export_proves_it() {
+        struct Case {
+            what: &'static str,
+            snap: InspectionSnapshot,
+            leaf: &'static str,
+            upload: &'static str,
+            dep: &'static str,
+            fixme: &'static str,
+        }
+        let cases = [
+            Case {
+                what: "repo-less leaf",
+                snap: repoless_uploaded_leaf(),
+                leaf: "vendor-tool",
+                upload: "vendor-tool-1.0-1.el9.x86_64.rpm",
+                dep: "libvendor",
+                fixme: "# FIXME: upload the RPM for vendor-tool.x86_64 again in refine",
+            },
+            Case {
+                what: "demoted repo-enabling leaf",
+                snap: demoted_epel_leaf(true),
+                leaf: "epel-release",
+                upload: "epel-release-9-1.el9.x86_64.rpm",
+                dep: "openh264",
+                fixme: "# FIXME: re-include repo epel",
+            },
+        ];
+        for case in &cases {
+            let what = case.what;
+            let unit = format!("{}.service", case.dep);
+            let omitted = format!("# Omitted: {unit} (package '{}' is not carried", case.dep);
+            let listed = format!("#   {}", case.dep);
+            let copy = format!("COPY repoless-packages/{} /tmp/", case.upload);
+
+            // Proved: the leaf installs from its upload.
+            let mut proved = RenderContext::default();
+            let canonical = format!("{}.x86_64", case.leaf);
+            proved.verified_uploads.insert(
+                canonical.clone(),
+                inspectah_core::types::verified_upload::VerifiedUpload {
+                    canonical,
+                    basename: inspectah_core::rpm_filename::StagedName::parse(case.upload)
+                        .expect("a valid basename"),
+                    uploaded_version: None,
+                },
+            );
+            let output = render_containerfile(&case.snap, None, Some(&proved));
+            assert!(output.contains(&copy), "{what}: proved, COPY:\n{output}");
+            assert!(
+                output
+                    .lines()
+                    .any(|l| !l.starts_with('#') && l.contains(&unit)),
+                "{what}: proved, the dependency keeps its unit:\n{output}"
+            );
+            assert!(!output.contains(&omitted), "{what}: proved:\n{output}");
+            assert!(
+                !output.lines().any(|l| l.starts_with(&listed)),
+                "{what}: proved:\n{output}"
+            );
+
+            // The flag alone: a FIXME, and nothing installed.
+            let output = render_containerfile(&case.snap, None, Some(&RenderContext::default()));
+            assert!(output.contains(case.fixme), "{what}: flag only:\n{output}");
+            assert!(!output.contains(&copy), "{what}: flag only:\n{output}");
+            assert!(
+                !output
+                    .lines()
+                    .any(|l| !l.starts_with('#') && l.contains(&unit)),
+                "{what}: flag only, no unit command:\n{output}"
+            );
+            assert!(
+                output.contains(&omitted),
+                "{what}: flag only, the unit is omitted:\n{output}"
+            );
+            assert!(
+                output.lines().any(|l| l.starts_with(&listed)),
+                "{what}: flag only, the dependency is listed as not carried:\n{output}"
+            );
+        }
     }
 
     /// The other half of the double render: a `@commandline` package the
@@ -8117,7 +8289,7 @@ RUN dnf install -y \
     #[test]
     fn tmpfiles_conf_none_when_no_storage() {
         let snap = InspectionSnapshot::new();
-        assert!(render_tmpfiles_conf(&snap).is_none());
+        assert!(render_tmpfiles_conf(&snap, &Default::default()).is_none());
     }
 
     /// A backed directory produces no conf only when the export can
@@ -8139,7 +8311,8 @@ RUN dnf install -y \
         });
 
         // No rpm section: the owner can be neither placed nor ruled out.
-        let content = render_tmpfiles_conf(&snap).expect("unresolved produces a FIXME");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("unresolved produces a FIXME");
         assert!(content.contains("# FIXME: confirm the base image creates /var/log;"));
         assert!(content.contains("#d /var/log :0700 :root :root -"));
         assert!(!content.lines().any(|l| l.starts_with("d /var/log")));
@@ -8149,7 +8322,7 @@ RUN dnf install -y \
             baseline_package_names: Some(vec!["filesystem".into()]),
             ..Default::default()
         });
-        assert!(render_tmpfiles_conf(&snap).is_none());
+        assert!(render_tmpfiles_conf(&snap, &Default::default()).is_none());
     }
 
     /// A directory whose ownership the scan could not read gets a
@@ -8161,7 +8334,7 @@ RUN dnf install -y \
             var_directories: vec![var_dir("/var/lib/myapp", VarDirBacking::Unbacked)],
             ..Default::default()
         });
-        let content = render_tmpfiles_conf(&snap).expect("a create-only line");
+        let content = render_tmpfiles_conf(&snap, &Default::default()).expect("a create-only line");
         assert_eq!(content, "d /var/lib/myapp :0700 :root :root -\n");
     }
 
@@ -8179,7 +8352,8 @@ RUN dnf install -y \
             )],
             ..Default::default()
         });
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert_eq!(content, "d /var/lib/myapp 0755 root root -\n");
     }
 
@@ -8212,7 +8386,8 @@ RUN dnf install -y \
             ..Default::default()
         });
 
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert_eq!(content, "d /var/lib/myapp 0750 myapp myapp -\n");
         // No comment for materialized users — the name is guaranteed
         assert!(!content.contains('#'));
@@ -8235,7 +8410,8 @@ RUN dnf install -y \
             )],
             ..Default::default()
         });
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert_eq!(content, "d /var/lib/someapp 0700 root root -\n");
     }
 
@@ -8253,7 +8429,8 @@ RUN dnf install -y \
             ..Default::default()
         });
 
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert_eq!(content, "d /var/lib/thing 0705 root root -\n");
     }
 
@@ -8269,7 +8446,8 @@ RUN dnf install -y \
             ..Default::default()
         });
 
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert!(content.contains("d /var/lib/sticky 1777 root root -"));
         assert!(content.contains("d /var/lib/sgid 2770 root root -"));
         assert!(content.contains("d /var/lib/tight 0700 root root -"));
@@ -8298,7 +8476,8 @@ RUN dnf install -y \
             ..Default::default()
         });
 
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert_eq!(
             content,
             "d /var/lib/full 0755 root root -\n\
@@ -8360,7 +8539,7 @@ RUN dnf install -y \
         );
         assert!(!output.contains("RUN mkdir"), "no RUN mkdir: {output}");
         assert_eq!(
-            render_tmpfiles_conf(&snap).expect("create-only lines"),
+            render_tmpfiles_conf(&snap, &Default::default()).expect("create-only lines"),
             "d /var/lib/a :0700 :root :root -\nd /var/lib/b :0700 :root :root -\n"
         );
     }
@@ -8390,7 +8569,8 @@ RUN dnf install -y \
                 .any(|l| l.starts_with("RUN ") && l.contains("app;id")),
             "a path with a command separator must not reach a RUN: {output}"
         );
-        let conf = render_tmpfiles_conf(&snap).expect("the refusal lines are content");
+        let conf = render_tmpfiles_conf(&snap, &Default::default())
+            .expect("the refusal lines are content");
         assert!(
             conf.contains("# FIXME: create /var/lib/app;id by hand"),
             "the refusal must name the directory it skipped: {conf}"
@@ -8579,7 +8759,8 @@ RUN dnf install -y \
             ..Default::default()
         });
 
-        let conf = render_tmpfiles_conf(&snap).expect("every directory produces a line");
+        let conf = render_tmpfiles_conf(&snap, &Default::default())
+            .expect("every directory produces a line");
         assert_eq!(
             active_lines(&conf),
             vec![
@@ -8654,7 +8835,8 @@ RUN dnf install -y \
         });
 
         // Neither unit is a config entry or RPM-owned: unresolved.
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         for path in ["/var/log", "/var/cache"] {
             assert!(content.contains(&format!("#d {path} :0700 :root :root -")));
             assert!(
@@ -8683,7 +8865,8 @@ RUN dnf install -y \
                 })
                 .collect(),
         });
-        let content = render_tmpfiles_conf(&snap).expect("should produce content");
+        let content =
+            render_tmpfiles_conf(&snap, &Default::default()).expect("should produce content");
         assert!(!content.contains("/var/log"), "carried dir excluded");
         assert!(!content.contains("/var/cache"), "carried dir excluded");
     }
@@ -8894,7 +9077,7 @@ RUN dnf install -y \
         assert!(!block.is_empty(), "the fixture lists packages");
         assert!(block.iter().all(|l| l.starts_with('#')), "{output}");
 
-        let listed = super::super::not_carried::not_carried_packages(&snap);
+        let listed = super::super::not_carried::not_carried_packages(&snap, &Default::default());
         let installed: Vec<&str> = output
             .lines()
             .filter(|l| !l.starts_with('#'))
@@ -8983,7 +9166,8 @@ RUN dnf install -y \
 
         for (field, mut snap) in cases {
             super::super::not_carried::apply_scan_package_defaults(&mut snap);
-            let listed = super::super::not_carried::not_carried_packages(&snap).len();
+            let listed =
+                super::super::not_carried::not_carried_packages(&snap, &Default::default()).len();
             let output = render_containerfile(&snap, None, None);
             let block = not_carried_block(&output);
 
@@ -9220,7 +9404,7 @@ mod account_block_tests {
         }
 
         fn plan(&self) -> OwnershipPlan {
-            OwnershipPlan::from_snapshot(&self.snap)
+            OwnershipPlan::from_snapshot(&self.snap, &Default::default())
         }
     }
 
@@ -11869,7 +12053,7 @@ mod var_line_tests {
         }
 
         fn conf(&self) -> String {
-            render_tmpfiles_conf(&self.snap).expect("the fragment has lines")
+            render_tmpfiles_conf(&self.snap, &Default::default()).expect("the fragment has lines")
         }
 
         fn render(&self) -> String {
@@ -11877,7 +12061,7 @@ mod var_line_tests {
         }
 
         fn plan(&self) -> OwnershipPlan {
-            OwnershipPlan::from_snapshot(&self.snap)
+            OwnershipPlan::from_snapshot(&self.snap, &Default::default())
         }
     }
 

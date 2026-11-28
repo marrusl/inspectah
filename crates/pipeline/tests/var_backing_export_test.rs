@@ -6,6 +6,7 @@
 //! returns *and* the rendered artifacts.
 
 use inspectah_core::accounts::account_ref;
+use inspectah_core::rpm_filename::StagedName;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::FindingKind;
@@ -20,6 +21,7 @@ use inspectah_core::types::rpm::{
 use inspectah_core::types::storage::{StorageSection, VarDirBacking, VarDirectory};
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
+use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::render::var_dirs::{
     EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing,
 };
@@ -257,7 +259,7 @@ fn provisions_what_the_export_does_not_carry() {
     // Nothing excluded: the unbacked directory is provisioned, the carried
     // one is not.
     let mut snap = base_snapshot();
-    let outcomes = effective_var_backing(&snap);
+    let outcomes = effective_var_backing(&snap, &Default::default());
     assert_eq!(
         outcome_for(&outcomes, "/var/lib/pgsql"),
         &EffectiveBacking::Provision { lost: None }
@@ -280,7 +282,7 @@ fn provisions_what_the_export_does_not_carry() {
     // Exclude the fragment under Configuration Files: the directory it
     // created loses its creator and is provisioned instead.
     set_config_included(&mut snap, "/etc/tmpfiles.d/appone.conf", false);
-    let outcomes = effective_var_backing(&snap);
+    let outcomes = effective_var_backing(&snap, &Default::default());
     assert_eq!(
         outcome_for(&outcomes, "/var/lib/appone/cache"),
         &EffectiveBacking::Provision {
@@ -306,7 +308,7 @@ fn provisions_what_the_export_does_not_carry() {
 
     // Include it again: both the outcome and both artifacts return.
     set_config_included(&mut snap, "/etc/tmpfiles.d/appone.conf", true);
-    let outcomes = effective_var_backing(&snap);
+    let outcomes = effective_var_backing(&snap, &Default::default());
     assert_eq!(
         outcome_for(&outcomes, "/var/lib/appone/cache"),
         &EffectiveBacking::Carried
@@ -345,7 +347,7 @@ fn run_fragments_are_provisioned_whatever_the_config_decision() {
         )],
     });
 
-    let outcomes = effective_var_backing(&snap);
+    let outcomes = effective_var_backing(&snap, &Default::default());
     assert_eq!(
         outcome_for(&outcomes, "/var/cache/runapp"),
         &EffectiveBacking::Provision {
@@ -393,7 +395,10 @@ fn units_follow_their_unit_file_and_rpm_owner() {
     });
 
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/myapp"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("myapp.service".into())
         }
@@ -402,7 +407,10 @@ fn units_follow_their_unit_file_and_rpm_owner() {
 
     set_config_included(&mut snap, "/etc/systemd/system/myapp.service", true);
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/myapp"
+        ),
         &EffectiveBacking::Carried
     );
     assert!(!var_conf(&snap).contains("/var/lib/myapp"));
@@ -427,7 +435,10 @@ fn units_follow_their_unit_file_and_rpm_owner() {
         ..Default::default()
     });
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/myapp"
+        ),
         &EffectiveBacking::Carried
     );
 }
@@ -481,7 +492,10 @@ fn a_vendor_unit_rescues_the_directory_only_when_it_declares_it() {
     });
 
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/myapp"
+        ),
         &EffectiveBacking::Carried
     );
     let conf = var_conf(&snap);
@@ -500,7 +514,10 @@ fn a_vendor_unit_rescues_the_directory_only_when_it_declares_it() {
         ],
     );
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/myapp"
+        ),
         &EffectiveBacking::Carried,
         "the verdict does not depend on the order grep printed the paths in"
     );
@@ -514,7 +531,10 @@ fn a_vendor_unit_rescues_the_directory_only_when_it_declares_it() {
         &["/etc/systemd/system/myapp.service"],
     );
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/myapp"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("myapp.service".into())
         }
@@ -663,7 +683,10 @@ fn only_a_file_directly_in_a_system_unit_directory_survives_an_exclusion() {
             }
         };
         assert_eq!(
-            outcome_for(&effective_var_backing(&snap), "/var/lib/myapp"),
+            outcome_for(
+                &effective_var_backing(&snap, &Default::default()),
+                "/var/lib/myapp"
+            ),
             &want,
             "{owner_path}: {why}"
         );
@@ -822,7 +845,10 @@ fn an_excluded_full_shadow_is_invisible_to_var_backing_evidence() {
         "the excluded shadow is not in the export, so nothing it declares reaches the image"
     );
     assert_ne!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/crondstate"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/crondstate"
+        ),
         &EffectiveBacking::Carried,
         "cronie shipping a same-named unit is not evidence that a unit reaching the \
          image declares /var/lib/crondstate; the only unit that declares it is excluded"
@@ -843,7 +869,10 @@ fn an_excluded_full_shadow_is_invisible_to_var_backing_evidence() {
     let rendered = export(&snap);
     assert!(rendered.crond_shadow_exported);
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/crondstate"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/crondstate"
+        ),
         &EffectiveBacking::Carried
     );
     assert!(
@@ -874,7 +903,10 @@ fn rpm_owned_absent_from_base_and_install_set_is_provisioned() {
     });
 
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/thirdparty"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/thirdparty"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("thirdparty".into())
         }
@@ -912,7 +944,10 @@ fn a_demoted_repo_enabling_package_is_not_in_the_install_set() {
     });
 
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/epelapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/epelapp"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("epel-release".into())
         }
@@ -924,7 +959,10 @@ fn a_demoted_repo_enabling_package_is_not_in_the_install_set() {
     let rpm = snap.rpm.as_mut().expect("rpm");
     rpm.packages_added[0].repo_enabling_from = Vec::new();
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/epelapp"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/epelapp"
+        ),
         &EffectiveBacking::Carried
     );
     assert!(!var_conf(&snap).contains("/var/lib/epelapp"));
@@ -975,14 +1013,20 @@ fn a_disabled_repo_package_is_installed_only_while_its_repo_ships() {
     });
 
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/openh264"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/openh264"
+        ),
         &EffectiveBacking::Carried,
         "it installs from its repo"
     );
 
     snap.rpm.as_mut().expect("rpm").repo_files[0].disposition = FindingKind::excluded();
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/openh264"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/openh264"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("openh264".into())
         },
@@ -1010,7 +1054,10 @@ fn unresolved_renders_a_fixme_and_no_active_line() {
         ..Default::default()
     });
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/vendor"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/vendor"
+        ),
         &EffectiveBacking::Unresolved {
             creator: "/usr/lib/tmpfiles.d/vendor.conf".into(),
             reason: UnresolvedReason::UnownedFragment,
@@ -1081,7 +1128,10 @@ fn unresolved_renders_a_fixme_and_no_active_line() {
         ..Default::default()
     });
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/appone/cache"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/appone/cache"
+        ),
         &EffectiveBacking::Unresolved {
             creator: "/usr/lib/tmpfiles.d/appone.conf".into(),
             reason: UnresolvedReason::BaseUnknown,
@@ -1116,7 +1166,10 @@ fn unresolved_renders_a_fixme_and_no_active_line() {
         ..Default::default()
     });
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/appone"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/appone"
+        ),
         &EffectiveBacking::Unresolved {
             creator: "appone".into(),
             reason: UnresolvedReason::BaseUnknown,
@@ -1163,7 +1216,10 @@ fn provisioned_not_unresolved_and_carried_cases() {
         ..Default::default()
     });
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/appone/cache"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/appone/cache"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("/usr/lib/tmpfiles.d/appone.conf".into())
         }
@@ -1184,7 +1240,10 @@ fn provisioned_not_unresolved_and_carried_cases() {
         rpm.packages_added[0].disposition = FindingKind::included();
         rpm.baseline_package_names = baseline.clone();
         assert_eq!(
-            outcome_for(&effective_var_backing(&snap), "/var/lib/appone/cache"),
+            outcome_for(
+                &effective_var_backing(&snap, &Default::default()),
+                "/var/lib/appone/cache"
+            ),
             &EffectiveBacking::Carried,
             "baseline {baseline:?}"
         );
@@ -1218,7 +1277,10 @@ fn etc_fragments_follow_the_config_decision_never_the_provider() {
                     }
                 };
                 assert_eq!(
-                    outcome_for(&effective_var_backing(&snap), "/var/lib/appone/cache"),
+                    outcome_for(
+                        &effective_var_backing(&snap, &Default::default()),
+                        "/var/lib/appone/cache"
+                    ),
                     &expected,
                     "included={included} provider_included={provider_included} \
                      baseline={baseline:?}"
@@ -1290,7 +1352,7 @@ fn absent_sections_follow_the_table_rather_than_panicking() {
     assert!(snap.config.is_none());
     assert!(snap.rpm.is_none());
 
-    let outcomes = effective_var_backing(&snap);
+    let outcomes = effective_var_backing(&snap, &Default::default());
     assert_eq!(
         outcome_for(&outcomes, "/var/lib/etcfrag"),
         &EffectiveBacking::Provision {
@@ -1412,7 +1474,7 @@ fn a_carryable_backed_verdict_beats_another_hosts_unbacked() {
         inspectah_core::aggregate::merge_snapshots(vec![backed, unbacked], None, None)
             .expect("merge");
 
-    let outcomes = effective_var_backing(&merged);
+    let outcomes = effective_var_backing(&merged, &Default::default());
     assert_eq!(
         outcome_for(&outcomes, "/var/lib/shared"),
         &EffectiveBacking::Carried
@@ -1443,7 +1505,7 @@ fn a_run_fragment_does_not_beat_another_hosts_unbacked() {
         inspectah_core::aggregate::merge_snapshots(vec![backed, unbacked], None, None)
             .expect("merge");
 
-    let outcomes = effective_var_backing(&merged);
+    let outcomes = effective_var_backing(&merged, &Default::default());
     let outcome = outcomes
         .iter()
         .find(|o| o.path == "/var/lib/shared")
@@ -1601,7 +1663,10 @@ fn an_excluded_dependency_an_included_leaf_pulls_in_is_carried_on_both_paths() {
         ("refine", refine_path(auto_packages_snapshot())),
     ] {
         assert_eq!(
-            outcome_for(&effective_var_backing(&snap), "/var/lib/nginx"),
+            outcome_for(
+                &effective_var_backing(&snap, &Default::default()),
+                "/var/lib/nginx"
+            ),
             &EffectiveBacking::Carried,
             "{label}: dnf installs nginx-core with nginx"
         );
@@ -1615,7 +1680,7 @@ fn an_excluded_dependency_an_included_leaf_pulls_in_is_carried_on_both_paths() {
 #[test]
 fn a_directory_an_unneeded_package_owns_is_not_carried_on_the_scan_path() {
     let snap = scan_path(auto_packages_snapshot());
-    let outcomes = effective_var_backing(&snap);
+    let outcomes = effective_var_backing(&snap, &Default::default());
     for (path, owner) in [
         ("/var/lib/rsyslog", "rsyslog"),
         ("/var/log/audit", "audit"),
@@ -1654,33 +1719,52 @@ fn the_tmpfiles_fragment_does_not_call_a_pulled_in_creator_not_carried() {
 /// directory its excluded dependency owns is still provisioned. Before,
 /// any included leaf credited its dependencies, and a manual-only leaf
 /// left the directory with no creator and no provisioning. A leaf the
-/// export installs, on any route, still carries it.
+/// export installs, on any route, still carries it; an upload installs
+/// only when the export proved it, and the `uploaded` flag alone, which
+/// refine sets with `repoless_cached`, installs nothing.
 #[test]
 fn only_a_leaf_the_export_installs_carries_its_dependency_directories() {
     fn repoless(pkg: &mut PackageEntry) {
         pkg.source_repo = "@commandline".into();
         pkg.repoless_annotation = "No repo source".into();
     }
+    fn uploaded(pkg: &mut PackageEntry) {
+        pkg.uploaded = true;
+        pkg.repoless_cached = true;
+    }
     type Leaf = fn(&mut PackageEntry);
-    let cases: [(&str, Leaf, bool); 6] = [
-        ("installable by name", |_| {}, true),
+    // `(leaf, how it is made, its upload is proved, the directory is
+    // carried)`.
+    let cases: [(&str, Leaf, bool, bool); 8] = [
+        ("installable by name", |_| {}, false, true),
         (
             "repo-less with a cached RPM",
             |pkg| {
                 repoless(pkg);
                 pkg.repoless_cached = true;
             },
+            false,
             true,
         ),
         (
-            "repo-less with an uploaded RPM",
+            "repo-less with a proved upload",
             |pkg| {
                 repoless(pkg);
-                pkg.uploaded = true;
+                uploaded(pkg);
             },
             true,
+            true,
         ),
-        ("repo-less with no RPM (MANUAL)", repoless, false),
+        (
+            "repo-less with the uploaded flag and no proved upload",
+            |pkg| {
+                repoless(pkg);
+                uploaded(pkg);
+            },
+            false,
+            false,
+        ),
+        ("repo-less with no RPM (MANUAL)", repoless, false, false),
         (
             "repo-enabling, serving repo dropped (FIXME)",
             |pkg| {
@@ -1688,19 +1772,31 @@ fn only_a_leaf_the_export_installs_carries_its_dependency_directories() {
                 pkg.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
             },
             false,
+            false,
         ),
         (
-            "repo-enabling, serving repo dropped, uploaded",
+            "repo-enabling, serving repo dropped, with a proved upload",
             |pkg| {
                 repoless(pkg);
                 pkg.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
-                pkg.uploaded = true;
+                uploaded(pkg);
             },
             true,
+            true,
+        ),
+        (
+            "repo-enabling, serving repo dropped, the uploaded flag and no proved upload",
+            |pkg| {
+                repoless(pkg);
+                pkg.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
+                uploaded(pkg);
+            },
+            false,
+            false,
         ),
     ];
 
-    for (leaf_kind, make_leaf, carried) in cases {
+    for (leaf_kind, make_leaf, proved, carried) in cases {
         let mut snap = refine_path(auto_packages_snapshot());
         let rpm = snap.rpm.as_mut().expect("rpm");
         make_leaf(
@@ -1709,8 +1805,33 @@ fn only_a_leaf_the_export_installs_carries_its_dependency_directories() {
                 .find(|pkg| pkg.name == "nginx")
                 .expect("nginx"),
         );
-        let outcome = outcome_for(&effective_var_backing(&snap), "/var/lib/nginx").clone();
-        if carried {
+        let nginx = snap
+            .rpm
+            .as_ref()
+            .and_then(|rpm| rpm.packages_added.iter().find(|pkg| pkg.name == "nginx"))
+            .expect("nginx");
+        let uploads: VerifiedUploads = if proved {
+            let id = format!("{}.{}", nginx.name, nginx.arch);
+            let basename = format!(
+                "{}-{}-{}.{}.rpm",
+                nginx.name, nginx.version, nginx.release, nginx.arch
+            );
+            let upload = VerifiedUpload {
+                canonical: id.clone(),
+                basename: StagedName::parse(&basename).expect("a valid basename"),
+                uploaded_version: None,
+            };
+            [(id, upload)].into()
+        } else {
+            VerifiedUploads::new()
+        };
+        let outcome =
+            outcome_for(&effective_var_backing(&snap, &uploads), "/var/lib/nginx").clone();
+        if proved {
+            // The scan export behind `var_conf` proves no upload, so only
+            // the backing is asked.
+            assert_eq!(outcome, EffectiveBacking::Carried, "{leaf_kind}");
+        } else if carried {
             assert_eq!(outcome, EffectiveBacking::Carried, "{leaf_kind}");
             assert!(
                 !var_conf(&snap).contains("d /var/lib/nginx "),
@@ -1747,7 +1868,10 @@ fn a_demoted_repo_enabling_dependency_is_not_carried_by_being_pulled_in() {
     core.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
 
     assert_eq!(
-        outcome_for(&effective_var_backing(&snap), "/var/lib/nginx"),
+        outcome_for(
+            &effective_var_backing(&snap, &Default::default()),
+            "/var/lib/nginx"
+        ),
         &EffectiveBacking::Provision {
             lost: Some("/usr/lib/tmpfiles.d/nginx.conf".into())
         }

@@ -1,3 +1,4 @@
+use inspectah_core::rpm_filename::StagedName;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::aggregate::AggregateSnapshotMeta;
@@ -7,6 +8,7 @@ use inspectah_core::types::units::{
     AdvisoryUnit, AlsoMember, CarriedUnit, MountUnitFinding, PresetDefault, SystemdDropIn,
     UnitAction, UnitFragment, UnitName, UnitSection, UnitState, UnitStateChange, UnitSubject,
 };
+use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::render::comment::LINE_TERMINATORS;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::containerfile::render_containerfile;
@@ -44,7 +46,7 @@ struct Omission {
 /// `plan_units` for `snap` against the files its own export stages, and
 /// the section's lines.
 fn render(snap: &InspectionSnapshot) -> Rendered {
-    let plan = plan_units(snap, &staged_writes(snap));
+    let plan = plan_units(snap, &staged_writes(snap), &Default::default());
     Rendered {
         lines: unit_state_lines(&plan),
         omissions: plan
@@ -1201,10 +1203,11 @@ fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
         )],
     );
     apply_scan_package_defaults(&mut snap);
-    let listed: Vec<String> = inspectah_pipeline::render::not_carried::not_carried_packages(&snap)
-        .iter()
-        .map(|p| format!("{}.{}", p.name, p.arch))
-        .collect();
+    let listed: Vec<String> =
+        inspectah_pipeline::render::not_carried::not_carried_packages(&snap, &Default::default())
+            .iter()
+            .map(|p| format!("{}.{}", p.name, p.arch))
+            .collect();
     assert_eq!(
         listed,
         vec!["foo.i686".to_string()],
@@ -1493,63 +1496,111 @@ const REPOLESS_NOTE: &str = "No repo source";
 /// An included leaf the export renders as a manual step is never
 /// installed, so dnf never resolves its dependencies: they are not pulled
 /// in. A leaf the export does install, on whatever route, pulls them in.
+/// An upload installs only when the export proved it: the `uploaded` flag
+/// alone renders a FIXME to upload it again, whether or not
+/// `repoless_cached` is set with it, as refine sets it.
 #[test]
 fn only_a_leaf_the_export_installs_pulls_in_its_dependencies() {
     fn repoless(pkg: &mut PackageEntry) {
         pkg.source_repo = "@commandline".into();
         pkg.repoless_annotation = REPOLESS_NOTE.into();
     }
+    fn uploaded(pkg: &mut PackageEntry) {
+        pkg.uploaded = true;
+        pkg.repoless_cached = true;
+        pkg.cache_path = Some("/staging/vendor-app-1-1.el9.x86_64.rpm".into());
+    }
+    fn repo_enabling(pkg: &mut PackageEntry) {
+        pkg.source_repo = "@commandline".into();
+        pkg.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
+    }
     type Root = fn(&mut PackageEntry);
-    let cases: [(&str, Root, bool); 8] = [
-        ("installable by name", |_| {}, true),
+    // `(root, how it is made, its upload is proved, it pulls in)`.
+    let cases: [(&str, Root, bool, bool); 11] = [
+        ("installable by name", |_| {}, false, true),
         (
             "repo-less with a cached RPM",
             |pkg| {
                 repoless(pkg);
                 pkg.repoless_cached = true;
             },
+            false,
             true,
         ),
         (
-            "repo-less with an uploaded RPM",
+            "repo-less with a proved upload",
             |pkg| {
                 repoless(pkg);
-                pkg.uploaded = true;
+                uploaded(pkg);
             },
             true,
+            true,
         ),
-        ("repo-less with no RPM (MANUAL)", repoless, false),
+        (
+            "repo-less with the uploaded flag and no proved upload (FIXME)",
+            |pkg| {
+                repoless(pkg);
+                uploaded(pkg);
+            },
+            false,
+            false,
+        ),
+        ("repo-less with no RPM (MANUAL)", repoless, false, false),
         (
             "installed from a local file, no repo (TODO)",
             |pkg| pkg.state = PackageState::LocalInstall,
             false,
-        ),
-        (
-            "repo-enabling, serving repo dropped (FIXME)",
-            |pkg| {
-                pkg.source_repo = "@commandline".into();
-                pkg.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
-            },
             false,
         ),
         (
-            "repo-enabling, serving repo dropped, uploaded",
+            "repo-enabling, serving repo dropped (FIXME)",
+            repo_enabling,
+            false,
+            false,
+        ),
+        (
+            "repo-enabling, serving repo dropped, with a proved upload",
             |pkg| {
-                pkg.source_repo = "@commandline".into();
-                pkg.repo_enabling_from = vec![inspectah_core::types::repo::RepoId::new("epel")];
+                repo_enabling(pkg);
                 pkg.repoless_annotation = REPOLESS_NOTE.into();
-                pkg.uploaded = true;
+                uploaded(pkg);
             },
             true,
+            true,
+        ),
+        (
+            "repo-enabling, serving repo dropped, the uploaded flag and no proved upload",
+            |pkg| {
+                repo_enabling(pkg);
+                pkg.repoless_annotation = REPOLESS_NOTE.into();
+                uploaded(pkg);
+            },
+            false,
+            false,
+        ),
+        (
+            "repo-enabling, serving repo dropped, the bare flag only",
+            |pkg| {
+                repo_enabling(pkg);
+                pkg.uploaded = true;
+            },
+            false,
+            false,
         ),
         (
             "excluded",
             |pkg| pkg.disposition = FindingKind::excluded(),
             false,
+            false,
         ),
     ];
 
-    for (root_kind, make_root, pulls_in) in cases {
+    let upload = VerifiedUpload {
+        canonical: "vendor-app.x86_64".into(),
+        basename: StagedName::parse("vendor-app-1-1.el9.x86_64.rpm").expect("a valid basename"),
+        uploaded_version: None,
+    };
+    for (root_kind, make_root, proved, pulls_in) in cases {
         let mut root = added("vendor-app", "x86_64", FindingKind::included());
         make_root(&mut root);
         let rpm = RpmSection {
@@ -1563,8 +1614,14 @@ fn only_a_leaf_the_export_installs_pulls_in_its_dependencies() {
             rpm: Some(rpm),
             ..Default::default()
         };
+        let uploads: VerifiedUploads = if proved {
+            [(upload.canonical.clone(), upload.clone())].into()
+        } else {
+            VerifiedUploads::new()
+        };
         assert_eq!(
-            pulled_in_by_included(&snap, &InstallRepos::default()).contains("vendor-lib.x86_64"),
+            pulled_in_by_included(&snap, &InstallRepos::of(&snap, &uploads))
+                .contains("vendor-lib.x86_64"),
             pulls_in,
             "{root_kind}"
         );
@@ -1598,7 +1655,7 @@ fn a_dependency_of_a_manual_only_leaf_is_not_carried() {
     );
     apply_scan_package_defaults(&mut snap);
 
-    let listed: Vec<String> = not_carried_packages(&snap)
+    let listed: Vec<String> = not_carried_packages(&snap, &Default::default())
         .into_iter()
         .map(|pkg| pkg.name)
         .collect();
@@ -1907,7 +1964,7 @@ fn t15_a_withheld_unit_file_declines_its_enable() {
         ),
     ] {
         let snap = units_snapshot(vec![worker()], files);
-        let plan = plan_units(&snap, &staged_writes(&snap));
+        let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
         assert!(plan.planned.is_empty(), "{label}: {:?}", plan.planned);
         assert_eq!(plan.declined.len(), 1, "{label}");
         assert_eq!(plan.declined[0].0.as_str(), "worker.service", "{label}");
@@ -1951,7 +2008,7 @@ fn rule_5_reads_a_path_spelled_two_ways_as_one_file() {
         ],
         vec![(ODD_LOCAL, "[Unit]\n"), (ODD_VENDOR, "[Unit]\n")],
     );
-    let plan = plan_units(&snap, &staged_writes(&snap));
+    let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
     let planned: Vec<&str> = plan.planned.iter().map(|u| u.name().as_str()).collect();
     assert_eq!(planned, ["app.service"]);
     assert_eq!(
@@ -2055,7 +2112,7 @@ fn a_staged_shadow_needs_no_package_under_any_presence_reason() {
         ),
     ];
     for (label, snap, reason) in cases {
-        let plan = plan_units(&snap, &staged_writes(&snap));
+        let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
         let planned: Vec<&str> = plan.planned.iter().map(|u| u.name().as_str()).collect();
         assert_eq!(planned, ["shadow.service"], "{label}");
         assert_eq!(
@@ -2156,7 +2213,7 @@ fn owned(unit: &str, owner: &str) -> UnitFragment {
 /// The plan's declined entries as `(unit, action, reason)` strings and
 /// reasons, for exact comparison.
 fn declined_of(snap: &InspectionSnapshot) -> Vec<(String, UnitAction, OmissionReason)> {
-    plan_units(snap, &staged_writes(snap))
+    plan_units(snap, &staged_writes(snap), &Default::default())
         .declined
         .into_iter()
         .map(|(name, action, reason)| (name.as_str().to_owned(), action, reason))
@@ -2524,7 +2581,7 @@ fn row_collision(name: &str) -> OmissionReason {
 
 /// The generated requests the plan declined, by unit and reason.
 fn generated_declined_of(snap: &InspectionSnapshot) -> Vec<(String, OmissionReason)> {
-    plan_units(snap, &staged_writes(snap))
+    plan_units(snap, &staged_writes(snap), &Default::default())
         .generated_declined
         .into_iter()
         .map(|d| (d.unit.as_str().to_owned(), d.reason))
@@ -2600,7 +2657,7 @@ fn a_masked_unit_withholds_a_generated_unit_of_its_name() {
     );
     assert!(generated_declined_of(&released).is_empty());
     assert!(
-        plan_units(&released, &staged_writes(&released))
+        plan_units(&released, &staged_writes(&released), &Default::default())
             .scheduled
             .iter()
             .any(|p| p.name().as_str() == UNIT),
@@ -3491,7 +3548,11 @@ fn an_advisory_alone_makes_a_comment_only_unit_state_section() {
             var_symlink_line("/srv"),
         ]
     );
-    assert!(plan_units(&snap, &staged_writes(&snap)).planned.is_empty());
+    assert!(
+        plan_units(&snap, &staged_writes(&snap), &Default::default())
+            .planned
+            .is_empty()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -3524,7 +3585,7 @@ fn an_excluded_runtime_updater_is_named_in_an_omitted_line() {
         ),
     ] {
         let snap = units_snapshot(vec![row(unit, state, false)], vec![]);
-        let plan = plan_units(&snap, &staged_writes(&snap));
+        let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
         assert!(plan.planned.is_empty(), "{unit}");
         assert!(plan.declined.is_empty(), "{unit}: not a declined command");
         assert_eq!(unit_state_lines(&plan), [omitted(unit)], "{unit}");
@@ -3835,7 +3896,7 @@ fn with_install_files(
 
 /// Whether the plan carries `unit`, or the reason it declines it.
 fn rule_5_outcome(snap: &InspectionSnapshot, unit: &str) -> Result<(), OmissionReason> {
-    let plan = plan_units(snap, &staged_writes(snap));
+    let plan = plan_units(snap, &staged_writes(snap), &Default::default());
     if plan.planned.iter().any(|u| u.name().as_str() == unit) {
         return Ok(());
     }
@@ -4199,7 +4260,9 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
             gap,
         })
     };
-    let notes = |snap: &InspectionSnapshot| plan_units(snap, &staged_writes(snap)).instance_notes;
+    let notes = |snap: &InspectionSnapshot| {
+        plan_units(snap, &staged_writes(snap), &Default::default()).instance_notes
+    };
 
     let clean = units_snapshot(
         vec![instance(&[CONF], UnitState::Enabled)],
@@ -4470,7 +4533,8 @@ fn a_carried_instance_with_data_paths_has_one_data_advisory() {
         change.data_paths = data.iter().map(|p| (*p).to_owned()).collect();
         change
     };
-    let plan_of = |snap: &InspectionSnapshot| plan_units(snap, &staged_writes(snap));
+    let plan_of =
+        |snap: &InspectionSnapshot| plan_units(snap, &staged_writes(snap), &Default::default());
     let sentence = "w@a.service keeps data under /var/lib/w/a and /var/lib/w/b. The image does \
                     not carry them, and the carried enable may start the unit on first boot. Put \
                     the data in place before that boot, or the unit starts without it.";

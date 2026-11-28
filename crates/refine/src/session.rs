@@ -1160,10 +1160,9 @@ impl RefineSession {
         // package takes an upload when its route is not an install by name.
         let projected = self.snapshot_projected();
         let rpm = projected.rpm.as_ref()?;
-        let no_uploads = VerifiedUploads::new();
-        let repos = InstallRepos::of(&projected);
-        let takes_upload =
-            |pkg: &PackageEntry| route_for(rpm, &repos, pkg, &no_uploads) != PackageRoute::ByName;
+        // The route before this upload: none is proved yet.
+        let repos = InstallRepos::of(&projected, &VerifiedUploads::new());
+        let takes_upload = |pkg: &PackageEntry| route_for(rpm, &repos, pkg) != PackageRoute::ByName;
 
         // Try exact NEVRA match first (backwards compat)
         for pkg in &rpm.packages_added {
@@ -3798,6 +3797,15 @@ impl RefineSession {
 
     fn recompute_view(&mut self) {
         let projected = self.project_snapshot();
+        // Every part of the view that asks what the image installs reads
+        // the uploads the export would prove, so the view, the preview
+        // and the export cannot disagree about an upload. The verification
+        // is the export's, minus the copy; its handles are dropped with
+        // `proved` on the next line.
+        let (proved, _warnings) =
+            prove_staged_uploads(self.upload_dir_canon.as_deref(), &projected);
+        let verified = verified_uploads(&proved);
+        drop(proved);
         let mut all_packages = classify_packages(&projected);
         let mut config_files = classify_configs(&projected);
         // Machine-state rows are decided in the view's own list, never as
@@ -4008,7 +4016,7 @@ impl RefineSession {
                 // one held on a lost repo that the operator included is:
                 // the export names it then.
                 let unit_owners =
-                    named_unit_owners(&projected, &self.packages_included_explicitly());
+                    named_unit_owners(&projected, &verified, &self.packages_included_explicitly());
 
                 // Ungrouped group members must bypass the leaf filter so they
                 // appear as individual packages after ungrouping. Without this,
@@ -4201,14 +4209,11 @@ impl RefineSession {
             group_states.insert(group.name.clone(), derive_group_state(&ctx));
         }
 
-        // The preview runs the same verification the export runs, minus
-        // the copy, so the two cannot disagree about which packages get a
-        // `COPY`. The handles are dropped with `proved` on the next line.
-        let (proved, _warnings) =
-            prove_staged_uploads(self.upload_dir_canon.as_deref(), &projected);
+        // The preview renders from the uploads proved above, so it and
+        // the export cannot disagree about which packages get a `COPY`.
         self.cached_render_context = Some(RenderContext {
             group_states,
-            verified_uploads: verified_uploads(&proved),
+            verified_uploads: verified,
             operator_includes: self.packages_included_explicitly(),
             excluded_repos: self.excluded_sections_at(&projected).into_iter().collect(),
         });
@@ -4292,8 +4297,15 @@ impl RefineSession {
     /// cached: the value changes with every mutation, and a cache here
     /// is what let a Kernel & Boot row keep reporting an include state
     /// the export had already dropped.
+    ///
+    /// What installs from an upload is read from the uploads the view
+    /// proved ([`RefineSession::render_context`]), as the export reads its
+    /// own.
     pub fn reference(&self) -> crate::projection::ReferenceProjection {
-        crate::projection::project_reference(&self.snapshot_projected())
+        crate::projection::project_reference(
+            &self.snapshot_projected(),
+            &self.render_context().verified_uploads,
+        )
     }
 }
 
@@ -4456,7 +4468,7 @@ fn extract_payload_dirs_with_budget(
     // Only the repo-less route copies a cached RPM. A package that installs
     // from its host-disabled repo has no `COPY` naming the file, so it is
     // not extracted, whatever the source tarball holds.
-    let repos = InstallRepos::of(snap);
+    let repos = InstallRepos::of(snap, verified);
     let included_repoless: HashSet<String> = snap
         .rpm
         .as_ref()
@@ -4464,7 +4476,7 @@ fn extract_payload_dirs_with_budget(
             r.packages_added
                 .iter()
                 .filter(|p| p.disposition.is_included() && p.repoless_cached && !p.uploaded)
-                .filter(|p| route_for(r, &repos, p, verified) == PackageRoute::Repoless)
+                .filter(|p| route_for(r, &repos, p) == PackageRoute::Repoless)
                 .map(|p| format!("{}-{}-{}.{}.rpm", p.name, p.version, p.release, p.arch))
                 .filter(|n| inspectah_core::rpm_filename::validate_staged_name(n).is_ok())
                 .collect()
@@ -5002,6 +5014,15 @@ pub fn render_refine_export(
     let tempdir = tempfile::tempdir().map_err(|e| RefineError::TarballError(e.to_string()))?;
     let out = tempdir.path();
 
+    // Prove the staged uploads before anything is written, so every
+    // writer below that asks what the image installs (the /var fragment,
+    // the payload extraction, the upload copy, the reports and the
+    // Containerfile) reads the same verified set. A package whose upload
+    // cannot be proved is demoted to a FIXME and a warning rather than
+    // exported, and counts as not installed everywhere.
+    let (proved, mut warnings) = prove_staged_uploads(upload_dir_canon, snap);
+    let verified = verified_uploads(&proved);
+
     // 1. Materialize config tree FIRST -- gives us materialized_roots,
     //    the renderer's single source of truth for COPY lines.
     let materialized_roots = inspectah_pipeline::render::configtree::write_config_tree(snap, out)
@@ -5014,7 +5035,7 @@ pub fn render_refine_export(
     // 2a. Stage the /var provisioning fragment, before the Containerfile
     //     is rendered: its Storage block COPYs this member on the same
     //     condition the writer produces it under.
-    inspectah_pipeline::render::write_tmpfiles_conf(snap, out)
+    inspectah_pipeline::render::write_tmpfiles_conf(snap, out, &verified)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
     // 2b. User artifacts (conditional — only when users_groups has data)
@@ -5038,19 +5059,11 @@ pub fn render_refine_export(
     inspectah_pipeline::render::language_packages::write_language_package_manifests(snap, out)
         .map_err(|e| RefineError::RenderFailed(e.to_string()))?;
 
-    // Prove the staged uploads before anything is written, so the payload
-    // extraction and the upload copy route each package with the same
-    // verified set the Containerfile renders from. A package whose upload
-    // cannot be proved is demoted to a FIXME and a warning rather than
-    // exported.
-    let (proved, mut warnings) = prove_staged_uploads(upload_dir_canon, snap);
-    let verified = verified_uploads(&proved);
-
     // The not-carried notice reads the same list the Containerfile's
     // `# Not carried` block and the audit table render, so all three name
     // the same packages. It leads the warnings: there is at most one, and
     // the header's cap then never drops it behind a run of failures.
-    let not_carried = not_carried_notice(snap);
+    let not_carried = not_carried_notice(snap, &verified);
     let leading = usize::from(not_carried.is_some());
     if let Some(notice) = not_carried {
         warnings.insert(0, notice);
@@ -5094,7 +5107,7 @@ pub fn render_refine_export(
     // The ownership notice (§ 5.8), from the plan the Containerfile's
     // ownership lines and the staged modes come from, follows it: its
     // counts and the after-deployment text, two entries at most.
-    let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap);
+    let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap, &verified);
     for (i, notice) in inspectah_pipeline::render::ownership_notice::export_warnings(&plan)
         .into_iter()
         .enumerate()
@@ -5231,7 +5244,7 @@ pub fn render_refine_export(
     std::fs::write(out.join("Containerfile"), containerfile)?;
 
     // 4. audit-report.md
-    let audit = inspectah_pipeline::render::audit::render_audit(snap);
+    let audit = inspectah_pipeline::render::audit::render_audit(snap, &ctx.verified_uploads);
     std::fs::write(out.join("audit-report.md"), audit)?;
 
     // 4b. secrets-review.md: the same renderer as the scan's export, so

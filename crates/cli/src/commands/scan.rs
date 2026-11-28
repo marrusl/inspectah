@@ -43,6 +43,7 @@ use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::system::SourceSystem;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::collect::{collect_shared, finish_ownership};
 use inspectah_pipeline::orchestrate::finish_scan;
 use inspectah_pipeline::redaction::engine::{RedactOptions, redact, redact_unmanaged_link_targets};
@@ -1010,7 +1011,9 @@ fn print_export_notices(
 ) {
     // Stderr is where a write failure would be reported, so there is
     // nowhere left to report one: each write's result is dropped.
-    if let Some(notice) = not_carried_notice(snapshot) {
+    // A scan stages no upload, so it proves none.
+    let no_uploads = VerifiedUploads::new();
+    if let Some(notice) = not_carried_notice(snapshot, &no_uploads) {
         let _ = writeln!(stderr, "{notice}");
     }
     if let Some(notice) =
@@ -1021,7 +1024,7 @@ fn print_export_notices(
     // The ownership notice's counts, from the plan the export renders
     // (spec § 5.8); the audit report lists each row.
     if let Some(notice) =
-        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snapshot)
+        inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snapshot, &no_uploads)
             .export_notice()
     {
         let _ = writeln!(stderr, "{notice}");

@@ -365,7 +365,7 @@ fn failed_section_excluded_from_containerfile() {
 #[test]
 fn failed_section_appears_in_audit_with_explanation() {
     let snap = snapshot_with_failed_services();
-    let md = audit::render_audit(&snap);
+    let md = audit::render_audit(&snap, &Default::default());
 
     // Must contain the Incomplete Sections heading
     assert!(

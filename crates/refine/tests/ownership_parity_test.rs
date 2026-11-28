@@ -116,7 +116,7 @@ fn ownership_parity_every_matrix_snapshot() {
                 staged_modes(&cli),
                 "{name}: the staged modes differ"
             );
-            let notice = OwnershipPlan::from_snapshot(&built.snapshot)
+            let notice = OwnershipPlan::from_snapshot(&built.snapshot, &Default::default())
                 .export_notice()
                 .expect("every matrix plan has notes");
             assert_eq!(

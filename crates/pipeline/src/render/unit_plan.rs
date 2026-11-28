@@ -126,28 +126,36 @@ pub fn is_package_installable(pkg: &PackageEntry) -> bool {
 ///
 /// It must be included, and then: a package installed by name must be
 /// installable ([`is_package_installable`]), one from a host-disabled repo
-/// always is, and a repo-less one only when the export carries its RPM (an
-/// upload, taken on `uploaded` since no uploads are proved here, or a
-/// cached RPM). A repo-enabling package whose serving repo the export
-/// dropped is demoted to a FIXME and not installed, unless it was
-/// uploaded: the Containerfile then installs it from the upload in the
-/// repo-less block, as it does any uploaded repo-less package. An
-/// included package that fails this renders as a manual step only: a
-/// `# TODO`, `# MANUAL` or `# FIXME` comment.
+/// always is, one with an upload the export proved always is, and any
+/// other repo-less one only when the scan cached its RPM. A repo-enabling
+/// package whose serving repo the export dropped is demoted to a FIXME
+/// and not installed, unless its upload is proved: the Containerfile then
+/// installs it from the upload in the repo-less block, as it does any
+/// uploaded repo-less package.
+///
+/// The `uploaded` flag proves nothing (`repos` carries what does,
+/// [`InstallRepos::of`]). With the flag set and no proved upload, the
+/// repo-less block renders a FIXME to upload the RPM again and installs
+/// nothing, whether or not `repoless_cached` is also set, which refine
+/// sets with every upload. An included package that fails this renders as
+/// a manual step only: a `# TODO`, `# MANUAL` or `# FIXME` comment.
 pub(crate) fn installs_on_its_own_route(
     rpm: &RpmSection,
     repos: &InstallRepos,
     pkg: &PackageEntry,
 ) -> bool {
+    let route = route_for(rpm, repos, pkg);
     pkg.disposition.is_included()
-        && match route_for(rpm, repos, pkg, &VerifiedUploads::new()) {
+        && match route {
             PackageRoute::ByName => is_package_installable(pkg),
-            PackageRoute::DisabledRepo(_) => true,
-            PackageRoute::Upload(_) | PackageRoute::Repoless => pkg.uploaded || pkg.repoless_cached,
+            PackageRoute::DisabledRepo(_) | PackageRoute::Upload(_) => true,
+            // `plan_repoless`: the cached RPM, unless an unproved upload
+            // displaced it.
+            PackageRoute::Repoless => pkg.repoless_cached && !pkg.uploaded,
             // Demoted to a FIXME, and installed only from an upload.
-            PackageRoute::LostRepo(_) => pkg.uploaded,
+            PackageRoute::LostRepo(_) => false,
         }
-        && (pkg.uploaded
+        && (matches!(route, PackageRoute::Upload(_))
             || !matches!(
                 repo_enabling_export(rpm, repos, pkg),
                 RepoEnablingExport::Lost
@@ -192,7 +200,7 @@ enum Reach {
 /// auto package an operator included by hand alike. An included root the
 /// export renders as a manual step (no repo serves it and no RPM is
 /// carried, or a repo-enabling package demoted for a dropped repo with no
-/// upload) is never installed by the image, so dnf never resolves its
+/// proved upload) is never installed by the image, so dnf never resolves its
 /// dependencies either. A root's closure is its `dep_closures` entry, or,
 /// in a snapshot without closures, its `leaf_dep_tree` entry
 /// (`closure_of`).
@@ -261,7 +269,7 @@ pub(crate) fn pulled_in_by_default_roots(
         return std::collections::HashSet::new();
     };
     let mut pulled_in = pulled_in_by_installed_leaves_reaching(rpm, repos, Reach::Possible);
-    let owners = default_carried_unit_owners(snap);
+    let owners = default_carried_unit_owners(snap, repos.uploads());
     for pkg in &rpm.packages_added {
         let id = format!("{}.{}", pkg.name, pkg.arch);
         if owners.contains(&id) && installs_on_its_own_route(rpm, repos, pkg) {
@@ -440,10 +448,7 @@ pub(crate) fn export_installs(snap: &InspectionSnapshot, repos: &InstallRepos) -
         .filter(|pkg| {
             leaf_pulled.contains(&id_of(pkg))
                 && is_package_installable(pkg)
-                && matches!(
-                    route_for(rpm, repos, pkg, &VerifiedUploads::new()),
-                    PackageRoute::DisabledRepo(_)
-                )
+                && matches!(route_for(rpm, repos, pkg), PackageRoute::DisabledRepo(_))
         })
         .map(id_of)
         .collect();
@@ -485,7 +490,7 @@ impl InstallLineSelection {
                 .leaf_packages
                 .as_ref()
                 .map(|leaves| leaves.iter().cloned().collect()),
-            owners: default_carried_unit_owners(snap),
+            owners: default_carried_unit_owners(snap, repos.uploads()),
             leaf_pulled_in: pulled_in_by_installed_leaves(rpm, repos),
         }
     }
@@ -509,7 +514,7 @@ fn named_on_install_line(
     id: &str,
     selection: &InstallLineSelection,
 ) -> bool {
-    match route_for(rpm, repos, pkg, &VerifiedUploads::new()) {
+    match route_for(rpm, repos, pkg) {
         PackageRoute::Upload(_) | PackageRoute::Repoless | PackageRoute::LostRepo(_) => true,
         PackageRoute::ByName | PackageRoute::DisabledRepo(_) => {
             pkg.locked
@@ -3218,8 +3223,8 @@ struct Presence<'a> {
 }
 
 impl<'a> Presence<'a> {
-    fn new(snap: &'a InspectionSnapshot, rpm: &'a RpmSection) -> Self {
-        let installs = export_installs(snap, &InstallRepos::of(snap));
+    fn new(snap: &'a InspectionSnapshot, rpm: &'a RpmSection, uploads: &VerifiedUploads) -> Self {
+        let installs = export_installs(snap, &InstallRepos::of(snap, uploads));
         // An id is `name.arch`, and an arch holds no `.`.
         let names = |ids: &std::collections::HashSet<String>| {
             ids.iter()
@@ -3237,7 +3242,7 @@ impl<'a> Presence<'a> {
             possible,
             baseline_unavailable: rpm.baseline_package_names.is_none(),
             // Empty for an aggregate, which `not_carried` never classifies.
-            not_carried: not_carried_packages(snap)
+            not_carried: not_carried_packages(snap, uploads)
                 .into_iter()
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
                 .collect(),
@@ -3306,13 +3311,24 @@ impl<'a> Presence<'a> {
 /// a generated unit whose name a collected unit shares was withheld by the
 /// stager, so the collected unit is planned against the files that
 /// remain.
-pub fn plan_units(snap: &InspectionSnapshot, staged: &StagedWrites<'_>) -> UnitPlan {
+///
+/// `uploads` are the uploads this export proved, which decide whether a
+/// package installs from one ([`InstallRepos::of`]); the scan and a fleet
+/// pass an empty map.
+pub fn plan_units(
+    snap: &InspectionSnapshot,
+    staged: &StagedWrites<'_>,
+    uploads: &VerifiedUploads,
+) -> UnitPlan {
     let mut plan = UnitPlan::default();
     plan_generated(snap, staged, &mut plan);
     let Some(units) = &snap.units else {
         return plan;
     };
-    let presence = snap.rpm.as_ref().map(|rpm| Presence::new(snap, rpm));
+    let presence = snap
+        .rpm
+        .as_ref()
+        .map(|rpm| Presence::new(snap, rpm, uploads));
 
     plan.excluded_updaters = units
         .state_changes

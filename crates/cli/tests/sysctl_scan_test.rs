@@ -1605,7 +1605,7 @@ fn harness_reaches_every_surface() {
 
 /// The audit report of `snap`, as the scan writes it.
 fn audit(snap: &InspectionSnapshot) -> String {
-    render_audit(snap)
+    render_audit(snap, &Default::default())
 }
 
 /// The `#### Sysctl` block of an audit: its heading up to the next

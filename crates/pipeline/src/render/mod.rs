@@ -49,6 +49,7 @@ pub mod unmanaged;
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::{RenderContext, RenderError};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
@@ -73,11 +74,14 @@ const VAR_TMPFILES_MODE: u32 = 0o644;
 /// under `podman build`, with nothing said before then. That is what
 /// happened: this was inlined here and the refine export, which builds its
 /// own file set, had no equivalent step.
+///
+/// `uploads` are the uploads the export proved, as the Containerfile's.
 pub fn write_tmpfiles_conf(
     snap: &InspectionSnapshot,
     output_dir: &Path,
+    uploads: &VerifiedUploads,
 ) -> Result<(), RenderError> {
-    let Some(content) = containerfile::render_tmpfiles_conf(snap) else {
+    let Some(content) = containerfile::render_tmpfiles_conf(snap, uploads) else {
         return Ok(());
     };
     let dir = output_dir.join(VAR_TMPFILES_DIR);
@@ -104,6 +108,8 @@ pub fn render_all(
         .map_err(|e| RenderError::Failed(e.to_string()))?;
 
     std::fs::create_dir_all(output_dir)?;
+    // A scan stages no upload, so it proves none.
+    let no_uploads = VerifiedUploads::new();
 
     // 8. config/ tree — materialize FIRST so the Containerfile can use
     //    the actual directory list for its COPY lines (single source of truth).
@@ -114,7 +120,7 @@ pub fn render_all(
 
     // 8c. tmpfiles.d — /var directory provisioning (staged before Containerfile
     //     rendering so the COPY line references an actual file)
-    write_tmpfiles_conf(snap, output_dir)?;
+    write_tmpfiles_conf(snap, output_dir, &no_uploads)?;
 
     // 8d. language-packages/ — pip/npm/gem manifests the Containerfile's
     //     language sections COPY. Staged on the same condition the
@@ -130,7 +136,7 @@ pub fn render_all(
     std::fs::write(output_dir.join("audit-report.html"), html)?;
 
     // 3. audit-report.md
-    let audit = audit::render_audit(snap);
+    let audit = audit::render_audit(snap, &no_uploads);
     std::fs::write(output_dir.join("audit-report.md"), audit)?;
 
     // 4. secrets-review.md

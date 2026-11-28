@@ -507,12 +507,12 @@ fn bare_snapshot_session_plans_fragment_accounts() {
     });
     snap.ownership = Some(ownership);
 
-    let cli = OwnershipPlan::from_snapshot(&snap);
+    let cli = OwnershipPlan::from_snapshot(&snap, &Default::default());
     let text = snap.to_validated_json().expect("serializes");
     let imported = InspectionSnapshot::load(&text).expect("loads");
     let session = RefineSession::new(imported);
     assert!(session.source_tarball_path().is_none());
-    let refine = OwnershipPlan::from_snapshot(&session.snapshot_projected());
+    let refine = OwnershipPlan::from_snapshot(&session.snapshot_projected(), &Default::default());
 
     let created: Vec<&str> = cli
         .create
@@ -805,7 +805,10 @@ mod ownership {
         let dir = tempfile::tempdir().expect("tempdir");
         let snap = scanned();
         let (_, warnings) = refine_tarball(&imported(&snap), dir.path());
-        let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(&snap);
+        let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
+            &snap,
+            &Default::default(),
+        );
         let notice = plan.export_notice().expect("the fixture's plan has notes");
         assert_eq!(notice.kind(), ExportWarningKind::Notice);
         assert_eq!(

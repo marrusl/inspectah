@@ -126,7 +126,7 @@ fn warnings_render_literally_in_markdown_reports() {
     let snap = snapshot();
     let audit = [vec![literal_text(HOSTILE)], vec![literal_text(PLAIN)]];
     assert_eq!(
-        code_spans(&render_audit(&snap), 2, "Warnings"),
+        code_spans(&render_audit(&snap, &Default::default()), 2, "Warnings"),
         audit,
         "audit-report.md"
     );
@@ -389,7 +389,7 @@ fn audit_host_paths_render_literally() {
         ),
     ];
     for (snap, level, title, expected) in sites {
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         let held: Vec<Vec<String>> = section_code(&md, level, title)
             .into_iter()
             .filter(|entry| entry.iter().any(|span| span.contains("a`b|c")))

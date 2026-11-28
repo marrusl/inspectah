@@ -30,6 +30,7 @@ use inspectah_core::types::storage::{
     is_tmpfiles_fragment_in,
 };
 use inspectah_core::types::users::LocalUserDelivery;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::configtree::{
     StagedFileKind, StagedWrites, staged_quadlets, staged_writes, unmanaged_file_withheld,
@@ -757,9 +758,11 @@ struct Decisions {
 }
 
 impl OwnershipPlan {
-    /// Resolve the render's include set into the plan.
-    pub fn from_snapshot(snap: &InspectionSnapshot) -> Self {
-        let mut resolver = Resolver::new(snap);
+    /// Resolve the render's include set into the plan. `uploads` are the
+    /// uploads the export proved, which decide what installs from one
+    /// ([`effective_var_backing`]); the scan and a fleet pass an empty map.
+    pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
+        let mut resolver = Resolver::new(snap, uploads);
         let mut plan = Self::default();
 
         let set = include_set(snap, resolver.section);
@@ -770,8 +773,8 @@ impl OwnershipPlan {
             }
         }
         resolver.tmpfiles_accounts(snap, &carried);
-        plan.var_lines = resolver.var_lines(snap);
-        plan.directories = resolver.directory_block(snap, &plan.paths);
+        plan.var_lines = resolver.var_lines(snap, uploads);
+        plan.directories = resolver.directory_block(snap, &plan.paths, uploads);
 
         plan.create = resolver
             .create_groups
@@ -1150,7 +1153,7 @@ fn include_set<'a>(
 }
 
 impl<'a> Resolver<'a> {
-    fn new(snap: &'a InspectionSnapshot) -> Self {
+    fn new(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
         let mut local_users = BTreeSet::new();
         let mut local_groups = BTreeSet::new();
         let mut image = false;
@@ -1176,7 +1179,7 @@ impl<'a> Resolver<'a> {
         Self {
             section: snap.ownership.as_ref(),
             delivery: ProvisioningDelivery::from_snapshot(snap),
-            users_block: ContainerfileUserPlan::from_snapshot(snap),
+            users_block: ContainerfileUserPlan::from_snapshot(snap, uploads),
             image,
             local_users,
             local_groups,
@@ -1681,6 +1684,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         snap: &InspectionSnapshot,
         paths: &[PlannedPath],
+        uploads: &VerifiedUploads,
     ) -> DirectoryBlock {
         let dirs: Vec<(Destination, &PlannedPath)> = paths
             .iter()
@@ -1711,7 +1715,11 @@ impl<'a> Resolver<'a> {
                 asked.insert(dir);
             }
         }
-        let holders = Holders::of(snap, &asked.iter().map(Destination::as_str).collect());
+        let holders = Holders::of(
+            snap,
+            &asked.iter().map(Destination::as_str).collect(),
+            uploads,
+        );
         let early = early_copies(snap);
 
         let mut planned: BTreeMap<Destination, BlockDirectory> = BTreeMap::new();
@@ -1843,7 +1851,7 @@ impl<'a> Resolver<'a> {
 
     /// One line per `/var` directory the export provisions or proposes,
     /// in `storage.var_directories` order (§ 5.6); the renderer sorts.
-    fn var_lines(&mut self, snap: &InspectionSnapshot) -> Vec<VarLine> {
+    fn var_lines(&mut self, snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<VarLine> {
         let Some(storage) = &snap.storage else {
             return Vec::new();
         };
@@ -1851,7 +1859,7 @@ impl<'a> Resolver<'a> {
         for (dir, outcome) in storage
             .var_directories
             .iter()
-            .zip(effective_var_backing(snap))
+            .zip(effective_var_backing(snap, uploads))
         {
             let kind = match outcome.outcome {
                 EffectiveBacking::Provision { .. } => VarLineKind::Provision,
@@ -1930,7 +1938,7 @@ struct Holders<'a> {
 }
 
 impl<'a> Holders<'a> {
-    fn of(snap: &'a InspectionSnapshot, asked: &BTreeSet<&str>) -> Self {
+    fn of(snap: &'a InspectionSnapshot, asked: &BTreeSet<&str>, uploads: &VerifiedUploads) -> Self {
         let mut holders = Self {
             owners: BTreeMap::new(),
             install: HashSet::new(),
@@ -1951,7 +1959,7 @@ impl<'a> Holders<'a> {
             }
         }
         if !holders.owners.is_empty() {
-            holders.install = export_install_set(snap, rpm);
+            holders.install = export_install_set(snap, rpm, uploads);
         }
         holders.baseline = rpm
             .baseline_package_names
@@ -2437,7 +2445,7 @@ mod tests {
         }
 
         fn plan(&self) -> OwnershipPlan {
-            OwnershipPlan::from_snapshot(&self.snap)
+            OwnershipPlan::from_snapshot(&self.snap, &Default::default())
         }
     }
 

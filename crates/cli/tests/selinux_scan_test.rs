@@ -325,7 +325,10 @@ fn assert_in_no_export(snap: &InspectionSnapshot, needle: &str) {
         .expect("the view serializes");
     assert!(!view.contains(needle), "refine's view holds {needle:?}");
     let sections = inspectah_web::adapter::build_web_sections(
-        &inspectah_refine::projection::project_reference(&session.snapshot_projected()),
+        &inspectah_refine::projection::project_reference(
+            &session.snapshot_projected(),
+            &Default::default(),
+        ),
     );
     let sections = serde_json::to_string(&sections).expect("the sections serialize");
     assert!(

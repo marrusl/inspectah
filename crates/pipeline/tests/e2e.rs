@@ -423,7 +423,7 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
     )
     .expect("pipeline should succeed");
 
-    let listed: Vec<String> = not_carried_packages(&snapshot)
+    let listed: Vec<String> = not_carried_packages(&snapshot, &Default::default())
         .into_iter()
         .map(|pkg| pkg.name)
         .collect();

@@ -18,6 +18,7 @@ use inspectah_core::types::sysctl::{
     VendorReplacement,
 };
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 use minijinja::{Environment, Value, context};
 
 use super::advisory::{advisory_type_str, config_advisories};
@@ -479,7 +480,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let config_count = config_files.len();
     // Carried tmpfiles.d lines naming an account the image lacks: the
     // rows the Markdown audit report and the Containerfile name.
-    let tmpfiles_owners = Value::from_serialize(super::tmpfiles_accounts::missing_owners(snap));
+    // Only the scan writes the HTML report, and a scan proves no upload.
+    let tmpfiles_owners = Value::from_serialize(super::tmpfiles_accounts::missing_owners(
+        snap,
+        &VerifiedUploads::new(),
+    ));
     let config_advisory_count = config_advisories(snap).len();
     let config_state = section_state(InspectorId::Config, &snap.completeness);
     let config_state_str = match config_state {
@@ -1100,8 +1105,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     // The ownership notice: the rows the Markdown audit lists, from the
     // same plan (spec § 5.8). Host text arrives through `literal_text`
     // and is escaped again by the autoescape.
-    let ownership_notice =
-        Value::from_serialize(super::ownership_notice::OwnershipNotice::from_snapshot(snap).html());
+    // Only the scan writes the HTML report, and a scan proves no upload.
+    let ownership_notice = Value::from_serialize(
+        super::ownership_notice::OwnershipNotice::from_snapshot(snap, &VerifiedUploads::new())
+            .html(),
+    );
     let users_state = section_state(InspectorId::UsersGroups, &snap.completeness);
     let users_state_str = match users_state {
         SectionState::Normal => "normal",
@@ -3739,7 +3747,7 @@ mod tests {
     fn test_section_parity_with_audit_report() {
         let snap = fully_populated_snapshot();
 
-        let md = crate::render::audit::render_audit(&snap);
+        let md = crate::render::audit::render_audit(&snap, &Default::default());
         let html = render_report(&snap, &RenderContext { target: None });
 
         // Extract markdown ## headings (top-level sections only)

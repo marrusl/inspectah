@@ -12,6 +12,7 @@ use inspectah_core::types::sysctl::{
     UnknownInput, VendorReplacement,
 };
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::baseline_fmt;
 use super::md_literal::{md_code, md_code_cell};
@@ -131,7 +132,10 @@ fn collect_group_advisories(snap: &InspectionSnapshot, group: SectionGroup) -> V
 }
 
 /// Render the audit report markdown from a snapshot.
-pub fn render_audit(snap: &InspectionSnapshot) -> String {
+///
+/// `uploads` are the uploads the export proved, which decide what installs
+/// from one; the scan and a fleet pass an empty map.
+pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> String {
     let mut lines = Vec::new();
 
     lines.push("# Audit Report".into());
@@ -310,17 +314,17 @@ pub fn render_audit(snap: &InspectionSnapshot) -> String {
                     group_lines.push(String::new());
                     render_packages_section(
                         rpm,
-                        &super::repoless::InstallRepos::of(snap),
-                        &export_not_carried_packages(snap),
+                        &super::repoless::InstallRepos::of(snap, uploads),
+                        &export_not_carried_packages(snap, uploads),
                         &mut group_lines,
                     );
                 }
             }
             SectionGroup::SystemConfig => {
-                render_system_config_sections(snap, &mut group_lines);
+                render_system_config_sections(snap, uploads, &mut group_lines);
             }
             SectionGroup::Services => {
-                render_services_sections(snap, &mut group_lines);
+                render_services_sections(snap, uploads, &mut group_lines);
             }
             SectionGroup::Identity => {
                 render_identity_section(snap, &mut group_lines);
@@ -329,7 +333,7 @@ pub fn render_audit(snap: &InspectionSnapshot) -> String {
                 render_network_section(snap, &mut group_lines);
             }
             SectionGroup::Storage => {
-                render_storage_section(snap, &mut group_lines);
+                render_storage_section(snap, uploads, &mut group_lines);
             }
             SectionGroup::Software => {
                 render_software_sections(snap, &mut group_lines);
@@ -366,7 +370,9 @@ pub fn render_audit(snap: &InspectionSnapshot) -> String {
     }
 
     // Carried file ownership: every row the ownership plan reports.
-    lines.extend(super::ownership_notice::OwnershipNotice::from_snapshot(snap).markdown_lines());
+    lines.extend(
+        super::ownership_notice::OwnershipNotice::from_snapshot(snap, uploads).markdown_lines(),
+    );
 
     // Provisioning steps owed for the machine-state files left out.
     lines.extend(super::machine_state::provisioning_markdown(snap));
@@ -565,7 +571,11 @@ fn render_packages_section(
 }
 
 /// Render System Configuration sections (config, kernel_boot, selinux).
-fn render_system_config_sections(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
+fn render_system_config_sections(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    lines: &mut Vec<String>,
+) {
     // Config files
     if let Some(config) = &snap.config
         && !config.files.is_empty()
@@ -625,7 +635,7 @@ fn render_system_config_sections(snap: &InspectionSnapshot, lines: &mut Vec<Stri
     // withheld unmanaged file, whether or not any file is carried.
     let no_config_heading = snap.config.as_ref().is_none_or(|c| c.files.is_empty());
     let machine_state = super::machine_state::audit_table(snap);
-    let tmpfiles_accounts = super::tmpfiles_accounts::audit_lines(snap);
+    let tmpfiles_accounts = super::tmpfiles_accounts::audit_lines(snap, uploads);
     if no_config_heading && !(machine_state.is_empty() && tmpfiles_accounts.is_empty()) {
         lines.push("### Configuration Files".into());
         lines.push(String::new());
@@ -1033,8 +1043,8 @@ const GUARDED_COMMANDS_NOTE: &str = "**Guarded commands:** dnf may or may not in
 /// Each command the unit plan guards ([`super::unit_plan::PlannedUnit::guard`]),
 /// as the unit's name in code and its verb: the default target's
 /// `set-default`, then the plan's order.
-fn guarded_unit_commands(snap: &InspectionSnapshot) -> Vec<String> {
-    let plan = super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap));
+fn guarded_unit_commands(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
+    let plan = super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap), uploads);
     let target = plan
         .default_target
         .iter()
@@ -1090,14 +1100,19 @@ fn image_outcome(
 }
 
 /// Render Services sections (services, scheduled_tasks).
-fn render_services_sections(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
+fn render_services_sections(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    lines: &mut Vec<String>,
+) {
     // Unit State Changes
     if let Some(services) = &snap.units
         && !services.state_changes.is_empty()
     {
         lines.push("### Unit State Changes".into());
         lines.push(String::new());
-        let plan = super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap));
+        let plan =
+            super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap), uploads);
         lines.push("| Unit | Current | Default | Host change | In the image |".into());
         lines.push("|------|---------|---------|-------------|--------------|".into());
         for sc in &services.state_changes {
@@ -1126,7 +1141,7 @@ fn render_services_sections(snap: &InspectionSnapshot, lines: &mut Vec<String>) 
             ));
         }
         lines.push(String::new());
-        let guarded = guarded_unit_commands(snap);
+        let guarded = guarded_unit_commands(snap, uploads);
         if !guarded.is_empty() {
             lines.push(format!("{GUARDED_COMMANDS_NOTE} {}.", guarded.join(", ")));
             lines.push(String::new());
@@ -1358,9 +1373,13 @@ fn render_network_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
     }
 }
 
-fn render_storage_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
+fn render_storage_section(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+    lines: &mut Vec<String>,
+) {
     if let Some(storage) = &snap.storage {
-        let var_dir_rows = var_dir_outcome_rows(snap);
+        let var_dir_rows = var_dir_outcome_rows(snap, uploads);
         let has_content = !storage.fstab_entries.is_empty()
             || !storage.lvm_info.is_empty()
             || !storage.credential_refs.is_empty()
@@ -1442,11 +1461,11 @@ fn render_storage_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
 /// One row per provisioned or unresolved `/var` directory, giving the
 /// source host's verdict beside what the export does about it. A
 /// `Carried` directory needs no action and gets no row.
-fn var_dir_outcome_rows(snap: &InspectionSnapshot) -> Vec<String> {
+fn var_dir_outcome_rows(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
     use super::var_dirs::{EffectiveBacking, effective_var_backing};
     use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
 
-    effective_var_backing(snap)
+    effective_var_backing(snap, uploads)
         .into_iter()
         .filter_map(|o| {
             let verdict = match &o.source {
@@ -1588,13 +1607,16 @@ mod tests {
         };
         let methods = ["readelf (go)", "pip", "gem system", "git repo", "pip"];
         let render = |order: &[&str]| {
-            render_audit(&InspectionSnapshot {
-                non_rpm_software: Some(NonRpmSoftwareSection {
-                    items: order.iter().map(|m| item(m)).collect(),
+            render_audit(
+                &InspectionSnapshot {
+                    non_rpm_software: Some(NonRpmSoftwareSection {
+                        items: order.iter().map(|m| item(m)).collect(),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            })
+                },
+                &Default::default(),
+            )
         };
         let forward = render(&methods);
         let mut reversed = methods;
@@ -1622,7 +1644,7 @@ mod tests {
             warnings: vec![rpm_va_failed_warning()],
             ..Default::default()
         };
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         let warnings = md.split("## Warnings").nth(1).expect("a Warnings section");
         assert_eq!(warnings.matches(RPM_VA_FAILED_WARNING).count(), 1, "{md}");
         assert_eq!(md.matches(RPM_VA_FAILED_WARNING).count(), 1, "{md}");
@@ -1664,7 +1686,7 @@ mod tests {
             ],
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
 
         // Scope to the group: an `### Advisories` subsection elsewhere in
         // the report would satisfy a bare contains().
@@ -1706,7 +1728,7 @@ mod tests {
             }],
             ..Default::default()
         });
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(
             md.contains("## Baseline comparison"),
             "audit must have baseline section"
@@ -1718,7 +1740,7 @@ mod tests {
     #[test]
     fn audit_baseline_absent_when_no_target() {
         let snap = InspectionSnapshot::new();
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(!md.contains("Baseline comparison"));
     }
 
@@ -1774,7 +1796,7 @@ mod tests {
         };
 
         for (included, carried) in [(true, "yes"), (false, "no")] {
-            let md = render_audit(&snapshot_with(included));
+            let md = render_audit(&snapshot_with(included), &Default::default());
             assert!(
                 md.contains("### Repo-enabling Packages (1)"),
                 "carried={carried}:\n{md}"
@@ -1787,7 +1809,7 @@ mod tests {
 
         // No row at all when nothing is repo-enabling.
         assert!(
-            !render_audit(&test_snapshot()).contains("Repo-enabling Packages"),
+            !render_audit(&test_snapshot(), &Default::default()).contains("Repo-enabling Packages"),
             "an ordinary package gets no row"
         );
     }
@@ -1795,14 +1817,14 @@ mod tests {
     #[test]
     fn test_audit_report_renders() {
         let snap = test_snapshot();
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(md.contains("# Audit Report"));
     }
 
     #[test]
     fn test_audit_report_packages() {
         let snap = test_snapshot();
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(md.contains("## Packages"));
         assert!(md.contains("httpd"));
     }
@@ -1810,7 +1832,7 @@ mod tests {
     #[test]
     fn test_audit_report_empty_snapshot() {
         let snap = InspectionSnapshot::new();
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(md.contains("# Audit Report"));
     }
 
@@ -1823,7 +1845,7 @@ mod tests {
             degraded_sections: vec![],
             reason: "timeout during inspection".into(),
         };
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(
             md.contains("## Incomplete Sections"),
             "must contain Incomplete Sections heading"
@@ -1840,7 +1862,7 @@ mod tests {
     fn test_audit_report_full_completeness_no_section() {
         let mut snap = InspectionSnapshot::new();
         snap.completeness = Completeness::Complete;
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(
             !md.contains("Incomplete Sections"),
             "complete status must not produce Incomplete Sections"
@@ -1864,7 +1886,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let report = render_audit(&snap);
+        let report = render_audit(&snap, &Default::default());
         assert!(report.contains("Version Changes"));
         assert!(report.contains("bash"));
     }
@@ -1875,7 +1897,7 @@ mod tests {
             rpm: Some(RpmSection::default()),
             ..Default::default()
         };
-        let report = render_audit(&snap);
+        let report = render_audit(&snap, &Default::default());
         assert!(!report.contains("Version Changes"));
     }
 
@@ -1900,7 +1922,7 @@ mod tests {
             ..Default::default()
         };
 
-        let report = render_audit(&snap);
+        let report = render_audit(&snap, &Default::default());
 
         assert!(report.contains("## Aggregate Summary"));
         assert!(report.contains("**Label:** web-servers"));
@@ -1965,7 +1987,7 @@ mod tests {
             ..Default::default()
         });
 
-        let report = render_audit(&snap);
+        let report = render_audit(&snap, &Default::default());
 
         assert!(report.contains("**Aggregate baseline:** Unanimous (all hosts match)"));
         assert!(report.contains("**Variant conflicts:** 2 path(s)"));
@@ -1974,7 +1996,7 @@ mod tests {
     #[test]
     fn test_audit_no_aggregate_summary_for_single_host() {
         let snap = InspectionSnapshot::default();
-        let report = render_audit(&snap);
+        let report = render_audit(&snap, &Default::default());
         assert!(!report.contains("Aggregate Summary"));
     }
 
@@ -2007,7 +2029,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(md.contains("### Unmanaged Files under /srv"), "{md}");
         assert!(md.contains("1 included file(s) under `/srv`"), "{md}");
         assert!(md.contains("symlink to `/var/srv`"), "{md}");
@@ -2031,7 +2053,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(!render_audit(&opt_only).contains("under /srv"));
+        assert!(!render_audit(&opt_only, &Default::default()).contains("under /srv"));
     }
 
     #[test]
@@ -2055,7 +2077,7 @@ mod tests {
             ..Default::default()
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(
             md.contains("## Users & Groups"),
             "must contain Users & Groups heading"
@@ -2090,7 +2112,7 @@ mod tests {
             ..Default::default()
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         // User name must appear
         assert!(md.contains("bob"), "user name must appear");
         // Sensitive fields must NOT appear
@@ -2127,7 +2149,7 @@ mod tests {
                 })],
                 ..Default::default()
             });
-            let md = render_audit(&snap);
+            let md = render_audit(&snap, &Default::default());
             assert!(md.contains(expected), "{delivery:?}: {md}");
             assert_eq!(
                 md.contains("not recommended for production"),
@@ -2140,7 +2162,7 @@ mod tests {
     #[test]
     fn test_audit_users_groups_skipped_when_none() {
         let snap = InspectionSnapshot::new();
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(
             !md.contains("Users & Groups"),
             "must not render Users & Groups when users_groups is None"
@@ -2166,7 +2188,7 @@ mod tests {
             ..Default::default()
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
         assert!(
             !md.contains("Users & Groups"),
             "must not render Users & Groups when all users are excluded"
@@ -2205,7 +2227,7 @@ mod tests {
             ..Default::default()
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
 
         // httpd appears in all three groups (Web Server members, Development Tools members, Base optional)
         assert!(
@@ -2261,7 +2283,7 @@ mod tests {
             ..Default::default()
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
 
         // No overlaps — no annotations
         assert!(
@@ -2321,7 +2343,7 @@ mod tests {
             ..Default::default()
         });
 
-        let md = render_audit(&snap);
+        let md = render_audit(&snap, &Default::default());
 
         // Group headings must be h2
         assert!(
@@ -2493,7 +2515,7 @@ mod tests {
     #[test]
     fn not_carried_table_lists_each_package_in_display_order() {
         use super::super::not_carried::NOT_CARRIED_REASON;
-        let md = render_audit(&owners_excluded_host());
+        let md = render_audit(&owners_excluded_host(), &Default::default());
         let row = |name: &str, units: &str| {
             format!("| {name} | baseos | {units} | {NOT_CARRIED_REASON} |")
         };
@@ -2541,20 +2563,20 @@ mod tests {
             }),
         ];
         for (why, snap) in cases {
-            let md = render_audit(&snap);
+            let md = render_audit(&snap, &Default::default());
             assert!(!md.contains("Not carried"), "{why}:\n{md}");
         }
     }
 
     #[test]
     fn added_packages_no_longer_count_not_carried_packages_on_the_scan_path() {
-        let collected = render_audit(&not_carried_host());
+        let collected = render_audit(&not_carried_host(), &Default::default());
         assert!(
             collected.contains("### Added Packages (7)"),
             "as collected, every package counts:\n{collected}"
         );
 
-        let md = render_audit(&scanned_not_carried_host());
+        let md = render_audit(&scanned_not_carried_host(), &Default::default());
         assert!(md.contains("### Added Packages (4)"), "{md}");
         let added: Vec<&str> = md
             .lines()
@@ -2595,8 +2617,8 @@ mod tests {
             }
         }
 
-        let scan = render_audit(&scanned_not_carried_host());
-        let refine_like = render_audit(&leaf_default);
+        let scan = render_audit(&scanned_not_carried_host(), &Default::default());
+        let refine_like = render_audit(&leaf_default, &Default::default());
         assert!(!not_carried_table(&scan).is_empty(), "{scan}");
         assert_eq!(not_carried_table(&refine_like), not_carried_table(&scan));
     }
@@ -2901,7 +2923,7 @@ mod tests {
         /// report.
         #[test]
         fn notice_rows_cover_every_item() {
-            let md = render_audit(&every_case().snap);
+            let md = render_audit(&every_case().snap, &Default::default());
             let cases: &[(&str, &str)] = &[
                 (
                     "fallback",
@@ -2976,7 +2998,7 @@ mod tests {
             users.local_user_delivery = LocalUserDelivery::Image;
             users.users[0]["password_choice"] = json!("preserve");
             users.users[0]["password_hash"] = json!("$6$salt$hash");
-            let md = render_audit(&image.snap);
+            let md = render_audit(&image.snap, &Default::default());
             for row in [
                 "- Local user delivery is Image: local users are in the image, which is not recommended for production.",
                 "- Password hashes kept with Preserve are in an image layer, where anyone who can pull the image can read them.",
@@ -2989,7 +3011,7 @@ mod tests {
         /// first, whatever their path order.
         #[test]
         fn setuid_listing_order() {
-            let md = render_audit(&every_case().snap);
+            let md = render_audit(&every_case().snap, &Default::default());
             let section = md
                 .split("### setuid and setgid Files")
                 .nth(1)
@@ -3011,14 +3033,15 @@ mod tests {
         #[test]
         fn t19_after_deployment_text() {
             let snap = every_case().snap;
-            let md = render_audit(&snap);
+            let md = render_audit(&snap, &Default::default());
             // The autoescape writes `/` as `&#x2f;`.
             let html = crate::render::report::render_report(&snap, &RenderContext { target: None })
                 .replace("&#x2f;", "/");
-            let warnings: Vec<String> = export_warnings(&OwnershipPlan::from_snapshot(&snap))
-                .iter()
-                .map(|w| w.text().to_string())
-                .collect();
+            let warnings: Vec<String> =
+                export_warnings(&OwnershipPlan::from_snapshot(&snap, &Default::default()))
+                    .iter()
+                    .map(|w| w.text().to_string())
+                    .collect();
             let warnings = warnings.join("\n");
             for (surface, text) in [
                 ("audit", &md),
@@ -3044,8 +3067,11 @@ mod tests {
             let quiet = Host::new()
                 .config("/etc/plain.conf", recorded(root(), root(), 0o644), None)
                 .snap;
-            assert!(!render_audit(&quiet).contains("/etc directories."));
-            assert!(export_warnings(&OwnershipPlan::from_snapshot(&quiet)).is_empty());
+            assert!(!render_audit(&quiet, &Default::default()).contains("/etc directories."));
+            assert!(
+                export_warnings(&OwnershipPlan::from_snapshot(&quiet, &Default::default()))
+                    .is_empty()
+            );
         }
 
         /// § 5.8: host text is escaped on every report surface, and only
@@ -3085,7 +3111,7 @@ mod tests {
             host.section().acl.paths.insert(ACL_PATH.into());
             let snap = host.snap;
 
-            let md = render_audit(&snap);
+            let md = render_audit(&snap, &Default::default());
             for value in [HOST_NAME, SYSUSERS, PATH, ACL_PATH] {
                 assert!(
                     md.contains(&md_code(value)),
@@ -3159,7 +3185,7 @@ mod tests {
                 host
             };
             let provisioning = fragment(Host::new().local_user("appuser", 1001, "/home/appuser"));
-            let md = render_audit(&provisioning.snap);
+            let md = render_audit(&provisioning.snap, &Default::default());
             assert!(
                 !md.contains("tmpfiles.d Lines Naming Accounts the Image Lacks"),
                 "{md}"
@@ -3170,7 +3196,11 @@ mod tests {
                 "{md}"
             );
             assert!(
-                crate::render::tmpfiles_accounts::missing_owners(&provisioning.snap).is_empty()
+                crate::render::tmpfiles_accounts::missing_owners(
+                    &provisioning.snap,
+                    &Default::default()
+                )
+                .is_empty()
             );
 
             let mut image = fragment(Host::new().local_user("appuser", 1001, "/home/appuser"));
@@ -3180,10 +3210,13 @@ mod tests {
                 .as_mut()
                 .expect("users")
                 .local_user_delivery = LocalUserDelivery::Image;
-            let md = render_audit(&image.snap);
+            let md = render_audit(&image.snap, &Default::default());
             assert!(!md.contains("tmpfiles.d Lines Naming Accounts"), "{md}");
             assert!(!md.contains("provisioning must create it"), "{md}");
-            assert!(crate::render::tmpfiles_accounts::missing_owners(&image.snap).is_empty());
+            assert!(
+                crate::render::tmpfiles_accounts::missing_owners(&image.snap, &Default::default())
+                    .is_empty()
+            );
         }
 
         /// § 5.5: a setuid file under a numeric subject is listed with the
@@ -3203,7 +3236,7 @@ mod tests {
                     "/opt/tools/su",
                     recorded(named("appuser", 1001), named("named", 25), 0o4750),
                 );
-            let md = render_audit(&host.snap);
+            let md = render_audit(&host.snap, &Default::default());
             for row in [
                 "- `/opt/ldap/su` carried setuid as `50001:root 4755`, host uid:gid `50001:0`, \
                  recorded at scan as `ldapsvc:root`.",
@@ -3220,7 +3253,7 @@ mod tests {
         #[test]
         fn notice_reads_the_plan_alone() {
             let snap = every_case().snap;
-            let plan = OwnershipPlan::from_snapshot(&snap);
+            let plan = OwnershipPlan::from_snapshot(&snap, &Default::default());
             let md = crate::render::ownership_notice::OwnershipNotice::of(&plan)
                 .markdown_lines()
                 .join("\n");
@@ -3264,7 +3297,7 @@ mod tests {
             host.section()
                 .users
                 .insert(name("ghost"), UserLookup::NotFound);
-            let md = render_audit(&host.snap);
+            let md = render_audit(&host.snap, &Default::default());
             let unknown = "- line in `/etc/tmpfiles.d/app.conf` for `/run/a`: the line may be \
                            skipped at boot if the image does not provide user `unrecorded`: \
                            the scan recorded nothing for the account";

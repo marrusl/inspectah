@@ -14,8 +14,10 @@
 //! Some packages keep their existing handling and are never in the class:
 //! a locked package, one with `source_repo == "anaconda"` (refine's
 //! anaconda classifier decides those), one whose name is in
-//! `baseline_package_names`, one with `pkg.uploaded` set, and one that
-//! routes as [`PackageRoute::Repoless`].
+//! `baseline_package_names`, one with an upload the export proved, and one
+//! that routes as [`PackageRoute::Repoless`]. The `uploaded` flag alone is
+//! not an upload: a package with it set and no proved upload is classified
+//! by its route, as one without it is.
 //!
 //! **Fallback.** [`classify_auto_carriage`] returns `None`, and so
 //! nothing is excluded and no list is emitted, when the snapshot cannot
@@ -113,7 +115,7 @@ pub const NOT_CARRIED_REASON: &str =
 pub enum AutoCarriage {
     /// Not this class: a leaf, not in `auto_packages`, or an auto package
     /// that keeps its existing handling (locked, anaconda-sourced, named in
-    /// the baseline, uploaded, or routed repo-less).
+    /// the baseline, with a proved upload, or routed repo-less).
     NotAuto,
     /// An auto package a leaf or carried unit owner the export installs
     /// pulls in (`pulled_in_by_default_roots`).
@@ -137,13 +139,15 @@ pub enum AutoCarriage {
 /// documentation's fallback). Takes the whole snapshot so the aggregate
 /// guard lives here and nowhere else.
 ///
-/// An upload is read from the package's `uploaded` flag, which refine sets
-/// when it stages one, because the verified uploads only exist inside an
-/// export. The route is taken with no verified uploads, the scan-time view,
-/// so it can never be [`PackageRoute::Upload`] here and is checked for
-/// [`PackageRoute::Repoless`] only: a repo-less package with no disabled
-/// repo to install from.
-pub fn classify_auto_carriage(snap: &InspectionSnapshot) -> Option<HashMap<String, AutoCarriage>> {
+/// An upload counts only when `uploads`, the uploads this export proved,
+/// holds it ([`PackageRoute::Upload`]); the scan and a fleet pass an empty
+/// map. The package's `uploaded` flag is not read: refine sets it when it
+/// stages a file, and the export renders a FIXME, not an install, for one
+/// it cannot prove.
+pub fn classify_auto_carriage(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Option<HashMap<String, AutoCarriage>> {
     if snap.aggregate_meta.is_some() {
         return None;
     }
@@ -165,10 +169,10 @@ pub fn classify_auto_carriage(snap: &InspectionSnapshot) -> Option<HashMap<Strin
         return None;
     }
 
-    let repos = InstallRepos::of(snap);
+    let repos = InstallRepos::of(snap, uploads);
     let pulled_in = pulled_in_by_default_roots(snap, &repos);
     let existing = ExistingHandling::of(rpm, &repos);
-    let unit_owners = unit_owner_holds(snap);
+    let unit_owners = unit_owner_holds(snap, uploads);
 
     let classes = rpm
         .packages_added
@@ -198,7 +202,6 @@ struct ExistingHandling<'a> {
     rpm: &'a RpmSection,
     repos: &'a InstallRepos,
     baseline: HashSet<&'a str>,
-    no_uploads: VerifiedUploads,
 }
 
 impl<'a> ExistingHandling<'a> {
@@ -212,18 +215,19 @@ impl<'a> ExistingHandling<'a> {
                 .flatten()
                 .map(String::as_str)
                 .collect(),
-            no_uploads: VerifiedUploads::new(),
         }
     }
 
-    /// Locked, anaconda-sourced, named in the baseline, uploaded, or routed
-    /// repo-less.
+    /// Locked, anaconda-sourced, named in the baseline, with a proved
+    /// upload, or routed repo-less.
     fn keeps(&self, pkg: &PackageEntry) -> bool {
         pkg.locked
             || pkg.source_repo == ANACONDA_SOURCE_REPO
             || self.baseline.contains(pkg.name.as_str())
-            || pkg.uploaded
-            || route_for(self.rpm, self.repos, pkg, &self.no_uploads) == PackageRoute::Repoless
+            || matches!(
+                route_for(self.rpm, self.repos, pkg),
+                PackageRoute::Upload(_) | PackageRoute::Repoless
+            )
     }
 }
 
@@ -237,7 +241,8 @@ impl<'a> ExistingHandling<'a> {
 /// `pulled_in_by_default_roots`, and an excluded package is neither, so
 /// excluding one cannot change the class.
 pub fn apply_scan_package_defaults(snap: &mut InspectionSnapshot) {
-    let Some(classes) = classify_auto_carriage(snap) else {
+    // A scan stages no upload, so it proves none.
+    let Some(classes) = classify_auto_carriage(snap, &VerifiedUploads::new()) else {
         return;
     };
     let Some(rpm) = snap.rpm.as_mut() else {
@@ -359,15 +364,18 @@ pub(crate) const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 /// of a name is credited with the same units. The units are for display
 /// and ordering only: whether a unit is emitted is the presence rules'
 /// decision.
-pub fn not_carried_packages(snap: &InspectionSnapshot) -> Vec<NotCarriedPackage> {
-    let Some(classes) = classify_auto_carriage(snap) else {
+pub fn not_carried_packages(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<NotCarriedPackage> {
+    let Some(classes) = classify_auto_carriage(snap, uploads) else {
         return Vec::new();
     };
     let Some(rpm) = snap.rpm.as_ref() else {
         return Vec::new();
     };
     let units_by_owner = enabled_units_by_owner(snap);
-    let may_pull = possibly_pulled_in_by_included(snap, &InstallRepos::of(snap));
+    let may_pull = possibly_pulled_in_by_included(snap, &InstallRepos::of(snap, uploads));
 
     let mut list: Vec<NotCarriedPackage> = rpm
         .packages_added
@@ -440,8 +448,11 @@ fn sort_for_display(list: &mut [NotCarriedPackage]) {
 /// Containerfile names an included one that no installed leaf pulls in on
 /// the plain install line, and its recorded closure counts as pulled in
 /// (`unit_plan::export_installs`, `pulled_in_by_default_roots`).
-pub fn default_carried_unit_owners(snap: &InspectionSnapshot) -> HashSet<String> {
-    unit_owner_holds(snap)
+pub fn default_carried_unit_owners(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> HashSet<String> {
+    unit_owner_holds(snap, uploads)
         .into_iter()
         .filter(|(_, hold)| hold.is_none())
         .map(|(id, _)| id)
@@ -465,9 +476,10 @@ pub fn default_carried_unit_owners(snap: &InspectionSnapshot) -> HashSet<String>
 /// as an included owner of any other hold is.
 pub fn named_unit_owners(
     snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
     operator: &OperatorIncludes,
 ) -> HashSet<String> {
-    unit_owner_holds(snap)
+    unit_owner_holds(snap, uploads)
         .into_iter()
         .filter(|(id, hold)| match hold {
             None => true,
@@ -483,7 +495,10 @@ pub fn named_unit_owners(
 /// carried by default, if any: an auto package, not a leaf, outside the
 /// existing handling, that owns an enabled unit. Empty for an aggregate,
 /// or when the collector had no leaf data.
-fn unit_owner_holds(snap: &InspectionSnapshot) -> HashMap<String, Option<OwnerHold>> {
+fn unit_owner_holds(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> HashMap<String, Option<OwnerHold>> {
     if snap.aggregate_meta.is_some() {
         return HashMap::new();
     }
@@ -496,7 +511,7 @@ fn unit_owner_holds(snap: &InspectionSnapshot) -> HashMap<String, Option<OwnerHo
     };
     let leaves: HashSet<&str> = leaves.iter().map(String::as_str).collect();
     let auto: HashSet<&str> = auto.iter().map(String::as_str).collect();
-    let repos = InstallRepos::of(snap);
+    let repos = InstallRepos::of(snap, uploads);
     let existing = ExistingHandling::of(rpm, &repos);
     let owners = enabled_units_by_owner(snap);
     let added: HashMap<String, &PackageEntry> = rpm
@@ -554,7 +569,6 @@ fn owner_hold(
     pkg: &PackageEntry,
     id: &str,
 ) -> Option<OwnerHold> {
-    let no_uploads = VerifiedUploads::new();
     let closure = possible_closure(rpm, id);
     let loses_its_repo = |entry: &PackageEntry| loses_its_repo(rpm, repos, entry);
     if loses_its_repo(pkg)
@@ -565,10 +579,7 @@ fn owner_hold(
     {
         return Some(OwnerHold::RepoExcluded);
     }
-    if matches!(
-        route_for(rpm, repos, pkg, &no_uploads),
-        PackageRoute::DisabledRepo(_)
-    ) {
+    if matches!(route_for(rpm, repos, pkg), PackageRoute::DisabledRepo(_)) {
         return Some(OwnerHold::DisabledRepo);
     }
     let unresolved: HashSet<&str> = rpm
@@ -584,7 +595,7 @@ fn owner_hold(
         let Some(entry) = added.get(dep) else {
             continue;
         };
-        match route_for(rpm, repos, entry, &no_uploads) {
+        match route_for(rpm, repos, entry) {
             PackageRoute::DisabledRepo(_) => return Some(OwnerHold::DisabledRepo),
             PackageRoute::ByName if is_package_installable(entry) => {}
             _ => hold = Some(OwnerHold::NoRepo),
@@ -623,10 +634,26 @@ fn loses_its_repo(rpm: &RpmSection, repos: &InstallRepos, entry: &PackageEntry) 
 /// this over every projection: the owner is held while the repo is
 /// excluded and carried again once it is back. An owner the operator
 /// included installs as any held owner they include does.
+///
+/// Nor is an owner with the `uploaded` flag set excluded: the projection
+/// runs before the export proves any upload, and the upload is the
+/// operator's decision. The export installs it from the upload once it is
+/// proved, and renders a FIXME to upload it again when it is not.
 pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &OperatorIncludes) {
-    let held: HashSet<String> = unit_owner_holds(snap)
+    let uploaded: HashSet<String> = snap
+        .rpm
+        .iter()
+        .flat_map(|rpm| &rpm.packages_added)
+        .filter(|pkg| pkg.uploaded)
+        .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
+        .collect();
+    let held: HashSet<String> = unit_owner_holds(snap, &VerifiedUploads::new())
         .into_iter()
-        .filter(|(id, hold)| *hold == Some(OwnerHold::RepoExcluded) && !operator.contains(id))
+        .filter(|(id, hold)| {
+            *hold == Some(OwnerHold::RepoExcluded)
+                && !operator.contains(id)
+                && !uploaded.contains(id)
+        })
         .map(|(id, _)| id)
         .collect();
     let Some(rpm) = snap.rpm.as_mut() else {
@@ -672,7 +699,8 @@ impl<'a> FleetDrops<'a> {
             .baseline_package_names
             .as_ref()
             .filter(|_| merge_filtered)?;
-        let repos = InstallRepos::of(snap);
+        // A fleet merge stages no upload, so it proves none.
+        let repos = InstallRepos::of(snap, &VerifiedUploads::new());
         if !every_installed_package_has_a_closure(rpm, &repos) {
             return None;
         }
@@ -725,11 +753,14 @@ pub fn fleet_not_carried_packages(snap: &InspectionSnapshot) -> Vec<NotCarriedPa
 /// What the export lists as not carried: the `# Not carried` block, the
 /// audit table and the notice. [`fleet_not_carried_packages`] for an
 /// aggregate, [`not_carried_packages`] otherwise.
-pub fn export_not_carried_packages(snap: &InspectionSnapshot) -> Vec<NotCarriedPackage> {
+pub fn export_not_carried_packages(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<NotCarriedPackage> {
     if snap.aggregate_meta.is_some() {
         fleet_not_carried_packages(snap)
     } else {
-        not_carried_packages(snap)
+        not_carried_packages(snap, uploads)
     }
 }
 
@@ -871,8 +902,11 @@ fn not_carried_notice_for_owners(owners: &[(String, Option<OwnerHold>)]) -> Opti
 /// enabled units, so the notice names the same packages, in the same
 /// order, as the `# Not carried` block and the audit table rendered from
 /// `snap`, for a single host and a fleet alike.
-pub fn not_carried_notice(snap: &InspectionSnapshot) -> Option<ExportWarning> {
-    not_carried_notice_for(&export_not_carried_packages(snap))
+pub fn not_carried_notice(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Option<ExportWarning> {
+    not_carried_notice_for(&export_not_carried_packages(snap, uploads))
 }
 
 /// [`not_carried_notice`] for a list [`not_carried_packages`] already
@@ -1013,9 +1047,14 @@ mod tests {
             ("grubby.x86_64", NotAuto, "anaconda-sourced"),
             ("bash.x86_64", NotAuto, "named in the baseline"),
             ("vendor-agent.x86_64", NotAuto, "routed Repoless"),
-            ("vendor-tools.x86_64", NotAuto, "uploaded"),
+            (
+                "vendor-tools.x86_64",
+                Unneeded,
+                "the uploaded flag alone, with no proved upload, is not an upload",
+            ),
         ];
-        let classes = classify_auto_carriage(&snapshot()).expect("leaf data is available");
+        let classes = classify_auto_carriage(&snapshot(), &Default::default())
+            .expect("leaf data is available");
         assert_eq!(classes.len(), cases.len(), "one class per added package");
         for (id, expected, why) in cases {
             assert_eq!(classes.get(*id), Some(expected), "{id}: {why}");
@@ -1058,14 +1097,19 @@ mod tests {
         for (why, degrade) in fallback_cases() {
             let mut snap = snapshot();
             degrade(&mut snap);
-            assert_eq!(classify_auto_carriage(&snap), None, "{why}");
+            assert_eq!(
+                classify_auto_carriage(&snap, &Default::default()),
+                None,
+                "{why}"
+            );
         }
     }
 
     #[test]
     fn scan_defaults_exclude_unneeded_packages_and_nothing_else() {
         let before = snapshot();
-        let classes = classify_auto_carriage(&before).expect("leaf data is available");
+        let classes =
+            classify_auto_carriage(&before, &Default::default()).expect("leaf data is available");
         let mut after = before.clone();
         apply_scan_package_defaults(&mut after);
 
@@ -1133,8 +1177,8 @@ mod tests {
         apply_scan_package_defaults(&mut twice);
         assert_eq!(twice, once);
         assert_eq!(
-            classify_auto_carriage(&twice),
-            classify_auto_carriage(&snapshot()),
+            classify_auto_carriage(&twice, &Default::default()),
+            classify_auto_carriage(&snapshot(), &Default::default()),
             "excluding Unneeded packages leaves the class unchanged"
         );
     }
@@ -1291,11 +1335,14 @@ mod tests {
     /// lists them again and the notice names them.
     #[test]
     fn unit_owners_are_carried_by_default_and_listed_once_excluded() {
-        let classes = classify_auto_carriage(&host()).expect("leaf data is available");
+        let classes =
+            classify_auto_carriage(&host(), &Default::default()).expect("leaf data is available");
         for id in HOST_UNIT_OWNERS {
             assert_eq!(classes[id], AutoCarriage::UnitOwner, "{id}");
         }
-        let mut owners: Vec<String> = default_carried_unit_owners(&host()).into_iter().collect();
+        let mut owners: Vec<String> = default_carried_unit_owners(&host(), &VerifiedUploads::new())
+            .into_iter()
+            .collect();
         owners.sort();
         assert_eq!(owners, HOST_UNIT_OWNERS);
 
@@ -1307,17 +1354,18 @@ mod tests {
             }
         }
         assert_eq!(
-            not_carried_notice(&scanned),
+            not_carried_notice(&scanned, &Default::default()),
             None,
             "every unit owner is carried, so there is no notice"
         );
 
         let excluded = owners_excluded();
-        let listed = ids(&not_carried_packages(&excluded));
+        let listed = ids(&not_carried_packages(&excluded, &Default::default()));
         for id in HOST_UNIT_OWNERS {
             assert!(listed.contains(&id.to_string()), "{id} excluded is listed");
         }
-        let notice = not_carried_notice(&excluded).expect("an excluded owner gives a notice");
+        let notice = not_carried_notice(&excluded, &Default::default())
+            .expect("an excluded owner gives a notice");
         assert!(
             notice.text().starts_with(
                 "2 packages that own a unit enabled on the source host are not carried: \
@@ -1351,13 +1399,15 @@ mod tests {
                 package_name: "glibc".into(),
                 paths: vec![vendor_unit("packagekit.service")],
             });
-        let classes = classify_auto_carriage(&snap).expect("leaf data is available");
+        let classes =
+            classify_auto_carriage(&snap, &Default::default()).expect("leaf data is available");
         assert_eq!(classes["glibc.i686"], AutoCarriage::Unneeded);
     }
 
     #[test]
     fn lists_exactly_the_excluded_unneeded_packages() {
-        let classes = classify_auto_carriage(&host()).expect("leaf data is available");
+        let classes =
+            classify_auto_carriage(&host(), &Default::default()).expect("leaf data is available");
         let mut unneeded: Vec<String> = classes
             .iter()
             .filter(|(_, class)| **class == AutoCarriage::Unneeded)
@@ -1365,19 +1415,20 @@ mod tests {
             .collect();
         unneeded.sort();
 
-        let mut listed = ids(&not_carried_packages(&scanned_host()));
+        let mut listed = ids(&not_carried_packages(&scanned_host(), &Default::default()));
         listed.sort();
         assert_eq!(listed, unneeded, "the scan excludes every Unneeded package");
 
         assert!(
-            not_carried_packages(&host()).is_empty(),
+            not_carried_packages(&host(), &Default::default()).is_empty(),
             "an Unneeded package that is still included is not listed"
         );
 
         let mut reincluded = scanned_host();
         set_disposition(&mut reincluded, "glibc.i686", FindingKind::included());
         assert!(
-            !ids(&not_carried_packages(&reincluded)).contains(&"glibc.i686".to_string()),
+            !ids(&not_carried_packages(&reincluded, &Default::default()))
+                .contains(&"glibc.i686".to_string()),
             "an operator's include takes a package off the list"
         );
 
@@ -1392,13 +1443,16 @@ mod tests {
         for (why, degrade) in fallback_cases() {
             let mut snap = scanned_host();
             degrade(&mut snap);
-            assert!(not_carried_packages(&snap).is_empty(), "{why}");
+            assert!(
+                not_carried_packages(&snap, &Default::default()).is_empty(),
+                "{why}"
+            );
         }
     }
 
     #[test]
     fn orders_unit_owners_first_then_by_name_and_arch() {
-        let list = not_carried_packages(&owners_excluded());
+        let list = not_carried_packages(&owners_excluded(), &Default::default());
         assert_eq!(
             ids(&list),
             [
@@ -1406,13 +1460,14 @@ mod tests {
                 "python3-firewall.noarch",
                 "cups-libs.x86_64",
                 "glibc.i686",
+                "vendor-tools.x86_64",
             ],
         );
     }
 
     #[test]
     fn attributes_only_the_enabled_units_a_package_owns() {
-        let list = not_carried_packages(&owners_excluded());
+        let list = not_carried_packages(&owners_excluded(), &Default::default());
         let units = |name: &str| {
             list.iter()
                 .find(|p| p.name == name)
@@ -1478,12 +1533,13 @@ mod tests {
             for id in HOST_UNIT_OWNERS.iter().chain(&["cups-libs.x86_64"]) {
                 set_disposition(&mut snap, id, FindingKind::excluded());
             }
-            let list = not_carried_packages(&snap);
+            let list = not_carried_packages(&snap, &Default::default());
             let cups_libs = list
                 .iter()
                 .find(|p| p.name == "cups-libs")
                 .expect("cups-libs is not carried");
-            let notice = not_carried_notice(&snap).expect("other owners give a notice");
+            let notice =
+                not_carried_notice(&snap, &Default::default()).expect("other owners give a notice");
             if named {
                 assert_eq!(cups_libs.enabled_units, ["cups-lpd.socket"], "{state:?}");
                 assert!(notice.text().contains("cups-libs"), "{}", notice.text());
@@ -1496,11 +1552,17 @@ mod tests {
 
     #[test]
     fn display_name_adds_the_arch_only_when_the_name_is_listed_twice() {
-        let single = not_carried_packages(&owners_excluded());
+        let single = not_carried_packages(&owners_excluded(), &Default::default());
         let names: Vec<String> = single.iter().map(NotCarriedPackage::display_name).collect();
         assert_eq!(
             names,
-            ["firewalld", "python3-firewall", "cups-libs", "glibc"],
+            [
+                "firewalld",
+                "python3-firewall",
+                "cups-libs",
+                "glibc",
+                "vendor-tools"
+            ],
             "one arch of each name"
         );
 
@@ -1514,7 +1576,7 @@ mod tests {
         for id in HOST_UNIT_OWNERS {
             set_disposition(&mut both, id, FindingKind::excluded());
         }
-        let names: Vec<String> = not_carried_packages(&both)
+        let names: Vec<String> = not_carried_packages(&both, &Default::default())
             .iter()
             .map(NotCarriedPackage::display_name)
             .collect();
@@ -1525,7 +1587,8 @@ mod tests {
                 "python3-firewall",
                 "cups-libs",
                 "glibc.i686",
-                "glibc.x86_64"
+                "glibc.x86_64",
+                "vendor-tools"
             ],
         );
     }
@@ -1538,7 +1601,7 @@ mod tests {
     #[test]
     fn leaf_default_dispositions_give_the_scan_list() {
         let mut leaf_default = host();
-        let owners = default_carried_unit_owners(&leaf_default);
+        let owners = default_carried_unit_owners(&leaf_default, &VerifiedUploads::new());
         let rpm = leaf_default.rpm.as_mut().expect("rpm section");
         let leaves: HashSet<String> = rpm
             .leaf_packages
@@ -1552,12 +1615,15 @@ mod tests {
                 pkg.disposition = FindingKind::excluded();
             }
         }
-        let scan = not_carried_packages(&scanned_host());
+        let scan = not_carried_packages(&scanned_host(), &Default::default());
         assert!(
             !scan.is_empty(),
             "the comparison is not between two empty lists"
         );
-        assert_eq!(not_carried_packages(&leaf_default), scan);
+        assert_eq!(
+            not_carried_packages(&leaf_default, &Default::default()),
+            scan
+        );
     }
 
     /// A merged fleet: `httpd` is the one leaf every host has, and it
@@ -1640,19 +1706,21 @@ mod tests {
     #[test]
     fn a_fleet_names_the_unit_owners_its_merge_drops() {
         let snap = fleet();
-        let listed: Vec<String> = export_not_carried_packages(&snap)
+        let listed: Vec<String> = export_not_carried_packages(&snap, &Default::default())
             .iter()
             .map(NotCarriedPackage::display_name)
             .collect();
         assert_eq!(listed, ["cronie", "firewalld"]);
         assert_eq!(
-            not_carried_notice(&snap).expect("a fleet notice").text(),
+            not_carried_notice(&snap, &Default::default())
+                .expect("a fleet notice")
+                .text(),
             "2 packages that own a unit enabled on the source host are not carried: \
              cronie, firewalld. See the Not carried table in audit-report.md \
              and the # Not carried block in the Containerfile."
         );
         assert!(
-            not_carried_packages(&snap).is_empty(),
+            not_carried_packages(&snap, &Default::default()).is_empty(),
             "refine's view rows stay single-host: a fleet row has no entry to include"
         );
 
@@ -1685,7 +1753,7 @@ mod tests {
     #[test]
     fn a_fleet_counts_every_package_its_export_installs() {
         let names = |snap: &InspectionSnapshot| -> Vec<String> {
-            export_not_carried_packages(snap)
+            export_not_carried_packages(snap, &Default::default())
                 .iter()
                 .map(NotCarriedPackage::display_name)
                 .collect()

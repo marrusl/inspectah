@@ -17,6 +17,7 @@ use inspectah_core::types::storage::{
     ETC_TMPFILES_PREFIX, RUN_TMPFILES_PREFIX, USR_TMPFILES_PREFIX, VarDirBacking,
     declaring_unit_label,
 };
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use super::configtree::{Destination, StagedWrites, is_staged, staged_writes};
 use super::unit_plan::{installs_on_its_own_route, pulled_in_by_included};
@@ -92,12 +93,17 @@ pub struct VarDirOutcome {
 }
 
 /// Reconcile every `/var` directory's verdict against what the export
-/// carries, in `storage.var_directories` order.
-pub fn effective_var_backing(snap: &InspectionSnapshot) -> Vec<VarDirOutcome> {
+/// carries, in `storage.var_directories` order. `uploads` are the uploads
+/// the export proved, which decide what installs from one
+/// ([`export_install_set`]); the scan and a fleet pass an empty map.
+pub fn effective_var_backing(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<VarDirOutcome> {
     let Some(storage) = &snap.storage else {
         return Vec::new();
     };
-    let evidence = Evidence::from_snapshot(snap);
+    let evidence = Evidence::from_snapshot(snap, uploads);
     storage
         .var_directories
         .iter()
@@ -144,7 +150,7 @@ struct Evidence<'a> {
 }
 
 impl<'a> Evidence<'a> {
-    fn from_snapshot(snap: &'a InspectionSnapshot) -> Self {
+    fn from_snapshot(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
         let mut file_owners = HashMap::new();
         let mut install_set = HashSet::new();
         let mut baseline = None;
@@ -156,7 +162,7 @@ impl<'a> Evidence<'a> {
                         .or_insert(entry.package_name.as_str());
                 }
             }
-            install_set = export_install_set(snap, rpm);
+            install_set = export_install_set(snap, rpm, uploads);
             baseline = rpm
                 .baseline_package_names
                 .as_ref()
@@ -254,8 +260,9 @@ impl<'a> Evidence<'a> {
 pub(crate) fn export_install_set<'a>(
     snap: &'a InspectionSnapshot,
     rpm: &'a RpmSection,
+    uploads: &VerifiedUploads,
 ) -> HashSet<&'a str> {
-    let repos = super::repoless::InstallRepos::of(snap);
+    let repos = super::repoless::InstallRepos::of(snap, uploads);
     let pulled_in = pulled_in_by_included(snap, &repos);
     rpm.packages_added
         .iter()

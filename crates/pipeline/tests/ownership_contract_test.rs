@@ -95,7 +95,7 @@ fn export(built: &Built) -> Export {
     let tarball = dir.path().join("export.tar.gz");
     create_tarball(&out, &tarball, TARBALL_PREFIX).expect("tarball");
     let read = |name: &str| fs::read_to_string(out.join(name)).unwrap_or_default();
-    let plan = OwnershipPlan::from_snapshot(&snap);
+    let plan = OwnershipPlan::from_snapshot(&snap, &Default::default());
     Export {
         containerfile: read("Containerfile"),
         members: members(&tarball),
