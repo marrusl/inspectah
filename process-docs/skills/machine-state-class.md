@@ -362,6 +362,16 @@ whatever each host held, so no host's identity reaches an aggregate.
 `x-export-warnings`. All text is enum-owned or a path; nothing quotes file
 content. Nothing is written when no step is owed.
 
+A notice can depend on the release: `notice` takes the `BaseRelease` the
+scanned host maps to, built once per snapshot by `base_release`, so every
+surface and refine's view agree. Only `NvmeHostId` uses it today: owed
+(`RegenerateNvmeHostId`) on a RHEL 8 or 9 host or an unmeasured base,
+because the RHEL 9 base bakes one id into every machine, and automatic
+(`FirmwareUuid`) on RHEL 10. Measured in
+[real-host-validation-runs](real-host-validation-runs.md#measured-2026-11-28-nvme-and-iscsi-ids-on-a-booted-rhel-9-host).
+An unmeasured base owes the step, since writing a machine's own id is safe
+whatever the base does.
+
 ## Refine
 
 The view's `machine_state` rows are the only place class rows appear; they

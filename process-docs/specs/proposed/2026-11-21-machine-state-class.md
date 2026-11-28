@@ -199,6 +199,7 @@ pub enum ProvisioningStep {
     ResignSshHostCerts,   // "re-sign the SSH host certificates"
     DeliverPrivateKey,    // "re-issue the key, or deliver it at deploy time"
     RebootstrapConfigAgent, // "re-bootstrap the configuration management agent"
+    RegenerateNvmeHostId, // "nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -207,10 +208,11 @@ pub enum RecreatedBy {
     FirstBoot,     // a unit creates it when missing
     Provisioning,  // the installer, cloud-init or DHCP sets it
     CarriedSetting, // the tool that wrote it reruns from a setting the image carries
+    FirmwareUuid,  // nothing writes it: derived from the machine's firmware UUID
 }
 ```
 
-`ProvisioningStep::command(self) -> &'static str` holds the display text above. Notices are derived from the member, never stored, so the snapshot cannot carry a notice that disagrees with its member.
+`ProvisioningStep::command(self) -> &'static str` holds the display text above. Notices are derived from the member and the base release the scanned host maps to (`BaseRelease`: `El9` for a RHEL 8 or 9 host, `El10`, or `Unmeasured`), never stored, so the snapshot cannot carry a notice that disagrees with its member. Only the NVMe host id depends on the release (§ 5.2).
 
 ## 4. Where classification happens
 
@@ -521,12 +523,12 @@ Rules in table order. "Level" is the override level; `never` means withheld (no 
 | `Glob /etc/ssh/ssh_host_*` | `SshHostKey` | credential | never | automatic, first boot (`sshd-keygen@.service`) |
 | `Prefix /etc/pki/tls/private/`, `Glob /etc/cockpit/ws-certs.d/*.key`, `Prefix /etc/pki/libvirt/private/`; whole-file sniff (§ 5.3) | `PrivateKeyFile` | credential | never | owed, `DeliverPrivateKey` |
 | `Prefix /etc/puppetlabs/puppet/ssl/`, `Prefix /etc/salt/pki/minion/`, `Exact /etc/chef/client.pem` | `ConfigAgentKey` | credential | never | owed, `RebootstrapConfigAgent` |
-| `Exact /etc/iscsi/initiatorname.iscsi` | `IscsiInitiatorName` | identity | warn | automatic, first boot (`iscsi-init.service`) |
+| `Exact /etc/iscsi/initiatorname.iscsi` | `IscsiInitiatorName` | identity | warn | automatic, first boot (`iscsi-init.service`, which iscsid requires) |
 | `Exact /etc/salt/minion_id` | `SaltMinionId` | identity | warn | owed, `RebootstrapConfigAgent` |
 | `Exact /etc/ipa/default.conf` | `IpaDefaultConf` | identity | plain | owed, `RealmJoin` |
 | `Exact /etc/hostname` | `Hostname` | identity | plain | automatic, provisioning |
 | `Exact /etc/rhsm/syspurpose/syspurpose.json` | `Syspurpose` | identity | plain | owed, `SubscriptionRegister` |
-| `Exact /etc/nvme/hostnqn`, `Exact /etc/nvme/hostid` | `NvmeHostId` | identity | plain | automatic, first boot |
+| `Exact /etc/nvme/hostnqn`, `Exact /etc/nvme/hostid` | `NvmeHostId` | identity | plain | RHEL 8 or 9, or unmeasured: owed, `RegenerateNvmeHostId` (the RHEL 9 base bakes one id into every machine and nothing rewrites it). RHEL 10: automatic, firmware UUID |
 | `Exact /etc/authselect/switchable-auth` | `AuthselectSwitchable` | generated | plain | automatic, carried setting |
 | `Exact /etc/grub.d/00_tuned` | `GrubTuned` | generated | plain | none |
 

@@ -2412,6 +2412,45 @@ the run was done:
   image**: the two differ for any directory changed after the layer that
   created it.
 
+### Measured, 2026-11-28: NVMe and iSCSI ids on a booted RHEL 9 host
+
+On `rhel9`, reverted. `rhel-bootc:9.8` pulled (about 10 minutes), a probe
+built from it with one added `RUN dnf -y install iscsi-initiator-utils`
+(`podman build --pull=never --network=host`), installed with `bootc
+install to-existing-root --root-ssh-authorized-keys`, rebooted, read over
+root ssh. Drives [machine-state-class](machine-state-class.md#notices).
+
+- **The base bakes one NVMe host id.** `rhel-bootc:9.8` ships
+  `/etc/nvme/hostnqn` and `hostid` (unowned, nvme-cli 2.16, libnvme
+  1.16.1), written by nvme-cli's `%post` (`nvme gen-hostnqn`, then
+  `nvme show-hostnqn` with the prefix cut for `hostid`) when the base
+  was composed. The image's `initramfs.img` holds the same two files:
+  dracut's `95nvmf` installs them, and adds `rd.nvmf.hostnqn=` and
+  `rd.nvmf.hostid=` to the cmdline it generates.
+- **Nothing rewrites them on the booted host.** After the reboot both
+  files held the base image's values byte for byte (uuid
+  `d82239b4-...`), while the guest's DMI `product_uuid` was
+  `d574ae6f-...`; `ostree admin config-diff` listed neither, no unit in
+  `/usr/lib/systemd/system` writes them (only `nvmf-autoconnect.service`
+  names `hostnqn`), and `journalctl -b` had no NVMe id line. Every
+  machine built from this base shares one NVMe host identity.
+- **Without the files, nvme-cli uses the firmware.** With both moved
+  aside, `nvme show-hostnqn` and `nvme gen-hostnqn` each printed
+  `nqn.2014-08.org.nvmexpress:uuid:<product_uuid>`. So the provisioning
+  step `nvme gen-hostnqn > /etc/nvme/hostnqn` gives each machine its
+  firmware-derived NQN. RHEL 10.2 was checked in the image only: no id
+  files.
+- **The iSCSI initiator name is not baked.** The base ships no
+  `iscsi-initiator-utils` and no `/etc/iscsi`. Installing the package in
+  the build writes only `iscsid.conf`. On the booted host
+  `/etc/iscsi/initiatorname.iscsi` was absent at boot (nothing had
+  started iscsid; `iscsi-init.service` is `disabled`), and `systemctl
+  start iscsid.service` ran `iscsi-init.service` (iscsid `Requires=` it,
+  `ConditionPathExists=!` the name) which wrote a fresh
+  `InitiatorName=iqn.1994-05.com.redhat:<random>`.
+- The package-mode guest itself has both NVMe files, unowned and equal
+  to its DMI uuid, with nvme-cli not installed.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
