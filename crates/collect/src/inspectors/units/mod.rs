@@ -34,6 +34,7 @@ use install::{
     read_vendor_install,
 };
 use instance::NeedsUnknown;
+pub(crate) use instance::{ExecDirectoryEntry, exec_directory_entries};
 use links::{HostLinks, InstallDifference};
 use resolve::{ETC_UNIT_DIR, Entry, ResolveError, Resolved, VENDOR_UNIT_DIR};
 

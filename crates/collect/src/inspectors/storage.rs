@@ -1,6 +1,7 @@
+use crate::inspectors::units::{ExecDirectoryEntry, exec_directory_entries};
 use crate::rpm_ownership::build_rpm_owned_set;
 use inspectah_core::accounts::account_ref;
-use inspectah_core::traits::executor::Executor;
+use inspectah_core::traits::executor::{Executor, FileKind};
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
@@ -503,14 +504,15 @@ const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 /// unit of the same filename whole (`systemd.unit(5)`, unit load path).
 const ETC_UNIT_DIR: &str = "/etc/systemd/system";
 
-/// The target of a masking symlink: the unit is never loaded, so the
-/// vendor unit of the same name declares nothing on this host.
-const MASKED_UNIT_TARGET: &str = "/dev/null";
+/// The longest path component systemd accepts, in bytes (`NAME_MAX`).
+const NAME_MAX: usize = 255;
 
-/// Separates a directory directive entry from its optional symlink name
-/// (`StateDirectory=myapp:alias`); only the part before it is a
-/// directory systemd creates.
-const DIRECTORY_LINK_SEPARATOR: char = ':';
+/// The directory name systemd reserves under each directive's root for
+/// `DynamicUser=`; an entry naming it or a path below it is refused.
+const RESERVED_DIRECTORY: &str = "private";
+
+/// The one flag systemd 257 accepts in an entry's third part.
+const READ_ONLY_FLAG: &str = "ro";
 
 /// One unit file's directory directive entries, as in effect once the
 /// file's own empty-assignment resets are applied.
@@ -582,10 +584,56 @@ fn exec_section(name: &str) -> Option<&'static str> {
         .map(|(_, section)| *section)
 }
 
+/// `path` as systemd's `path_simplify_and_warn` with `PATH_CHECK_RELATIVE`
+/// leaves it (systemd 252 and 257): redundant slashes and `.` components
+/// removed. `None` where systemd refuses it: empty, absolute, holding a
+/// `..` component or a component longer than [`NAME_MAX`], or nothing
+/// left but `.`.
+fn simplified_relative_path(path: &str) -> Option<String> {
+    if path.is_empty() || path.starts_with('/') {
+        return None;
+    }
+    let components: Vec<&str> = path
+        .split('/')
+        .filter(|component| !component.is_empty() && *component != ".")
+        .collect();
+    if components.is_empty()
+        || components
+            .iter()
+            .any(|component| *component == ".." || component.len() > NAME_MAX)
+    {
+        return None;
+    }
+    Some(components.join("/"))
+}
+
+/// The directory one entry makes systemd create, or `None` when systemd
+/// skips the entry: its directory or its symlink name is not a relative
+/// normalized path, its directory is [`RESERVED_DIRECTORY`] or below it,
+/// or it carries a flag other than [`READ_ONLY_FLAG`]. 252 ignores the
+/// flags part that 257 refuses, so an entry either refuses is skipped.
+fn created_directory(entry: ExecDirectoryEntry) -> Option<String> {
+    let directory = simplified_relative_path(&entry.source)?;
+    if directory.split('/').next() == Some(RESERVED_DIRECTORY) {
+        return None;
+    }
+    if let Some(link) = entry.link.filter(|link| !link.is_empty()) {
+        simplified_relative_path(&link)?;
+    }
+    if entry.flags.is_some_and(|flags| flags != READ_ONLY_FLAG) {
+        return None;
+    }
+    Some(directory)
+}
+
 /// The directory directive entries of one unit file, read from `section`
 /// only. Comments and continuations follow systemd's parser
-/// ([`logical_lines`]); an entry list is whitespace-separated, and an
-/// empty assignment clears the entries before it.
+/// ([`logical_lines`]), each value's entries its directive parser
+/// ([`exec_directory_entries`], [`created_directory`]), and an empty
+/// assignment clears the entries before it.
+///
+/// Unit specifiers (`%i`) are not expanded, so an entry holding one is
+/// matched as written; template instances are not resolved.
 fn parse_unit_directories(content: &str, section: &str) -> HashMap<&'static str, Vec<String>> {
     let mut entries: HashMap<&'static str, Vec<String>> = HashMap::new();
     let mut current: Option<String> = None;
@@ -616,21 +664,25 @@ fn parse_unit_directories(content: &str, section: &str) -> HashMap<&'static str,
             continue;
         }
         list.extend(
-            value
-                .split_whitespace()
-                .filter_map(|word| word.split(DIRECTORY_LINK_SEPARATOR).next())
-                .map(|dir| dir.trim_matches('/'))
-                .filter(|dir| !dir.is_empty())
-                .map(str::to_owned),
+            exec_directory_entries(value)
+                .into_iter()
+                .filter_map(created_directory),
         );
     }
     entries
 }
 
 /// Read one unit directory's execution units into `units`, in filename
-/// order. A symlink is never a declarer (an alias or an enablement link
-/// names a unit file read elsewhere); in `/etc` a masking symlink still
-/// replaces the vendor unit, so it is recorded in `etc_names`.
+/// order. Only a regular file is read: a FIFO would block the scan.
+///
+/// A symlink is never a declarer: an alias names a unit file read under
+/// its own name, so counting the link would list that file twice. In
+/// `/etc` a symlink still decides which file loads for its own name, so
+/// it replaces the vendor unit of that name, and is recorded in
+/// `etc_names`, unless it resolves to that vendor file itself. That covers
+/// a mask (`/dev/null`) and an alias of another unit alike; one that
+/// cannot be resolved replaces it too, which over-provisions rather than
+/// trusting a declarer that may not load.
 fn load_unit_dir(
     exec: &dyn Executor,
     dir: &str,
@@ -647,18 +699,15 @@ fn load_unit_dir(
             continue;
         };
         let path = format!("{dir}/{name}");
-        let Ok(meta) = exec.symlink_metadata(Path::new(&path)) else {
-            continue;
-        };
-        if meta.is_symlink() {
-            if in_etc
-                && exec
-                    .read_link(Path::new(&path))
-                    .is_ok_and(|target| target == MASKED_UNIT_TARGET)
-            {
-                etc_names.insert(name);
+        match exec.file_kind(Path::new(&path)) {
+            Ok(FileKind::Regular) => {}
+            Ok(FileKind::Symlink) => {
+                if in_etc && !links_to_vendor_unit(exec, &path, &name) {
+                    etc_names.insert(name);
+                }
+                continue;
             }
-            continue;
+            Ok(FileKind::Directory | FileKind::Special) | Err(_) => continue,
         }
         let Ok(content) = exec.read_file(Path::new(&path)) else {
             continue;
@@ -675,10 +724,29 @@ fn load_unit_dir(
     }
 }
 
+/// Whether the `/etc` symlink `path` resolves to the vendor unit file of
+/// its own `name`, which then stays the file systemd loads.
+fn links_to_vendor_unit(exec: &dyn Executor, path: &str, name: &str) -> bool {
+    let vendor = format!("{VENDOR_UNIT_DIR}/{name}");
+    match (
+        exec.resolve_final_target(Path::new(path)),
+        exec.resolve_final_target(Path::new(&vendor)),
+    ) {
+        (Ok(target), Ok(vendor)) => target == vendor,
+        _ => false,
+    }
+}
+
 /// Read every system unit file's directory directives.
 ///
-/// Drop-ins (`<unit>.d/*.conf`) are not read: a directive or a reset
-/// there is not seen.
+/// What this does not see, each a known gap:
+/// - drop-ins (`<unit>.d/*.conf`): a directive or a reset there;
+/// - the `/run/systemd/system` and `/usr/local/lib/systemd/system` search
+///   paths: a runtime mask or an administrator's replacement there;
+/// - unit specifiers and template instances (`StateDirectory=foo/%i`);
+/// - a parent's ownership and mode: a nested entry backs its parents
+///   whatever the scan recorded for them, though systemd creates a
+///   missing parent as root `0755`.
 fn load_unit_directory_index(exec: &dyn Executor) -> UnitDirectoryIndex {
     let mut index = UnitDirectoryIndex::default();
     load_unit_dir(
@@ -1301,7 +1369,7 @@ mod tests {
             (
                 "a masked unit declares nothing",
                 vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
-                vec![(ETC, MASKED_UNIT_TARGET)],
+                vec![(ETC, "/dev/null")],
                 "/var/lib/myapp",
                 VarDirBacking::Unbacked,
             ),
@@ -1310,6 +1378,131 @@ mod tests {
                 vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
                 vec![("/usr/lib/systemd/system/alias.service", VENDOR)],
                 "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "an /etc alias symlink is not a second declarer",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
+                vec![("/etc/systemd/system/alias.service", VENDOR)],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "an /etc link to the vendor file of its name leaves it in effect",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
+                vec![(ETC, VENDOR)],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "an /etc alias of another unit replaces the vendor unit of its name",
+                vec![
+                    (VENDOR, "[Service]\nStateDirectory=myapp\n"),
+                    (
+                        "/usr/lib/systemd/system/replacement.service",
+                        "[Service]\nExecStart=/usr/bin/replacement\n",
+                    ),
+                ],
+                vec![(ETC, "/usr/lib/systemd/system/replacement.service")],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a quoted entry is one directory",
+                vec![(VENDOR, "[Service]\nStateDirectory=\"alpha myapp beta\"\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a quoted entry backs the directory it names whole",
+                vec![(VENDOR, "[Service]\nStateDirectory=\"alpha myapp beta\"\n")],
+                vec![],
+                "/var/lib/alpha myapp beta",
+                state(&[VENDOR]),
+            ),
+            (
+                "an escaped space does not separate entries",
+                vec![(VENDOR, "[Service]\nStateDirectory=alpha\\x20myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an escape is read before matching",
+                vec![(VENDOR, "[Service]\nStateDirectory=my\\x61pp\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "the entries before one systemd cannot read are kept",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp \"other\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "an absolute entry is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=/myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry with a .. component is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp/../other\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry of . alone is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=.\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry under private is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=private/myapp\n")],
+                vec![],
+                "/var/lib/private",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry with an empty directory part is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=:myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry with an absolute symlink name is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp:/alias\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry with an unknown flag is refused",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp::bogus\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry with the ro flag backs",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp::ro\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "redundant slashes and . components are simplified away",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp/./data//\n")],
+                vec![],
+                "/var/lib/myapp/data",
                 state(&[VENDOR]),
             ),
             (
@@ -1347,6 +1540,27 @@ mod tests {
                 "{case}"
             );
         }
+    }
+
+    /// A FIFO is never opened: with no writer, reading one blocks the
+    /// scan. The mock panics if `read_file` opens it.
+    #[test]
+    fn a_special_file_in_a_unit_directory_is_not_read() {
+        const FIFO: &str = "/etc/systemd/system/probe.service";
+        let exec = unit_host(
+            &[(
+                "/usr/lib/systemd/system/myapp.service",
+                "[Service]\nStateDirectory=myapp\n",
+            )],
+            &[],
+        )
+        .with_dir_entry(ETC_UNIT_DIR, "probe.service")
+        .with_special_file(FIFO);
+        let units = load_unit_directory_index(&exec);
+        assert_eq!(
+            units.declared_by("StateDirectory", "myapp"),
+            vec!["/usr/lib/systemd/system/myapp.service".to_string()]
+        );
     }
 
     #[test]

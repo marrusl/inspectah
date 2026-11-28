@@ -1128,6 +1128,64 @@ fn bind_sources(value: &str) -> Result<Vec<String>, Uninterpretable> {
     Ok(sources)
 }
 
+/// One entry of a `StateDirectory=`, `CacheDirectory=` or `LogsDirectory=`
+/// value, its `:`-separated parts as systemd extracts them, before
+/// specifiers are expanded and before any part is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExecDirectoryEntry {
+    /// The directory, relative to the directive's root; empty when the
+    /// entry starts with `:`.
+    pub(crate) source: String,
+    /// The optional symlink name; `None` or empty when absent.
+    pub(crate) link: Option<String>,
+    /// The optional flags (systemd 257); `None` when absent.
+    pub(crate) flags: Option<String>,
+}
+
+/// The entries of one execution directory value, as
+/// `config_parse_exec_directories` extracts them (systemd 252 and 257,
+/// `src/core/load-fragment.c`): whitespace-separated words with quotes
+/// removed and backslashes kept, then each word's parts split at `:` and
+/// C-unescaped. A word systemd cannot read ends the value and keeps the
+/// entries before it, as systemd's `return 0` there does.
+///
+/// The parts are split without coalescing separators, as 257 does, so a
+/// word starting with `:` gives an empty source, which 257 refuses. 252
+/// coalesces and would read the part after it as the source instead;
+/// following 257 there means no entry is accepted that one of them
+/// refuses.
+pub(crate) fn exec_directory_entries(value: &str) -> Vec<ExecDirectoryEntry> {
+    let word_flags = Extract {
+        retain_escape: true,
+        ..Extract::default()
+    };
+    let part_flags = Extract {
+        cunescape: true,
+        unescape_separators: true,
+        dont_coalesce: true,
+        ..Extract::default()
+    };
+    let separators = [STATE_DIRECTORY_LINK_SEPARATOR];
+    let mut entries = Vec::new();
+    let mut rest = value;
+    while let Ok(Some((word, _))) = extract_first_word(&mut rest, WORD_SEPARATORS, word_flags) {
+        let mut parts = word.as_str();
+        let mut part = || extract_first_word(&mut parts, &separators, part_flags);
+        let (Ok(source), Ok(link), Ok(flags)) = (part(), part(), part()) else {
+            break;
+        };
+        let Some((source, _)) = source else {
+            break;
+        };
+        entries.push(ExecDirectoryEntry {
+            source,
+            link: link.map(|(link, _)| link),
+            flags: flags.map(|(flags, _)| flags),
+        });
+    }
+    entries
+}
+
 /// The words of `value`, separated by whitespace, read with `flags`.
 fn words(value: &str, flags: Extract) -> Result<Vec<String>, Uninterpretable> {
     let mut rest = value;
