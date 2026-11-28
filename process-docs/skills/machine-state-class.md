@@ -93,7 +93,10 @@ visibly; never put one back on a silent list.
    against the carriable rules, then the resolved path and inode against
    `CarriableIdentity` (`CarriableAlias`); a hit opens nothing;
 2. reads two bytes and refuses a keytab header (`05 01`, `05 02`), on a
-   regular file only;
+   regular file only; when the first byte is a DER SEQUENCE tag (`0x30`),
+   reads up to `DER_HEAD_MAX` (16 KiB) and refuses a DER private key or a
+   PKCS#12 archive (`der_credential`, below). Keep the two-byte read
+   first: `a_keytab_anywhere_is_refused_by_its_header` pins it;
 3. reads the file and refuses a whole-file private key
    (`is_whole_file_private_key`), dropping the string.
 
@@ -233,10 +236,53 @@ back an allowlist of body bytes or a body length limit: the first let
 neighbouring JSON count as a body and the second let padding and
 whitespace reset it. Never reintroduce a verdict from part of a file
 either: a prefix rule missed late and embedded keys and withheld large
-CRLs and indented JSON. What it does not read (DER, PKCS#12, keys with
+CRLs and indented JSON. What the PEM reader does not read (keys with
 whitespace inside every line, other line prefixes such as `> `, other
 line-break encodings, UTF-16, compression) ships as an ordinary payload;
-the spec's § 4.6 lists them. A file the check cannot read stays an
+the spec's § 4.6 lists them.
+
+DER and PKCS#12 are read by structure, not name (`der_credential`), from
+the payload's first `DER_HEAD_MAX` bytes (16 KiB), judged once that much
+is read or at the end, after the keytab header and before the PEM
+verdict. Every recognized structure is identified by its outer SEQUENCE
+header and the first elements inside it, so the prefix is enough; a DER
+structure embedded later in a file (zip, gzip, ELF) is not looked for.
+The rules:
+
+- PKCS#8: SEQUENCE { INTEGER 0 or 1, SEQUENCE { OID, ... }, OCTET
+  STRING, ... }.
+- Encrypted PKCS#8: SEQUENCE { SEQUENCE { OID under PKCS#5
+  `1.2.840.113549.1.5` or PKCS#12 PBE `1.2.840.113549.1.12.1`, ... },
+  OCTET STRING } and nothing after.
+- PKCS#1 RSA: SEQUENCE { INTEGER 0, eight more INTEGERs } and nothing
+  after (two-prime only).
+- SEC1 EC: SEQUENCE { INTEGER 1, OCTET STRING, optional `[0]`, optional
+  `[1]` } and nothing after.
+- PKCS#12 PFX: SEQUENCE { INTEGER 3, SEQUENCE { `pkcs7-data` or
+  `pkcs7-signedData` OID, ... } }, definite or BER indefinite lengths
+  (Java and Windows write indefinite ones). Member `Pkcs12Archive`,
+  withheld whatever it holds, truststores included, because an encrypted
+  archive hides its entries (Mark Russell, 2026-11-25); its step
+  `SupplyPkcs12Archive` says so on every surface.
+
+A certificate, CRL or `SubjectPublicKeyInfo` opens with SEQUENCE {
+SEQUENCE ... } whose inner first element is not an OID, or puts a BIT
+STRING after the AlgorithmIdentifier, so none matches. The reader takes
+single-byte tags and at most four length octets, reads only headers and
+the small INTEGER and OID values, never allocates from a declared length
+and never recurses; a cut-off key whose identifying headers were read is
+still a key. `Pkcs12Archive` is the only member in
+`MachineStateMember::BY_CONTENT_ONLY`: no path rule names it, and
+`every_member_is_the_target_of_a_rule` exempts exactly that list. The
+fixtures are in `crates/core/testdata/der-credentials/`, generated with
+OpenSSL as its README records; tests reference them by literal
+`include_bytes!` paths, since the docs-only path check refuses an
+`include_bytes!(concat!(...))`. Test the classes in
+`der_keys_and_pkcs12_archives_are_found_by_structure`, the gate in
+`screen_test.rs`, the `/etc` route in
+`der_keys_and_pkcs12_archives_anywhere_are_refused_like_pem_keys` and
+both exports, raw and redacted, in
+`der_keys_and_pkcs12_archives_are_withheld_like_pem_keys`. A file the check cannot read stays an
 item. `bundle_unmanaged_files` lives in `pipeline::render::unmanaged`,
 takes the snapshot and the host root (`/` in `run_scan`, a tempdir in
 tests), asks `screen_payload` again for every included regular file

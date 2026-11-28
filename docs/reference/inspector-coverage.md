@@ -411,6 +411,8 @@ Binaries are reported as `readelf (<language>)` (High) or `file scan` (Low), and
 | Mutable | `stat -c %Z /etc/machine-id` (fallback: install time of the `filesystem` package) | Whether the file changed after the system was installed |
 | Service working dir | `grep -rh WorkingDirectory=` over `/etc/systemd/system` and `/usr/lib/systemd/system` | Whether the path is under a service's `WorkingDirectory` |
 
+Before a file is cataloged, the machine-state read gate checks it: a hard link or other name for a machine-state file, a Kerberos keytab (by its header), a file holding a PEM private key anywhere in it, a DER private key (PKCS#8, encrypted PKCS#8, PKCS#1 RSA, SEC1 EC) or a PKCS#12 archive (by the ASN.1 structure the file opens with) is recorded in `unmanaged_files.withheld` and never bundled, with or without `--no-redaction`. Every PKCS#12 archive is withheld, a truststore holding only certificates included. DER certificates, CRLs and public keys are cataloged as usual.
+
 Symlinks are detected without following and preserved as tar symlink entries. In the Containerfile, a symlink under a directory that a `COPY` carries arrives with that `COPY`; any other symlink renders as a `RUN ln -sfn` directive.
 
 ---

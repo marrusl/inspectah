@@ -217,9 +217,15 @@ gets an `# Advisory:` line, since the image does not carry the data.
 ### Machine-state files
 
 Files that belong to one machine (keytabs, SSH host keys, private keys,
-RHSM and Insights registration, `/etc/machine-id`, the hostname, the iSCSI
-initiator name and similar) are never copied into the image. The scan does
-not keep the contents of credentials at all. Each file is listed in the
+PKCS#12 archives, RHSM and Insights registration, `/etc/machine-id`, the
+hostname, the iSCSI initiator name and similar) are never copied into the
+image. The scan does not keep the contents of credentials at all. Keytabs,
+private keys and PKCS#12 archives are also recognized by their content
+wherever they are, including `--include-unmanaged` files: a keytab by its
+header, a PEM private key anywhere in the file, and a DER private key or
+PKCS#12 archive by the structure the file opens with. Every PKCS#12
+archive is withheld, a truststore included, because an encrypted archive
+hides whether it holds a key. Each file is listed in the
 audit report's Configuration section under **Machine state**, with its
 reason and what replaces it.
 

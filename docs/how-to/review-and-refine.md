@@ -361,8 +361,8 @@ has no leaf data to decide what is needed.
 ### Machine state
 
 Some configuration files belong to one machine rather than to the image:
-Kerberos keytabs, SSH host keys and certificates, private keys, RHSM and
-Insights registration, `/etc/machine-id`, the hostname and the iSCSI
+Kerberos keytabs, SSH host keys and certificates, private keys, PKCS#12
+archives, RHSM and Insights registration, `/etc/machine-id`, the hostname and the iSCSI
 initiator name. The Configuration section lists them in a collapsed
 **Machine state** block, apart from the configuration files, and the export
 leaves each one out. Every row says why the file belongs to the host and
@@ -374,7 +374,9 @@ What you can do with a row depends on what it is:
 
 - **Host credentials** (keys, keytabs, certificates) are never carried.
   The scan does not keep their contents, so there is nothing to include.
-  Deliver them at deploy time.
+  Deliver them at deploy time. A PKCS#12 archive is withheld whether or
+  not it holds a private key, since an encrypted archive hides its
+  entries, so a truststore is left out too: supply it yourself.
 - **Host identity** files the scan captured, such as the hostname or
   `/etc/nvme/hostnqn`, can be included. The iSCSI initiator name and the
   Salt minion id ask you to confirm first, since every machine built from

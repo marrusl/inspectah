@@ -157,6 +157,10 @@ Ten bumps, two different arguments, all landing on "reject":
   `Mode`, `SysusersFileName`, `Destination`) parse at load through
   `try_from = "String"`, so a hand-written fixture with a mode like
   `"644"` or a name with a space is a load error, not a render refusal.
+  The machine-state member `pkcs12_archive` and the step
+  `supply_pkcs12_archive` ride the same unreleased bump: a schema-33
+  snapshot from before them carried DER keys and PKCS#12 archives as
+  ordinary unmanaged payloads.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale
