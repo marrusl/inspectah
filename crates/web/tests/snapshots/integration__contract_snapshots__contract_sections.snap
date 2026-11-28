@@ -107,11 +107,11 @@ expression: json
     "id": "non_rpm_software",
     "items": [
       {
-        "detail": "/usr/local/bin/node\nexpress==4.18.2",
-        "id": "node",
-        "searchable_text": "node binary 20.11.0 (high) /usr/local/bin/node\nexpress==4.18.2 non-rpm javascript",
-        "subtitle": "binary 20.11.0 (high)",
-        "title": "node"
+        "detail": "/opt/node-app\nexpress==4.18.2",
+        "id": "node-app",
+        "searchable_text": "node-app npm lockfile (high) /opt/node-app\nexpress==4.18.2 non-rpm",
+        "subtitle": "npm lockfile (high)",
+        "title": "node-app"
       },
       {
         "detail": "NODE_ENV=production",

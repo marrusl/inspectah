@@ -78,7 +78,7 @@ expression: json
       }
     }
   ],
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# === Configuration Files ===\n# 3 config file(s) captured\n\nRUN for p in /etc/audit /etc/audit/rules.d /etc/modules-load.d /etc/pam.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   realm join (or ipa-client-install, adcli join)\n\n# === Container Workloads (1) ===\nRUN for p in /etc/containers /etc/containers/systemd; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY quadlet/ /etc/containers/systemd/\n\n# Carried file ownership: 4 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Security & Access Control ===\n# FIXME: 1 custom SELinux policy module(s) not carried: myapp_policy\n# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in\n# config/selinux/ and uncomment the two lines below.\n# COPY config/selinux/ /tmp/selinux/\n# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/\n# 1 SELinux boolean(s) set persistently on the host\nRUN setsebool -P httpd_can_network_connect on\n\n# === /etc/hosts Additions ===\n# FIXME: These /etc/hosts entries need to be added to the image:\n#   10.0.0.50 app-server\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# === Configuration Files ===\n# 3 config file(s) captured\n\nRUN for p in /etc/audit /etc/audit/rules.d /etc/modules-load.d /etc/pam.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   realm join (or ipa-client-install, adcli join)\n\n# === Language Packages ===\n# WARNING: nodejs not found in RPM package list — add it before this section\n\n# npm packages: /opt/node-app (detected via package-lock.json)\n# Not captured from the source host: package.json, package-lock.json\n# The export does not carry this project's manifests. Put package.json and\n# package-lock.json in '/opt/node-app' in the image, then uncomment:\n# RUN cd /opt/node-app && npm ci --production\n\n# === Container Workloads (1) ===\nRUN for p in /etc/containers /etc/containers/systemd; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY quadlet/ /etc/containers/systemd/\n\n# Carried file ownership: 4 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Security & Access Control ===\n# FIXME: 1 custom SELinux policy module(s) not carried: myapp_policy\n# On the host, `semodule -c -E <name>` writes <name>.cil. Put each file in\n# config/selinux/ and uncomment the two lines below.\n# COPY config/selinux/ /tmp/selinux/\n# RUN semodule -i /tmp/selinux/*.cil && rm -rf /tmp/selinux/\n# 1 SELinux boolean(s) set persistently on the host\nRUN setsebool -P httpd_can_network_connect on\n\n# === /etc/hosts Additions ===\n# FIXME: These /etc/hosts entries need to be added to the image:\n#   10.0.0.50 app-server\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
@@ -87,11 +87,11 @@ expression: json
   "language_packages": [
     {
       "confidence": "high",
-      "ecosystem": "javascript",
+      "ecosystem": "npm",
       "has_c_extensions": false,
       "include": true,
       "manifest_basis": "",
-      "method": "binary",
+      "method": "npm lockfile",
       "packages": [
         {
           "detected_version": "4.18.2",
@@ -99,7 +99,7 @@ expression: json
           "pinned": false
         }
       ],
-      "path": "/usr/local/bin/node",
+      "path": "/opt/node-app",
       "system_site_packages": false
     }
   ],

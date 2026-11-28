@@ -21,6 +21,7 @@ use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
 use inspectah_core::types::units::{PresetDefault, UnitState};
 use inspectah_core::types::{AdvisoryType, FindingKind};
 use inspectah_pipeline::render::advisory::config_advisories;
+use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
 use inspectah_pipeline::render::var_dirs::EffectiveBacking;
 use inspectah_refine::group_state;
@@ -430,7 +431,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         }
     }
 
-    // -- Language packages (from non_rpm_software items with lang field) ------
+    // -- Language packages (the environments the export renders) -------------
 
     let snap = session.snapshot();
     let projected = session.snapshot_projected();
@@ -441,8 +442,8 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         .map(|nrs| {
             nrs.items
                 .iter()
-                .filter(|item| !item.lang.is_empty())
-                .map(|item| {
+                .filter_map(|item| language_ecosystem(item).map(|eco| (eco, item)))
+                .map(|(ecosystem, item)| {
                     let manifest_basis = item
                         .manifest_files
                         .keys()
@@ -450,7 +451,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                         .cloned()
                         .unwrap_or_default();
                     LanguagePackageEnvDto {
-                        ecosystem: item.lang.clone(),
+                        ecosystem: ecosystem.to_string(),
                         path: item.path.clone(),
                         method: item.method.clone(),
                         packages: item
@@ -2874,10 +2875,9 @@ mod tests {
             items: vec![NonRpmItem {
                 path: "/opt/app/venv".into(),
                 name: "app-venv".into(),
-                method: "pip-freeze".into(),
+                method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
                 disposition: FindingKind::included(),
-                lang: "pip".into(),
                 packages: vec![LanguagePackage {
                     name: "flask".into(),
                     version: "2.0".into(),

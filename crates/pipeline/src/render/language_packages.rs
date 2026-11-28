@@ -52,7 +52,27 @@ fn is_gem_env(item: &NonRpmItem) -> bool {
 
 /// Returns true if the item is a language environment handled by this module.
 pub fn is_language_env(item: &NonRpmItem) -> bool {
-    is_pip_env(item) || is_npm_env(item) || is_npm_global_env(item) || is_gem_env(item)
+    language_ecosystem(item).is_some()
+}
+
+/// The ecosystem of a language environment this module renders, or `None`
+/// for any other non-RPM item (a bare binary, a git checkout).
+///
+/// Derived from `method`, never from `lang`: the collector leaves `lang`
+/// empty on venvs and lockfile projects and sets it on ELF binaries. This
+/// is the identity refine keys a language environment row by, so the view
+/// lists exactly what this module renders and an operator's include
+/// reaches the same item.
+pub fn language_ecosystem(item: &NonRpmItem) -> Option<&'static str> {
+    if is_pip_env(item) {
+        Some("pip")
+    } else if is_npm_env(item) || is_npm_global_env(item) {
+        Some("npm")
+    } else if is_gem_env(item) {
+        Some("gem")
+    } else {
+        None
+    }
 }
 
 /// Render Containerfile lines for all language package environments.
@@ -1128,6 +1148,35 @@ mod tests {
     use inspectah_core::types::nonrpm::{LanguagePackage, NonRpmSoftwareSection};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
     use std::collections::HashMap;
+
+    /// Every method this module renders has an ecosystem; a bare binary
+    /// has none even though the collector sets its `lang`.
+    #[test]
+    fn language_ecosystem_follows_the_method_not_lang() {
+        let with = |method: &str, lang: &str| NonRpmItem {
+            method: method.into(),
+            lang: lang.into(),
+            ..Default::default()
+        };
+        for (method, ecosystem) in [
+            (METHOD_PYTHON_VENV, "pip"),
+            (METHOD_PIP_DIST_INFO, "pip"),
+            (METHOD_NPM_LOCKFILE, "npm"),
+            (METHOD_NPM_MANIFEST, "npm"),
+            (METHOD_NPM_GLOBAL, "npm"),
+            (METHOD_GEM_LOCKFILE, "gem"),
+            (METHOD_GEM_SYSTEM, "gem"),
+        ] {
+            let item = with(method, "");
+            assert_eq!(language_ecosystem(&item), Some(ecosystem), "{method}");
+            assert!(is_language_env(&item), "{method}");
+        }
+        for (method, lang) in [("readelf (c/c++)", "c/c++"), ("readelf (go)", "go")] {
+            let item = with(method, lang);
+            assert_eq!(language_ecosystem(&item), None, "{method}");
+            assert!(!is_language_env(&item), "{method}");
+        }
+    }
 
     /// `sanitize_for_comment` doubles quotes on top of the comment escaper,
     /// whose own cases are in `comment.rs`.

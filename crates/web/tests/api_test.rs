@@ -6556,3 +6556,232 @@ async fn local_user_delivery_route_sets_the_section_switch() {
     assert_eq!(view["local_user_delivery"], "provisioning");
     assert_eq!(view["preserved_hash_in_image"], false);
 }
+
+// ── Language packages view: one predicate with the export ──────────
+
+/// A host with every kind of non-RPM item the language view has to sort:
+/// a pip venv and an npm app directory (no `lang`, as the collector writes
+/// them), npm globals (`lang: npm`), and two bare ELF binaries (`lang` set
+/// by `readelf`, no packages).
+fn language_view_state() -> Arc<AppState> {
+    use inspectah_core::util::{METHOD_NPM_GLOBAL, METHOD_NPM_LOCKFILE, METHOD_PYTHON_VENV};
+
+    let pkg = |name: &str, version: &str| PipPackage {
+        name: name.into(),
+        version: version.into(),
+        pinned: true,
+    };
+    let manifests = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![
+            NonRpmItem {
+                path: "opt/app/venv".into(),
+                name: "venv".into(),
+                method: METHOD_PYTHON_VENV.into(),
+                confidence: "high".into(),
+                disposition: FindingKind::included(),
+                packages: vec![pkg("flask", "2.0")],
+                manifest_files: manifests(&[("requirements.txt", "flask==2.0\n")]),
+                ..Default::default()
+            },
+            NonRpmItem {
+                path: "opt/webapp".into(),
+                name: "webapp".into(),
+                method: METHOD_NPM_LOCKFILE.into(),
+                confidence: "high".into(),
+                disposition: FindingKind::included(),
+                packages: vec![pkg("express", "4.18.2")],
+                manifest_files: manifests(&[("package.json", "{}"), ("package-lock.json", "{}")]),
+                ..Default::default()
+            },
+            NonRpmItem {
+                path: "usr/lib/node_modules".into(),
+                name: "npm-globals".into(),
+                method: METHOD_NPM_GLOBAL.into(),
+                confidence: "high".into(),
+                disposition: FindingKind::included(),
+                lang: "npm".into(),
+                packages: vec![pkg("pm2", "5.3.0")],
+                ..Default::default()
+            },
+            NonRpmItem {
+                path: "usr/local/bin/tool".into(),
+                name: "tool".into(),
+                method: "readelf (c/c++)".into(),
+                confidence: "high".into(),
+                disposition: FindingKind::included(),
+                lang: "c/c++".into(),
+                ..Default::default()
+            },
+            NonRpmItem {
+                path: "opt/app/bin/myapp".into(),
+                name: "myapp".into(),
+                method: "readelf (go)".into(),
+                confidence: "high".into(),
+                disposition: FindingKind::included(),
+                lang: "go".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    })
+}
+
+/// The language view lists what the export installs and nothing else:
+/// the venv and the npm app were missing (no `lang`), and bare binaries
+/// showed up as "0 packages" environments (a `lang`, but nothing to
+/// install).
+#[tokio::test]
+async fn language_view_lists_exactly_the_environments_the_export_installs() {
+    let app = app(language_view_state());
+    let (status, view) = get_json(&app, "/api/view").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut rows: Vec<(String, String)> = view["language_packages"]
+        .as_array()
+        .expect("language_packages")
+        .iter()
+        .map(|e| {
+            (
+                e["ecosystem"].as_str().unwrap().to_string(),
+                e["path"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        vec![
+            ("npm".to_string(), "opt/webapp".to_string()),
+            ("npm".to_string(), "usr/lib/node_modules".to_string()),
+            ("pip".to_string(), "opt/app/venv".to_string()),
+        ],
+        "{}",
+        view["language_packages"]
+    );
+
+    // Every listed row is one the export renders as an active install.
+    let preview = preview_of(&view);
+    assert!(
+        preview
+            .lines()
+            .any(|l| l == "RUN python3 -m venv /opt/app/venv \\"),
+        "{preview}"
+    );
+    assert!(
+        preview
+            .lines()
+            .any(|l| l == "RUN cd /opt/webapp && npm ci --production"),
+        "{preview}"
+    );
+}
+
+/// Turning a venv or npm app row off reaches the export: the downloaded
+/// Containerfile no longer installs it, and turning it back on restores
+/// the install.
+#[tokio::test]
+async fn language_env_toggle_changes_the_downloaded_containerfile() {
+    let cases = [
+        (
+            "pip",
+            "opt/app/venv",
+            "RUN python3 -m venv /opt/app/venv \\",
+        ),
+        (
+            "npm",
+            "opt/webapp",
+            "RUN cd /opt/webapp && npm ci --production",
+        ),
+    ];
+    for (ecosystem, path, active_line) in cases {
+        let app = app(language_view_state());
+        let containerfile = |body: &[u8]| {
+            String::from_utf8(tarball_member(body, "Containerfile").expect("Containerfile"))
+                .unwrap()
+        };
+        let set_include = |include: bool| {
+            serde_json::json!({
+                "kind": "Op",
+                "op": "SetInclude",
+                "target": {
+                    "item_id": {
+                        "kind": "LanguageEnv",
+                        "key": {"ecosystem": ecosystem, "path": path}
+                    },
+                    "include": include
+                }
+            })
+        };
+
+        let (status, _) = post_json(&app, "/api/op", set_include(false)).await;
+        assert_eq!(status, StatusCode::OK, "{ecosystem}:{path}");
+        let (_, view) = get_json(&app, "/api/view").await;
+        let row = row_where(
+            &view["language_packages"],
+            &[("ecosystem", ecosystem), ("path", path)],
+        );
+        assert_eq!(row["include"], false, "{ecosystem}:{path}: {row}");
+        let (status, _, body) = post_tarball(&app).await;
+        assert_eq!(status, StatusCode::OK);
+        let excluded = containerfile(&body);
+        assert!(
+            !excluded.lines().any(|l| l == active_line),
+            "{ecosystem}:{path} is excluded, so the Containerfile must not install it:\n{excluded}"
+        );
+
+        let (status, _) = post_json(&app, "/api/op", set_include(true)).await;
+        assert_eq!(status, StatusCode::OK, "{ecosystem}:{path}");
+        let (status, _, body) = post_tarball(&app).await;
+        assert_eq!(status, StatusCode::OK);
+        let included = containerfile(&body);
+        assert!(
+            included.lines().any(|l| l == active_line),
+            "{ecosystem}:{path} is included again:\n{included}"
+        );
+    }
+}
+
+/// The Software group's batch toggle reaches the language environments
+/// by the same identity a row's toggle uses, so excluding the group
+/// takes the venv and the npm app out of the downloaded Containerfile.
+#[tokio::test]
+async fn software_batch_toggle_excludes_language_environments_from_the_export() {
+    let app = app(language_view_state());
+    let (status, body) = post_json(
+        &app,
+        "/api/batch-toggle/software",
+        serde_json::json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, view) = get_json(&app, "/api/view").await;
+    for env in view["language_packages"]
+        .as_array()
+        .expect("language_packages")
+    {
+        assert_eq!(env["include"], false, "{env}");
+    }
+    let (status, _, body) = post_tarball(&app).await;
+    assert_eq!(status, StatusCode::OK);
+    let containerfile =
+        String::from_utf8(tarball_member(&body, "Containerfile").expect("Containerfile")).unwrap();
+    for active_line in [
+        "RUN python3 -m venv /opt/app/venv \\",
+        "RUN cd /opt/webapp && npm ci --production",
+    ] {
+        assert!(
+            !containerfile.lines().any(|l| l == active_line),
+            "{active_line}\n{containerfile}"
+        );
+    }
+}

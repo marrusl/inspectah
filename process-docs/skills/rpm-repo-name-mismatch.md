@@ -357,5 +357,6 @@ Every module that routes on `NonRpmItem.method` must use these constants:
 
 The `dedup_ecosystem()` function in `nonrpm.rs` maps these to ecosystem
 buckets. New method constants must be added to both `util.rs` and
-`dedup_ecosystem()`, plus the renderer's `is_language_env()` gate in
-`language_packages.rs`.
+`dedup_ecosystem()`, plus the renderer's `language_ecosystem()` in
+`language_packages.rs`, which `is_language_env()` and refine's language
+view, include toggle and pins all key on.

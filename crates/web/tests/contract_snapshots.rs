@@ -163,12 +163,10 @@ fn contract_snapshot() -> InspectionSnapshot {
 
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![NonRpmItem {
-            name: "node".into(),
-            path: "/usr/local/bin/node".into(),
-            method: "binary".into(),
+            name: "node-app".into(),
+            path: "/opt/node-app".into(),
+            method: inspectah_core::util::METHOD_NPM_LOCKFILE.into(),
             confidence: "high".into(),
-            lang: "javascript".into(),
-            version: "20.11.0".into(),
             packages: vec![PipPackage {
                 name: "express".into(),
                 version: "4.18.2".into(),

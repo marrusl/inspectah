@@ -7,6 +7,7 @@ use inspectah_core::repo_ownership::OwnedKind;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::PrevalenceZone;
 use inspectah_core::types::destination::Destination;
+use inspectah_core::types::nonrpm::NonRpmItem;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::repo::{RepoId, SectionId};
 use inspectah_pipeline::build::extract::{
@@ -18,6 +19,7 @@ use inspectah_pipeline::render::configtree::{unmanaged_file_withheld, unmanaged_
 use inspectah_pipeline::render::containerfile::{
     render_containerfile, render_containerfile_with_originals,
 };
+use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::not_carried::{named_unit_owners, not_carried_notice};
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
 use inspectah_pipeline::render::unmanaged::PayloadModes;
@@ -432,9 +434,24 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
                 .iter()
                 .any(|u| u.name == *name && u.locked)
         }),
+        ItemId::LanguageEnv { ecosystem, path } => {
+            snapshot.non_rpm_software.as_ref().is_some_and(|nrs| {
+                nrs.items
+                    .iter()
+                    .any(|i| is_language_env_at(i, ecosystem, path) && i.locked)
+            })
+        }
         // Item kinds without locked field or not yet handled: not lockable
         _ => false,
     }
+}
+
+/// Whether `item` is the language environment a `LanguageEnv` or
+/// `LanguagePackage` target names. The ecosystem is the renderer's
+/// (`language_ecosystem`), the same one the web view keys its rows by, so
+/// a row's include and pins reach the item the export renders.
+fn is_language_env_at(item: &NonRpmItem, ecosystem: &str, path: &str) -> bool {
+    item.path == path && language_ecosystem(item) == Some(ecosystem)
 }
 
 /// § 8: a generated unit is carried only with the cron job it was
@@ -2573,7 +2590,7 @@ impl RefineSession {
                         .and_then(|nrs| {
                             nrs.items
                                 .iter()
-                                .find(|i| i.lang == ecosystem.as_str() && i.path == *env_path)
+                                .find(|i| is_language_env_at(i, ecosystem, env_path))
                         })
                         .and_then(|item| item.packages.iter().find(|p| p.name == *package))
                         .is_some();
@@ -2601,7 +2618,7 @@ impl RefineSession {
                     .and_then(|nrs| {
                         nrs.items
                             .iter()
-                            .find(|i| i.lang == ecosystem.as_str() && i.path == *env_path)
+                            .find(|i| is_language_env_at(i, ecosystem, env_path))
                     })
                     .is_some();
                 if !found {
@@ -2773,7 +2790,7 @@ impl RefineSession {
                         .and_then(|nrs| {
                             nrs.items
                                 .iter()
-                                .find(|i| i.lang == ecosystem.as_str() && i.path == *env_path)
+                                .find(|i| is_language_env_at(i, ecosystem, env_path))
                         })
                         .and_then(|item| item.packages.iter().find(|p| p.name == *package))
                         .map(|pkg| pkg.pinned == *pinned)
@@ -2792,7 +2809,7 @@ impl RefineSession {
                 .and_then(|nrs| {
                     nrs.items
                         .iter()
-                        .find(|i| i.lang == ecosystem.as_str() && i.path == *env_path)
+                        .find(|i| is_language_env_at(i, ecosystem, env_path))
                 })
                 .map(|item| item.packages.iter().all(|p| p.pinned == *pinned))
                 .unwrap_or(false),
@@ -3201,6 +3218,17 @@ impl RefineSession {
                                     }
                                 }
                             }
+                            ItemId::LanguageEnv { ecosystem, path } => {
+                                if let Some(ref mut nrs) = snap.non_rpm_software {
+                                    for item in nrs
+                                        .items
+                                        .iter_mut()
+                                        .filter(|i| is_language_env_at(i, ecosystem, path))
+                                    {
+                                        item.disposition = FindingKind::from_bool(*include);
+                                    }
+                                }
+                            }
                             // Phase 2-3 item kinds: not yet handled
                             _ => {}
                         }
@@ -3311,7 +3339,7 @@ impl RefineSession {
                             && let Some(item) = nrs
                                 .items
                                 .iter_mut()
-                                .find(|i| i.lang == ecosystem.as_str() && i.path == *env_path)
+                                .find(|i| is_language_env_at(i, ecosystem, env_path))
                             && let Some(pkg) = item.packages.iter_mut().find(|p| p.name == *package)
                         {
                             pkg.pinned = *pinned;
@@ -3326,7 +3354,7 @@ impl RefineSession {
                             && let Some(item) = nrs
                                 .items
                                 .iter_mut()
-                                .find(|i| i.lang == ecosystem.as_str() && i.path == *env_path)
+                                .find(|i| is_language_env_at(i, ecosystem, env_path))
                         {
                             for pkg in &mut item.packages {
                                 pkg.pinned = *pinned;
@@ -9437,8 +9465,7 @@ mod tests {
                 items: vec![NonRpmItem {
                     path: "/opt/venv".into(),
                     name: "venv".into(),
-                    method: "pip".into(),
-                    lang: "pip".into(),
+                    method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                     confidence: "high".into(),
                     disposition: FindingKind::included(),
                     packages: vec![
@@ -9479,11 +9506,7 @@ mod tests {
 
         let projected = session.project_snapshot();
         let nrs = projected.non_rpm_software.as_ref().unwrap();
-        let item = nrs
-            .items
-            .iter()
-            .find(|i| i.lang == "pip" && i.path == "/opt/venv")
-            .unwrap();
+        let item = nrs.items.iter().find(|i| i.path == "/opt/venv").unwrap();
         let pkg = item.packages.iter().find(|p| p.name == "requests").unwrap();
         assert!(pkg.pinned, "requests should be pinned after SetPackagePin");
 
@@ -9532,11 +9555,7 @@ mod tests {
 
         let projected = session.project_snapshot();
         let nrs = projected.non_rpm_software.as_ref().unwrap();
-        let item = nrs
-            .items
-            .iter()
-            .find(|i| i.lang == "pip" && i.path == "/opt/venv")
-            .unwrap();
+        let item = nrs.items.iter().find(|i| i.path == "/opt/venv").unwrap();
         assert!(
             item.packages.iter().all(|p| p.pinned),
             "all packages should be pinned after SetBulkPackagePin"
@@ -9658,11 +9677,7 @@ mod tests {
 
         let projected = session2.project_snapshot();
         let nrs = projected.non_rpm_software.as_ref().unwrap();
-        let item = nrs
-            .items
-            .iter()
-            .find(|i| i.lang == "pip" && i.path == "/opt/venv")
-            .unwrap();
+        let item = nrs.items.iter().find(|i| i.path == "/opt/venv").unwrap();
         let pkg = item.packages.iter().find(|p| p.name == "requests").unwrap();
         assert!(
             pkg.pinned,

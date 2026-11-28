@@ -1018,15 +1018,13 @@ pub async fn batch_toggle_group(
                     if item.disposition.is_advisory() || item.locked {
                         continue;
                     }
-                    // Language packages detected by method prefix
-                    if item.method.starts_with("pip_")
-                        || item.method.starts_with("npm_")
-                        || item.method.starts_with("gem_")
-                        || item.method.starts_with("python_venv")
+                    // Language environments by the identity their rows use
+                    if let Some(ecosystem) =
+                        inspectah_pipeline::render::language_packages::language_ecosystem(item)
                     {
                         ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                             item_id: inspectah_refine::types::ItemId::LanguageEnv {
-                                ecosystem: item.lang.clone(),
+                                ecosystem: ecosystem.to_string(),
                                 path: item.path.clone(),
                             },
                             include: payload.include,
@@ -2009,7 +2007,7 @@ mod tests {
             items: vec![NonRpmItem {
                 path: "/opt/venv".into(),
                 name: "app-venv".into(),
-                method: "pip_freeze".into(),
+                method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
                 disposition: FindingKind::included(),
                 lang: "pip".into(),
@@ -2075,7 +2073,7 @@ mod tests {
             items: vec![NonRpmItem {
                 path: "/usr/lib/node_modules".into(),
                 name: "global-npm".into(),
-                method: "npm_list".into(),
+                method: inspectah_core::util::METHOD_NPM_GLOBAL.into(),
                 confidence: "high".into(),
                 disposition: FindingKind::included(),
                 lang: "npm".into(),
@@ -2139,7 +2137,7 @@ mod tests {
             items: vec![NonRpmItem {
                 path: "/opt/venv".into(),
                 name: "app-venv".into(),
-                method: "pip_freeze".into(),
+                method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
                 disposition: FindingKind::included(),
                 lang: "pip".into(),

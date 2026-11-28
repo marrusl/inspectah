@@ -38,9 +38,14 @@ So every writer of a variant-kind disposition sets the **path**:
 - `SelectVariant` only changes `variant_selection`; the pass moves the
   include. Both op orders give the same projection.
 
-Language environments have no `variant_selection` field and no include
-toggle in the projection: selecting one includes it and excludes every
-other variant of the same environment (`materialize_language_env_variants`).
+Language environments have no `variant_selection` field: selecting one
+includes it and excludes every other variant of the same environment
+(`materialize_language_env_variants`). On a single host, a row's
+`SetInclude` on `LanguageEnv` sets the disposition of the item whose
+`language_ecosystem()` (the renderer's, derived from `method`) and path
+match. Never key a language row on `lang`: the collector leaves it empty
+on venvs and lockfile projects and sets it on bare ELF binaries, which is
+how the view once hid environments the export installed.
 A language environment's identity is **ecosystem plus path**, the merge's
 `identity_key`, not the path alone: an npm and a gem environment in one
 directory are separate items. Their selections live in
