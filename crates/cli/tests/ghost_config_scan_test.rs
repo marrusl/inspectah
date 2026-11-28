@@ -327,6 +327,71 @@ fn a_clean_authselect_configuration_adds_no_advisory_and_exclusion_drops_the_lin
     }
 }
 
+/// The snapshot copy an export carries beside its build context.
+const SNAPSHOT_FILE: &str = "inspection-snapshot.json";
+
+/// A line only the host's `switchable-auth` holds.
+const SWITCHABLE_AUTH_MARKER: &str = "# host switchable-auth marker";
+
+/// RHEL 10.2's layout, measured 2026-11-27: `/etc/pam.d/switchable-auth`
+/// is an unowned link to `/etc/authselect/switchable-auth`, which no
+/// package owns either. `authselect select` writes the link again, and
+/// the target is the `authselect_switchable` machine-state member, so
+/// the link is not collected and its target's content is staged under
+/// no path. An admin's own PAM file, and an admin's link into a custom
+/// profile, which `select` does not recreate, are still carried.
+#[test]
+fn the_switchable_auth_link_is_not_collected_and_admin_pam_files_are() {
+    let snap = scan(
+        authselect_host("rhel-10.2", false, CHECK_VALID)
+            .file(
+                "/etc/authselect/switchable-auth",
+                &format!("{SWITCHABLE_AUTH_MARKER}\nauth required pam_env.so\n"),
+            )
+            .link(
+                "/etc/pam.d/switchable-auth",
+                "/etc/authselect/switchable-auth",
+            )
+            .file("/etc/pam.d/corp-app", "auth required pam_unix.so\n")
+            .file(
+                "/etc/authselect/custom/corp/corp-vpn",
+                "auth required pam_sss.so\n",
+            )
+            .link(
+                "/etc/pam.d/corp-vpn",
+                "/etc/authselect/custom/corp/corp-vpn",
+            ),
+    );
+
+    assert_not_carried(&snap, "/etc/pam.d/switchable-auth");
+    let member = entry(&snap, "/etc/authselect/switchable-auth")
+        .expect("the target is recorded as its machine-state member");
+    assert!(member.disposition.is_machine_state());
+    assert!(!member.disposition.is_included());
+    for path in ["/etc/pam.d/corp-app", "/etc/pam.d/corp-vpn"] {
+        let admin = entry(&snap, path).unwrap_or_else(|| panic!("{path} is collected"));
+        assert!(admin.disposition.is_included(), "{path}");
+    }
+
+    for (export, tree) in both_exports(&snap) {
+        for staged in ["corp-app", "corp-vpn"] {
+            assert!(
+                tree.path().join("config/etc/pam.d").join(staged).exists(),
+                "{export}: {staged} is staged"
+            );
+        }
+    }
+    // The snapshot, and the copy each export carries, hold the member's
+    // content, excluded by default; no other export file does.
+    for (where_, text) in everywhere(&snap)
+        .into_iter()
+        .skip(1)
+        .filter(|(where_, _)| !where_.ends_with(SNAPSHOT_FILE))
+    {
+        assert!(!text.contains(SWITCHABLE_AUTH_MARKER), "{where_}");
+    }
+}
+
 /// With no `authselect` command to answer, nothing is known about the
 /// generated files. That is a scan warning naming why, never a clean
 /// result, and no file is made an advisory on a guess.

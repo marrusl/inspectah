@@ -259,6 +259,13 @@ impl Inspector for ConfigInspector {
                     }) {
                         continue;
                     }
+                    // A PAM link `authselect select` writes again, such as
+                    // RHEL 10's unowned `pam.d/switchable-auth`: copying
+                    // it as a file would carry its target's content and
+                    // replace the image's link.
+                    if is_authselect_generated_pam_link(exec, &abs_path) {
+                        continue;
+                    }
 
                     // Cross-tree symlink detection: advisories for symlinks
                     // that cross /etc→/var or /etc→/usr boundaries
@@ -917,6 +924,14 @@ const AUTHSELECT_PREFIX: &str = "/etc/authselect/";
 /// Directory the authselect-managed PAM links live in.
 const PAM_D_PREFIX: &str = "/etc/pam.d/";
 
+/// The PAM file authselect 1.5 (RHEL 10) writes beside the ones in
+/// [`ghost::AUTHSELECT_GENERATED`], and links `/etc/pam.d/switchable-auth`
+/// to. No package owns either path, so the unowned walk reaches the link.
+/// The file is the `authselect_switchable` machine-state member; it is not
+/// in `AUTHSELECT_GENERATED` because that list also drives an `authselect
+/// test` comparison, which has not been measured for this file.
+const AUTHSELECT_SWITCHABLE_AUTH: &str = "/etc/authselect/switchable-auth";
+
 /// § 3.6's authselect rule: an `rpm -Va` entry under `/etc/pam.d/` whose
 /// only flag is `L` is an RPM-owned symlink whose target changed. When that
 /// target resolves under `/etc/authselect/` it is not a local PAM
@@ -951,17 +966,19 @@ fn is_authselect_pam_link(exec: &dyn Executor, path: &str, flags: &str) -> bool 
 
 /// Whether `path` is a PAM link `authselect select` writes again in the
 /// image: `/etc/pam.d/<name>` resolving to `/etc/authselect/<name>`, a
-/// file authselect generates ([`ghost::AUTHSELECT_GENERATED`]). A link to
-/// any other file under `/etc/authselect/`, a custom profile's included,
-/// is not recreated, so it is not one.
+/// file authselect generates ([`ghost::AUTHSELECT_GENERATED`], or
+/// [`AUTHSELECT_SWITCHABLE_AUTH`]). A link to any other file under
+/// `/etc/authselect/`, a custom profile's included, is not recreated, so
+/// it is not one.
 fn is_authselect_generated_pam_link(exec: &dyn Executor, path: &str) -> bool {
     let Some(name) = path.strip_prefix(PAM_D_PREFIX) else {
         return false;
     };
     let generated = format!("{AUTHSELECT_PREFIX}{name}");
-    ghost::AUTHSELECT_GENERATED
-        .iter()
-        .any(|(file, _)| *file == generated)
+    (generated == AUTHSELECT_SWITCHABLE_AUTH
+        || ghost::AUTHSELECT_GENERATED
+            .iter()
+            .any(|(file, _)| *file == generated))
         && exec
             .resolve_final_target(Path::new(path))
             .is_ok_and(|resolved| resolved == Path::new(&generated))

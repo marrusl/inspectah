@@ -395,7 +395,19 @@ file is dropped there, but nothing on that host loads it either.
   --force` after the Configuration Files `COPY`, so a custom profile is
   in place. Every word is a `BareWord`; a refusal renders a FIXME.
 - The generated files (`nsswitch.conf`, the PAM stacks, `dconf-*`) are
-  not collected: `authselect select` writes them again.
+  not collected: `authselect select` writes them again. Neither are the
+  `/etc/pam.d/<name>` links to them: packages own those, except RHEL
+  10's `switchable-auth`, which the unowned walk skips with
+  `is_authselect_generated_pam_link`, the same test that exempts them
+  from the repointed-link notice. The test is name for name
+  (`pam.d/<name>` resolving to `/etc/authselect/<name>`, a generated
+  file), not "any link into `/etc/authselect/`": an admin's link into a
+  custom profile, or an alias of a generated file under another name, is
+  not recreated by `select` and is still collected.
+  `/etc/authselect/switchable-auth` itself is the `authselect_switchable`
+  machine-state member, recorded and excluded by default. It is not in
+  `AUTHSELECT_GENERATED`, because that list also drives the `authselect
+  test` comparison below, which has not been measured for it.
   `user-nsswitch.conf` is admin input and is carried as a file (a ghost
   of `authselect-libs` on RHEL 9, unowned on RHEL 10).
 - **Hand edits to the generated files** become `Modernization`
@@ -485,6 +497,9 @@ build printed, at its `RUN authselect select ... --force` step,
   driftify) and `authselect check` says `Current configuration is
   valid.` (exit 0). The cost is the two lines and one more file in the
   select's backup under `/var/lib/authselect/backups/`.
+- Fixed since: the walk no longer collects the link (see the generated
+  files bullet above), so the export stages no `pam.d/switchable-auth`.
+  Not yet re-measured on a host.
 - RHEL 9.8 does not have the file. The stock test host and
   `rhel-bootc:9.8` are not configured with authselect (`authselect
   current` exits 2) and the export renders no select line; after
