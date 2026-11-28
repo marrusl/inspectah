@@ -497,8 +497,13 @@ const PKCS1_INTEGERS: usize = 9;
 /// bits) can have.
 const DSA_P_MIN: usize = 64;
 const DSA_Q_MIN: usize = 20;
-/// The PFX version PKCS#12 v1 writes.
-const PFX_VERSION: u8 = 3;
+/// The most content octets a traditional key's version INTEGER has:
+/// OpenSSL reads it into an int32 and checks no value but multi-prime
+/// RSA's [`PKCS1_MULTI_PRIME`].
+const KEY_VERSION_MAX: usize = 4;
+/// The PKCS#1 version that makes a key multi-prime, so that OpenSSL
+/// requires `otherPrimeInfos`.
+const PKCS1_MULTI_PRIME: [u8; 1] = [1];
 
 /// A tag read from the bytes at an offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -562,6 +567,15 @@ fn opens_der_sequence(head: &[u8]) -> bool {
     }
 }
 
+/// Why a header, or the end of an element, was not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    /// `head` ends first; the bytes after it may complete it.
+    Cut,
+    /// The bytes are not an element the recognized structures use.
+    Invalid,
+}
+
 /// A DER or BER element header: its tag, where its content starts and
 /// where it ends, `None` for an indefinite length.
 #[derive(Debug, Clone, Copy)]
@@ -581,60 +595,77 @@ impl DerHeader {
     }
 }
 
-/// The header at `at` in `head`, or `None` where it is not all in `head`
-/// or is not one the recognized structures use. Reads only the header's
+/// The header at `at` in `head`, or why not: [`Unread::Cut`] where `head`
+/// ends inside it, [`Unread::Invalid`] where it is not one the recognized
+/// structures use. Reads only the header's
 /// own bytes, so content past `head` costs nothing. A long-form length
 /// may carry leading zero octets, as BER allows; their count is bounded
 /// by the length octet (127 at most) and the value by checked arithmetic,
 /// never by how many octets spell it. An indefinite length is taken on a
 /// constructed tag only, as BER allows.
-fn der_header(head: &[u8], at: usize) -> Option<DerHeader> {
-    let TagRead::Tag(tag, at) = der_tag(head, at) else {
-        return None;
+fn der_header(head: &[u8], at: usize) -> Result<DerHeader, Unread> {
+    let (tag, at) = match der_tag(head, at) {
+        TagRead::Tag(tag, at) => (tag, at),
+        TagRead::Truncated => return Err(Unread::Cut),
+        TagRead::Unused => return Err(Unread::Invalid),
     };
-    let first = *head.get(at)?;
+    let first = *head.get(at).ok_or(Unread::Cut)?;
     let after = at + 1;
     if first == DER_INDEFINITE {
-        return (tag & DER_CONSTRUCTED != 0).then_some(DerHeader {
-            tag,
-            start: after,
-            end: None,
-        });
+        return if tag & DER_CONSTRUCTED != 0 {
+            Ok(DerHeader {
+                tag,
+                start: after,
+                end: None,
+            })
+        } else {
+            Err(Unread::Invalid)
+        };
     }
     let (len, start) = if first < DER_INDEFINITE {
         (usize::from(first), after)
     } else {
-        let start = after.checked_add(usize::from(first & !DER_INDEFINITE))?;
-        let len = head.get(after..start)?.iter().try_fold(0usize, |acc, b| {
-            acc.checked_mul(256)?.checked_add(usize::from(*b))
-        })?;
+        let start = after
+            .checked_add(usize::from(first & !DER_INDEFINITE))
+            .ok_or(Unread::Invalid)?;
+        let len = head
+            .get(after..start)
+            .ok_or(Unread::Cut)?
+            .iter()
+            .try_fold(0usize, |acc, b| {
+                acc.checked_mul(256)?.checked_add(usize::from(*b))
+            })
+            .ok_or(Unread::Invalid)?;
         (len, start)
     };
-    Some(DerHeader {
+    Ok(DerHeader {
         tag,
         start,
-        end: Some(start.checked_add(len)?),
+        end: Some(start.checked_add(len).ok_or(Unread::Invalid)?),
     })
 }
 
 /// Where the element `h` opens ends. A definite length says so, and its
 /// content need not be in `head`. An indefinite one is walked to its
-/// end-of-contents octets within `head`: definite elements inside are
-/// stepped over by their lengths, and indefinite ones raise a depth
-/// count, so the walk keeps no stack, never recurses, and moves forward
-/// at least two bytes a step.
-fn element_end(head: &[u8], h: DerHeader) -> Option<usize> {
+/// end-of-contents octets within `head`, [`Unread::Cut`] where `head`
+/// ends first: definite elements inside are stepped over by their
+/// lengths, and indefinite ones raise a depth count, so the walk keeps no
+/// stack, never recurses, and moves forward at least two bytes a step.
+fn element_end(head: &[u8], h: DerHeader) -> Result<usize, Unread> {
     if let Some(end) = h.end {
-        return Some(end);
+        return Ok(end);
     }
     let mut at = h.start;
     let mut depth = 1usize;
     loop {
-        if head.get(at..at.checked_add(DER_END_OF_CONTENTS.len())?)? == DER_END_OF_CONTENTS {
-            at += DER_END_OF_CONTENTS.len();
+        let eoc = at
+            .checked_add(DER_END_OF_CONTENTS.len())
+            .ok_or(Unread::Invalid)?;
+        if head.get(at..eoc).ok_or(Unread::Cut)? == DER_END_OF_CONTENTS {
+            at = eoc;
             depth -= 1;
             if depth == 0 {
-                return Some(at);
+                return Ok(at);
             }
             continue;
         }
@@ -647,6 +678,16 @@ fn element_end(head: &[u8], h: DerHeader) -> Option<usize> {
             }
         }
     }
+}
+
+/// How reading a structure's trailing element ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tail {
+    /// The element is read, and the contents go on after it.
+    Read,
+    /// `head` ends inside the element or its header, so nothing more can
+    /// be read: the structure stands on what was read before it.
+    Cut,
 }
 
 /// A constructed element's contents as they are read: where the next
@@ -679,7 +720,7 @@ impl Contents {
         if self.done(head) {
             return None;
         }
-        let h = der_header(head, self.at)?;
+        let h = der_header(head, self.at).ok()?;
         let fits = self
             .end
             .is_none_or(|limit| h.end.unwrap_or(h.start) <= limit);
@@ -689,12 +730,52 @@ impl Contents {
     /// The next element's header, as [`Self::peek`], then moves past it.
     fn next(&mut self, head: &[u8], tags: &[u8]) -> Option<DerHeader> {
         let h = self.peek(head, tags)?;
-        let end = element_end(head, h)?;
+        let end = element_end(head, h).ok()?;
         if self.end.is_some_and(|limit| end > limit) {
             return None;
         }
         self.at = end;
         Some(h)
+    }
+
+    /// The next element, as [`Self::next`], where everything from it on
+    /// may be opaque content OpenSSL reads whatever its length: where `head`
+    /// ends inside its header or before its end, that is [`Tail::Cut`], not
+    /// a mismatch. A caller that needs the header peeks it first.
+    fn next_tail(&mut self, head: &[u8], tags: &[u8]) -> Option<Tail> {
+        if self.cut(head) {
+            return Some(Tail::Cut);
+        }
+        let h = self.peek(head, tags)?;
+        match element_end(head, h) {
+            Ok(end) if self.end.is_none_or(|limit| end <= limit) => {
+                self.at = end;
+                Some(Tail::Read)
+            }
+            Ok(_) | Err(Unread::Invalid) => None,
+            Err(Unread::Cut) => Some(Tail::Cut),
+        }
+    }
+
+    /// Whether `head` ends before the next header or the end-of-contents
+    /// octets are whole, so whatever follows is past the prefix.
+    fn cut(&self, head: &[u8]) -> bool {
+        !self.done(head) && matches!(der_header(head, self.at), Err(Unread::Cut))
+    }
+
+    /// Whether nothing follows what was read, as far as `head` shows:
+    /// [`Self::done`] or [`Self::cut`].
+    fn ends(&self, head: &[u8]) -> bool {
+        self.done(head) || self.cut(head)
+    }
+
+    /// The next element as a traditional key's version: an INTEGER of one
+    /// to [`KEY_VERSION_MAX`] octets, any value; then moves past it.
+    fn next_key_version<'h>(&mut self, head: &'h [u8]) -> Option<&'h [u8]> {
+        let version = self.next_bytes(head, DER_INTEGER)?;
+        (1..=KEY_VERSION_MAX)
+            .contains(&version.len())
+            .then_some(version)
     }
 
     /// The next element's content, a primitive with `tag` whose content
@@ -718,18 +799,26 @@ impl Contents {
 ///   AlgorithmIdentifier SEQUENCE { OID, ... }, OCTET STRING, ... };
 /// - a PKCS#8 `EncryptedPrivateKeyInfo`: SEQUENCE { SEQUENCE { a PKCS#5
 ///   or PKCS#12 encryption OID, ... }, OCTET STRING } and nothing after;
-/// - a PKCS#1 `RSAPrivateKey`: SEQUENCE { INTEGER 0, eight more INTEGERs }
-///   or, multi-prime, SEQUENCE { INTEGER 1, eight more INTEGERs, SEQUENCE
-///   { SEQUENCE { INTEGER, ... }, ... } }, and nothing after;
-/// - an OpenSSL traditional DSA key ([`dsa`]): SEQUENCE { INTEGER 0, five
+/// - a PKCS#1 `RSAPrivateKey`: SEQUENCE { version, eight more INTEGERs,
+///   optional `otherPrimeInfos` SEQUENCE { SEQUENCE { INTEGER, ... }, ... }
+///   } and nothing after, `otherPrimeInfos` required under version 1;
+/// - an OpenSSL traditional DSA key ([`dsa`]): SEQUENCE { version, five
 ///   INTEGERs sized as p, q, g, y and x } and nothing after;
-/// - a SEC1 `ECPrivateKey`: SEQUENCE { INTEGER 1, OCTET STRING, optional
+/// - a SEC1 `ECPrivateKey`: SEQUENCE { version, OCTET STRING, optional
 ///   `[0]`, optional `[1]` } and nothing after;
 ///
 /// each a [`MachineStateMember::PrivateKeyFile`], or a PKCS#12 PFX:
-/// SEQUENCE { INTEGER 3, ContentInfo SEQUENCE { `pkcs7-data` or
+/// SEQUENCE { INTEGER, ContentInfo SEQUENCE { `pkcs7-data` or
 /// `pkcs7-signedData` OID, ... }, ... }, a
 /// [`MachineStateMember::Pkcs12Archive`] whatever it holds.
+///
+/// A key's version is any INTEGER of one to [`KEY_VERSION_MAX`] octets,
+/// as OpenSSL reads it, and a PFX's any INTEGER: the rest of the structure
+/// identifies each. "Nothing after" holds within `head`: once the
+/// elements that identify a structure are read, what follows is opaque
+/// content OpenSSL reads whatever its length (PKCS#8 parameters, the
+/// encrypted data, the SEC1 private key and the fields after it), and an
+/// end past `head` is not looked for ([`Tail`]).
 ///
 /// Every BER spelling OpenSSL reads is read alike: indefinite lengths at
 /// any level, a constructed OCTET STRING, long-form lengths with leading
@@ -746,7 +835,7 @@ pub fn der_credential(head: &[u8]) -> Option<MachineStateMember> {
     if !opens_der_sequence(head) {
         return None;
     }
-    let contents = der_header(head, 0)?.contents();
+    let contents = der_header(head, 0).ok()?.contents();
     if pfx(head, contents).is_some() {
         return Some(MachineStateMember::Pkcs12Archive);
     }
@@ -758,20 +847,28 @@ pub fn der_credential(head: &[u8]) -> Option<MachineStateMember> {
         .map(|()| MachineStateMember::PrivateKeyFile)
 }
 
-/// A PKCS#8 `PrivateKeyInfo` or `OneAsymmetricKey` in `c`.
+/// A PKCS#8 `PrivateKeyInfo` or `OneAsymmetricKey` in `c`. Where the
+/// AlgorithmIdentifier's parameters (explicit curve parameters hold OCTET
+/// STRINGs) end past `head`, its OID is enough.
 fn pkcs8(head: &[u8], mut c: Contents) -> Option<()> {
     let version = c.next_bytes(head, DER_INTEGER)?;
     if version != [0] && version != [1] {
         return None;
     }
-    let alg = c.next(head, &[DER_SEQUENCE])?;
+    let alg = c.peek(head, &[DER_SEQUENCE])?;
     alg.contents().peek(head, &[DER_OID])?;
-    c.peek(head, &DER_OCTET_STRINGS).map(|_| ())
+    if c.next_tail(head, &[DER_SEQUENCE])? == Tail::Cut {
+        return Some(());
+    }
+    (c.peek(head, &DER_OCTET_STRINGS).is_some() || c.cut(head)).then_some(())
 }
 
-/// A PKCS#8 `EncryptedPrivateKeyInfo` in `c`.
+/// A PKCS#8 `EncryptedPrivateKeyInfo` in `c`, identified by its
+/// encryption OID. Only opaque content follows it, the parameters' salt
+/// and IV and the encrypted data: where `head` ends inside them, what was
+/// read is enough.
 fn encrypted_pkcs8(head: &[u8], mut c: Contents) -> Option<()> {
-    let alg = c.next(head, &[DER_SEQUENCE])?;
+    let alg = c.peek(head, &[DER_SEQUENCE])?;
     let oid = alg.contents().next_bytes(head, DER_OID)?;
     if !OID_ARCS_PBE
         .iter()
@@ -779,23 +876,25 @@ fn encrypted_pkcs8(head: &[u8], mut c: Contents) -> Option<()> {
     {
         return None;
     }
-    c.next(head, &DER_OCTET_STRINGS)?;
-    c.done(head).then_some(())
+    for tags in [&[DER_SEQUENCE][..], &DER_OCTET_STRINGS] {
+        if c.next_tail(head, tags)? == Tail::Cut {
+            return Some(());
+        }
+    }
+    c.ends(head).then_some(())
 }
 
-/// A PKCS#1 `RSAPrivateKey` in `c`: two-prime (version 0), or multi-prime
-/// (version 1, RFC 8017 A.1.2), whose `otherPrimeInfos` is a SEQUENCE of
-/// SEQUENCEs of INTEGERs; the first is checked.
+/// A PKCS#1 `RSAPrivateKey` in `c`: nine INTEGERs, then, multi-prime (RFC
+/// 8017 A.1.2), `otherPrimeInfos`, a SEQUENCE of SEQUENCEs of INTEGERs;
+/// the first is checked. OpenSSL requires `otherPrimeInfos` under version
+/// 1, reads it under any other version that has it, and checks no other
+/// version value.
 fn pkcs1(head: &[u8], mut c: Contents) -> Option<()> {
-    let multi_prime = match c.next_bytes(head, DER_INTEGER)? {
-        [0] => false,
-        [1] => true,
-        _ => return None,
-    };
+    let multi_prime = c.next_key_version(head)? == PKCS1_MULTI_PRIME;
     for _ in 1..PKCS1_INTEGERS {
         c.next(head, &[DER_INTEGER])?;
     }
-    if multi_prime {
+    if multi_prime || c.peek(head, &[DER_SEQUENCE]).is_some() {
         let others = c.next(head, &[DER_SEQUENCE])?;
         let first = others.contents().peek(head, &[DER_SEQUENCE])?;
         first.contents().peek(head, &[DER_INTEGER])?;
@@ -803,17 +902,16 @@ fn pkcs1(head: &[u8], mut c: Contents) -> Option<()> {
     c.done(head).then_some(())
 }
 
-/// An OpenSSL traditional DSA private key in `c`: SEQUENCE { INTEGER 0,
-/// p, q, g, y, x } and nothing after. A SEQUENCE of six INTEGERs could
+/// An OpenSSL traditional DSA private key in `c`: SEQUENCE { version, p,
+/// q, g, y, x } and nothing after, the version any INTEGER
+/// [`Contents::next_key_version`] takes. A SEQUENCE of six INTEGERs could
 /// open other ASN.1 too, so the lengths must be a DSA key's as well: p
 /// at least 512 bits, q at least 160 bits and shorter than p, g and y no
 /// longer than p, x no longer than q. Six INTEGERs from another schema
 /// that happen to fit are still withheld; the cost is a provisioning step
 /// for a file that was not a key, never a key that ships.
 fn dsa(head: &[u8], mut c: Contents) -> Option<()> {
-    if c.next_bytes(head, DER_INTEGER)? != [0] {
-        return None;
-    }
+    c.next_key_version(head)?;
     let p = c.next_integer_len(head)?;
     let q = c.next_integer_len(head)?;
     let g = c.next_integer_len(head)?;
@@ -823,25 +921,29 @@ fn dsa(head: &[u8], mut c: Contents) -> Option<()> {
     (sized && c.done(head)).then_some(())
 }
 
-/// A SEC1 `ECPrivateKey` in `c`.
+/// A SEC1 `ECPrivateKey` in `c`, its version any INTEGER
+/// [`Contents::next_key_version`] takes, identified by the private key
+/// OCTET STRING's header. Only opaque content follows: where `head` ends
+/// inside it, `[0]` or `[1]`, what was read is enough.
 fn sec1(head: &[u8], mut c: Contents) -> Option<()> {
-    if c.next_bytes(head, DER_INTEGER)? != [1] {
-        return None;
+    c.next_key_version(head)?;
+    c.peek(head, &DER_OCTET_STRINGS)?;
+    if c.next_tail(head, &DER_OCTET_STRINGS)? == Tail::Cut {
+        return Some(());
     }
-    c.next(head, &DER_OCTET_STRINGS)?;
     for tag in [DER_CONTEXT_0, DER_CONTEXT_1] {
-        if c.peek(head, &[tag]).is_some() {
-            c.next(head, &[tag])?;
+        if c.peek(head, &[tag]).is_some() && c.next_tail(head, &[tag])? == Tail::Cut {
+            return Some(());
         }
     }
-    c.done(head).then_some(())
+    c.ends(head).then_some(())
 }
 
-/// A PKCS#12 PFX in `c`.
+/// A PKCS#12 PFX in `c`: its version is any INTEGER, which OpenSSL does
+/// not check, and only the ContentInfo's header and OID are read, so an
+/// authSafe that ends past `head` is no matter.
 fn pfx(head: &[u8], mut c: Contents) -> Option<()> {
-    if c.next_bytes(head, DER_INTEGER)? != [PFX_VERSION] {
-        return None;
-    }
+    c.next(head, &[DER_INTEGER])?;
     let content_info = c.peek(head, &[DER_SEQUENCE])?;
     let oid = content_info.contents().next_bytes(head, DER_OID)?;
     (oid == OID_PKCS7_DATA || oid == OID_PKCS7_SIGNED_DATA).then_some(())
@@ -3190,6 +3292,223 @@ mod tests {
                     "{name}: the gate sniff passes it"
                 );
             }
+        }
+    }
+
+    /// Empty OCTET STRING segments that move a constructed OCTET STRING's
+    /// end past [`DER_HEAD_MAX`]: two bytes each.
+    const PAD_SEGMENTS: usize = 8200;
+
+    /// Past the elements that identify each structure comes opaque content
+    /// OpenSSL reads whatever its length: an encrypted PKCS#8's IV and
+    /// data, a SEC1 private key and what follows it, a PKCS#12 authSafe,
+    /// a PKCS#8 key's explicit curve parameters. Padded with empty
+    /// segments so it ends past the prefix, in an indefinite or a definite
+    /// constructed OCTET STRING, each still imports with OpenSSL 4.1.0, as
+    /// the fixtures README records (for the curve parameters, a P-256 key
+    /// written with `ec_param_enc:explicit` and its base point padded),
+    /// and is found by the headers before it. Where the end is inside the
+    /// prefix, nothing may follow it.
+    #[test]
+    fn a_final_field_ending_past_the_prefix_is_read_by_its_header() {
+        let pad = [0x04, 0x00].repeat(PAD_SEGMENTS);
+        let padded = |octets: &[u8]| [definite(0x04, octets), pad.clone()].concat();
+        let [enc_alg, enc_data] = children(content(PKCS8_ENCRYPTED))[..] else {
+            panic!("encrypted PKCS#8 has two elements");
+        };
+        let data = padded(content(enc_data));
+        let [pbe_oid, pbes2] = children(content(enc_alg))[..] else {
+            panic!("an AlgorithmIdentifier with parameters");
+        };
+        let [kdf, scheme] = children(content(pbes2))[..] else {
+            panic!("PBES2 has two elements");
+        };
+        let [cipher, iv] = children(content(scheme))[..] else {
+            panic!("the cipher has an OID and an IV");
+        };
+        let scheme = definite(
+            0x30,
+            &[cipher, &indefinite(0x24, &padded(content(iv)))].concat(),
+        );
+        let padded_alg = definite(
+            0x30,
+            &[pbe_oid, &definite(0x30, &[kdf, &scheme].concat())].concat(),
+        );
+        let [p8_version, p8_alg, p8_private] = children(content(PKCS8_EC))[..] else {
+            panic!("PKCS#8 has three elements");
+        };
+        let curve_params = definite(
+            0x30,
+            &[
+                children(content(p8_alg))[0],
+                &indefinite(0x24, &padded(&[4; 65])),
+            ]
+            .concat(),
+        );
+        let [version, private, params, public] = children(content(SEC1_EC))[..] else {
+            panic!("SEC1 has four elements");
+        };
+        let private = padded(content(private));
+        let [pfx_version, auth_safe, mac] = children(content(KEYSTORE))[..] else {
+            panic!("a PFX has three elements");
+        };
+        let [data_oid, explicit] = children(content(auth_safe))[..] else {
+            panic!("a ContentInfo has two elements");
+        };
+        let auth = padded(content(content(explicit)));
+        let key = Some(M::PrivateKeyFile);
+        let cases: Vec<(&str, Vec<u8>, Option<M>)> = vec![
+            (
+                "encrypted PKCS#8, indefinite data",
+                definite(0x30, &[enc_alg, &indefinite(0x24, &data)].concat()),
+                key,
+            ),
+            (
+                "encrypted PKCS#8, indefinite IV",
+                definite(0x30, &[&padded_alg, enc_data].concat()),
+                key,
+            ),
+            (
+                "PKCS#8, curve parameters",
+                definite(0x30, &[p8_version, &curve_params, p8_private].concat()),
+                key,
+            ),
+            (
+                "encrypted PKCS#8, definite data in an indefinite SEQUENCE",
+                indefinite(0x30, &[enc_alg, &definite(0x24, &data)].concat()),
+                key,
+            ),
+            (
+                "SEC1, indefinite private key",
+                definite(
+                    0x30,
+                    &[version, &indefinite(0x24, &private), params, public].concat(),
+                ),
+                key,
+            ),
+            (
+                "SEC1, definite private key in an indefinite SEQUENCE",
+                indefinite(
+                    0x30,
+                    &[version, &definite(0x24, &private), params, public].concat(),
+                ),
+                key,
+            ),
+            (
+                "PKCS#12, indefinite authSafe",
+                definite(
+                    0x30,
+                    &[
+                        pfx_version,
+                        &definite(
+                            0x30,
+                            &[data_oid, &definite(0xa0, &indefinite(0x24, &auth))].concat(),
+                        ),
+                        mac,
+                    ]
+                    .concat(),
+                ),
+                Some(M::Pkcs12Archive),
+            ),
+        ];
+        for (name, bytes, want) in &cases {
+            assert!(bytes.len() > DER_HEAD_MAX, "{name}: longer than the prefix");
+            assert_eq!(judge(bytes, PAYLOAD_READ_CHUNK), *want, "{name}");
+            assert_eq!(judge(bytes, 3), *want, "{name}, 3-byte reads");
+        }
+        // Inside the prefix, an element after the last field is seen.
+        let followed = [enc_alg, enc_data, &[0x30, 0x00]].concat();
+        assert_eq!(
+            judge(&definite(0x30, &followed), 3),
+            None,
+            "encrypted, followed"
+        );
+        assert_eq!(
+            judge(&indefinite(0x30, &followed), 3),
+            None,
+            "indefinite, followed"
+        );
+        let followed = [content(SEC1_EC), &[0x30, 0x00]].concat();
+        assert_eq!(judge(&definite(0x30, &followed), 3), None, "SEC1, followed");
+    }
+
+    /// `der` with its first INTEGER, the version, spelled `version`.
+    fn with_version(der: &[u8], version: &[u8]) -> Vec<u8> {
+        let rest = &children(content(der))[1..];
+        definite(0x30, &[definite(0x02, version), rest.concat()].concat())
+    }
+
+    /// OpenSSL 4.1.0 reads a traditional key's version into an int32 and
+    /// checks it only to tell multi-prime RSA (version 1), and a PFX's as
+    /// any INTEGER, so every version below imports, as the fixtures README
+    /// records, and each is found by the rest of its structure. A two-prime
+    /// RSA key at version 1 and a key version of five octets do not import
+    /// and are not found; PKCS#8 versions stay 0 and 1, as OpenSSL checks.
+    #[test]
+    fn nonstandard_versions_are_read_by_the_rest_of_the_structure() {
+        let key = Some(M::PrivateKeyFile);
+        let p12 = Some(M::Pkcs12Archive);
+        let int32: [&[u8]; 9] = [
+            &[0],
+            &[1],
+            &[2],
+            &[4],
+            &[0x7f],
+            &[0x00, 0xff],
+            &[0x01, 0x00],
+            &[0x7f, 0xff, 0xff, 0xff],
+            &[0xff],
+        ];
+        let five_octets: &[u8] = &[0x00, 0x80, 0x00, 0x00, 0x00];
+        let mut cases: Vec<(String, Vec<u8>, Option<M>)> = Vec::new();
+        for version in int32 {
+            for (name, der) in [
+                ("DSA", DSA_TRADITIONAL),
+                ("SEC1", SEC1_EC),
+                ("multi-prime RSA", RSA_MULTIPRIME),
+            ] {
+                cases.push((
+                    format!("{name} {version:02x?}"),
+                    with_version(der, version),
+                    key,
+                ));
+            }
+            let two_prime = if version == [1] { None } else { key };
+            cases.push((
+                format!("RSA {version:02x?}"),
+                with_version(PKCS1_RSA, version),
+                two_prime,
+            ));
+        }
+        for version in int32.iter().copied().chain([five_octets]) {
+            for (name, der) in [("keystore", KEYSTORE), ("truststore", TRUSTSTORE)] {
+                cases.push((
+                    format!("{name} {version:02x?}"),
+                    with_version(der, version),
+                    p12,
+                ));
+            }
+        }
+        for (name, der) in [
+            ("DSA", DSA_TRADITIONAL),
+            ("SEC1", SEC1_EC),
+            ("RSA", PKCS1_RSA),
+            ("multi-prime RSA", RSA_MULTIPRIME),
+        ] {
+            cases.push((
+                format!("{name}, five-octet version"),
+                with_version(der, five_octets),
+                None,
+            ));
+        }
+        cases.push((
+            "PKCS#8 version 2".into(),
+            with_version(PKCS8_EC, &[2]),
+            None,
+        ));
+        for (name, bytes, want) in &cases {
+            assert_eq!(judge(bytes, PAYLOAD_READ_CHUNK), *want, "{name}");
+            assert_eq!(judge(bytes, 3), *want, "{name}, 3-byte reads");
         }
     }
 

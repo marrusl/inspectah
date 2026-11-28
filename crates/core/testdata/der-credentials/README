@@ -66,3 +66,26 @@ which verifies the MAC. `content(f)` is the outer element's content.
   pkcs8-encrypted.der   indefinite outer and AlgorithmIdentifier, and the
                         encrypted data as an indefinite constructed OCTET
                         STRING of two segments (16 bytes, then the rest)
+
+Opaque content past the prefix. Each final field below is padded with
+8,200 empty OCTET STRING segments (b"\x04\x00"), after its one segment
+of real content, so it ends past the check's 16 KiB prefix; each imports
+as above:
+
+  pkcs8-encrypted.der   the encrypted data as an indefinite 0x24 in a
+                        definite outer SEQUENCE, and as a definite 0x24 in
+                        an indefinite one; the PBES2 IV as an indefinite
+                        0x24
+  sec1-ec.der           the private key as an indefinite 0x24 in a
+                        definite outer SEQUENCE, and as a definite 0x24 in
+                        an indefinite one
+  keystore.p12          the authSafe's OCTET STRING as an indefinite 0x24
+
+Version values. With the first INTEGER's content replaced, and nothing
+else changed, dsa-traditional.der, sec1-ec.der, pkcs1-rsa.der and
+pkcs1-rsa-multiprime.der import at versions 00, 01, 02, 04, 7f, 00 ff,
+01 00, 7f ff ff ff and ff (-1), except pkcs1-rsa.der at 01, which OpenSSL
+reads as multi-prime and rejects for lacking otherPrimeInfos; none
+imports at the five-octet 00 80 00 00 00. keystore.p12 imports at every
+one of those, five octets included. pkcs8-ec.der imports at 00 and 01
+only.
