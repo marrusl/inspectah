@@ -864,6 +864,193 @@ fn a_drop_in_linked_to_a_key_is_left_out_by_the_units_inspector() {
     assert_marker_nowhere(&snap);
 }
 
+/// A drop-in that is another name for a carriable member.
+const ALIAS_DROP_IN: &str = "/etc/systemd/system/app.service.d/override.conf";
+/// A line only the host's `/etc/hostname` holds.
+const HOSTNAME_MARKER: &str = "alias-leak-host.example.com";
+/// A line only the host's `/etc/authselect/switchable-auth` holds.
+const SWITCHABLE_MARKER: &str = "# alias-leak switchable-auth marker";
+
+/// A drop-in linked to a carriable member, unowned or a package's link
+/// that `rpm -Va` reports only as a changed target (`....L....`), through
+/// the units inspector as well as the config walk. The gate refuses the
+/// read as the member, so there is no `units.drop_ins` row and a
+/// degraded reason names it; the unowned link is a withheld config row of
+/// the member, and the packaged one, which the config inspector never
+/// admits, is no config row at all. The snapshot validates, and neither
+/// export stages the drop-in or holds the member's content outside the
+/// snapshot, where the member's own row holds it, and the reports, which
+/// show the system's name.
+#[test]
+fn a_drop_in_linked_to_a_carriable_member_is_left_out_by_the_units_inspector() {
+    let hostname = || app_unit_host(HOSTNAME_MARKER);
+    let switchable = || {
+        app_unit_host("host-a").file(
+            "/etc/authselect/switchable-auth",
+            &format!("{SWITCHABLE_MARKER}\nauth required pam_env.so\n"),
+        )
+    };
+    let packaged = |host: crate::unit_hosts::UnitHost, target: &str| {
+        host.owned_link(ALIAS_DROP_IN, target, "app")
+            .rpm_va(&format!("....L....  c {ALIAS_DROP_IN}\n"), 1)
+    };
+    let cases = [
+        (
+            "unowned, hostname",
+            hostname().link(ALIAS_DROP_IN, "/etc/hostname"),
+            CarriableMember::Hostname,
+            HOSTNAME_MARKER,
+            true,
+        ),
+        (
+            "unowned, switchable-auth",
+            switchable().link(ALIAS_DROP_IN, "/etc/authselect/switchable-auth"),
+            CarriableMember::AuthselectSwitchable,
+            SWITCHABLE_MARKER,
+            true,
+        ),
+        (
+            "packaged, hostname",
+            packaged(hostname(), "/etc/hostname"),
+            CarriableMember::Hostname,
+            HOSTNAME_MARKER,
+            false,
+        ),
+        (
+            "packaged, switchable-auth",
+            packaged(switchable(), "/etc/authselect/switchable-auth"),
+            CarriableMember::AuthselectSwitchable,
+            SWITCHABLE_MARKER,
+            false,
+        ),
+    ];
+    for (case, host, member, marker, unowned) in cases {
+        let exec = host.build();
+        let snap = reload(&scan_exec(&exec, unit_inspectors()));
+        assert!(snap.units.is_some(), "{case}: the units inspector ran");
+        assert!(drop_ins_at(&snap, ALIAS_DROP_IN).is_empty(), "{case}");
+        assert!(!has_entry(&snap, ALIAS_DROP_IN), "{case}");
+        match withheld(&snap, ALIAS_DROP_IN) {
+            Some(row) => {
+                assert!(unowned, "{case}: a packaged link is not admitted");
+                assert_eq!(row.member, MachineStateMember::Carriable(member), "{case}");
+            }
+            None => assert!(!unowned, "{case}: the unowned link is a withheld row"),
+        }
+        assert!(
+            snap.warnings.iter().any(|w| w
+                .message
+                .contains(&format!("machine-state file left out: {ALIAS_DROP_IN}"))),
+            "{case}: {:?}",
+            snap.warnings
+        );
+        assert_never_opened(&exec, ALIAS_DROP_IN);
+        for (name, tree) in [
+            ("scan export", render_export(&snap)),
+            ("refine export", export_session(&session(&snap))),
+        ] {
+            assert!(
+                !tree
+                    .path()
+                    .join("config")
+                    .join(&ALIAS_DROP_IN[1..])
+                    .exists(),
+                "{case}: {name} stages the drop-in"
+            );
+        }
+        let leaked: Vec<(String, Vec<u8>)> = artifacts(&snap)
+            .into_iter()
+            .filter(|(where_, _)| {
+                // The snapshot and its copy hold the member's own row,
+                // and the reports show the system's name.
+                let snapshot = where_ == "snapshot" || where_.ends_with("inspection-snapshot.json");
+                let report = where_.ends_with(".html") || where_.ends_with(".md");
+                !snapshot && !(report && member == CarriableMember::Hostname)
+            })
+            .collect();
+        assert_absent(marker, &leaked);
+    }
+}
+
+/// Collect case 23 with a carriable member as the target: a sysctl file
+/// and a Compose file linked to `/etc/hostname`. The sysctl file's body is
+/// withheld as the member and the Compose file gives no row; the config
+/// walk records each as a withheld row of the member, and neither name is
+/// opened.
+#[test]
+fn other_collectors_store_nothing_from_a_link_to_a_carriable_member() {
+    let exec = SysctlHost::new()
+        .file("/etc/hostname", &format!("{HOSTNAME_MARKER}\n"))
+        .link("/etc/sysctl.d/90-local.conf", "/etc/hostname")
+        .link("/etc/myapp/compose.yaml", "/etc/hostname")
+        .sysctl_a("")
+        .build();
+    let snap = reload(&scan_exec(
+        &exec,
+        vec![
+            Box::new(RpmInspector::new()),
+            Box::new(ConfigInspector::new()),
+            Box::new(KernelbootInspector::new()),
+            Box::new(ContainersInspector::new()),
+        ],
+    ));
+    let member = MachineStateMember::Carriable(CarriableMember::Hostname);
+    let file = snap
+        .kernel_boot
+        .as_ref()
+        .and_then(|k| k.sysctl.as_ref())
+        .and_then(|s| s.files.iter().find(|f| f.name == "90-local.conf"))
+        .expect("the sysctl file is listed");
+    assert_eq!(file.body, SysctlFileBody::Withheld { member });
+    let containers = snap.containers.as_ref().expect("the containers section");
+    assert!(
+        containers
+            .compose_files
+            .iter()
+            .all(|c| !c.path.ends_with("myapp/compose.yaml"))
+    );
+    for path in ["/etc/sysctl.d/90-local.conf", "/etc/myapp/compose.yaml"] {
+        let row = withheld(&snap, path).unwrap_or_else(|| panic!("{path} is a withheld row"));
+        assert_eq!(row.member, member, "{path}");
+        assert_never_opened(&exec, path);
+    }
+}
+
+/// A packaged carriable member listed under a directory link's spelling
+/// (`/etc/nvme-conf -> /etc/nvme`) is a machine-state entry at its own
+/// path, read there: the gate refuses the link's spelling as another name
+/// for the member, so the collector reads the member's own path.
+#[test]
+fn a_member_listed_through_a_directory_link_is_read_at_its_own_path() {
+    const HOSTNQN: &str = "nqn.2014-08.org.nvmexpress:uuid:alias-leak\n";
+    let exec = SysctlHost::new()
+        .rpm_owned("/etc/nvme-conf/hostnqn", "nvme-cli")
+        .rpm_va("S.5....T.", "/etc/nvme-conf/hostnqn")
+        .file("/etc/nvme/hostnqn", HOSTNQN)
+        .link("/etc/nvme-conf", "/etc/nvme")
+        .build();
+    let snap = reload(&scan_exec(&exec, std_inspectors()));
+    assert!(!has_entry(&snap, "/etc/nvme-conf/hostnqn"));
+    assert!(withheld(&snap, "/etc/nvme/hostnqn").is_none());
+    let entry = snap
+        .config
+        .as_ref()
+        .unwrap()
+        .files
+        .iter()
+        .find(|f| f.path == "/etc/nvme/hostnqn")
+        .expect("the member is an entry at its own path");
+    assert_eq!(
+        entry.disposition,
+        FindingKind::MachineState {
+            member: CarriableMember::NvmeHostId,
+            include: false
+        }
+    );
+    assert_eq!(entry.content, HOSTNQN);
+    assert_never_opened(&exec, "/etc/nvme-conf/hostnqn");
+}
+
 /// Collect case 28: host A's drop-in path is a symlink to a key, host B's
 /// the same path holding a regular drop-in, each scanned with the units
 /// inspector. Host B's snapshot has its drop-in row before the merge; the

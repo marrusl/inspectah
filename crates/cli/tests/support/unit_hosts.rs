@@ -436,6 +436,16 @@ impl UnitHost {
         self.file(path, content)
     }
 
+    /// A symlink anywhere, listed in its directory, that `owner`'s RPM
+    /// database entry lists, as a package that ships a link records it.
+    pub fn owned_link(mut self, path: &str, target: &str, owner: &str) -> Self {
+        self.rpm_owned
+            .entry(owner.into())
+            .or_default()
+            .push(path.into());
+        self.link(path, target)
+    }
+
     /// `systemctl mask`: a link from `/etc/systemd/system/<name>` to
     /// `/dev/null`.
     pub fn mask(self, name: &str) -> Self {

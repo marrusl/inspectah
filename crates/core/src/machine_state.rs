@@ -1047,10 +1047,17 @@ pub enum Screened {
     /// A withheld member by its path, the path it resolves to, or its
     /// inode. Never opened.
     Withheld(MachineStateMember),
-    /// A carriable member by its own path. Read like any file. A link to
-    /// one under another name screens as [`Ordinary`](Self::Ordinary): the
-    /// config collector classifies it by its target and withholds it.
+    /// A carriable member by its own path. Read like any file.
     Carriable(CarriableMember),
+    /// Another name for a carriable member: a path that is not the
+    /// member's own but resolves to it, through a link at the path, a
+    /// chain of links, or a directory link above it. Only the member's own
+    /// path may carry the member's content, so the gate refuses the read
+    /// as that member, unopened ([`refusal`]), and every collector that
+    /// reads through the gate treats the alias as it treats a withheld
+    /// member's. A collector that records a row at the member's own path
+    /// reads that path instead.
+    CarriableAlias(CarriableMember),
     /// Not a member by path, alias or inode.
     Ordinary,
 }
@@ -1515,10 +1522,12 @@ pub fn left_out_reason(path: &str) -> String {
 /// `read_file` screens a file before opening it, by its path, the path
 /// it resolves to and its inode; then sniffs a two-byte keytab header;
 /// then checks what it read for a whole-file private key. A withheld
-/// answer is an error that names the member ([`refusal`]), so no
-/// collector that reads through the gate can hold a member's bytes. Every
-/// other method delegates: none returns a file's content. The gate does
-/// not implement [`HostRead`], so it offers no prefix read.
+/// answer, or another name for a carriable member, is an error that names
+/// the member ([`refusal`]), so no collector that reads through the gate
+/// can hold a withheld member's bytes, or a carriable member's under any
+/// path but its own. Every other method delegates: none returns a file's
+/// content. The gate does not implement [`HostRead`], so it offers no
+/// prefix read.
 pub struct ScreenedExecutor<'a> {
     inner: &'a dyn HostRead,
     screen: MachineStateScreen,
@@ -1541,8 +1550,10 @@ impl<'a> ScreenedExecutor<'a> {
     }
 
     /// Logical path, resolved path, then inode. Opens nothing. Resolution
-    /// and inode add withheld answers only. With a [`gap`](Self::gap),
-    /// every path is withheld.
+    /// and inode add withheld answers; resolution also finds another name
+    /// for a carriable member ([`Screened::CarriableAlias`]). The
+    /// member's own path stays [`Screened::Carriable`] whatever it
+    /// resolves to. With a [`gap`](Self::gap), every path is withheld.
     pub fn screen(&self, path: &str) -> Screened {
         if let Some(gap) = &self.screen.gap {
             return Screened::Withheld(gap.member);
@@ -1551,9 +1562,12 @@ impl<'a> ScreenedExecutor<'a> {
         if let Some(RuleTarget::Withheld(member)) = by_path {
             return Screened::Withheld(member);
         }
-        if let Ok(resolved) = self.inner.resolve_final_target(Path::new(path))
-            && let Some(RuleTarget::Withheld(member)) = classify_path(&resolved.to_string_lossy())
-        {
+        let by_target = self
+            .inner
+            .resolve_final_target(Path::new(path))
+            .ok()
+            .and_then(|resolved| classify_path(&resolved.to_string_lossy()));
+        if let Some(RuleTarget::Withheld(member)) = by_target {
             return Screened::Withheld(member);
         }
         if let Ok(meta) = self.inner.file_metadata(Path::new(path))
@@ -1561,22 +1575,30 @@ impl<'a> ScreenedExecutor<'a> {
         {
             return Screened::Withheld(member);
         }
-        match by_path {
-            Some(RuleTarget::Carriable(member)) => Screened::Carriable(member),
+        match (by_path, by_target) {
+            (Some(RuleTarget::Carriable(member)), _) => Screened::Carriable(member),
+            (_, Some(RuleTarget::Carriable(member))) => Screened::CarriableAlias(member),
             _ => Screened::Ordinary,
         }
     }
 
     /// The decision for an unmanaged payload, a file the scan copies into
-    /// its tarball byte for byte: [`screen`](Self::screen), then, for a
-    /// regular file, the credential detectors over all of its bytes
-    /// ([`payload_credential`], one streaming read to the end, in bounded
+    /// its tarball byte for byte: [`screen`](Self::screen), with another
+    /// name for a carriable member answered as that member withheld, since
+    /// a copy under the payload's path would carry the member's content;
+    /// then, for a regular file, the credential detectors over all of its
+    /// bytes ([`payload_credential`], one streaming read to the end, in bounded
     /// memory). The unmanaged walk asks it before recording an item, and
     /// the bundler asks it again before copying. An error is a file the
     /// check could not read to its end; it is not a classification, and
     /// the caller decides what an unchecked file means.
     pub fn screen_payload(&self, path: &str) -> io::Result<Screened> {
-        let screened = self.screen(path);
+        let screened = match self.screen(path) {
+            Screened::CarriableAlias(member) => {
+                Screened::Withheld(MachineStateMember::Carriable(member))
+            }
+            screened => screened,
+        };
         if matches!(screened, Screened::Withheld(_)) {
             return Ok(screened);
         }
@@ -1618,14 +1640,19 @@ impl Executor for ScreenedExecutor<'_> {
         self.inner.run_with_line_callback(cmd, args, on_stderr_line)
     }
 
-    /// Screen, sniff the keytab header, read, check the content. The
-    /// header sniff runs only on a regular file, so the gate never opens a
+    /// Screen (refusing a withheld member and another name for a
+    /// carriable member), sniff the keytab header, read, check the
+    /// content. The header sniff runs only on a regular file, so the gate never opens a
     /// FIFO a caller did not; a failed sniff falls through to the read,
     /// which reports its own error.
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let text = path.to_string_lossy();
-        if let Screened::Withheld(member) = self.screen(&text) {
-            return Err(refused(member));
+        match self.screen(&text) {
+            Screened::Withheld(member) => return Err(refused(member)),
+            Screened::CarriableAlias(member) => {
+                return Err(refused(MachineStateMember::Carriable(member)));
+            }
+            Screened::Carriable(_) | Screened::Ordinary => {}
         }
         let regular = self
             .inner

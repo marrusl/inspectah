@@ -150,11 +150,15 @@ impl<'e> ConfigCollector<'e> {
             self.withhold(&c, MachineStateMember::Carriable(member));
             return Ok(None);
         }
-        let readable = admit::readable(self.exec, c.read)?;
+        // A member is read at its own path, the one its entry is recorded
+        // under: the gate refuses any other spelling of it, a directory
+        // link's included, as another name for the member.
+        let from = if carriable.is_some() { c.path } else { c.read };
+        let readable = admit::readable(self.exec, from)?;
         let read = if readable == admit::Readable::DevNullMask {
             Ok(String::new())
         } else {
-            read_config_content(self.exec, c.read, &mut self.degraded)
+            read_config_content(self.exec, from, &mut self.degraded)
         };
         let (content, disposition) = match read {
             Ok(content) => (
@@ -216,13 +220,14 @@ impl<'e> ConfigCollector<'e> {
     }
 
     /// The carriable member a candidate is by its real path, by the
-    /// spelling the branch asked for, or by the file its read path
-    /// resolves to. Recording an entry at its real path must not drop the
-    /// class a link's spelling names (`/etc/iscsi/initiatorname.iscsi`
-    /// under `/etc/iscsi -> /etc/iscsi-live`), and a link under another
-    /// name (`/etc/myhost -> hostname`, or a chain of links ending there)
-    /// must not carry the member's content as an ordinary file. Either way
-    /// the real path is not the member's, so the caller withholds it.
+    /// spelling the branch asked for, or, by the gate's answer, as another
+    /// name for one ([`Screened::CarriableAlias`]). Recording an entry at
+    /// its real path must not drop the class a link's spelling names
+    /// (`/etc/iscsi/initiatorname.iscsi` under `/etc/iscsi ->
+    /// /etc/iscsi-live`), and a link under another name (`/etc/myhost ->
+    /// hostname`, or a chain of links ending there) must not carry the
+    /// member's content as an ordinary file. Unless the real path is the
+    /// member's own, the caller withholds it.
     fn carriable_member_of(
         &self,
         c: &Candidate<'_>,
@@ -231,8 +236,12 @@ impl<'e> ConfigCollector<'e> {
         carriable_member(c.path)
             .or_else(|| carriable_member(requested))
             .or_else(|| {
-                let target = self.exec.resolve_final_target(Path::new(c.read)).ok()?;
-                carriable_member(&target.to_string_lossy())
+                [c.read, requested]
+                    .into_iter()
+                    .find_map(|p| match self.exec.screen(p) {
+                        Screened::CarriableAlias(member) => Some(member),
+                        _ => None,
+                    })
             })
     }
 

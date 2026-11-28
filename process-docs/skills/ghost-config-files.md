@@ -407,8 +407,9 @@ file is dropped there, but nothing on that host loads it either.
   `/etc/authselect/system-auth`, is rejected at admission (`admit.rs`
   `readable`: the target classifies as generated, so it is
   `LinkToWithheld`). An alias of `switchable-auth` under another name is
-  a withheld `authselect_switchable` row, never a config file: see
-  `machine-state-class.md` on links to a carriable member.
+  a withheld `authselect_switchable` row, never a config file, and the
+  read gate refuses it to every other section: see
+  `machine-state-class.md` on another name for a carriable member.
   `/etc/authselect/switchable-auth` itself is the `authselect_switchable`
   machine-state member, recorded and excluded by default. It is not in
   `AUTHSELECT_GENERATED`, because that list also drives the `authselect

@@ -117,6 +117,75 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
     );
 }
 
+/// Another name for a carriable member, by a link at the path, a chain
+/// of links or a directory link above it, screens as an alias of the
+/// member, and the gate refuses its read as that member without opening
+/// either name. The member's own path stays readable, and a link to an
+/// ordinary file is ordinary.
+#[test]
+fn the_gate_refuses_another_name_for_a_carriable_member() {
+    let exec = MockExecutor::new()
+        .with_file("/etc/hostname", "host1\n")
+        .with_file(
+            "/etc/authselect/switchable-auth",
+            "auth required pam_env.so\n",
+        )
+        .with_file("/etc/app.conf", "listen = 1\n")
+        .with_link("/etc/myhost", "/etc/hostname")
+        .with_link("/etc/node-name", "myhost")
+        .with_link("/etc/pam.d/corp-auth", "/etc/authselect/switchable-auth")
+        .with_link("/etc/auth-live", "/etc/authselect")
+        .with_link("/etc/app-live.conf", "app.conf");
+    let gate = ScreenedExecutor::new(&exec);
+
+    for (path, member) in [
+        ("/etc/myhost", CarriableMember::Hostname),
+        ("/etc/node-name", CarriableMember::Hostname),
+        (
+            "/etc/pam.d/corp-auth",
+            CarriableMember::AuthselectSwitchable,
+        ),
+        (
+            "/etc/auth-live/switchable-auth",
+            CarriableMember::AuthselectSwitchable,
+        ),
+    ] {
+        assert_eq!(
+            gate.screen(path),
+            Screened::CarriableAlias(member),
+            "{path}"
+        );
+        let err = gate.read_file(Path::new(path)).expect_err(path);
+        assert_eq!(
+            refusal(&err),
+            Some(MachineStateMember::Carriable(member)),
+            "{path}"
+        );
+        assert_eq!(
+            gate.screen_payload(path).unwrap(),
+            Screened::Withheld(MachineStateMember::Carriable(member)),
+            "{path}"
+        );
+        assert!(!exec.was_read(path), "{path} was opened");
+    }
+    assert!(!exec.was_read("/etc/hostname"));
+    assert!(!exec.was_read("/etc/authselect/switchable-auth"));
+
+    assert_eq!(
+        gate.screen("/etc/hostname"),
+        Screened::Carriable(CarriableMember::Hostname)
+    );
+    assert_eq!(
+        gate.read_file(Path::new("/etc/hostname")).unwrap(),
+        "host1\n"
+    );
+    assert_eq!(gate.screen("/etc/app-live.conf"), Screened::Ordinary);
+    assert_eq!(
+        gate.read_file(Path::new("/etc/app-live.conf")).unwrap(),
+        "listen = 1\n"
+    );
+}
+
 /// The subscription section reads entitlement certificates on purpose,
 /// through the one named bypass.
 #[test]

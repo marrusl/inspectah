@@ -25,14 +25,23 @@ A member is either:
   `FindingKind::MachineState { member, include: false }`; overridable at
   `warn` or `plain`. `with_include` keeps the variant. Only the
   member's own path holds that entry (`validate` refuses one anywhere
-  else). A link under another name whose target, through any chain of
-  links, is a carriable member (`/etc/myhost -> hostname`), and a member
-  reached only through a directory link's spelling, are recorded by
-  `ConfigCollector::admit` as a `WithheldConfigEntry` of that member,
-  unread: the link's name never carries the member's content, and
-  refine cannot include it. The gate's `screen` answers `Ordinary` for
-  such a link; the collector's `carriable_member_of` is the one place
-  that resolves it.
+  else). Another name for a carriable member, any path that is not the
+  member's own but resolves to it (a link, a chain of links, a directory
+  link above it: `/etc/myhost -> hostname`,
+  `app.service.d/override.conf -> /etc/hostname`), screens as
+  `Screened::CarriableAlias`, and the gate's `read_file` refuses it as
+  that member, unopened. That one answer serves every collector: the
+  config walk records the alias as a `WithheldConfigEntry` of the member
+  that refine cannot include, and the units, sysctl, Compose and every
+  other reader treat it as any refusal. Never resolve a carriable link
+  in a collector instead; a second resolver leaves the other readers
+  permissive (an included drop-in carried hostname content that way).
+  The member's own path is `Carriable` whatever it resolves to, so a
+  collector that records a member at its own path reads that path, not
+  a directory link's spelling of it (`ConfigCollector::admit` reads
+  `c.path` for a member). A member reached only through a directory
+  link's spelling (`/etc/iscsi -> /etc/iscsi-live`) is withheld at its
+  real path, unread.
 
 To add a member: a variant on `MachineStateMember` (or `CarriableMember`),
 its `reason`, `notice` and JSON name in `types/machine_state.rs`, then a
@@ -49,7 +58,8 @@ visibly; never put one back on a silent list.
 1. screens the logical path, the resolved path (`resolve_final_target`, so
    ancestor directory links count) and the `(dev, ino)` against every file
    the withheld `Exact`, `Glob` and `Prefix` rules match on the host
-   (`MachineStateScreen::build`, stat only); a hit opens nothing;
+   (`MachineStateScreen::build`, stat only), and the resolved path
+   against the carriable rules (`CarriableAlias`); a hit opens nothing;
 2. reads two bytes and refuses a keytab header (`05 01`, `05 02`), on a
    regular file only;
 3. reads the file and refuses a whole-file private key
@@ -146,7 +156,8 @@ The bundler ships binary unmanaged files byte for byte, and text
 redaction leaves delimiter-only key markers alone (see "Unmanaged text
 is redacted or withheld before it ships" below), so the walk calls
 `screen_payload`, not
-`screen`: path, alias and inode, then
+`screen`: path, alias and inode, with a `CarriableAlias` answered as
+that member `Withheld`, then
 `payload_credential` over one streaming read of the whole file
 (`open_read`, `PAYLOAD_READ_CHUNK` at a time; memory is that buffer,
 one PEM label and counters that saturate, with no length cutoff). A
