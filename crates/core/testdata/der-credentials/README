@@ -86,6 +86,8 @@ else changed, dsa-traditional.der, sec1-ec.der, pkcs1-rsa.der and
 pkcs1-rsa-multiprime.der import at versions 00, 01, 02, 04, 7f, 00 ff,
 01 00, 7f ff ff ff and ff (-1), except pkcs1-rsa.der at 01, which OpenSSL
 reads as multi-prime and rejects for lacking otherPrimeInfos; none
-imports at the five-octet 00 80 00 00 00. keystore.p12 imports at every
-one of those, five octets included. pkcs8-ec.der imports at 00 and 01
-only.
+imports at the five-octet 00 80 00 00 00. The four keys also import with
+an empty version INTEGER (02 00), as version 0, under OpenSSL 3.5.9 too.
+keystore.p12 imports at every one of those, five octets included, but
+not empty ("illegal zero content"). pkcs8-ec.der imports at 00 and 01
+only, not empty.

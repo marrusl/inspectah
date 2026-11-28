@@ -769,13 +769,12 @@ impl Contents {
         self.done(head) || self.cut(head)
     }
 
-    /// The next element as a traditional key's version: an INTEGER of one
-    /// to [`KEY_VERSION_MAX`] octets, any value; then moves past it.
+    /// The next element as a traditional key's version: an INTEGER of at
+    /// most [`KEY_VERSION_MAX`] octets, any value, empty (`02 00`)
+    /// included, which OpenSSL reads as 0; then moves past it.
     fn next_key_version<'h>(&mut self, head: &'h [u8]) -> Option<&'h [u8]> {
         let version = self.next_bytes(head, DER_INTEGER)?;
-        (1..=KEY_VERSION_MAX)
-            .contains(&version.len())
-            .then_some(version)
+        (version.len() <= KEY_VERSION_MAX).then_some(version)
     }
 
     /// The next element's content, a primitive with `tag` whose content
@@ -812,13 +811,13 @@ impl Contents {
 /// `pkcs7-signedData` OID, ... }, ... }, a
 /// [`MachineStateMember::Pkcs12Archive`] whatever it holds.
 ///
-/// A key's version is any INTEGER of one to [`KEY_VERSION_MAX`] octets,
-/// as OpenSSL reads it, and a PFX's any INTEGER: the rest of the structure
-/// identifies each. "Nothing after" holds within `head`: once the
-/// elements that identify a structure are read, what follows is opaque
-/// content OpenSSL reads whatever its length (PKCS#8 parameters, the
-/// encrypted data, the SEC1 private key and the fields after it), and an
-/// end past `head` is not looked for ([`Tail`]).
+/// A key's version is any INTEGER of at most [`KEY_VERSION_MAX`] octets,
+/// empty included, as OpenSSL reads it, and a PFX's any INTEGER: the rest
+/// of the structure identifies each. "Nothing after" holds within `head`:
+/// once the elements that identify a structure are read, what follows is
+/// opaque content OpenSSL reads whatever its length (PKCS#8 parameters,
+/// the encrypted data, the SEC1 private key and the fields after it), and
+/// an end past `head` is not looked for ([`Tail`]).
 ///
 /// Every BER spelling OpenSSL reads is read alike: indefinite lengths at
 /// any level, a constructed OCTET STRING, long-form lengths with leading
@@ -3441,9 +3440,10 @@ mod tests {
     /// OpenSSL 4.1.0 reads a traditional key's version into an int32 and
     /// checks it only to tell multi-prime RSA (version 1), and a PFX's as
     /// any INTEGER, so every version below imports, as the fixtures README
-    /// records, and each is found by the rest of its structure. A two-prime
-    /// RSA key at version 1 and a key version of five octets do not import
-    /// and are not found; PKCS#8 versions stay 0 and 1, as OpenSSL checks.
+    /// records, and each is found by the rest of its structure; an empty
+    /// key version (`02 00`) imports as 0. A two-prime RSA key at version 1
+    /// and a key version of five octets do not import and are not found;
+    /// PKCS#8 versions stay 0 and 1, as OpenSSL checks, empty not imported.
     #[test]
     fn nonstandard_versions_are_read_by_the_rest_of_the_structure() {
         let key = Some(M::PrivateKeyFile);
@@ -3500,12 +3500,18 @@ mod tests {
                 with_version(der, five_octets),
                 None,
             ));
+            cases.push((
+                format!("{name}, empty version"),
+                with_version(der, &[]),
+                key,
+            ));
         }
-        cases.push((
-            "PKCS#8 version 2".into(),
-            with_version(PKCS8_EC, &[2]),
-            None,
-        ));
+        for (name, version) in [
+            ("PKCS#8 version 2", &[2][..]),
+            ("PKCS#8 empty version", &[]),
+        ] {
+            cases.push((name.into(), with_version(PKCS8_EC, version), None));
+        }
         for (name, bytes, want) in &cases {
             assert_eq!(judge(bytes, PAYLOAD_READ_CHUNK), *want, "{name}");
             assert_eq!(judge(bytes, 3), *want, "{name}, 3-byte reads");

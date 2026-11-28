@@ -280,11 +280,13 @@ The rules:
 A key's version is not checked against the value its standard writes,
 because OpenSSL does not check it: it reads a traditional key's version
 into an int32 and looks only for multi-prime RSA's 1, and a PFX's as any
-INTEGER. So "version" above is any INTEGER of one to `KEY_VERSION_MAX`
-(4) content octets, and a PFX's first element is any INTEGER; the rest
+INTEGER. So "version" above is any INTEGER of zero to `KEY_VERSION_MAX`
+(4) content octets, the empty `02 00` included, which OpenSSL 3.5 and 4.1
+import as version 0, and a PFX's first element is any INTEGER; the rest
 of each structure identifies it. The DSA sizes, the RSA INTEGER count
 and "nothing after", the SEC1 OCTET STRING and the PFX ContentInfo OID
-keep look-alikes out. PKCS#8 versions stay 0 and 1, which OpenSSL checks.
+keep look-alikes out. PKCS#8 versions stay 0 and 1, which OpenSSL checks;
+it imports neither an empty PKCS#8 version nor an empty PFX one.
 
 "Nothing after" holds as far as the prefix shows. Once the elements
 that identify a structure are read, what follows is opaque content
