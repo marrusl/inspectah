@@ -386,6 +386,20 @@ The export's audit report lists every machine-state file, and the
 Containerfile, the audit report and the export warnings name the
 provisioning steps the files owe.
 
+The NVMe host id depends on the base the Containerfile builds on, read
+from its image name, so `--base-image` decides it. The RHEL 9 bootc base
+(`rhel9/rhel-bootc`) ships one `/etc/nvme/hostnqn` and
+`/etc/nvme/hostid`, so every machine built from it shares one NVMe
+identity. On that base, or on any base whose release inspectah cannot
+tell, such as your own derived image, give each machine its own: run
+`nvme gen-hostnqn > /etc/nvme/hostnqn` and write the UUID at the end of
+that NQN to `/etc/nvme/hostid`. The image's initramfs holds the base's
+two files too, so if the machine connects to NVMe over Fabrics during
+early boot, also pass its values as kernel arguments at install, for
+example `bootc install to-disk --karg rd.nvmf.hostnqn=<nqn> --karg
+rd.nvmf.hostid=<uuid>`. On the RHEL 10 base (`rhel10/rhel-bootc`) nothing
+is owed: each machine's id comes from its firmware UUID.
+
 ### Package groups
 
 A package group installed with `dnf group install` appears as one row with

@@ -151,7 +151,9 @@ describe("MachineStateGroup", () => {
     // name's class, so derive its rows from that one. No member id is
     // special in the client: the server sends the release-aware notice.
     const command =
-      "nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)";
+      "nvme gen-hostnqn > /etc/nvme/hostnqn and its UUID to /etc/nvme/hostid; " +
+      "with NVMe-oF boot, also pass both as rd.nvmf.hostnqn= and " +
+      "rd.nvmf.hostid= kernel arguments at install";
     const owed: MachineStateRowDto = {
       ...row(VIEW.machine_state, IQN),
       path: NVME_HOSTNQN,

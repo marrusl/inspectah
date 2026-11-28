@@ -15,7 +15,6 @@
 
 use super::aggregate::AggregatePrevalence;
 use super::config::ConfigFileKind;
-use super::os::OsRelease;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Why a file belongs to one machine rather than to the image.
@@ -262,40 +261,54 @@ impl<'de> Deserialize<'de> for MachineStateMember {
     }
 }
 
-/// The bootc base release a scanned host maps to, as far as a member's
-/// notice depends on it. Only the NVMe host id differs today.
+/// The release of the bootc base the Containerfile builds on, as far as a
+/// member's notice depends on it. Only the NVMe host id differs today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BaseRelease {
-    /// A RHEL 9 base, which a RHEL 8 or 9 host maps to. `nvme-cli`'s
-    /// install scriptlet writes `/etc/nvme/hostnqn` and `hostid` when the
-    /// base is composed, and nothing on a deployed machine rewrites them,
-    /// so every machine built from it shares one NVMe host identity.
+    /// A RHEL 9 base, which a RHEL 8 or 9 host resolves to by default.
+    /// `nvme-cli`'s install scriptlet writes `/etc/nvme/hostnqn` and
+    /// `hostid` when the base is composed, and nothing on a deployed
+    /// machine rewrites them, so every machine built from it shares one
+    /// NVMe host identity.
     El9,
     /// A RHEL 10 base. It ships no NVMe host id files, and libnvme derives
     /// the identity from each machine's firmware UUID.
     El10,
-    /// Any other base, or a snapshot with no release. Not measured, so a
-    /// member whose notice depends on the release owes its step: writing
-    /// a machine's own id is safe whatever the base does.
+    /// Any other base, including a derived image or a snapshot with no
+    /// target. Not measured, so a member whose notice depends on the
+    /// release owes its step: writing a machine's own id is safe whatever
+    /// the base does.
     Unmeasured,
 }
 
 impl BaseRelease {
-    /// The base release for a scanned host's os-release.
-    pub fn of(os_release: Option<&OsRelease>) -> Self {
-        let Some(os) = os_release else {
-            return Self::Unmeasured;
+    /// The base release for the target image reference, the one the
+    /// Containerfile's `FROM` names. Only the repository is read: a
+    /// `rhelN/rhel-bootc` repository on any registry, tagged or pinned by
+    /// digest, is that release's base. Any other image, a derived one
+    /// included, is not measured.
+    pub fn of_image(image_ref: &str) -> Self {
+        let name = image_ref.split('@').next().unwrap_or(image_ref);
+        let repository = match name.rfind('/') {
+            Some(slash) => name[slash..]
+                .find(':')
+                .map_or(name, |colon| &name[..slash + colon]),
+            None => name,
         };
-        if os.id != "rhel" {
+        let mut segments = repository.rsplit('/');
+        if segments.next() != Some(RHEL_BOOTC_IMAGE) {
             return Self::Unmeasured;
         }
-        match os.version_id.split('.').next() {
-            Some("8" | "9") => Self::El9,
-            Some("10") => Self::El10,
+        match segments.next() {
+            Some("rhel9") => Self::El9,
+            Some("rhel10") => Self::El10,
             _ => Self::Unmeasured,
         }
     }
 }
+
+/// The image name of the RHEL bootc base under each `rhelN` namespace.
+const RHEL_BOOTC_IMAGE: &str = "rhel-bootc";
 
 /// How refine offers to carry a member anyway.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,13 +386,37 @@ impl ProvisioningStep {
             Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
     }
+
+    /// The leading command alone, for the one-line notice the export
+    /// header and the scan's stderr carry. Spelled out per step rather
+    /// than cut from [`Self::short`], so no step loses a required write.
+    pub const fn leading(self) -> &'static str {
+        match self {
+            Self::RealmJoin => "realm join",
+            Self::SubscriptionRegister => "subscription-manager register",
+            Self::InsightsRegister => "insights-client --register",
+            Self::ResignSshHostCerts => "re-sign the SSH host certificates",
+            Self::DeliverPrivateKey => "deliver the private keys at deploy time",
+            Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
+            Self::RegenerateNvmeHostId => NVME_HOST_ID_WRITES,
+        }
+    }
 }
 
 /// How a machine gets its own NVMe host id: what `nvme-cli`'s install
 /// scriptlet runs, on the deployed machine instead of at compose time.
 /// `nvme gen-hostnqn` derives the NQN from the machine's firmware UUID.
-const NVME_HOST_ID_STEP: &str =
-    "nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)";
+const NVME_HOST_ID_WRITES: &str =
+    "nvme gen-hostnqn > /etc/nvme/hostnqn and its UUID to /etc/nvme/hostid";
+
+/// The NVMe step in full. The base's initramfs carries the base's two
+/// files, so an NVMe-oF connection made in early boot would still use the
+/// shared id. dracut's `95nvmf` writes `rd.nvmf.hostnqn=` and
+/// `rd.nvmf.hostid=` over those files, and a kernel argument given at
+/// install wins over the initramfs's own command line.
+const NVME_HOST_ID_STEP: &str = "nvme gen-hostnqn > /etc/nvme/hostnqn and its UUID to \
+     /etc/nvme/hostid; with NVMe-oF boot, also pass both as rd.nvmf.hostnqn= and \
+     rd.nvmf.hostid= kernel arguments at install";
 
 /// What recreates a file without the operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -437,6 +474,7 @@ pub struct WithheldUnmanagedEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::os::OsRelease;
 
     #[test]
     fn every_member_round_trips_as_one_flat_string() {
@@ -509,19 +547,93 @@ mod tests {
     }
 
     #[test]
-    fn the_base_release_follows_the_scanned_hosts_rhel_major() {
+    fn the_base_release_follows_the_target_images_repository() {
         let cases = [
-            (Some(os("rhel", "8.10")), BaseRelease::El9),
-            (Some(os("rhel", "9.8")), BaseRelease::El9),
-            (Some(os("rhel", "10.2")), BaseRelease::El10),
-            (Some(os("rhel", "11.0")), BaseRelease::Unmeasured),
-            (Some(os("centos", "10")), BaseRelease::Unmeasured),
-            (Some(os("fedora", "44")), BaseRelease::Unmeasured),
-            (Some(os("rhel", "")), BaseRelease::Unmeasured),
-            (None, BaseRelease::Unmeasured),
+            ("registry.redhat.io/rhel9/rhel-bootc:9.6", BaseRelease::El9),
+            ("registry.redhat.io/rhel9/rhel-bootc:9.8", BaseRelease::El9),
+            (
+                "registry.redhat.io/rhel10/rhel-bootc:10.2",
+                BaseRelease::El10,
+            ),
+            (
+                "registry.redhat.io/rhel10/rhel-bootc@sha256:0123456789abcdef",
+                BaseRelease::El10,
+            ),
+            (
+                "mirror.example.com:5000/rhel9/rhel-bootc:9.6",
+                BaseRelease::El9,
+            ),
+            (
+                "registry.redhat.io/rhel11/rhel-bootc:11.0",
+                BaseRelease::Unmeasured,
+            ),
+            (
+                "registry.redhat.io/rhel9/rhel-bootc-extra:9.6",
+                BaseRelease::Unmeasured,
+            ),
+            (
+                "quay.io/centos-bootc/centos-bootc:stream10",
+                BaseRelease::Unmeasured,
+            ),
+            ("quay.io/fedora/fedora-bootc:44", BaseRelease::Unmeasured),
+            ("quay.io/example/base:latest", BaseRelease::Unmeasured),
+            (
+                "quay.io/example/base@sha256:0123456789abcdef",
+                BaseRelease::Unmeasured,
+            ),
         ];
-        for (os, expected) in cases {
-            assert_eq!(BaseRelease::of(os.as_ref()), expected, "{os:?}");
+        for (image, expected) in cases {
+            assert_eq!(BaseRelease::of_image(image), expected, "{image}");
+        }
+    }
+
+    /// The default target for a RHEL host maps to the release its
+    /// Containerfile builds on: RHEL 8 has no bootc base and resolves to
+    /// the RHEL 9 one.
+    #[test]
+    fn a_default_target_maps_to_the_release_it_resolves_to() {
+        let cases = [
+            ("8.10", BaseRelease::El9),
+            ("9.8", BaseRelease::El9),
+            ("10.2", BaseRelease::El10),
+        ];
+        for (version, expected) in cases {
+            let target =
+                crate::baseline::resolve_base_image(&os("rhel", version), None, None, None)
+                    .expect("a RHEL host resolves");
+            assert_eq!(
+                BaseRelease::of_image(&target.image_ref),
+                expected,
+                "{version}: {}",
+                target.image_ref
+            );
+        }
+    }
+
+    /// The export's one-line notice keeps both NVMe writes, and the full
+    /// step tells an NVMe-oF boot setup to give early boot the same id.
+    #[test]
+    fn the_nvme_step_names_both_writes_and_early_boot() {
+        let step = ProvisioningStep::RegenerateNvmeHostId;
+        for text in [step.command(), step.short(), step.leading()] {
+            assert!(text.contains("/etc/nvme/hostnqn"), "{text}");
+            assert!(text.contains("/etc/nvme/hostid"), "{text}");
+        }
+        for text in [step.command(), step.short()] {
+            assert!(text.contains("rd.nvmf.hostnqn="), "{text}");
+            assert!(text.contains("rd.nvmf.hostid="), "{text}");
+        }
+    }
+
+    /// A step's leading command is its short form without the
+    /// alternatives in brackets, and never empty.
+    #[test]
+    fn every_leading_command_starts_its_short_form() {
+        for step in ProvisioningStep::ALL {
+            let leading = step.leading();
+            assert!(!leading.is_empty(), "{step:?}");
+            assert!(step.short().starts_with(leading), "{step:?}");
+            assert!(!leading.contains(" ("), "{step:?}: {leading}");
         }
     }
 

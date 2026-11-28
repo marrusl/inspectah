@@ -224,13 +224,10 @@ async fn fleet_class_rows_and_key_edits_are_refused_over_http() {
     .await;
 }
 
-/// On a RHEL 9 host the NVMe host id row owes the regenerate step, as the
-/// audit report says, and the view's step list carries it; the IQN row
-/// keeps its first-boot notice.
-#[tokio::test]
-async fn the_nvme_host_id_row_is_owed_on_rhel_9() {
-    const HOSTNQN: &str = "/etc/nvme/hostnqn";
-    let snap = scan_with(
+/// The scan of a host holding the NVMe host id and the IQN, with
+/// `target` as the base the Containerfile builds on.
+fn nvme_snap(target: &str) -> InspectionSnapshot {
+    let mut snap = scan_with(
         SysctlHost::new()
             .rpm_owned(IQN, "iscsi-initiator-utils")
             .rpm_va("S.5....T.", IQN)
@@ -240,23 +237,40 @@ async fn the_nvme_host_id_row_is_owed_on_rhel_9() {
             .file(HOSTNQN, "nqn.2014-08.org.nvmexpress:uuid:api\n"),
         inspectors(),
     );
+    snap.target_image = Some(inspectah_core::baseline::TargetImageIdentity {
+        image_ref: target.into(),
+        strategy: inspectah_core::baseline::ResolutionStrategy::CliOverride,
+    });
+    snap
+}
+
+const HOSTNQN: &str = "/etc/nvme/hostnqn";
+
+/// The view's machine-state row for `path`.
+fn view_row(view: &serde_json::Value, path: &str) -> serde_json::Value {
+    view["machine_state"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == path)
+        .unwrap_or_else(|| panic!("a view row for {path}: {view}"))
+        .clone()
+}
+
+/// On a RHEL 9 base the NVMe host id row owes the regenerate step, as the
+/// audit report says, and the view's step list carries it; the IQN row
+/// keeps its first-boot notice.
+#[tokio::test]
+async fn the_nvme_host_id_row_is_owed_on_a_rhel_9_base() {
+    let snap = nvme_snap("registry.redhat.io/rhel9/rhel-bootc:9.8");
     let (_, view) = send(&app(snap), "GET", "/api/view", None).await;
-    let row = |path: &str| {
-        view["machine_state"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["path"] == path)
-            .unwrap_or_else(|| panic!("a view row for {path}: {view}"))
-            .clone()
-    };
-    let nvme = row(HOSTNQN);
+    let nvme = view_row(&view, HOSTNQN);
     assert_eq!(nvme["notice"]["kind"], "owed", "{nvme}");
     assert_eq!(nvme["notice"]["step"], "regenerate_nvme_host_id", "{nvme}");
     assert!(
         nvme["notice"]["command"]
             .as_str()
-            .is_some_and(|c| c.starts_with("nvme gen-hostnqn")),
+            .is_some_and(|c| c.starts_with("nvme gen-hostnqn") && c.contains("rd.nvmf.hostid=")),
         "{nvme}"
     );
     let steps = view["machine_state_steps"]
@@ -268,6 +282,26 @@ async fn the_nvme_host_id_row_is_owed_on_rhel_9() {
             .any(|s| s["step"] == "regenerate_nvme_host_id" && s["paths"][0] == HOSTNQN),
         "{steps:?}"
     );
-    let iqn = row(IQN);
+    let iqn = view_row(&view, IQN);
     assert_eq!(iqn["notice"]["by"], "first_boot", "{iqn}");
+}
+
+/// Refine reads the release from the same target the audit report does,
+/// so a RHEL 10 base derives the id and the view owes no step for it.
+#[tokio::test]
+async fn the_nvme_host_id_row_follows_the_target_base() {
+    let snap = nvme_snap("registry.redhat.io/rhel10/rhel-bootc:10.2");
+    assert!(
+        inspectah_pipeline::render::machine_state::provisioning_steps(&snap).is_empty(),
+        "the audit report owes nothing"
+    );
+    let (_, view) = send(&app(snap), "GET", "/api/view", None).await;
+    let nvme = view_row(&view, HOSTNQN);
+    assert_eq!(nvme["notice"]["kind"], "automatic", "{nvme}");
+    assert_eq!(nvme["notice"]["by"], "firmware_uuid", "{nvme}");
+    let steps = view["machine_state_steps"].as_array();
+    assert!(
+        steps.is_none_or(|s| s.iter().all(|s| s["step"] != "regenerate_nvme_host_id")),
+        "{steps:?}"
+    );
 }

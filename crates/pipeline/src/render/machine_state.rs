@@ -115,10 +115,15 @@ pub fn automatic_count(snap: &InspectionSnapshot) -> usize {
         .count()
 }
 
-/// The bootc base release the scanned host maps to, which some members'
-/// notices depend on.
+/// The release of the base the Containerfile builds on, which some
+/// members' notices depend on: read from the resolved target image, so a
+/// `--base-image` override moves it. No target is not measured.
 pub fn base_release(snap: &InspectionSnapshot) -> BaseRelease {
-    BaseRelease::of(snap.os_release.as_ref())
+    snap.target_image
+        .as_ref()
+        .map_or(BaseRelease::Unmeasured, |target| {
+            BaseRelease::of_image(&target.image_ref)
+        })
 }
 
 /// How many class rows the export leaves out.
@@ -133,7 +138,7 @@ pub fn left_out_count(snap: &InspectionSnapshot) -> usize {
 pub fn left_out_notice(snap: &InspectionSnapshot) -> Option<ExportWarning> {
     let steps: Vec<&str> = provisioning_steps(snap)
         .iter()
-        .map(|(step, _)| leading_command(*step))
+        .map(|(step, _)| step.leading())
         .collect();
     if steps.is_empty() {
         return None;
@@ -144,12 +149,6 @@ pub fn left_out_notice(snap: &InspectionSnapshot) -> Option<ExportWarning> {
         "{left_out} machine-state {files} left out. At provisioning: {}.",
         steps.join(", ")
     )))
-}
-
-/// A step's leading command alone, for the one-line notice.
-fn leading_command(step: ProvisioningStep) -> &'static str {
-    let short = step.short();
-    short.split(" (").next().unwrap_or(short)
 }
 
 /// One `notice` per `warn` member an operator included: every machine
@@ -513,13 +512,21 @@ mod tests {
         assert_eq!(notices[1], notice);
     }
 
-    /// The snapshot of [`snap`] on `os`, with `/etc/nvme/hostnqn` left out.
-    fn snap_with_nvme(id: &str, version_id: &str) -> InspectionSnapshot {
+    const RHEL9_BASE: &str = "registry.redhat.io/rhel9/rhel-bootc:9.8";
+    const RHEL10_BASE: &str = "registry.redhat.io/rhel10/rhel-bootc:10.2";
+
+    /// The snapshot of [`snap`] scanned on RHEL `version_id` with `target`
+    /// as the Containerfile's base, and `/etc/nvme/hostnqn` left out.
+    fn snap_with_nvme(version_id: &str, target: Option<&str>) -> InspectionSnapshot {
         let mut snap = snap();
         snap.os_release = Some(inspectah_core::types::os::OsRelease {
-            id: id.into(),
+            id: "rhel".into(),
             version_id: version_id.into(),
             ..Default::default()
+        });
+        snap.target_image = target.map(|image_ref| inspectah_core::baseline::TargetImageIdentity {
+            image_ref: image_ref.into(),
+            strategy: inspectah_core::baseline::ResolutionStrategy::OsRelease,
         });
         snap.config.as_mut().unwrap().files.push(ConfigFileEntry {
             path: "/etc/nvme/hostnqn".into(),
@@ -546,7 +553,7 @@ mod tests {
     /// the count of files recreated without operator action leaves it out.
     #[test]
     fn the_nvme_host_id_is_an_owed_step_on_rhel_9() {
-        let snap = snap_with_nvme("rhel", "9.8");
+        let snap = snap_with_nvme("9.8", Some(RHEL9_BASE));
         let nvme = table_row(&snap, "/etc/nvme/hostnqn");
         assert!(
             nvme.contains("at provisioning: nvme gen-hostnqn > /etc/nvme/hostnqn"),
@@ -570,19 +577,28 @@ mod tests {
             "{md}"
         );
         assert!(
-            md.contains("- `nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)`: `/etc/nvme/hostnqn`"),
+            md.contains(&format!(
+                "- `{}`: `/etc/nvme/hostnqn`",
+                ProvisioningStep::RegenerateNvmeHostId.command()
+            )),
             "{md}"
         );
+        assert!(md.contains("rd.nvmf.hostnqn="), "{md}");
+        let cf = containerfile_lines(&snap);
         assert!(
-            containerfile_lines(&snap)
-                .iter()
-                .any(|l| l.contains("nvme gen-hostnqn")),
+            cf.iter().any(|l| l.contains("nvme gen-hostnqn")
+                && l.contains("/etc/nvme/hostid")
+                && l.contains("rd.nvmf.hostid=")),
+            "{cf:?}"
         );
+        let notice = left_out_notice(&snap).unwrap();
         assert!(
-            left_out_notice(&snap)
-                .unwrap()
-                .text()
-                .ends_with("insights-client --register, nvme gen-hostnqn > /etc/nvme/hostnqn.")
+            notice.text().ends_with(
+                "insights-client --register, nvme gen-hostnqn > /etc/nvme/hostnqn and its UUID \
+                 to /etc/nvme/hostid."
+            ),
+            "{}",
+            notice.text()
         );
         assert!(table_row(&snap, "/etc/machine-id").contains("recreated at first boot"));
     }
@@ -591,18 +607,54 @@ mod tests {
     /// nothing is owed for it and it counts as recreated.
     #[test]
     fn the_nvme_host_id_is_automatic_on_rhel_10() {
-        let snap = snap_with_nvme("rhel", "10.2");
-        let nvme = table_row(&snap, "/etc/nvme/hostnqn");
+        let snap = snap_with_nvme("10.2", Some(RHEL10_BASE));
+        assert_nvme_automatic(&snap);
+    }
+
+    /// The release comes from the base the Containerfile builds on, not
+    /// the scanned host: `--base-image` moves it either way.
+    #[test]
+    fn the_nvme_host_id_follows_the_target_base_not_the_host() {
+        assert_nvme_automatic(&snap_with_nvme("9.8", Some(RHEL10_BASE)));
+        assert_nvme_owed(&snap_with_nvme("10.2", Some(RHEL9_BASE)));
+    }
+
+    /// A base whose release cannot be read from its reference, or no
+    /// target at all, owes the step whatever the host runs.
+    #[test]
+    fn the_nvme_host_id_is_owed_on_an_unknown_target() {
+        for target in [
+            Some("quay.io/example/derived:latest"),
+            Some("quay.io/example/derived@sha256:0123456789abcdef"),
+            None,
+        ] {
+            assert_nvme_owed(&snap_with_nvme("10.2", target));
+        }
+    }
+
+    fn assert_nvme_owed(snap: &InspectionSnapshot) {
+        assert!(
+            provisioning_steps(snap)
+                .iter()
+                .any(|(step, _)| *step == ProvisioningStep::RegenerateNvmeHostId),
+            "{:?}",
+            snap.target_image
+        );
+        assert_eq!(automatic_count(snap), 2, "{:?}", snap.target_image);
+    }
+
+    fn assert_nvme_automatic(snap: &InspectionSnapshot) {
+        let nvme = table_row(snap, "/etc/nvme/hostnqn");
         assert!(
             nvme.contains("derived from each machine's firmware UUID"),
             "{nvme}"
         );
         assert!(
-            provisioning_steps(&snap)
+            provisioning_steps(snap)
                 .iter()
                 .all(|(step, _)| *step != ProvisioningStep::RegenerateNvmeHostId)
         );
-        assert_eq!(automatic_count(&snap), 3);
+        assert_eq!(automatic_count(snap), 3, "{:?}", snap.target_image);
     }
 
     #[test]
