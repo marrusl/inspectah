@@ -1146,20 +1146,23 @@ pub(crate) struct ExecDirectoryEntry {
 /// `config_parse_exec_directories` extracts them (systemd 252 and 257,
 /// `src/core/load-fragment.c`): whitespace-separated words with quotes
 /// removed and backslashes kept, then each word's parts split at `:` and
-/// C-unescaped. A word systemd cannot read ends the value and keeps the
-/// entries before it, as systemd's `return 0` there does.
+/// C-unescaped, with any quotes left in them kept. A word systemd cannot
+/// read ends the value and keeps the entries before it, as systemd's
+/// `return 0` there does.
 ///
-/// The parts are split without coalescing separators, as 257 does, so a
-/// word starting with `:` gives an empty source, which 257 refuses. 252
-/// coalesces and would read the part after it as the source instead;
-/// following 257 there means no entry is accepted that one of them
-/// refuses.
+/// Where the versions differ, the one that creates fewer directories is
+/// followed. The parts are split without coalescing separators, as 257
+/// does, so a word starting with `:` gives an empty source, which 257
+/// refuses; 252 coalesces and would read the part after it as the source.
+/// A word of `:` alone gives 252 no source, and 252 then stops reading the
+/// value where 257 skips the word, so it ends the value here.
 pub(crate) fn exec_directory_entries(value: &str) -> Vec<ExecDirectoryEntry> {
     let word_flags = Extract {
         retain_escape: true,
         ..Extract::default()
     };
     let part_flags = Extract {
+        keep_quotes: true,
         cunescape: true,
         unescape_separators: true,
         dont_coalesce: true,
@@ -1169,6 +1172,12 @@ pub(crate) fn exec_directory_entries(value: &str) -> Vec<ExecDirectoryEntry> {
     let mut entries = Vec::new();
     let mut rest = value;
     while let Ok(Some((word, _))) = extract_first_word(&mut rest, WORD_SEPARATORS, word_flags) {
+        if word
+            .trim_start_matches(STATE_DIRECTORY_LINK_SEPARATOR)
+            .is_empty()
+        {
+            break;
+        }
         let mut parts = word.as_str();
         let mut part = || extract_first_word(&mut parts, &separators, part_flags);
         let (Ok(source), Ok(link), Ok(flags)) = (part(), part(), part()) else {
@@ -1222,10 +1231,12 @@ fn starts_a_path(text: &str) -> bool {
     }
 }
 
-/// The flags of systemd's `extract_first_word` a setting's parser passes,
-/// besides `EXTRACT_UNQUOTE`, which every caller here passes.
+/// The flags of systemd's `extract_first_word` a setting's parser passes.
+/// `EXTRACT_UNQUOTE` is on unless `keep_quotes` says otherwise.
 #[derive(Debug, Clone, Copy, Default)]
 struct Extract {
+    /// Without `EXTRACT_UNQUOTE`: a quote is an ordinary character.
+    keep_quotes: bool,
     /// `EXTRACT_CUNESCAPE`: a backslash starts a C escape
     /// ([`cunescape_one`]); without it, a backslash keeps the character
     /// after it as written.
@@ -1244,11 +1255,11 @@ struct Extract {
 }
 
 /// The first word of `rest` and the separator that ended it (`None` at the
-/// end), as systemd's `extract_first_word` with `EXTRACT_UNQUOTE` returns
-/// it (systemd 252 and 257, `src/basic/extract-word.c`, identical in both):
-/// leading separators skipped, a quote opened anywhere in a word and
-/// removed, separators inside quotes kept, and a backslash read by
-/// `flags`. `rest` is left after the word. `None` when no word is left;
+/// end), as systemd's `extract_first_word` returns it (systemd 252 and 257,
+/// `src/basic/extract-word.c`, identical in both): leading separators
+/// skipped, a quote opened anywhere in a word and removed unless
+/// `flags.keep_quotes`, separators inside quotes kept, and a backslash
+/// read by `flags`. `rest` is left after the word. `None` when no word is left;
 /// [`Uninterpretable`] for an unbalanced quote, a trailing backslash or an
 /// escape systemd refuses, unless `flags.relax`.
 fn extract_first_word(
@@ -1307,7 +1318,7 @@ fn extract_first_word(
         match quote {
             Some(open) if c == open => quote = None,
             Some(_) => word.push(c),
-            None if QUOTES.contains(&c) => quote = Some(c),
+            None if !flags.keep_quotes && QUOTES.contains(&c) => quote = Some(c),
             None if separators.contains(&c) => {
                 if !flags.dont_coalesce {
                     at += input[at..].len() - input[at..].trim_start_matches(separators).len();
@@ -1329,8 +1340,9 @@ fn extract_first_word(
 /// length in bytes, as systemd's `cunescape_one` reads it (252 and 257,
 /// `src/basic/escape.c`): the single-letter escapes, `\s` for a space,
 /// `\xNN`, three octal digits, `\uNNNN` and `\UNNNNNNNN`, none of them
-/// zero. `None` for anything else, and for a byte escape above ASCII, which
-/// systemd copies as a raw byte that is not UTF-8 text.
+/// zero, and a `\U` code point [`unichar_is_valid`]. `None` for anything
+/// else, and for a byte escape above ASCII, which systemd copies as a raw
+/// byte that is not UTF-8 text.
 fn cunescape_one(escaped: &str) -> Option<(char, usize)> {
     let digits = |count: usize, radix: u32| -> Option<u32> {
         let text = escaped.get(1..=count)?;
@@ -1354,7 +1366,10 @@ fn cunescape_one(escaped: &str) -> Option<(char, usize)> {
         's' => ' ',
         'x' => return Some((byte(digits(2, 16)?)?, 3)),
         'u' => return Some((char::from_u32(digits(4, 16)?)?, 5)),
-        'U' => return Some((char::from_u32(digits(8, 16)?)?, 9)),
+        'U' => {
+            let value = digits(8, 16).filter(|v| unichar_is_valid(*v))?;
+            return Some((char::from_u32(value)?, 9));
+        }
         '0'..='7' => {
             let text = escaped.get(..3)?;
             if !text.chars().all(|d| d.is_digit(8)) {
@@ -1366,6 +1381,22 @@ fn cunescape_one(escaped: &str) -> Option<(char, usize)> {
         _ => return None,
     };
     Some((single, 1))
+}
+
+/// Whether systemd's `unichar_is_valid` (252 and 257, `src/basic/utf8.c`)
+/// takes `code` as a code point: not above U+10FFFF, not a UTF-16
+/// surrogate, not in U+FDD0 to U+FDEF, and not U+xFFFE or U+xFFFF in any
+/// plane. `cunescape_one` applies it to `\U` escapes only.
+fn unichar_is_valid(code: u32) -> bool {
+    const UNICODE_END: u32 = 0x11_0000;
+    const SURROGATE_MASK: u32 = 0xFFFF_F800;
+    const SURROGATE_BASE: u32 = 0xD800;
+    const NONCHARACTER_BLOCK: std::ops::RangeInclusive<u32> = 0xFDD0..=0xFDEF;
+    const PLANE_END: u32 = 0xFFFE;
+    code < UNICODE_END
+        && code & SURROGATE_MASK != SURROGATE_BASE
+        && !NONCHARACTER_BLOCK.contains(&code)
+        && code & PLANE_END != PLANE_END
 }
 
 /// Whether `value` holds the specifier `%i` or `%I`; `%%` is a literal

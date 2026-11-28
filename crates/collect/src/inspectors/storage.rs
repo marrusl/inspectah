@@ -507,6 +507,11 @@ const ETC_UNIT_DIR: &str = "/etc/systemd/system";
 /// The longest path component systemd accepts, in bytes (`NAME_MAX`).
 const NAME_MAX: usize = 255;
 
+/// The longest directory or symlink name systemd resolves, in bytes:
+/// `unit_path_printf` refuses a longer one before simplifying it (252 and
+/// 257, `src/core/unit-printf.h`, `PATH_MAX - 1`).
+const UNIT_PATH_MAX: usize = 4095;
+
 /// The directory name systemd reserves under each directive's root for
 /// `DynamicUser=`; an entry naming it or a path below it is refused.
 const RESERVED_DIRECTORY: &str = "private";
@@ -586,11 +591,12 @@ fn exec_section(name: &str) -> Option<&'static str> {
 
 /// `path` as systemd's `path_simplify_and_warn` with `PATH_CHECK_RELATIVE`
 /// leaves it (systemd 252 and 257): redundant slashes and `.` components
-/// removed. `None` where systemd refuses it: empty, absolute, holding a
-/// `..` component or a component longer than [`NAME_MAX`], or nothing
-/// left but `.`.
+/// removed. `None` where systemd refuses it: empty, longer than
+/// [`UNIT_PATH_MAX`] before simplifying, absolute, holding a `..`
+/// component or a component longer than [`NAME_MAX`], or nothing left but
+/// `.`.
 fn simplified_relative_path(path: &str) -> Option<String> {
-    if path.is_empty() || path.starts_with('/') {
+    if path.is_empty() || path.len() > UNIT_PATH_MAX || path.starts_with('/') {
         return None;
     }
     let components: Vec<&str> = path
@@ -1228,6 +1234,10 @@ mod tests {
             &'static str,
             VarDirBacking,
         );
+        // Decoded, 4097 bytes; simplified, only `myapp`. The table holds
+        // static text, so the built value is leaked for the test's life.
+        let too_long_entry: &'static str =
+            format!("[Service]\nStateDirectory={}myapp\n", "./".repeat(2046)).leak();
         let cases: Vec<Case> = vec![
             (
                 "an exact entry backs",
@@ -1441,6 +1451,34 @@ mod tests {
                 vec![],
                 "/var/lib/myapp",
                 state(&[VENDOR]),
+            ),
+            (
+                "quotes inside a quoted entry are part of its name",
+                vec![(VENDOR, "[Service]\nStateDirectory=\"'myapp'\"\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry of : alone ends the value, as in systemd 252",
+                vec![(VENDOR, "[Service]\nStateDirectory=earlier : myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an invalid \\U code point ends the value",
+                vec![(VENDOR, "[Service]\nStateDirectory=\\U0000FFFF myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry longer than a unit path is refused before simplifying",
+                vec![(VENDOR, too_long_entry)],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
             ),
             (
                 "an absolute entry is refused",
