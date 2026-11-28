@@ -139,6 +139,16 @@ impl<'e> ConfigCollector<'e> {
             return Ok(None);
         }
         let carriable = carriable_member_of(&c, requested);
+        // A member only the requested spelling names: its real path is not
+        // its class rule's path, where no entry may hold it (snapshot
+        // validation refuses one). It is excluded by default, so it is
+        // withheld there, unread.
+        if let Some(member) = carriable
+            && carriable_member(c.path).is_none()
+        {
+            self.withhold(&c, MachineStateMember::Carriable(member));
+            return Ok(None);
+        }
         let readable = admit::readable(self.exec, c.read)?;
         let read = if readable == admit::Readable::DevNullMask {
             Ok(String::new())
@@ -260,7 +270,8 @@ impl<'e> ConfigCollector<'e> {
 /// The carriable member a candidate is by its real path or by the
 /// spelling the branch asked for: recording an entry at its real path
 /// must not drop the class a link's spelling names
-/// (`/etc/iscsi/initiatorname.iscsi` under `/etc/iscsi -> /etc/iscsi-live`).
+/// (`/etc/iscsi/initiatorname.iscsi` under `/etc/iscsi -> /etc/iscsi-live`),
+/// which then withholds it.
 fn carriable_member_of(
     c: &Candidate<'_>,
     requested: &str,

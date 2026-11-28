@@ -213,9 +213,11 @@ walk, orphans, authselect's edited files) runs both:
   `contains` dedupes by it, so the walk's real spelling does not add a
   second row. The machine-state screen still checks the requested
   spelling as well as the real one and the read path, the carriable
-  class is taken from either spelling (an IQN listed at
-  `/etc/iscsi/initiatorname.iscsi` under a linked `/etc/iscsi` stays
-  `MachineState`, excluded), and `entry_mut` and `is_withheld` resolve a
+  class is taken from either spelling, and a member only the requested
+  spelling names is withheld at its real path, unread (an IQN listed at
+  `/etc/iscsi/initiatorname.iscsi` under a linked `/etc/iscsi`): snapshot
+  validation refuses a `MachineState` entry at a path its class rule does
+  not name, and the member is excluded by default anyway. And `entry_mut` and `is_withheld` resolve a
   path the same way, so a modernization advisory found under a link's
   spelling (`/etc/init.d/custom`) lands on the real-path entry.
 - **Why not both spellings.** The walk used to enter a link and carry

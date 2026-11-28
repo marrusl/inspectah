@@ -318,39 +318,49 @@ fn a_modified_iqn_is_a_machine_state_entry() {
 }
 
 /// Collect case 6, beneath a link: `/etc/iscsi -> /etc/iscsi-live` and
-/// rpm listing the IQN at `/etc/iscsi/initiatorname.iscsi`. The entry is
-/// recorded at its real path, and the class the listed spelling names
-/// still holds it there, excluded by default.
+/// rpm listing the IQN at `/etc/iscsi/initiatorname.iscsi`. An entry is
+/// recorded only at its real path, where no class rule names the file, so
+/// a machine-state entry there would fail snapshot validation. The IQN is
+/// excluded by default anyway, so it is withheld at its real path, never
+/// read into the snapshot, and the snapshot writes, reloads and exports.
 #[test]
-fn a_modified_iqn_beneath_a_linked_directory_stays_a_machine_state_entry() {
+fn a_modified_iqn_beneath_a_linked_directory_is_withheld_at_its_real_path() {
+    const IQN: &str = "InitiatorName=iqn.1994-05.com.redhat:host1\n";
     let snap = scan_with(
         SysctlHost::new()
             .rpm_owned("/etc/iscsi/initiatorname.iscsi", "iscsi-initiator-utils")
             .rpm_va("S.5....T.", "/etc/iscsi/initiatorname.iscsi")
-            .file(
-                "/etc/iscsi-live/initiatorname.iscsi",
-                "InitiatorName=iqn.1994-05.com.redhat:host1\n",
-            )
+            .file("/etc/iscsi-live/initiatorname.iscsi", IQN)
             .link("/etc/iscsi", "/etc/iscsi-live"),
         std_inspectors(),
     );
-    let files = &snap.config.as_ref().unwrap().files;
-    assert!(
-        !files
-            .iter()
-            .any(|f| f.path == "/etc/iscsi/initiatorname.iscsi"),
-        "{files:?}"
-    );
-    let entry = files
-        .iter()
-        .find(|f| f.path == "/etc/iscsi-live/initiatorname.iscsi")
-        .expect("the IQN is an entry at its real path");
+    snap.to_validated_json()
+        .expect("the snapshot passes validation when written");
+    let snap = reload(&snap);
+    for path in [
+        "/etc/iscsi/initiatorname.iscsi",
+        "/etc/iscsi-live/initiatorname.iscsi",
+    ] {
+        assert!(!has_entry(&snap, path), "{path} is not a config entry");
+    }
+    assert!(withheld(&snap, "/etc/iscsi/initiatorname.iscsi").is_none());
+    let row =
+        withheld(&snap, "/etc/iscsi-live/initiatorname.iscsi").expect("withheld at its real path");
     assert_eq!(
-        entry.disposition,
-        FindingKind::MachineState {
-            member: CarriableMember::IscsiInitiatorName,
-            include: false
-        }
+        row.member,
+        MachineStateMember::Carriable(CarriableMember::IscsiInitiatorName)
+    );
+    let json = serde_json::to_string(&snap).expect("serializes");
+    assert!(
+        !json.contains("iqn.1994-05"),
+        "the IQN is not in the snapshot"
+    );
+    let tree = render_export(&snap);
+    assert!(
+        !tree
+            .path()
+            .join("config/etc/iscsi-live/initiatorname.iscsi")
+            .exists()
     );
 }
 
