@@ -191,21 +191,20 @@ static PROXY_PASSWORD_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("proxy_password line regex")
 });
 
-/// The bytes a URL user name with no password after it never holds, as
-/// the inside of a regex character class: the authority's end (`/`, `?`,
-/// `#`), `@`, whitespace, and the bytes that end a value around the URL.
-/// RFC 3986 allows none of `"`, `<`, `>`, `[`, `]`, `{`, `}`, `|`, `\`,
-/// `^` or a backquote in userinfo, so a name never holds them. It does
-/// allow `'`, `,` and `;`, which are excluded on purpose: they separate
-/// the values of shell, CSV and INI lines, and with no password to show
-/// where the userinfo is, `["https://host","alice@example.com"]` and
-/// `URL=https://host;CONTACT=alice@example.com` read as one user name
-/// that took the host and changed the destination. The cost is a user
-/// name that holds one of the three (`https://a,b@host`), which is left
-/// as written. The other punctuation userinfo holds (`%40`, `.`, `-`,
-/// `_`, `~`, `!`, `$`, `&`, `(`, `)`, `*`, `+`, `=`) stays part of the
-/// name.
-const USER_NAME_STOP: &str = r#"/?#@\s"'<>\[\]{}|\\^`,;"#;
+/// The bytes that end a URL user name with no password after it, as the
+/// inside of a regex character class. Redaction may over-redact the
+/// syntax around a credential but never under-redacts (Mark Russell,
+/// 2026-11-19), so only what cannot be part of a user name stops one:
+/// the authority's end (`/`, `?`, `#`), `@`, whitespace, and the
+/// characters RFC 3986 never allows in userinfo (`"`, `<`, `>`, `[`,
+/// `]`, `{`, `}`, `|`, `\`, `^` and a backquote). Every character it
+/// does allow is part of the name, `'`, `,` and `;` included, so
+/// `https://abc,123@host` is masked whole. The cost is a URL followed by
+/// a value after one of those three, which reads as one user name that
+/// runs to the next value's `@`:
+/// `URL=https://host;CONTACT=alice@example.com` is over-masked to
+/// `URL=https://[REDACTED]@example.com`.
+const USER_NAME_STOP: &str = r#"/?#@\s"<>\[\]{}|\\^`"#;
 
 /// Where a network-path reference (`//user@host/path`, RFC 3986 § 4.2)
 /// is a value, as a regex group: the start of the text, after `=` and
@@ -225,8 +224,8 @@ const NETWORK_PATH_CONTEXT: &str = r#"(^|=[ \t]*|:[ \t]+|["'])"#;
 ///   3. `@` (delimiter before host)
 ///
 /// The user name holds none of [`USER_NAME_STOP`], so an `@` in a path
-/// or query (`https://host/a@b`) or in the next value is never taken for
-/// userinfo.
+/// or query (`https://host/a@b`), or in a value after a double quote, a
+/// bracket or whitespace, is never taken for userinfo.
 static URL_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"(://)([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)(@)"
@@ -6645,17 +6644,16 @@ baseurl = https://cdn.redhat.com
         }
     }
 
-    /// A user name with no password is bounded by the value it is in: it
-    /// never runs across a quote, a list or statement separator, a
-    /// bracket or whitespace into the next value. Punctuation userinfo
-    /// legitimately holds is still part of the name.
+    /// A user name with no password is bounded only by what RFC 3986
+    /// never allows in userinfo: it never runs across a double quote, a
+    /// bracket, a brace or whitespace into the next value. Every
+    /// character userinfo may hold, `'`, `,` and `;` included, is part of
+    /// the name, so a value separated from the next by one of those three
+    /// is over-masked rather than a user name holding one shipping raw.
     #[test]
     fn test_url_user_name_does_not_cross_value_boundaries() {
         let unchanged = [
             r#"["https://host","alice@example.com"]"#,
-            r#"['https://host','alice@example.com']"#,
-            "export URL=https://host;CONTACT=alice@example.com",
-            "MIRRORS=https://host,alice@example.com",
             "<url>https://host</url><mail>alice@example.com</mail>",
             "<a href=https://host>alice@example.com</a>",
             "{url = https://host}alice@example.com",
@@ -6678,10 +6676,6 @@ baseurl = https://cdn.redhat.com
                 r#"{"url":"https://alice@host","contact":"bob@example.com"}"#,
                 r#"{"url":"https://[REDACTED]@host","contact":"bob@example.com"}"#,
             ),
-            (
-                "export URL=https://alice@host;CONTACT=bob@example.com",
-                "export URL=https://[REDACTED]@host;CONTACT=bob@example.com",
-            ),
             ("https://me%40corp@host/", "https://[REDACTED]@host/"),
             ("https://first.last@host/", "https://[REDACTED]@host/"),
             (
@@ -6689,10 +6683,52 @@ baseurl = https://cdn.redhat.com
                 "https://[REDACTED]@host/",
             ),
             ("https://a(b)*c@host/", "https://[REDACTED]@host/"),
+            (
+                "url=https://abc,123@host/r",
+                "url=https://[REDACTED]@host/r",
+            ),
+            (
+                "url=https://abc;123@host/r",
+                "url=https://[REDACTED]@host/r",
+            ),
+            (
+                "url=https://abc'123@host/r",
+                "url=https://[REDACTED]@host/r",
+            ),
         ];
         for (input, want) in masked {
             let (out, findings) = mask_url_user_names(input, "/srv/app");
             assert_eq!(out, want, "{input}");
+            assert_eq!(findings.len(), 1, "{input}");
+            let content = format!("{input}\n");
+            let (text, _) = redact_payload(&content, "/opt/app/app.conf").expect(input);
+            assert_eq!(text, format!("{want}\n"), "{input}");
+        }
+        for target in [
+            "https://abc,123@host/r",
+            "https://abc;123@host/r",
+            "https://abc'123@host/r",
+        ] {
+            let (screened, finding) = screen_link_target("/opt/app/current", target).expect(target);
+            assert_eq!(screened, "https://[REDACTED]@host/r", "{target}");
+            assert_eq!(finding.pattern, "credential_link_target");
+        }
+
+        // Never under-redact: a value separated from the next by `'`, `,`
+        // or `;`, all legal in userinfo, reads as one user name with the
+        // next value, and is over-masked. No part of a user name ships.
+        let over_masked = [
+            "export URL=https://host;CONTACT=alice@example.com",
+            "MIRRORS=https://host,alice@example.com",
+            "['https://host','alice@example.com']",
+            "export URL=https://alice@host;CONTACT=bob@example.com",
+        ];
+        for input in over_masked {
+            let (out, findings) = mask_url_user_names(input, "/srv/app");
+            for name in ["alice", "bob"] {
+                assert!(!out.contains(name), "{input}: {out}");
+            }
+            assert!(out.contains("://[REDACTED]@example.com"), "{input}: {out}");
             assert_eq!(findings.len(), 1, "{input}");
         }
     }

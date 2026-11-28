@@ -666,10 +666,12 @@ Compose files get two passes. The compose scrubber rewrites credentials by its o
   like an ordinary name. So does the user name of a network-path value
   such as `url=//alice@host/`. A repository or manifest URL's whole
   credential becomes `REDACTED` instead. A user name with no password
-  ends at a quote, bracket, whitespace, `'`, `,` or `;`, so one holding
-  any of those is left as written rather than taking the next value. A
-  URL with no user name is unchanged, and `--no-redaction` keeps every
-  user name.
+  ends at a double quote, bracket, brace or whitespace, which a user
+  name cannot hold. It can hold `'`, `,` and `;`, so a URL followed by
+  another value after one of those reads as one user name and is masked
+  with it: `URL=https://host;CONTACT=alice@example.com` becomes
+  `URL=https://[REDACTED]@example.com`. A URL with no user name is
+  unchanged, and `--no-redaction` keeps every user name.
 - **Inspector hints**: inspectors emit `RedactionHint` values to flag
   content they know is sensitive (e.g., sudoers env vars matching secret
   patterns, SSH key material). The redaction engine uses these hints to

@@ -148,17 +148,17 @@ that is a value (`url=//user@host`, after `=`, `: `, a quote, or as the
 whole text) is masked as a URL is. The finding is `url_user_name` and
 does not call the name a token or a secret.
 
-**A user name with no password is bounded by the value around it.**
-With no `:` to show where the userinfo is, a name that ran across a
-quote or a separator took the next value: `["https://host","alice@x"]`
-became `["https://[REDACTED]@x"]`, deleting a value and changing the
-destination. `USER_NAME_STOP` ends such a name at what RFC 3986 never
-allows in userinfo (quotes, brackets, braces, `<`, `>`, whitespace) and
-at `'`, `,` and `;`, which it allows but which separate shell, CSV and
-INI values; a name holding one of those three is left as written. A
-name beside a password is not bounded this way: over-masking
-password-bearing userinfo is acceptable, corrupting a neighbouring value
-is not.
+**A user name with no password ends only where a user name cannot go.**
+Redaction may over-redact the syntax around a credential but never
+under-redacts (Mark Russell, 2026-11-19). `USER_NAME_STOP` ends a name
+with no password at the authority's end, whitespace, and what RFC 3986
+never allows in userinfo (double quote, `<`, `>`, `[`, `]`, `{`, `}`,
+`|`, `\`, `^`, backquote), so `["https://host","alice@x"]` keeps both
+values. Never add a character userinfo may hold to the stop set to
+protect a neighbouring value: stopping at `'`, `,` and `;` shipped
+`https://abc,123@host` raw. The accepted cost is over-masking a URL
+followed by a value after one of those
+(`URL=https://host;CONTACT=alice@x` becomes `URL=https://[REDACTED]@x`).
 
 **Skip only what a scrubber wrote, never what reads like it.** A user
 name spelled like a placeholder (`REDACTED`, `REDACTED_X_1`) is the
