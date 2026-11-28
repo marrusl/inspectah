@@ -5,7 +5,8 @@
 //! candidates to [`ConfigCollector::admit`], which reads them through the
 //! machine-state read gate and records the class: a withheld member as a
 //! [`WithheldConfigEntry`], with no content; a carriable member as a
-//! `MachineState` entry, excluded by default; anything else as before. A
+//! `MachineState` entry, excluded by default, and a link to one under
+//! another name as a withheld row of that member; anything else as before. A
 //! branch keeps its own skips (DHCP, dev artifacts, rpm ownership, the
 //! silent lists), but it cannot add a file any other way, so a new branch
 //! cannot carry a member's bytes.
@@ -138,11 +139,11 @@ impl<'e> ConfigCollector<'e> {
             self.withhold(&c, member);
             return Ok(None);
         }
-        let carriable = carriable_member_of(&c, requested);
-        // A member only the requested spelling names: its real path is not
-        // its class rule's path, where no entry may hold it (snapshot
-        // validation refuses one). It is excluded by default, so it is
-        // withheld there, unread.
+        let carriable = self.carriable_member_of(&c, requested);
+        // A member only the requested spelling or a link's target names:
+        // its real path is not its class rule's path, where no entry may
+        // hold it (snapshot validation refuses one). It is excluded by
+        // default, so it is withheld there, unread.
         if let Some(member) = carriable
             && carriable_member(c.path).is_none()
         {
@@ -200,7 +201,7 @@ impl<'e> ConfigCollector<'e> {
             self.withhold(&c, member);
             return;
         }
-        if let Some(member) = carriable_member_of(&c, requested) {
+        if let Some(member) = self.carriable_member_of(&c, requested) {
             self.withhold(&c, MachineStateMember::Carriable(member));
             return;
         }
@@ -212,6 +213,27 @@ impl<'e> ConfigCollector<'e> {
         self.section.files.sort_by(|a, b| a.path.cmp(&b.path));
         self.section.withheld.sort_by(|a, b| a.path.cmp(&b.path));
         (self.section, self.degraded)
+    }
+
+    /// The carriable member a candidate is by its real path, by the
+    /// spelling the branch asked for, or by the file its read path
+    /// resolves to. Recording an entry at its real path must not drop the
+    /// class a link's spelling names (`/etc/iscsi/initiatorname.iscsi`
+    /// under `/etc/iscsi -> /etc/iscsi-live`), and a link under another
+    /// name (`/etc/myhost -> hostname`, or a chain of links ending there)
+    /// must not carry the member's content as an ordinary file. Either way
+    /// the real path is not the member's, so the caller withholds it.
+    fn carriable_member_of(
+        &self,
+        c: &Candidate<'_>,
+        requested: &str,
+    ) -> Option<inspectah_core::types::machine_state::CarriableMember> {
+        carriable_member(c.path)
+            .or_else(|| carriable_member(requested))
+            .or_else(|| {
+                let target = self.exec.resolve_final_target(Path::new(c.read)).ok()?;
+                carriable_member(&target.to_string_lossy())
+            })
     }
 
     /// The withheld member any spelling of the candidate is, by path,
@@ -265,18 +287,6 @@ impl<'e> ConfigCollector<'e> {
             .last_mut()
             .expect("an entry was just pushed")
     }
-}
-
-/// The carriable member a candidate is by its real path or by the
-/// spelling the branch asked for: recording an entry at its real path
-/// must not drop the class a link's spelling names
-/// (`/etc/iscsi/initiatorname.iscsi` under `/etc/iscsi -> /etc/iscsi-live`),
-/// which then withholds it.
-fn carriable_member_of(
-    c: &Candidate<'_>,
-    requested: &str,
-) -> Option<inspectah_core::types::machine_state::CarriableMember> {
-    carriable_member(c.path).or_else(|| carriable_member(requested))
 }
 
 /// The carriable member a path is by its own spelling.

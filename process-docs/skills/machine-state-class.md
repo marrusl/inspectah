@@ -23,7 +23,16 @@ A member is either:
   Credentials are never overridable (Mark Russell, 2026-11-21).
 - **carriable** (`RuleTarget::Carriable`): a `ConfigFileEntry` with
   `FindingKind::MachineState { member, include: false }`; overridable at
-  `warn` or `plain`. `with_include` keeps the variant.
+  `warn` or `plain`. `with_include` keeps the variant. Only the
+  member's own path holds that entry (`validate` refuses one anywhere
+  else). A link under another name whose target, through any chain of
+  links, is a carriable member (`/etc/myhost -> hostname`), and a member
+  reached only through a directory link's spelling, are recorded by
+  `ConfigCollector::admit` as a `WithheldConfigEntry` of that member,
+  unread: the link's name never carries the member's content, and
+  refine cannot include it. The gate's `screen` answers `Ordinary` for
+  such a link; the collector's `carriable_member_of` is the one place
+  that resolves it.
 
 To add a member: a variant on `MachineStateMember` (or `CarriableMember`),
 its `reason`, `notice` and JSON name in `types/machine_state.rs`, then a

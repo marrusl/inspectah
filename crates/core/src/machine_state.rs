@@ -1047,7 +1047,9 @@ pub enum Screened {
     /// A withheld member by its path, the path it resolves to, or its
     /// inode. Never opened.
     Withheld(MachineStateMember),
-    /// A carriable member by its own path. Read like any file.
+    /// A carriable member by its own path. Read like any file. A link to
+    /// one under another name screens as [`Ordinary`](Self::Ordinary): the
+    /// config collector classifies it by its target and withholds it.
     Carriable(CarriableMember),
     /// Not a member by path, alias or inode.
     Ordinary,

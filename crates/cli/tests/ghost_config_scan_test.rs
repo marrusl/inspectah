@@ -2208,3 +2208,138 @@ fn a_live_link_to_an_rpm_backup_copy_is_carried() {
         }
     }
 }
+
+/// A line only the host's `/etc/hostname` holds.
+const HOSTNAME_MARKER: &str = "alias-leak-host.example.com";
+
+/// Links under another name to a carriable machine-state member, and one
+/// to an ordinary file. A link that resolves to a member, directly or
+/// through another link, is withheld as that member: no config row holds
+/// the member's content under the link's name, refine cannot include it,
+/// and neither export stages it, even with the member itself included.
+/// A link to an ordinary file is still carried with its content.
+#[test]
+fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
+    use inspectah_core::types::machine_state::{CarriableMember, MachineStateMember};
+    use inspectah_refine::types::{ItemId, RefinementOp};
+
+    const APP: &str = "listen = 0.0.0.0:8080\n";
+    let hostname = || SysctlHost::new().file("/etc/hostname", &format!("{HOSTNAME_MARKER}\n"));
+    let switchable = || {
+        authselect_host("rhel-10.2", false, CHECK_VALID).file(
+            "/etc/authselect/switchable-auth",
+            &format!("{SWITCHABLE_AUTH_MARKER}\nauth required pam_env.so\n"),
+        )
+    };
+    struct Case {
+        name: &'static str,
+        host: SysctlHost,
+        member_path: &'static str,
+        member: CarriableMember,
+        marker: &'static str,
+        aliases: &'static [&'static str],
+    }
+    let cases = [
+        Case {
+            name: "alias to hostname",
+            host: hostname().link("/etc/myhost", "/etc/hostname"),
+            member_path: "/etc/hostname",
+            member: CarriableMember::Hostname,
+            marker: HOSTNAME_MARKER,
+            aliases: &["/etc/myhost"],
+        },
+        Case {
+            name: "alias to switchable-auth",
+            host: switchable().link("/etc/corp-auth", "/etc/authselect/switchable-auth"),
+            member_path: "/etc/authselect/switchable-auth",
+            member: CarriableMember::AuthselectSwitchable,
+            marker: SWITCHABLE_AUTH_MARKER,
+            aliases: &["/etc/corp-auth"],
+        },
+        Case {
+            name: "alias chain to hostname",
+            host: hostname()
+                .link("/etc/app/node-name", "../node-name")
+                .link("/etc/node-name", "hostname"),
+            member_path: "/etc/hostname",
+            member: CarriableMember::Hostname,
+            marker: HOSTNAME_MARKER,
+            aliases: &["/etc/app/node-name", "/etc/node-name"],
+        },
+    ];
+    for Case {
+        name: case,
+        host,
+        member_path,
+        member,
+        marker,
+        aliases,
+    } in cases
+    {
+        let snap = scan(host.file("/etc/app.conf", APP));
+        let row = entry(&snap, member_path)
+            .unwrap_or_else(|| panic!("{case}: the member keeps its own row"));
+        assert!(row.disposition.is_machine_state(), "{case}");
+        assert!(!row.disposition.is_included(), "{case}");
+        for alias in aliases {
+            assert_not_carried(&snap, alias);
+            let held = withheld(&snap, alias)
+                .unwrap_or_else(|| panic!("{case}: {alias} is a withheld row"));
+            assert_eq!(held.member, MachineStateMember::Carriable(member), "{case}");
+        }
+        for (where_, text) in everywhere(&snap)
+            .into_iter()
+            .skip(1)
+            .filter(|(where_, _)| !where_.ends_with(SNAPSHOT_FILE))
+        {
+            // The hostname is the system's name, which the reports show.
+            let report = where_.ends_with(".html") || where_.ends_with(".md");
+            assert!(
+                !text.contains(marker) || (member == CarriableMember::Hostname && report),
+                "{case}: {where_}"
+            );
+        }
+
+        let mut refine = session(&snap);
+        for alias in aliases {
+            assert!(
+                refine
+                    .apply(RefinementOp::SetInclude {
+                        item_id: ItemId::Config {
+                            path: (*alias).into(),
+                        },
+                        include: true,
+                    })
+                    .is_err(),
+                "{case}: {alias} cannot be included"
+            );
+        }
+        refine
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Config {
+                    path: member_path.into(),
+                },
+                include: true,
+            })
+            .unwrap_or_else(|e| panic!("{case}: the member can be included: {e:?}"));
+        let tree = export_session(&refine);
+        let staged = std::fs::read_to_string(tree.path().join("config").join(&member_path[1..]))
+            .unwrap_or_else(|e| panic!("{case}: the included member is staged: {e}"));
+        assert!(staged.contains(marker), "{case}");
+        for alias in aliases {
+            assert!(
+                !tree.path().join("config").join(&alias[1..]).exists(),
+                "{case}: {alias} is not staged with the member included"
+            );
+        }
+    }
+
+    // A link to an ordinary file under another name is carried, as before.
+    let snap = scan(
+        SysctlHost::new()
+            .file("/etc/app.conf", APP)
+            .link("/etc/app-live.conf", "app.conf"),
+    );
+    assert_staged_everywhere(&snap, "/etc/app-live.conf", APP);
+    assert_staged_everywhere(&snap, "/etc/app.conf", APP);
+}
