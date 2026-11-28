@@ -16,8 +16,25 @@ the leaves and the carried unit owners (below). A root counts only when
 renders only as a manual step (no repo serves it and no RPM is carried,
 or a repo-enabling package demoted for a dropped repo with no upload) is
 never installed, so its dependencies are not pulled in. A demoted
-package that was uploaded installs from the upload, so it still counts.
-Identity is `name.arch`.
+package whose upload the export proved installs from the upload, so it
+still counts. Identity is `name.arch`.
+
+**An upload counts only when the export proved it.** `pkg.uploaded`
+deserializes from the snapshot and refine sets it with `repoless_cached`
+and `cache_path` when it stages a file, so it proves nothing: a stale
+flag or a staged file gone missing renders as `# FIXME: upload the RPM
+... again` and installs nothing. The proof is `VerifiedUploads`, built by
+refine's `prove_staged_uploads`, and `InstallRepos` carries it, so
+`route_for` returns `PackageRoute::Upload` only for a proved one. Every
+predicate reads the route, never the flag: a `Repoless` route installs
+only `repoless_cached && !uploaded` (what `plan_repoless` installs). The
+scan, a fleet and anything outside an export build `InstallRepos` with an
+empty map. Each entry point that asks what the image installs
+(`plan_units`, `effective_var_backing`, `not_carried_packages`,
+`not_carried_notice`, `OwnershipPlan::from_snapshot`, `render_audit`,
+the refine projections) takes the uploads; refine's view and export pass
+the same proved set, so a new consumer must too, or the view and the
+export disagree.
 
 It is never in the class, and keeps its existing handling, when it is:
 
@@ -25,7 +42,8 @@ It is never in the class, and keeps its existing handling, when it is:
 - locked;
 - `source_repo == "anaconda"` (refine's anaconda classifier decides it);
 - named in `baseline_package_names` (matched by name);
-- `pkg.uploaded` (refine sets it when it stages an upload);
+- routed `PackageRoute::Upload`: an upload the export proved (the
+  `uploaded` flag alone does not exempt it);
 - routed `PackageRoute::Repoless` by `render::repoless::route_for`.
 
 A package routed `DisabledRepo` or `LostRepo` is not exempt: it can be in

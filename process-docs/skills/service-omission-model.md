@@ -615,8 +615,10 @@ never lost (see `rpm-output-field-parsing.md`). An included package that
 renders only as a manual step (a `# TODO`, the repo-less `# MANUAL` block
 with no cached or uploaded RPM, or the repo-enabling `# FIXME` after its
 serving repo was dropped and with no upload) is never installed, so it
-pulls nothing in. A demoted repo-enabling package that was uploaded
-installs from the upload in the repo-less block, so it still counts.
+pulls nothing in. A demoted repo-enabling package whose upload the export
+proved installs from the upload in the repo-less block, so it still
+counts; the `uploaded` flag alone is not an upload
+(`not-carried-auto-packages.md`).
 
 `dep_closures` keeps leaves, so a leaf that another installed package
 depends on counts once the operator excludes it. The not-carried class
