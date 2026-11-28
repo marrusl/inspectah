@@ -217,8 +217,11 @@ walk, orphans, authselect's edited files) runs both:
   if it is needed." The target is the host's `readlink`; when it cannot
   be read, the ", to <target>" part is left out. Notice only: the link
   is never carried. Not named: a link under `/etc` to `/dev/null`,
-  carried as a mask, and an authselect link in `/etc/pam.d`, which
-  `authselect select` writes again.
+  carried as a mask, and `/etc/pam.d/<name>` resolving to
+  `/etc/authselect/<name>` for a file `authselect select` writes
+  (`AUTHSELECT_GENERATED`). A PAM link to any other file under
+  `/etc/authselect/`, such as a custom profile's, is named: the image
+  does not recreate it.
 - **The collector records every entry at its real path,** whichever
   branch found it (`ConfigCollector::real_path`, through
   `admit::locate`): an `rpm -Va` row or a `%ghost` file rpm lists

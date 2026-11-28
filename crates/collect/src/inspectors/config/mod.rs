@@ -189,12 +189,13 @@ impl Inspector for ConfigInspector {
         // A package link whose target rpm reports changed (`L`): the image
         // gets the package's target, so the scan names it, wherever it is.
         // A link to /dev/null under /etc is carried above as a mask, and
-        // an authselect PAM link is written again by `authselect select`.
+        // a PAM link to the file `authselect select` writes for it is
+        // written again in the image.
         for entry in rpm_state.verification_results().unwrap_or_default() {
             let (path, flags) = (entry.path.as_str(), entry.flags.as_str());
             if !link_target_changed(flags)
                 || (is_inside_etc(path) && is_rpm_owned_dev_null_link(exec, path, flags))
-                || is_authselect_pam_link(exec, path, flags)
+                || is_authselect_generated_pam_link(exec, path)
             {
                 continue;
             }
@@ -934,8 +935,7 @@ const PAM_D_PREFIX: &str = "/etc/pam.d/";
 /// this call. This rule is therefore a guard on the classification rather
 /// than the filter that does the work today. It is kept because the
 /// premise it defends -- that the link is never the subject -- does not
-/// depend on which columns `classify_rpm_va_kind` happens to read. It
-/// also keeps such a link out of the repointed-link scan warning.
+/// depend on which columns `classify_rpm_va_kind` happens to read.
 fn is_authselect_pam_link(exec: &dyn Executor, path: &str, flags: &str) -> bool {
     if !path.starts_with(PAM_D_PREFIX) {
         return false;
@@ -947,6 +947,24 @@ fn is_authselect_pam_link(exec: &dyn Executor, path: &str, flags: &str) -> bool 
         Ok(resolved) => resolved.to_string_lossy().starts_with(AUTHSELECT_PREFIX),
         Err(_) => false,
     }
+}
+
+/// Whether `path` is a PAM link `authselect select` writes again in the
+/// image: `/etc/pam.d/<name>` resolving to `/etc/authselect/<name>`, a
+/// file authselect generates ([`ghost::AUTHSELECT_GENERATED`]). A link to
+/// any other file under `/etc/authselect/`, a custom profile's included,
+/// is not recreated, so it is not one.
+fn is_authselect_generated_pam_link(exec: &dyn Executor, path: &str) -> bool {
+    let Some(name) = path.strip_prefix(PAM_D_PREFIX) else {
+        return false;
+    };
+    let generated = format!("{AUTHSELECT_PREFIX}{name}");
+    ghost::AUTHSELECT_GENERATED
+        .iter()
+        .any(|(file, _)| *file == generated)
+        && exec
+            .resolve_final_target(Path::new(path))
+            .is_ok_and(|resolved| resolved == Path::new(&generated))
 }
 
 /// Where an admin points a package symlink to mask the file it names.

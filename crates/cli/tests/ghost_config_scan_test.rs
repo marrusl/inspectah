@@ -1770,12 +1770,31 @@ fn a_package_link_with_a_changed_target_is_named() {
             .link("/etc/app/hidden", "/etc/app/elsewhere")
             .link_error("/etc/app/hidden", std::io::ErrorKind::PermissionDenied)
             .rpm_owned("/etc/app/hidden", "app")
-            .rpm_va("....L....", "/etc/app/hidden"),
+            .rpm_va("....L....", "/etc/app/hidden")
+            .file("/etc/alternatives-site/editor", "")
+            .link("/etc/app/editor", "/etc/alternatives-site/editor")
+            .rpm_owned("/etc/app/editor", "app")
+            .rpm_va(".M..L..T.", "/etc/app/editor")
+            .file(
+                "/etc/authselect/custom/corp/vendor-service",
+                "auth required pam_deny.so\n",
+            )
+            .link(
+                "/etc/pam.d/vendor-service",
+                "/etc/authselect/custom/corp/vendor-service",
+            )
+            .rpm_owned("/etc/pam.d/vendor-service", "vendor")
+            .rpm_va("....L....", "/etc/pam.d/vendor-service"),
     );
     for (path, target) in [
         ("/etc/app/java", "/etc/alternatives-site/java"),
         ("/etc/httpd/logs", "/srv/httpd-logs"),
         ("/usr/bin/tool", "/opt/tool/bin/tool"),
+        ("/etc/app/editor", "/etc/alternatives-site/editor"),
+        (
+            "/etc/pam.d/vendor-service",
+            "/etc/authselect/custom/corp/vendor-service",
+        ),
     ] {
         assert_link_notice(
             &snap,
@@ -1792,16 +1811,32 @@ fn a_package_link_with_a_changed_target_is_named() {
          The image gets the package's link target: recreate the host's link in the image if \
          it is needed.",
     );
-    assert_not_carried(&snap, "/etc/app/java");
+    for path in [
+        "/etc/app/java",
+        "/etc/app/editor",
+        "/etc/httpd/logs",
+        "/etc/httpd/logs/access_log",
+        "/usr/bin/tool",
+    ] {
+        assert_not_carried(&snap, path);
+    }
 }
 
 /// A package link rpm verifies unchanged gets no notice, and neither
 /// does one under `/etc` repointed to `/dev/null`, which is carried as
-/// the mask it is.
+/// the mask it is, a PAM link to the file `authselect select` writes
+/// for it, or a modified regular file rpm reports without `L`.
 #[test]
 fn an_unmodified_or_masked_package_link_is_not_named() {
     let snap = scan(
         sssd_host()
+            .file("/etc/authselect/system-auth", "auth required pam_env.so\n")
+            .link("/etc/pam.d/system-auth", "/etc/authselect/system-auth")
+            .rpm_owned("/etc/pam.d/system-auth", "pam")
+            .rpm_va("....L....", "/etc/pam.d/system-auth")
+            .file("/etc/app/app.conf", "listen = 8443\n")
+            .rpm_owned("/etc/app/app.conf", "app")
+            .rpm_va("S.5....T.", "/etc/app/app.conf")
             .file("/etc/alternatives-site/java", "")
             .link("/etc/app/java", "/etc/alternatives-site/java")
             .rpm_owned("/etc/app/java", "app")
@@ -1810,11 +1845,11 @@ fn an_unmodified_or_masked_package_link_is_not_named() {
             .rpm_va("....L....", "/etc/app/masked.conf"),
     );
     assert!(entry(&snap, "/etc/app/masked.conf").is_some());
+    assert!(entry(&snap, "/etc/app/app.conf").is_some());
     assert!(
-        !snap
-            .warnings
-            .iter()
-            .any(|w| w.message.contains("/etc/app/")),
+        !snap.warnings.iter().any(
+            |w| w.message.contains("/etc/app/") || w.message.contains("/etc/pam.d/system-auth")
+        ),
         "{:?}",
         snap.warnings
     );
