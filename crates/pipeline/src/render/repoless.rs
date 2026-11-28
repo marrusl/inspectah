@@ -820,8 +820,9 @@ mod tests {
 
     /// A package the export installs from its bundled RPM gets no
     /// "Provide a .rpm" TODO, whatever its recorded source: the same
-    /// Containerfile installs that RPM. A pre-excluded one, which the
-    /// export does not install, keeps it.
+    /// Containerfile installs that RPM. A pre-excluded one gets none
+    /// either: the operator left it out, and its commented block is
+    /// where it is named.
     #[test]
     fn bundled_rpm_install_gets_no_manual_todo() {
         for (source_repo, state) in [
@@ -860,7 +861,11 @@ mod tests {
             assert!(
                 lines
                     .iter()
-                    .any(|l| l.starts_with("# TODO: 'custom-tool.x86_64' has no repository source")),
+                    .any(|l| l == "# Pre-excluded — uncomment after verifying provenance:"),
+                "{source_repo:?}: {lines:#?}"
+            );
+            assert!(
+                !lines.iter().any(|l| l.starts_with("# TODO: 'custom-tool")),
                 "{source_repo:?}: {lines:#?}"
             );
         }

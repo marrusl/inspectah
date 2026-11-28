@@ -472,7 +472,21 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
         extracted_at: "2026-01-01T00:00:00Z".into(),
     });
 
-    let session = RefineSession::new(snap);
+    let mut session = RefineSession::new(snap);
+    // Repo-less packages are pre-excluded, and an excluded package gets no
+    // follow-up TODO: the operator includes them, as one who means to
+    // carry them would.
+    for name in ["local-tool", "mystery"] {
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Package {
+                    name: name.into(),
+                    arch: "x86_64".into(),
+                },
+                include: true,
+            })
+            .unwrap();
+    }
     let preview = session.view().containerfile_preview.clone();
 
     // The renderer uses backslash continuation, so the install block

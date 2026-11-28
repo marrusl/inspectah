@@ -1395,7 +1395,8 @@ fn packages_section_lines(
     lines.extend(not_carried_lines(snap));
 
     // A package the export installs from its bundled RPM needs no
-    // follow-up: the TODO would ask for the RPM this file installs.
+    // follow-up: the TODO would ask for the RPM this file installs. Nor
+    // does one the operator excluded: it is not going into the image.
     let bundled: std::collections::BTreeSet<(&str, &str)> = repoless
         .local
         .iter()
@@ -1404,6 +1405,7 @@ fn packages_section_lines(
     let todo_lines: Vec<String> = rpm
         .packages_added
         .iter()
+        .filter(|pkg| pkg.disposition.is_included())
         .filter(|pkg| !bundled.contains(&(pkg.name.as_str(), pkg.arch.as_str())))
         .filter_map(manual_follow_up_line)
         .collect();
@@ -5500,7 +5502,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::LocalInstall,
                     source_repo: String::new(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::included(),
                     locked: false,
                     ..Default::default()
                 },
@@ -5509,7 +5511,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::NoRepo,
                     source_repo: String::new(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::included(),
                     locked: false,
                     ..Default::default()
                 },
@@ -5518,7 +5520,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: String::new(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::included(),
                     locked: false,
                     ..Default::default()
                 },
@@ -5559,6 +5561,110 @@ RUN dnf install -y \
             assert!(
                 output.contains(package),
                 "manual follow-up must mention {package}, got:\n{output}"
+            );
+        }
+    }
+
+    /// The Manual Follow-up list names only packages going into the image.
+    /// An excluded repo-less package is the operator's settled decision,
+    /// so it gets no TODO; the same package included keeps its TODO,
+    /// unless the repo-less block installs it from its cached RPM.
+    #[test]
+    fn test_containerfile_manual_follow_up_skips_excluded_packages() {
+        const HEADER: &str = "# === Manual Follow-up Required ===";
+        struct Case {
+            name: &'static str,
+            state: PackageState,
+            source_repo: &'static str,
+            cached: bool,
+            included: bool,
+            want_todo: bool,
+        }
+        let cases = [
+            Case {
+                name: "no recorded repo, excluded",
+                state: PackageState::Added,
+                source_repo: "",
+                cached: false,
+                included: false,
+                want_todo: false,
+            },
+            Case {
+                name: "no recorded repo, included",
+                state: PackageState::Added,
+                source_repo: "",
+                cached: false,
+                included: true,
+                want_todo: true,
+            },
+            Case {
+                name: "no-repo state, excluded",
+                state: PackageState::NoRepo,
+                source_repo: "",
+                cached: false,
+                included: false,
+                want_todo: false,
+            },
+            Case {
+                name: "local install, excluded",
+                state: PackageState::LocalInstall,
+                source_repo: "@commandline",
+                cached: false,
+                included: false,
+                want_todo: false,
+            },
+            Case {
+                name: "local install, included",
+                state: PackageState::LocalInstall,
+                source_repo: "@commandline",
+                cached: false,
+                included: true,
+                want_todo: true,
+            },
+            Case {
+                name: "cached RPM, excluded",
+                state: PackageState::NoRepo,
+                source_repo: "",
+                cached: true,
+                included: false,
+                want_todo: false,
+            },
+            Case {
+                name: "cached RPM, included: the repo-less block installs it",
+                state: PackageState::NoRepo,
+                source_repo: "",
+                cached: true,
+                included: true,
+                want_todo: false,
+            },
+        ];
+        for case in &cases {
+            let mut snap = InspectionSnapshot::new();
+            snap.rpm = Some(RpmSection {
+                packages_added: vec![PackageEntry {
+                    name: "vendor-tool".into(),
+                    version: "1.0".into(),
+                    release: "1.el9".into(),
+                    arch: "x86_64".into(),
+                    state: case.state.clone(),
+                    source_repo: case.source_repo.into(),
+                    disposition: FindingKind::from_bool(case.included),
+                    repoless_cached: case.cached,
+                    repoless_annotation: "No repo source".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let output = render_containerfile(&snap, None, None);
+            let todo = output
+                .lines()
+                .any(|l| l.starts_with("# TODO: 'vendor-tool.x86_64'"));
+            assert_eq!(todo, case.want_todo, "{}:\n{output}", case.name);
+            assert_eq!(
+                output.contains(HEADER),
+                case.want_todo,
+                "{}: the section is there exactly when it has a TODO:\n{output}",
+                case.name
             );
         }
     }
