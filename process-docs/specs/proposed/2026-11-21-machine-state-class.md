@@ -115,7 +115,15 @@ Methods, all `const fn` or plain `match` over the enum, so no member can lack an
 ```rust
 impl MachineStateMember {
     pub fn reason(self) -> MachineStateReason;
-    pub fn notice(self) -> ProvisioningNotice;
+    pub fn notice(self, base: BaseRelease) -> ProvisioningNotice;
+}
+impl BaseRelease {
+    pub fn of_image(image_ref: &str) -> Self; // El9, El10 or Unmeasured
+}
+impl ProvisioningStep {
+    pub fn command(self) -> &'static str; // audit report, README, refine
+    pub fn short(self) -> &'static str;   // Containerfile
+    pub fn leading(self) -> &'static str; // export warnings and stderr
 }
 impl CarriableMember {
     pub fn override_level(self) -> OverrideLevel; // Warn or Plain, never Never
@@ -199,7 +207,7 @@ pub enum ProvisioningStep {
     ResignSshHostCerts,   // "re-sign the SSH host certificates"
     DeliverPrivateKey,    // "re-issue the key, or deliver it at deploy time"
     RebootstrapConfigAgent, // "re-bootstrap the configuration management agent"
-    RegenerateNvmeHostId, // "nvme gen-hostnqn > /etc/nvme/hostnqn (and its UUID to /etc/nvme/hostid)"
+    RegenerateNvmeHostId, // "nvme gen-hostnqn > /etc/nvme/hostnqn and its UUID to /etc/nvme/hostid; with NVMe-oF boot, also pass both as rd.nvmf.hostnqn= and rd.nvmf.hostid= kernel arguments at install"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -212,7 +220,7 @@ pub enum RecreatedBy {
 }
 ```
 
-`ProvisioningStep::command(self) -> &'static str` holds the display text above. Notices are derived from the member and the base release the scanned host maps to (`BaseRelease`: `El9` for a RHEL 8 or 9 host, `El10`, or `Unmeasured`), never stored, so the snapshot cannot carry a notice that disagrees with its member. Only the NVMe host id depends on the release (§ 5.2).
+`ProvisioningStep::command(self) -> &'static str` holds the display text above. `leading` is spelled out per step for the one-line export warning, never cut from `short`, so no step loses a required write. Notices are derived from the member and the release of the base the Containerfile builds on (`BaseRelease::of_image` on the snapshot's `target_image`: `El9` for a `rhel9/rhel-bootc` repository, which a RHEL 8 or 9 host resolves to by default, `El10` for `rhel10/rhel-bootc`, and `Unmeasured` for any other image or no target), so `--base-image` decides it and every surface and refine read the same value. They are never stored, so the snapshot cannot carry a notice that disagrees with its member. Only the NVMe host id depends on the release (§ 5.2).
 
 ## 4. Where classification happens
 
@@ -528,7 +536,7 @@ Rules in table order. "Level" is the override level; `never` means withheld (no 
 | `Exact /etc/ipa/default.conf` | `IpaDefaultConf` | identity | plain | owed, `RealmJoin` |
 | `Exact /etc/hostname` | `Hostname` | identity | plain | automatic, provisioning |
 | `Exact /etc/rhsm/syspurpose/syspurpose.json` | `Syspurpose` | identity | plain | owed, `SubscriptionRegister` |
-| `Exact /etc/nvme/hostnqn`, `Exact /etc/nvme/hostid` | `NvmeHostId` | identity | plain | RHEL 8 or 9, or unmeasured: owed, `RegenerateNvmeHostId` (the RHEL 9 base bakes one id into every machine and nothing rewrites it). RHEL 10: automatic, firmware UUID |
+| `Exact /etc/nvme/hostnqn`, `Exact /etc/nvme/hostid` | `NvmeHostId` | identity | plain | RHEL 9 base, or unmeasured: owed, `RegenerateNvmeHostId` (the RHEL 9 base bakes one id into every machine and its initramfs, and nothing rewrites it). RHEL 10 base: automatic, firmware UUID |
 | `Exact /etc/authselect/switchable-auth` | `AuthselectSwitchable` | generated | plain | automatic, carried setting |
 | `Exact /etc/grub.d/00_tuned` | `GrubTuned` | generated | plain | none |
 
@@ -727,6 +735,7 @@ Every row: the path in `code` (`overflow-wrap: anywhere`), the reason label, the
 | `automatic`, `first_boot` | `Recreated at first boot` |
 | `automatic`, `provisioning` | `Set at provisioning by the installer, cloud-init or DHCP` |
 | `automatic`, `carried_setting` | `Rewritten from a setting the image carries` |
+| `automatic`, `firmware_uuid` | `Derived from each machine's firmware UUID` |
 | `none` | `Not needed in the image` |
 
 Every row shows its notice, even when several share a step: a row reached by search or reveal has to explain itself alone. An unknown `kind` or `by` from a newer server shows `See the audit report`, never an empty line.

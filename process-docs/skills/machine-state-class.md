@@ -362,12 +362,32 @@ whatever each host held, so no host's identity reaches an aggregate.
 `x-export-warnings`. All text is enum-owned or a path; nothing quotes file
 content. Nothing is written when no step is owed.
 
-A notice can depend on the release: `notice` takes the `BaseRelease` the
-scanned host maps to, built once per snapshot by `base_release`, so every
-surface and refine's view agree. Only `NvmeHostId` uses it today: owed
-(`RegenerateNvmeHostId`) on a RHEL 8 or 9 host or an unmeasured base,
+A notice can depend on the release: `notice` takes the `BaseRelease` of
+the base the Containerfile builds on, built once per snapshot by
+`base_release` from `target_image`, so `--base-image` decides it and every
+surface and refine's view agree. Read the target, never `os_release`: a
+RHEL 9 host scanned with a RHEL 10 base renders a RHEL 10 Containerfile.
+`BaseRelease::of_image` reads only the repository (`rhel9/rhel-bootc`,
+`rhel10/rhel-bootc`, any registry, tag or digest); anything else, a
+derived image included, is `Unmeasured`. Only `NvmeHostId` uses it today:
+owed (`RegenerateNvmeHostId`) on a RHEL 9 base or an unmeasured one,
 because the RHEL 9 base bakes one id into every machine, and automatic
-(`FirmwareUuid`) on RHEL 10. Measured in
+(`FirmwareUuid`) on RHEL 10.
+
+The NVMe step also covers early boot. The image's initramfs carries the
+base's two files, so an NVMe-oF connection made from the initramfs would
+still use the shared id after provisioning rewrites `/etc/nvme`. In dracut
+057's `95nvmf`, `parse-nvmf-boot-connections.sh` writes
+`rd.nvmf.hostnqn=` and `rd.nvmf.hostid=` over those files, and
+`getcmdline` puts `/proc/cmdline` after the initramfs's own
+`/etc/cmdline.d`, with `dracut-getarg` taking the last occurrence. So a
+per-machine kernel argument at install (`bootc install to-disk --karg`)
+wins. The initramfs ships in the image, so regenerating it per machine is
+not the route. This is from source; no NVMe-oF boot was measured.
+
+The one-line export warning uses `ProvisioningStep::leading`, spelled out
+per step. It used to cut `short` at ` (`, which dropped the NVMe `hostid`
+write. Measured in
 [real-host-validation-runs](real-host-validation-runs.md#measured-2026-11-28-nvme-and-iscsi-ids-on-a-booted-rhel-9-host).
 An unmeasured base owes the step, since writing a machine's own id is safe
 whatever the base does.
