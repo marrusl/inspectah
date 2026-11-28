@@ -635,24 +635,45 @@ fn loses_its_repo(rpm: &RpmSection, repos: &InstallRepos, entry: &PackageEntry) 
 /// excluded and carried again once it is back. An owner the operator
 /// included installs as any held owner they include does.
 ///
-/// Nor is an owner with the `uploaded` flag set excluded: the projection
-/// runs before the export proves any upload, and the upload is the
-/// operator's decision. The export installs it from the upload once it is
-/// proved, and renders a FIXME to upload it again when it is not.
+/// Nor is an owner excluded that has the `uploaded` flag set and a route
+/// an unproved upload displaces ([`PackageRoute::LostRepo`] or
+/// [`PackageRoute::Repoless`]): the projection runs before the export
+/// proves any upload, and the upload is the operator's decision. The
+/// export installs it from the upload once it is proved, and otherwise
+/// renders a FIXME to upload it again and installs nothing, so either way
+/// it is not named on the plain install line. On any other route the flag
+/// changes nothing the export renders, so a stale one spares nothing: the
+/// owner is held like one without it, or it would be neither held nor
+/// installed while its dependencies read as carried.
 pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &OperatorIncludes) {
-    let uploaded: HashSet<String> = snap
-        .rpm
-        .iter()
-        .flat_map(|rpm| &rpm.packages_added)
-        .filter(|pkg| pkg.uploaded)
-        .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
-        .collect();
-    let held: HashSet<String> = unit_owner_holds(snap, &VerifiedUploads::new())
+    // Before any proof, as the hold itself is decided.
+    let no_uploads = VerifiedUploads::new();
+    let mut upload_pending: HashSet<String> = HashSet::new();
+    if let Some(rpm) = snap.rpm.as_ref()
+        && rpm.packages_added.iter().any(|pkg| pkg.uploaded)
+    {
+        // Built only when a flag is set: it parses the repo files, and
+        // this runs on every refine projection.
+        let repos = InstallRepos::of(snap, &no_uploads);
+        upload_pending.extend(
+            rpm.packages_added
+                .iter()
+                .filter(|pkg| pkg.uploaded)
+                .filter(|pkg| {
+                    matches!(
+                        route_for(rpm, &repos, pkg),
+                        PackageRoute::LostRepo(_) | PackageRoute::Repoless
+                    )
+                })
+                .map(|pkg| format!("{}.{}", pkg.name, pkg.arch)),
+        );
+    }
+    let held: HashSet<String> = unit_owner_holds(snap, &no_uploads)
         .into_iter()
         .filter(|(id, hold)| {
             *hold == Some(OwnerHold::RepoExcluded)
                 && !operator.contains(id)
-                && !uploaded.contains(id)
+                && !upload_pending.contains(id)
         })
         .map(|(id, _)| id)
         .collect();

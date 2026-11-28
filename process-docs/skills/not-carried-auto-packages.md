@@ -229,6 +229,16 @@ stayed, and the build failed
 (`an_owner_included_through_its_repo_or_group_is_not_held`). The scan's
 defaults exclude it with the other holds.
 
+The hold runs before refine proves any upload, so it also spares an owner
+with the `uploaded` flag, but only on a route an upload displaces
+(`LostRepo` or `Repoless`, read with no uploads): there a proved upload
+installs it and an unproved one renders the FIXME and installs nothing.
+On `ByName` or `DisabledRepo` the flag changes nothing the export renders.
+Sparing such an owner on a stale flag left it included but unnamed by the
+install line, while the install predicate counted it installed and its
+`/var` directories read as carried
+(`a_stale_upload_flag_does_not_spare_an_owner_installed_by_name`).
+
 An included `RepoExcluded` owner did not necessarily come from the
 operator. The scan classifies `PulledIn` before it asks about holds, so
 an owner a leaf may pull in, a recommendation among them, stays included

@@ -685,6 +685,62 @@ fn excluding_the_repo_holds_the_owner(path: &str, content: &str, repo: &str) {
     }
 }
 
+/// `agent`, from the enabled `appstream`, carries a stale `uploaded` flag:
+/// it installs by name, so no upload changes how the export installs it.
+/// The flag does not spare it the hold while `vendor`, which serves its
+/// dependency `helper`, is excluded: no line names it, no command enables
+/// its unit, and it is listed with the reason.
+#[test]
+fn a_stale_upload_flag_does_not_spare_an_owner_installed_by_name() {
+    let host = agent_host(|h| {
+        h.file(VENDOR_REPO_PATH, VENDOR_REPO)
+            .package("agent")
+            .package_from("helper", "vendor")
+            .requires("agent", &["helper"])
+    });
+    let mut collected = collected_with_repos(host, VENDOR_ENABLED_REPOS);
+    let agent = collected
+        .rpm
+        .as_mut()
+        .expect("the rpm section")
+        .packages_added
+        .iter_mut()
+        .find(|p| p.name == "agent")
+        .expect("agent is added");
+    assert_eq!(agent.source_repo, "appstream");
+    agent.uploaded = true;
+
+    let mut session = RefineSession::new(collected);
+    set_package(&mut session, "helper", "x86_64", true);
+    set_repo(&mut session, "vendor", false);
+
+    let agent_included = session
+        .snapshot_projected()
+        .rpm
+        .iter()
+        .flat_map(|rpm| &rpm.packages_added)
+        .any(|p| p.name == "agent" && p.disposition.is_included());
+    assert!(!agent_included, "agent is held");
+    let (block_line, _, _) = held_agent_surfaces(REPO_EXCLUDED_HOLD);
+    let refine = surfaces_of(&session);
+    assert_eq!(
+        refine.install_names(),
+        ["app"],
+        "the install line is beta.6's:\n{}",
+        refine.containerfile
+    );
+    assert!(
+        !names_agent_unit(&refine.containerfile),
+        "no command names agent.service:\n{}",
+        refine.containerfile
+    );
+    assert!(
+        refine.not_carried_block().contains(&block_line.as_str()),
+        "{block_line:?}:\n{}",
+        refine.containerfile
+    );
+}
+
 /// `agent` requires `(vendor-runtime unless local-switch)`. The host has
 /// `local-switch`, from a local RPM path, so it needs no `vendor-runtime`,
 /// which it never had; the image has neither, and needs `vendor-runtime`.
