@@ -303,6 +303,26 @@ hosts only), and readers outside it, such as the repos section's
 `collect_repo_files`, which opens each `*.repo` entry without a type
 check.
 
+### Link notices on real hosts, measured 2026-11-27
+
+Binary `6f50f2ee`, RHEL 9.8 and 10.2, scans as root:
+
+- **httpd's own links give no notice.** With `httpd` installed,
+  `/etc/httpd/modules`, `run` and `state` (all `httpd-core`, targets out
+  of `/etc`) produce no scan warning on either release.
+- **A repointed package link gets the new notice, word for word as
+  above.** `ln -sfn /var/log/httpd-alt /etc/httpd/logs` (a directory
+  link) and `ln -sfn /etc/pki/tls/certs/ca-bundle.crt
+  /etc/pki/tls/cert.pem` (a `ca-certificates` file link) each give
+  `rpm -V` `....L....` and one warning naming the path and the host's
+  `readlink` text. The image keeps the packages' targets
+  (`../../var/log/httpd`,
+  `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`).
+- **No false notice on a stock host or after driftify standard:** no
+  warning names `/etc/nsswitch.conf` or a PAM link on either release,
+  authselect-configured (10.2 stock, both after driftify) or not (9.8
+  stock).
+
 ## `/etc/audit/audit.rules`
 
 `config/audit_rules.rs`. With the packaged units, `augenrules --load`
@@ -437,6 +457,39 @@ So `--force` is needed on RHEL 9 (the base has files authselect did not
 write) and harmless on RHEL 10; `--nobackup` is not usable on RHEL 9.
 The select adds its backup directory to a `var-tmpfiles` warning the
 image raises without it, and adds no warning of its own.
+
+### `switchable-auth` on RHEL 10, measured 2026-11-27
+
+On `rhel10` (RHEL 10.2, authselect 1.5.2), binary `6f50f2ee`, stock,
+after the ownership fixture and after driftify standard: every export
+build printed, at its `RUN authselect select ... --force` step,
+
+```
+[error] [/etc/pam.d/switchable-auth] is not a symbolic link!
+[error] [/etc/pam.d/switchable-auth] was not created by authselect!
+```
+
+- **The source is the export's config `COPY`, not the base.** In the
+  base and on the host `/etc/pam.d/switchable-auth` is a link to
+  `/etc/authselect/switchable-auth`, and neither path is owned by any
+  package, `%ghost` included (`rpm -qf`), so it is not in
+  `AUTHSELECT_GENERATED` and the ghost rule never sees it. The unowned
+  walk collects the link as an actionable `pam` file holding what it
+  resolves to and stages `config/etc/pam.d/switchable-auth` as a
+  regular file, while the target itself is withheld as the
+  `authselect_switchable` machine-state member. `authselect select local
+  --force` run alone in the base prints nothing.
+- **The image ends correct.** `--force` replaces the copied file with
+  the link again; afterwards `authselect current` names the host's
+  profile and features (`local`; `sssd` with `with-faillock` after
+  driftify) and `authselect check` says `Current configuration is
+  valid.` (exit 0). The cost is the two lines and one more file in the
+  select's backup under `/var/lib/authselect/backups/`.
+- RHEL 9.8 does not have the file. The stock test host and
+  `rhel-bootc:9.8` are not configured with authselect (`authselect
+  current` exits 2) and the export renders no select line; after
+  driftify selects `sssd with-faillock`, the export's select line
+  prints no `[error]` and the image's `authselect check` is valid.
 
 ## Other files the branch reaches
 

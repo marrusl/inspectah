@@ -449,6 +449,47 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   source host that is a link in the base stops the build before the
   first `COPY` that would replace it. The ownership block's later check
   could not see a link a `COPY` had already replaced.
+  Re-measured 2026-11-27 at `6f50f2ee` on both releases, with the test
+  CA planted through `/etc/ssl/certs` at `0640`: the snapshot has one
+  config entry and one ownership record, both at
+  `/etc/pki/tls/certs/inspectah-test-ca.pem`; the image keeps
+  `/etc/ssl/certs -> /etc/pki/tls/certs`, `ca-bundle.crt` resolves
+  through both spellings, the CA file is `640 root:root`, and `curl` to
+  an HTTPS registry completes the TLS handshake through the default
+  bundle and through `--cacert /etc/ssl/certs/ca-bundle.crt`.
+- **The directory block makes `/etc/named/t21b` in the image on both
+  releases** (`apply.sh success`, binary `6f50f2ee`, measured
+  2026-11-27): the build prints no "already in the image" line for it,
+  the image has it at `700 appsvc:appsvc` with bind's `/etc/named` at
+  `750 root:named`, and `rpm -V bind` names only the deliberately
+  modified `named.conf`. The fixture has no checker of its own; these
+  are `stat` and `rpm -V` reads of the built image.
+
+### How often the accounts block stops
+
+Measured 2026-11-27 at `6f50f2ee` on stock RHEL 9.8 and 10.2 hosts and
+on the same hosts after `driftify.py --profile standard`, each scanned
+as root with and without `--include-unmanaged` and built on its
+release's `rhel-bootc` base. No build stopped in the accounts block.
+
+- **Every dynamic system account a stock host holds is in the base by
+  name**, at a different id (10.2: `chrony` 995 on the host, 994 in the
+  base; `sssd` 996 and 995; `systemd-coredump` 993 and 978, and so on).
+  A name the base holds is reused at the base's id, so these never stop
+  the build; a carried file they own is `chown`ed by name to the base's
+  number.
+- **Stock exports pin nothing.** After driftify, the only pinned account
+  is `sssd` (`/etc/sssd` is `root:sssd`; on 9.8 also the user), which
+  the base holds, so its `groupadd` is skipped.
+- **A clash needs an account the base lacks and a carried path it
+  owns.** After driftify both releases hold two such accounts at ids
+  the base gives others: on 10.2 `setroubleshoot` 990 (uid 990 is
+  `systemd-resolve` in the base, gid 990 `systemd-network`) and group
+  `nginx` 992 (`chrony`); on 9.8 `setroubleshoot` 993 (uid
+  `systemd-timesync`, gid `sssd`) and user `nginx` 995 (`sssd`).
+  Neither owns a carried path, so neither was pinned; a carried file
+  owned by one of them would stop the build at its `groupadd` or
+  `useradd`.
 
 ### Booted hosts
 
