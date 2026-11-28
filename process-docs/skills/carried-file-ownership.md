@@ -441,10 +441,11 @@ that plants each case is `testdata/real-host/ownership/apply.sh`.
   walk enters no directory link and records each file only at its real
   path, whichever branch found it, with scan warnings naming the links
   (see [ghost-config-files](ghost-config-files.md)). Every directory
-  `COPY` of the staged tree (`copy_guard` in `render/containerfile.rs`:
+  `COPY` the export writes (`guard_copy_of` in `render/containerfile.rs`:
   the repository and GPG key directories before the packages, each
-  config root after) is preceded by a link check over every directory
-  it writes into, each path one quoted shell word: a directory on the
+  config root, the drop-ins into `/etc/systemd/system` and the quadlets
+  into `/etc/containers/systemd`) is preceded by a link check over every
+  directory it writes into, each path one quoted shell word: a directory on the
   source host that is a link in the base stops the build before the
   first `COPY` that would replace it. The ownership block's later check
   could not see a link a `COPY` had already replaced.

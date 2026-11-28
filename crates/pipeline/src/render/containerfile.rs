@@ -1512,11 +1512,15 @@ pub(crate) fn unit_state_section_lines(snap: &InspectionSnapshot) -> Vec<String>
 
 // --- Service Drop-ins section ---
 
+/// Where the drop-in `COPY` writes.
+const DROP_IN_DIR: &str = "/etc/systemd/system";
+
 fn drop_ins_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
     // Counted from what the stager writes under `drop-ins/`: a drop-in it
     // withholds is named in the config section's FIXME, and with none
     // written there is no tree to copy.
-    let included_count = staged_count(&staged_writes(snap), StagedFileKind::DropIn);
+    let staged = staged_writes(snap);
+    let included_count = staged_count(&staged, StagedFileKind::DropIn);
     if included_count == 0 {
         return Vec::new();
     }
@@ -1526,6 +1530,13 @@ fn drop_ins_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         "# {} unit drop-in(s): override snippets for systemd units",
         included_count
     ));
+    let files: Vec<&str> = staged
+        .writes
+        .iter()
+        .filter(|(_, w)| w.source == StagedFileKind::DropIn)
+        .map(|(d, _)| d.as_str())
+        .collect();
+    body.extend(guard_copy_of(DROP_IN_DIR, &files));
     body.push("COPY drop-ins/etc/systemd/system/ /etc/systemd/system/".into());
 
     section("Service Drop-ins", body)
@@ -1917,9 +1928,9 @@ fn config_section_lines(
 /// What a directory `COPY`'s guard says when a directory it writes into
 /// is a link in the image: the `COPY` would replace the link with a
 /// directory holding only the carried files.
-const COPY_REPLACES_LINK: &str = "inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the files under it in config/ to the path the link points to, or exclude them, then rebuild.";
+const COPY_REPLACES_LINK: &str = "inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.";
 
-/// The guard before `COPY config/<dest>/ <dest>/`: a `RUN` refusing a link
+/// The guard before `COPY config/<dest>/ <dest>/` ([`guard_copy_of`]): a `RUN` refusing a link
 /// at `dest` or at any directory below it the staged config tree writes
 /// into ([`link_checked`]), placed before the first `COPY` that writes
 /// there, since a `COPY` replaces such a link with a directory and a
@@ -1933,10 +1944,17 @@ fn copy_guard(staged: &StagedWrites<'_>, dest: &str) -> Vec<String> {
         .filter(|(d, w)| w.source.in_config_tree() && d.as_str().starts_with(&prefix))
         .map(|(d, _)| d.as_str())
         .collect();
+    guard_copy_of(dest, &files)
+}
+
+/// The guard before a `COPY` into `dest` that writes `files`: a `RUN`
+/// refusing a link at `dest` or at any directory above a file below it
+/// ([`link_checked`]). Empty when `files` is.
+fn guard_copy_of(dest: &str, files: &[&str]) -> Vec<String> {
     if files.is_empty() {
         return Vec::new();
     }
-    let checked = link_checked(&[dest], &files);
+    let checked = link_checked(&[dest], files);
     if checked.is_empty() {
         return Vec::new();
     }
@@ -2031,6 +2049,9 @@ fn containers_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
 
     let mut body: Vec<String> = Vec::new();
     if included_quadlets > 0 {
+        let staged = super::configtree::staged_quadlets(snap);
+        let files: Vec<&str> = staged.keys().map(Destination::as_str).collect();
+        body.extend(guard_copy_of(super::configtree::QUADLET_DIR, &files));
         body.push("COPY quadlet/ /etc/containers/systemd/".into());
     }
     if included_flatpaks > 0 {
@@ -6773,6 +6794,75 @@ RUN dnf install -y \
         }
     }
 
+    /// The `RUN` lines just before `copy`: the guard every directory
+    /// `COPY` gets, up to its `done`.
+    fn guard_before<'a>(output: &'a str, copy: &str) -> Vec<&'a str> {
+        let lines: Vec<&str> = output.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| *l == copy)
+            .unwrap_or_else(|| panic!("no {copy:?}:\n{output}"));
+        assert!(at >= 3, "{output}");
+        lines[at - 3..at].to_vec()
+    }
+
+    /// The drop-in `COPY` writes into `/etc/systemd/system` and each
+    /// unit's `.d` directory there, so a guard before it refuses a link at
+    /// any of them, as the config tree's copies do.
+    #[test]
+    fn drop_in_copy_is_guarded_first() {
+        use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+        let mut snap = InspectionSnapshot::new();
+        snap.units = Some(UnitSection {
+            drop_ins: vec![SystemdDropIn {
+                unit: "httpd.service".into(),
+                path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
+                content: "[Service]\nLimitNOFILE=65535".into(),
+                disposition: FindingKind::included(),
+                locked: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let output = render_containerfile(&snap, None, None);
+        let guard = guard_before(
+            &output,
+            "COPY drop-ins/etc/systemd/system/ /etc/systemd/system/",
+        );
+        assert_eq!(
+            guard[0],
+            "RUN for p in /etc/systemd /etc/systemd/system \
+             /etc/systemd/system/httpd.service.d; do \\",
+            "{output}"
+        );
+        assert!(guard[1].contains(COPY_REPLACES_LINK), "{output}");
+    }
+
+    /// The quadlet `COPY` writes into `/etc/containers/systemd`, whatever
+    /// directory the scan read each unit from, so it gets the same guard.
+    #[test]
+    fn quadlet_copy_is_guarded_first() {
+        use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
+        let mut snap = InspectionSnapshot::new();
+        snap.containers = Some(ContainerSection {
+            quadlet_units: vec![QuadletUnit {
+                name: "app.container".into(),
+                path: "/usr/share/containers/systemd/app.container".into(),
+                content: "[Container]\nImage=quay.io/test:latest".into(),
+                disposition: FindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let output = render_containerfile(&snap, None, None);
+        let guard = guard_before(&output, "COPY quadlet/ /etc/containers/systemd/");
+        assert_eq!(
+            guard[0], "RUN for p in /etc/containers /etc/containers/systemd; do \\",
+            "{output}"
+        );
+        assert!(guard[1].contains(COPY_REPLACES_LINK), "{output}");
+    }
+
     #[test]
     fn test_included_drop_in_generates_copy_line() {
         use inspectah_core::types::units::{SystemdDropIn, UnitSection};
@@ -10103,7 +10193,7 @@ mod account_block_tests {
 
         /// The guard a directory `COPY` gets: what it echoes when a
         /// directory it writes into is a link in the image.
-        const COPY_GUARD_ECHO: &str = "[ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the files under it in config/ to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\";
+        const COPY_GUARD_ECHO: &str = "[ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\";
 
         /// The `RUN` lines of the guard that opens with `opening`, up to
         /// its `done`.

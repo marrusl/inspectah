@@ -212,7 +212,12 @@ walk, orphans, authselect's edited files) runs both:
   beneath a directory link is recorded at the physical path, and
   `contains` dedupes by it, so the walk's real spelling does not add a
   second row. The machine-state screen still checks the requested
-  spelling as well as the real one and the read path.
+  spelling as well as the real one and the read path, the carriable
+  class is taken from either spelling (an IQN listed at
+  `/etc/iscsi/initiatorname.iscsi` under a linked `/etc/iscsi` stays
+  `MachineState`, excluded), and `entry_mut` and `is_withheld` resolve a
+  path the same way, so a modernization advisory found under a link's
+  spelling (`/etc/init.d/custom`) lands on the real-path entry.
 - **Why not both spellings.** The walk used to enter a link and carry
   each file under the link's name as well, so an application reading
   the alias found it. On RHEL 9.8 and 10.2 (measured 2026-11-27) that
@@ -222,10 +227,10 @@ walk, orphans, authselect's edited files) runs both:
   a directory holding only that file, losing `ca-bundle.crt` there. The
   cost of the rule: an administrator's own directory link
   (`/etc/httpd/conf.d -> ../httpd-live`) is not in the image, and
-  the warning names it. Every directory `COPY` of the staged tree (the
-  repository and GPG key directories before the packages, and each
-  config root) is also preceded by a link check over every directory it
-  writes into, so a directory on the source host that is a link in the
+  the warning names it. Every directory `COPY` of the export (the
+  repository and GPG key directories before the packages, each config
+  root, the drop-ins and the quadlets) is also preceded by a link check
+  over every directory it writes into, so a directory on the source host that is a link in the
   base stops the build before any `COPY` replaces it.
 - **Why `/etc/yum/vars` never doubled.** It is a link to `../dnf/vars`
   on both releases, but `/etc/yum/` is on `UNOWNED_EXCLUDE_PREFIX`, so

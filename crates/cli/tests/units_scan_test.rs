@@ -1367,7 +1367,13 @@ fn a_drop_in_for_a_name_that_does_not_parse_reaches_no_command() {
         );
     }
     let containerfile = containerfile_in(&tree);
-    for line in containerfile.lines().filter(|l| !l.starts_with('#')) {
+    // The guard before the drop-in COPY names each directory the COPY
+    // writes into, as a quoted path to test for a link; no unit command
+    // names the unit.
+    for line in containerfile
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.starts_with("RUN for p in "))
+    {
         assert!(
             !line.contains("foo.servic") && !line.contains("dev-sda.device"),
             "an unparsed name reached a command line: {line:?}\n{containerfile}"
