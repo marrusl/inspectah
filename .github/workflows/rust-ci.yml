@@ -41,7 +41,7 @@ jobs:
     name: Sensitive tarball gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Test the gate
         run: scripts/tests/check-sensitive-tarballs-test.sh
       - name: Test the pre-commit hook
@@ -69,8 +69,8 @@ jobs:
     # at least that.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           # Node 20 went end-of-life on 2026-04-30 and CI was still pinned to
           # it. It also disagreed with the version this project is developed
@@ -192,7 +192,7 @@ jobs:
       # and reported success — a green step that checked nothing.
       - name: Upload Playwright report
         if: ${{ !cancelled() && steps.playwright.outcome == 'failure' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: playwright-report
           path: crates/web/ui/playwright-report/
