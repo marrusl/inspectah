@@ -262,18 +262,24 @@ pub enum VarDirBacking {
         conf: String,
         line: String,
     },
-    /// `declared_by` holds the full path of every unit file carrying a
-    /// `StateDirectory=` for this directory, in search order.
+    /// `declared_by` holds the full path of every unit file whose
+    /// `StateDirectory=` creates this directory, in search order. A vendor
+    /// file an `/etc` file of its name replaces is listed only when that
+    /// `/etc` file declares the directory too.
     StateDirectory {
         declared_by: Vec<String>,
     },
-    /// `declared_by` holds the full path of every unit file carrying a
-    /// `CacheDirectory=` for this directory, in search order.
+    /// `declared_by` holds the full path of every unit file whose
+    /// `CacheDirectory=` creates this directory, in search order. A vendor
+    /// file an `/etc` file of its name replaces is listed only when that
+    /// `/etc` file declares the directory too.
     CacheDirectory {
         declared_by: Vec<String>,
     },
-    /// `declared_by` holds the full path of every unit file carrying a
-    /// `LogsDirectory=` for this directory, in search order.
+    /// `declared_by` holds the full path of every unit file whose
+    /// `LogsDirectory=` creates this directory, in search order. A vendor
+    /// file an `/etc` file of its name replaces is listed only when that
+    /// `/etc` file declares the directory too.
     LogsDirectory {
         declared_by: Vec<String>,
     },

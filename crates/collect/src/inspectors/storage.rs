@@ -14,6 +14,7 @@ use inspectah_core::types::storage::{
     CredentialRef, FstabEntry, LvmVolume, MountPoint, StorageSection, UnbackedVarAdvisory,
     VarDirBacking, VarDirectory,
 };
+use inspectah_core::types::units::{UNIT_FILE_WHITESPACE, logical_lines};
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -134,9 +135,10 @@ impl Inspector for StorageInspector {
         let (mut var_directories, var_warnings) = discover_var_directories(exec);
         let rpm_owned = build_rpm_owned_set(exec);
         let tmpfiles = load_tmpfiles_index(exec);
+        let units = load_unit_directory_index(exec);
         for dir in &mut var_directories {
             dir.backing = Some(detect_var_dir_backing(
-                exec, &dir.path, &rpm_owned, &tmpfiles,
+                exec, &dir.path, &rpm_owned, &tmpfiles, &units,
             ));
         }
 
@@ -479,19 +481,222 @@ const DIRECTORY_DIRECTIVES: [DirectoryDirective; 3] = [
     }),
 ];
 
-/// The unit types `systemd.exec(5)` applies to, and therefore the only
-/// ones that can carry a `StateDirectory=`, `CacheDirectory=` or
-/// `LogsDirectory=`.
+/// The unit types `systemd.exec(5)` applies to, each with the section
+/// systemd reads its execution settings from. These are the only units
+/// that can carry a `StateDirectory=`, `CacheDirectory=` or
+/// `LogsDirectory=`, and only in that section.
 ///
 /// `.timer`, `.path` and `.target` are absent deliberately rather than
 /// by oversight: they have no execution context, so the directives are
-/// not valid in them and searching them would only cost a wider grep.
-const EXEC_UNIT_GLOBS: [&str; 4] = [
-    "--include=*.service",
-    "--include=*.socket",
-    "--include=*.mount",
-    "--include=*.swap",
+/// not valid in them.
+const EXEC_UNIT_TYPES: [(&str, &str); 4] = [
+    (".service", "Service"),
+    (".socket", "Socket"),
+    (".mount", "Mount"),
+    (".swap", "Swap"),
 ];
+
+/// The vendor system unit directory, searched first.
+const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
+
+/// The admin system unit directory. A unit file here replaces the vendor
+/// unit of the same filename whole (`systemd.unit(5)`, unit load path).
+const ETC_UNIT_DIR: &str = "/etc/systemd/system";
+
+/// The target of a masking symlink: the unit is never loaded, so the
+/// vendor unit of the same name declares nothing on this host.
+const MASKED_UNIT_TARGET: &str = "/dev/null";
+
+/// Separates a directory directive entry from its optional symlink name
+/// (`StateDirectory=myapp:alias`); only the part before it is a
+/// directory systemd creates.
+const DIRECTORY_LINK_SEPARATOR: char = ':';
+
+/// One unit file's directory directive entries, as in effect once the
+/// file's own empty-assignment resets are applied.
+struct UnitDirectories {
+    path: String,
+    name: String,
+    in_etc: bool,
+    entries: HashMap<&'static str, Vec<String>>,
+}
+
+impl UnitDirectories {
+    /// Whether `directive` creates `relative` (the path below the
+    /// directive's root): an entry names it exactly, or names a path below
+    /// it, whose parents systemd creates too.
+    fn declares(&self, directive: &str, relative: &str) -> bool {
+        self.entries.get(directive).is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry == relative
+                    || entry
+                        .strip_prefix(relative)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        })
+    }
+}
+
+/// The directory directives of every system unit file, read once per
+/// scan.
+#[derive(Default)]
+struct UnitDirectoryIndex {
+    /// Vendor units then `/etc` units, each in filename order: the
+    /// search order `declared_by` records.
+    units: Vec<UnitDirectories>,
+    /// Filenames in `/etc` that replace the vendor unit of the same name:
+    /// regular unit files and masking symlinks.
+    etc_names: HashSet<String>,
+}
+
+impl UnitDirectoryIndex {
+    /// The unit files whose `directive` creates `relative`, in search
+    /// order. A vendor unit counts only when no `/etc` unit of its name
+    /// replaces it, or when that `/etc` unit declares the directory as
+    /// well: the export needs both paths then, because excluding the
+    /// `/etc` file brings the vendor one back into effect.
+    fn declared_by(&self, directive: &str, relative: &str) -> Vec<String> {
+        let matching: Vec<&UnitDirectories> = self
+            .units
+            .iter()
+            .filter(|unit| unit.declares(directive, relative))
+            .collect();
+        matching
+            .iter()
+            .filter(|unit| {
+                unit.in_etc
+                    || !self.etc_names.contains(&unit.name)
+                    || matching.iter().any(|m| m.in_etc && m.name == unit.name)
+            })
+            .map(|unit| unit.path.clone())
+            .collect()
+    }
+}
+
+/// The section `name`'s unit type reads directory directives from, or
+/// `None` when it is not an execution unit.
+fn exec_section(name: &str) -> Option<&'static str> {
+    EXEC_UNIT_TYPES
+        .iter()
+        .find(|(suffix, _)| name.ends_with(suffix))
+        .map(|(_, section)| *section)
+}
+
+/// The directory directive entries of one unit file, read from `section`
+/// only. Comments and continuations follow systemd's parser
+/// ([`logical_lines`]); an entry list is whitespace-separated, and an
+/// empty assignment clears the entries before it.
+fn parse_unit_directories(content: &str, section: &str) -> HashMap<&'static str, Vec<String>> {
+    let mut entries: HashMap<&'static str, Vec<String>> = HashMap::new();
+    let mut current: Option<String> = None;
+    for line in logical_lines(content) {
+        let line = line.trim_matches(UNIT_FILE_WHITESPACE);
+        if line.starts_with('[') && line.ends_with(']') {
+            current = Some(line[1..line.len() - 1].to_owned());
+            continue;
+        }
+        if current.as_deref() != Some(section) {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim_matches(UNIT_FILE_WHITESPACE);
+        let Some(directive) = DIRECTORY_DIRECTIVES
+            .iter()
+            .map(|(_, directive, _)| *directive)
+            .find(|directive| *directive == key)
+        else {
+            continue;
+        };
+        let list = entries.entry(directive).or_default();
+        let value = value.trim_matches(UNIT_FILE_WHITESPACE);
+        if value.is_empty() {
+            list.clear();
+            continue;
+        }
+        list.extend(
+            value
+                .split_whitespace()
+                .filter_map(|word| word.split(DIRECTORY_LINK_SEPARATOR).next())
+                .map(|dir| dir.trim_matches('/'))
+                .filter(|dir| !dir.is_empty())
+                .map(str::to_owned),
+        );
+    }
+    entries
+}
+
+/// Read one unit directory's execution units into `units`, in filename
+/// order. A symlink is never a declarer (an alias or an enablement link
+/// names a unit file read elsewhere); in `/etc` a masking symlink still
+/// replaces the vendor unit, so it is recorded in `etc_names`.
+fn load_unit_dir(
+    exec: &dyn Executor,
+    dir: &str,
+    in_etc: bool,
+    units: &mut Vec<UnitDirectories>,
+    etc_names: &mut HashSet<String>,
+) {
+    let Ok(mut names) = exec.read_dir(Path::new(dir)) else {
+        return;
+    };
+    names.sort();
+    for name in names {
+        let Some(section) = exec_section(&name) else {
+            continue;
+        };
+        let path = format!("{dir}/{name}");
+        let Ok(meta) = exec.symlink_metadata(Path::new(&path)) else {
+            continue;
+        };
+        if meta.is_symlink() {
+            if in_etc
+                && exec
+                    .read_link(Path::new(&path))
+                    .is_ok_and(|target| target == MASKED_UNIT_TARGET)
+            {
+                etc_names.insert(name);
+            }
+            continue;
+        }
+        let Ok(content) = exec.read_file(Path::new(&path)) else {
+            continue;
+        };
+        if in_etc {
+            etc_names.insert(name.clone());
+        }
+        units.push(UnitDirectories {
+            entries: parse_unit_directories(&content, section),
+            path,
+            name,
+            in_etc,
+        });
+    }
+}
+
+/// Read every system unit file's directory directives.
+///
+/// Drop-ins (`<unit>.d/*.conf`) are not read: a directive or a reset
+/// there is not seen.
+fn load_unit_directory_index(exec: &dyn Executor) -> UnitDirectoryIndex {
+    let mut index = UnitDirectoryIndex::default();
+    load_unit_dir(
+        exec,
+        VENDOR_UNIT_DIR,
+        false,
+        &mut index.units,
+        &mut index.etc_names,
+    );
+    load_unit_dir(
+        exec,
+        ETC_UNIT_DIR,
+        true,
+        &mut index.units,
+        &mut index.etc_names,
+    );
+    index
+}
 
 /// A tmpfiles.d entry whose type creates a directory: the fragment that
 /// declares it and the line as written.
@@ -582,22 +787,6 @@ fn index_tmpfiles_fragment(conf: &str, content: &str, index: &mut TmpfilesIndex)
     }
 }
 
-/// `grep -l` prints one matching file path per line.
-///
-/// Every path is kept, and kept whole. Which file declared the
-/// directory is the question the export has to answer -- an `/etc`
-/// shadow the operator excluded and the vendor unit underneath it have
-/// the same filename and opposite answers -- and whether a second file
-/// declared it decides whether excluding the first loses the creator.
-fn declaring_unit_paths(grep_stdout: &str) -> Vec<String> {
-    grep_stdout
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
 /// Ask rpm which package owns `path`.
 fn query_owning_package(exec: &dyn Executor, path: &str) -> Option<String> {
     let result = exec.run(
@@ -636,6 +825,7 @@ fn detect_var_dir_backing(
     path: &str,
     rpm_owned: &HashSet<String>,
     tmpfiles: &TmpfilesIndex,
+    units: &UnitDirectoryIndex,
 ) -> VarDirBacking {
     if let Some(entry) = tmpfiles.get(path) {
         return VarDirBacking::Tmpfiles {
@@ -651,21 +841,9 @@ fn detect_var_dir_backing(
             if relative.is_empty() {
                 continue;
             }
-            let pattern = format!(r"{}\s*=\s*{}", directive, relative);
-            let mut args = vec!["-rE"];
-            args.extend_from_slice(&EXEC_UNIT_GLOBS);
-            args.extend_from_slice(&[
-                "-l",
-                &pattern,
-                "/usr/lib/systemd/system/",
-                "/etc/systemd/system/",
-            ]);
-            let grep = exec.run("grep", &args);
-            if grep.exit_code == 0 {
-                let declared_by = declaring_unit_paths(&grep.stdout);
-                if !declared_by.is_empty() {
-                    return backing(declared_by);
-                }
+            let declared_by = units.declared_by(directive, relative);
+            if !declared_by.is_empty() {
+                return backing(declared_by);
             }
         }
     }
@@ -780,7 +958,15 @@ mod tests {
         let exec = tmpfiles_host();
         let index = load_tmpfiles_index(&exec);
         let rpm_owned = HashSet::new();
-        let backing = |path: &str| detect_var_dir_backing(&exec, path, &rpm_owned, &index);
+        let backing = |path: &str| {
+            detect_var_dir_backing(
+                &exec,
+                path,
+                &rpm_owned,
+                &index,
+                &UnitDirectoryIndex::default(),
+            )
+        };
 
         // --- backed: an entry whose type creates exactly this path ---
         assert_eq!(
@@ -940,83 +1126,227 @@ mod tests {
         );
     }
 
-    #[test]
-    fn state_directory_uses_relative_path_and_records_the_unit() {
-        // /var/lib/postgresql/data searches for StateDirectory=postgresql/data,
-        // not the bare leaf "data" the old rsplit('/').next() code produced.
-        let exec = MockExecutor::new().with_command(
-            r"grep -rE --include=*.service --include=*.socket --include=*.mount --include=*.swap -l StateDirectory\s*=\s*postgresql/data /usr/lib/systemd/system/ /etc/systemd/system/",
-            grep_success("/usr/lib/systemd/system/postgresql.service\n"),
-        );
-        let result = detect_var_dir_backing(
-            &exec,
-            "/var/lib/postgresql/data",
-            &HashSet::new(),
-            &TmpfilesIndex::new(),
-        );
-        assert_eq!(
-            result,
-            VarDirBacking::StateDirectory {
-                declared_by: vec!["/usr/lib/systemd/system/postgresql.service".into()]
-            }
-        );
+    /// A host holding `files` (path, content) under the two unit
+    /// directories, plus `links` (path, target), each listed in its
+    /// directory.
+    fn unit_host(files: &[(&str, &str)], links: &[(&str, &str)]) -> MockExecutor {
+        let mut exec = MockExecutor::new()
+            .with_dir(VENDOR_UNIT_DIR, Vec::new())
+            .with_dir(ETC_UNIT_DIR, Vec::new());
+        for (path, content) in files {
+            let (dir, name) = path.rsplit_once('/').expect("absolute fixture path");
+            exec = exec.with_dir_entry(dir, name).with_file(path, content);
+        }
+        for (path, target) in links {
+            let (dir, name) = path.rsplit_once('/').expect("absolute fixture path");
+            exec = exec.with_dir_entry(dir, name).with_link(path, target);
+        }
+        exec
     }
 
     #[test]
-    fn state_directory_ignores_a_bare_leaf_match() {
-        // The negative half of the test above: a unit declaring
-        // StateDirectory=data does not back /var/lib/postgresql/data.
-        let exec = MockExecutor::new().with_command(
-            r"grep -rE --include=*.service --include=*.socket --include=*.mount --include=*.swap -l StateDirectory\s*=\s*data /usr/lib/systemd/system/ /etc/systemd/system/",
-            grep_success("/usr/lib/systemd/system/other.service\n"),
+    fn a_unit_directive_backs_only_the_directories_systemd_creates() {
+        const VENDOR: &str = "/usr/lib/systemd/system/myapp.service";
+        const ETC: &str = "/etc/systemd/system/myapp.service";
+        let state = |paths: &[&str]| VarDirBacking::StateDirectory {
+            declared_by: paths.iter().map(|p| p.to_string()).collect(),
+        };
+        // (case, files, links, directory, expected); files and links are
+        // (path, content) and (path, target).
+        type Case = (
+            &'static str,
+            Vec<(&'static str, &'static str)>,
+            Vec<(&'static str, &'static str)>,
+            &'static str,
+            VarDirBacking,
         );
-        let result = detect_var_dir_backing(
-            &exec,
-            "/var/lib/postgresql/data",
-            &HashSet::new(),
-            &TmpfilesIndex::new(),
-        );
-        assert_eq!(result, VarDirBacking::Unbacked);
-    }
+        let cases: Vec<Case> = vec![
+            (
+                "an exact entry backs",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "leading whitespace and spaces around = are a directive",
+                vec![(VENDOR, "[Service]\n  StateDirectory = myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "a # comment declares nothing",
+                vec![(VENDOR, "[Service]\n# StateDirectory=myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a ; comment declares nothing",
+                vec![(VENDOR, "[Service]\n;StateDirectory=myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a longer name under the same prefix is another directory",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp-extra\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "one entry of a whitespace-separated list backs",
+                vec![(VENDOR, "[Service]\nStateDirectory=other  myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "the part before a symlink name is the directory",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp:alias\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "a symlink name is not a directory",
+                vec![(VENDOR, "[Service]\nStateDirectory=other:myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an entry below the directory creates it as a parent",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp/sub\n")],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "the relative path below the root is matched, not the leaf",
+                vec![(
+                    "/usr/lib/systemd/system/postgresql.service",
+                    "[Service]\nStateDirectory=postgresql/data\n",
+                )],
+                vec![],
+                "/var/lib/postgresql/data",
+                state(&["/usr/lib/systemd/system/postgresql.service"]),
+            ),
+            (
+                "a bare leaf entry is a different directory",
+                vec![(
+                    "/usr/lib/systemd/system/other.service",
+                    "[Service]\nStateDirectory=data\n",
+                )],
+                vec![],
+                "/var/lib/postgresql/data",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an empty assignment clears the entries before it",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp\nStateDirectory=\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a directive outside the unit type's section is ignored",
+                vec![(VENDOR, "[Unit]\nStateDirectory=myapp\n")],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a unit type with no execution context is not read",
+                vec![(
+                    "/usr/lib/systemd/system/myapp.timer",
+                    "[Service]\nStateDirectory=myapp\n",
+                )],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an /etc unit with no directive replaces the vendor unit",
+                vec![
+                    (VENDOR, "[Service]\nStateDirectory=myapp\n"),
+                    (ETC, "[Service]\nExecStart=/usr/bin/myapp\n"),
+                ],
+                vec![],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "an /etc unit that declares it keeps the vendor declarer too",
+                vec![
+                    (VENDOR, "[Service]\nStateDirectory=myapp\n"),
+                    (ETC, "[Service]\nStateDirectory=myapp\n"),
+                ],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR, ETC]),
+            ),
+            (
+                "an /etc unit of another name leaves the vendor unit in effect",
+                vec![
+                    (VENDOR, "[Service]\nStateDirectory=myapp\n"),
+                    ("/etc/systemd/system/other.service", "[Service]\n"),
+                ],
+                vec![],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "a masked unit declares nothing",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
+                vec![(ETC, MASKED_UNIT_TARGET)],
+                "/var/lib/myapp",
+                VarDirBacking::Unbacked,
+            ),
+            (
+                "a vendor alias symlink is not a second declarer",
+                vec![(VENDOR, "[Service]\nStateDirectory=myapp\n")],
+                vec![("/usr/lib/systemd/system/alias.service", VENDOR)],
+                "/var/lib/myapp",
+                state(&[VENDOR]),
+            ),
+            (
+                "CacheDirectory backs under /var/cache",
+                vec![(
+                    "/usr/lib/systemd/system/httpd.service",
+                    "[Service]\nCacheDirectory=httpd\n",
+                )],
+                vec![],
+                "/var/cache/httpd",
+                VarDirBacking::CacheDirectory {
+                    declared_by: vec!["/usr/lib/systemd/system/httpd.service".into()],
+                },
+            ),
+            (
+                "LogsDirectory backs under /var/log, from a socket unit",
+                vec![(
+                    "/usr/lib/systemd/system/nginx.socket",
+                    "[Socket]\nLogsDirectory=nginx\n",
+                )],
+                vec![],
+                "/var/log/nginx",
+                VarDirBacking::LogsDirectory {
+                    declared_by: vec!["/usr/lib/systemd/system/nginx.socket".into()],
+                },
+            ),
+        ];
 
-    #[test]
-    fn cache_directory_detected() {
-        let exec = MockExecutor::new().with_command(
-            r"grep -rE --include=*.service --include=*.socket --include=*.mount --include=*.swap -l CacheDirectory\s*=\s*httpd /usr/lib/systemd/system/ /etc/systemd/system/",
-            grep_success("/usr/lib/systemd/system/httpd.service\n"),
-        );
-        let result = detect_var_dir_backing(
-            &exec,
-            "/var/cache/httpd",
-            &HashSet::new(),
-            &TmpfilesIndex::new(),
-        );
-        assert_eq!(
-            result,
-            VarDirBacking::CacheDirectory {
-                declared_by: vec!["/usr/lib/systemd/system/httpd.service".into()]
-            }
-        );
-    }
-
-    #[test]
-    fn logs_directory_detected() {
-        let exec = MockExecutor::new().with_command(
-            r"grep -rE --include=*.service --include=*.socket --include=*.mount --include=*.swap -l LogsDirectory\s*=\s*nginx /usr/lib/systemd/system/ /etc/systemd/system/",
-            grep_success("/usr/lib/systemd/system/nginx.service\n"),
-        );
-        let result = detect_var_dir_backing(
-            &exec,
-            "/var/log/nginx",
-            &HashSet::new(),
-            &TmpfilesIndex::new(),
-        );
-        assert_eq!(
-            result,
-            VarDirBacking::LogsDirectory {
-                declared_by: vec!["/usr/lib/systemd/system/nginx.service".into()]
-            }
-        );
+        for (case, files, links, path, expected) in cases {
+            let exec = unit_host(&files, &links);
+            let units = load_unit_directory_index(&exec);
+            assert_eq!(
+                detect_var_dir_backing(&exec, path, &HashSet::new(), &TmpfilesIndex::new(), &units),
+                expected,
+                "{case}"
+            );
+        }
     }
 
     #[test]
@@ -1024,8 +1354,13 @@ mod tests {
         let exec = MockExecutor::new()
             .with_command(&owning_package_key("/var/lib/rpm"), grep_success("rpm\n"));
         let rpm_owned = HashSet::from(["/var/lib/rpm".to_string()]);
-        let result =
-            detect_var_dir_backing(&exec, "/var/lib/rpm", &rpm_owned, &TmpfilesIndex::new());
+        let result = detect_var_dir_backing(
+            &exec,
+            "/var/lib/rpm",
+            &rpm_owned,
+            &TmpfilesIndex::new(),
+            &UnitDirectoryIndex::default(),
+        );
         assert_eq!(
             result,
             VarDirBacking::RpmOwned {
@@ -1044,12 +1379,15 @@ mod tests {
     #[test]
     fn a_tmpfiles_entry_outranks_both_a_directive_and_rpm_ownership() {
         let path = "/var/lib/myapp";
-        let exec = MockExecutor::new()
-            .with_command(
-                r"grep -rE --include=*.service --include=*.socket --include=*.mount --include=*.swap -l StateDirectory\s*=\s*myapp /usr/lib/systemd/system/ /etc/systemd/system/",
-                grep_success("/usr/lib/systemd/system/myapp.service\n"),
-            )
-            .with_command(&owning_package_key(path), grep_success("myapp\n"));
+        let exec = unit_host(
+            &[(
+                "/usr/lib/systemd/system/myapp.service",
+                "[Service]\nStateDirectory=myapp\n",
+            )],
+            &[],
+        )
+        .with_command(&owning_package_key(path), grep_success("myapp\n"));
+        let units = load_unit_directory_index(&exec);
         let rpm_owned = HashSet::from([path.to_string()]);
         let mut tmpfiles = TmpfilesIndex::new();
         index_tmpfiles_fragment(
@@ -1059,7 +1397,7 @@ mod tests {
         );
 
         assert_eq!(
-            detect_var_dir_backing(&exec, path, &rpm_owned, &tmpfiles),
+            detect_var_dir_backing(&exec, path, &rpm_owned, &tmpfiles, &units),
             VarDirBacking::Tmpfiles {
                 conf: "/etc/tmpfiles.d/myapp.conf".into(),
                 line: "d /var/lib/myapp 0750 myapp myapp -".into(),
@@ -1070,19 +1408,22 @@ mod tests {
     #[test]
     fn a_directive_outranks_rpm_ownership() {
         let path = "/var/lib/myapp";
-        let exec = MockExecutor::new()
-            .with_command(
-                r"grep -rE --include=*.service --include=*.socket --include=*.mount --include=*.swap -l StateDirectory\s*=\s*myapp /usr/lib/systemd/system/ /etc/systemd/system/",
-                grep_success("/usr/lib/systemd/system/myapp.service\n"),
-            )
-            .with_command(&owning_package_key(path), grep_success("myapp\n"));
+        let exec = unit_host(
+            &[(
+                "/usr/lib/systemd/system/myapp.service",
+                "[Service]\nStateDirectory=myapp\n",
+            )],
+            &[],
+        )
+        .with_command(&owning_package_key(path), grep_success("myapp\n"));
+        let units = load_unit_directory_index(&exec);
         let rpm_owned = HashSet::from([path.to_string()]);
 
         // Empty by construction, so the tmpfiles branch misses for a
         // reason a reader can see rather than by a fixture that happens
         // not to name this path.
         assert_eq!(
-            detect_var_dir_backing(&exec, path, &rpm_owned, &TmpfilesIndex::new()),
+            detect_var_dir_backing(&exec, path, &rpm_owned, &TmpfilesIndex::new(), &units),
             VarDirBacking::StateDirectory {
                 declared_by: vec!["/usr/lib/systemd/system/myapp.service".into()]
             }
@@ -1095,8 +1436,13 @@ mod tests {
         // owner. An RpmOwned payload with no package is not a verdict.
         let exec = MockExecutor::new();
         let rpm_owned = HashSet::from(["/var/lib/rpm".to_string()]);
-        let result =
-            detect_var_dir_backing(&exec, "/var/lib/rpm", &rpm_owned, &TmpfilesIndex::new());
+        let result = detect_var_dir_backing(
+            &exec,
+            "/var/lib/rpm",
+            &rpm_owned,
+            &TmpfilesIndex::new(),
+            &UnitDirectoryIndex::default(),
+        );
         assert_eq!(result, VarDirBacking::Unbacked);
     }
 
@@ -1108,6 +1454,7 @@ mod tests {
             "/var/lib/custom-app/data",
             &HashSet::new(),
             &TmpfilesIndex::new(),
+            &UnitDirectoryIndex::default(),
         );
         assert_eq!(result, VarDirBacking::Unbacked);
     }
