@@ -65,6 +65,7 @@ fn full_mock() -> MockExecutor {
         .with_dir("/opt", vec!["myapp"])
         .with_dir("/opt/myapp", vec!["bin", ".env", ".git"])
         .with_dir("/opt/myapp/bin", vec!["myapp"])
+        .with_file_bytes("/opt/myapp/bin/myapp", b"\x7fELF\x02\x01\x01\x00")
         // readelf -S for section headers (Go binary)
         .with_command(
             "readelf -S /opt/myapp/bin/myapp",
@@ -172,6 +173,16 @@ fn test_nonrpm_inspector_happy_path() {
     assert!(
         !section.items.is_empty(),
         "inspector must produce items from fixture data"
+    );
+
+    // The Go binary is classified through the gate's prefix read.
+    assert!(
+        section
+            .items
+            .iter()
+            .any(|i| i.path == "opt/myapp/bin/myapp" && i.method == "readelf (go)"),
+        "the ELF walk must classify the Go binary: {:?}",
+        section.items
     );
 
     // Should have env files

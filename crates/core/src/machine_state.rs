@@ -1540,7 +1540,9 @@ fn pem_label<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 // The read gate
 // ---------------------------------------------------------------------------
 
-use crate::traits::executor::{ExecResult, Executor, FileKind, FileMetadata, HostRead};
+use crate::traits::executor::{
+    ExecResult, Executor, FILE_PREFIX_MAX, FileKind, FileMetadata, HostRead,
+};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
@@ -2116,9 +2118,10 @@ pub fn left_out_reason(path: &str) -> String {
 /// answer, or another name for a carriable member, is an error that names
 /// the member ([`refusal`]), so no collector that reads through the gate
 /// can hold a withheld member's bytes, or a carriable member's under any
-/// path but its own. Every other method delegates: none returns a file's
-/// content. The gate does not implement [`HostRead`], so it offers no
-/// prefix read.
+/// path but its own. `read_file_prefix` screens the same way, opens only
+/// a regular file, and returns at most [`FILE_PREFIX_MAX`] bytes. Every
+/// other method delegates: none returns a file's content. The gate does
+/// not implement [`HostRead`], so it offers no other prefix read.
 pub struct ScreenedExecutor<'a> {
     inner: &'a dyn HostRead,
     screen: MachineStateScreen,
@@ -2276,6 +2279,26 @@ impl Executor for ScreenedExecutor<'_> {
             return Err(refused(member));
         }
         Ok(content)
+    }
+
+    /// Screen as `read_file` does, then read at most [`FILE_PREFIX_MAX`]
+    /// bytes of a regular file. A path that does not resolve to one is
+    /// refused unopened, so the gate never opens a FIFO.
+    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>> {
+        match self.screen(&path.to_string_lossy()) {
+            Screened::Withheld(member) => return Err(refused(member)),
+            Screened::CarriableAlias(member) => {
+                return Err(refused(MachineStateMember::Carriable(member)));
+            }
+            Screened::Carriable(_) | Screened::Ordinary => {}
+        }
+        if !self.inner.file_metadata(path)?.is_regular() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("not a regular file: {}", path.display()),
+            ));
+        }
+        self.inner.read_head(path, n.min(FILE_PREFIX_MAX))
     }
 
     fn file_exists(&self, path: &Path) -> bool {

@@ -521,6 +521,11 @@ impl Executor for MockExecutor {
 
     /// A registered file or directory exists, as `Path::exists` says for
     /// both on a real host.
+    /// As [`HostRead::read_head`], logged as a head read.
+    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>> {
+        self.read_head(path, n)
+    }
+
     fn file_exists(&self, path: &Path) -> bool {
         let key = path.to_str().unwrap_or("");
         self.files.contains_key(key)

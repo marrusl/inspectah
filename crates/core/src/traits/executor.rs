@@ -78,6 +78,11 @@ impl FileMetadata {
     }
 }
 
+/// The most bytes [`Executor::read_file_prefix`] returns through the
+/// machine-state gate: enough for any magic number, too few to carry a
+/// credential past the gate's whole-content check.
+pub const FILE_PREFIX_MAX: usize = 16;
+
 pub trait Executor: Send + Sync {
     fn run(&self, cmd: &str, args: &[&str]) -> ExecResult;
 
@@ -112,6 +117,15 @@ pub trait Executor: Send + Sync {
     ) -> ExecResult;
 
     fn read_file(&self, path: &Path) -> io::Result<String>;
+
+    /// At most `n` bytes from the start of a regular file, as raw bytes:
+    /// for a caller that decides from a file's magic number whether to
+    /// look at it any further (the non-RPM ELF walk reads four). The
+    /// caller checks that the path resolves to a regular file first, since
+    /// opening a FIFO with no writer blocks. Through the machine-state
+    /// gate a withheld path is refused unopened and `n` is capped at
+    /// [`FILE_PREFIX_MAX`].
+    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>>;
     fn file_exists(&self, path: &Path) -> bool;
     fn read_dir(&self, path: &Path) -> io::Result<Vec<String>>;
 
@@ -155,9 +169,10 @@ pub trait Executor: Send + Sync {
 /// A host executor the machine-state read gate can wrap
 /// ([`crate::machine_state::ScreenedExecutor`]). The real and mock
 /// executors implement it; the gate does not, so no inspector holds a
-/// value it can call these on. The gate's own reads are the only partial
-/// and raw reads a scan makes: the inventory's raw listings, the two-byte
-/// keytab sniff, and the unmanaged payload check
+/// value it can call these on. Apart from the capped magic-number read
+/// ([`Executor::read_file_prefix`]), the gate's own reads are the only
+/// partial and raw reads a scan makes: the inventory's raw listings, the
+/// two-byte keytab sniff, and the unmanaged payload check
 /// ([`crate::machine_state::ScreenedExecutor::screen_payload`]), which
 /// reads a file to its end a buffer at a time.
 pub trait HostRead: Executor {

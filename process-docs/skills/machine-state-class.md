@@ -120,8 +120,11 @@ recovers it. Rules for a collector:
   private field and no `Default`, so it cannot be built by literal either.
   `run_scan` builds the only one and wraps it at once.
 - `HostRead` (`read_head`, `read_dir_raw`, `open_read`, `mount_id`) is
-  not on `Executor`, and the gate does not implement it: no collector
-  can make a partial or raw read. The gate's own are the inventory's raw
+  not on `Executor`, and the gate does not implement it. A collector's
+  one partial read is `Executor::read_file_prefix`, for magic numbers:
+  the gate screens it as `read_file`, opens only a regular file, and caps
+  it at `FILE_PREFIX_MAX` (16) bytes, too few to carry a credential past
+  the whole-content check. The gate's own reads are the inventory's raw
   listings and mount ids, the keytab sniff and `screen_payload`'s
   streaming read.
 - A unit file or drop-in refusal is recorded through `unit_read_failure`

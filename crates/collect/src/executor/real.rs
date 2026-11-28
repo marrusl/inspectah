@@ -390,6 +390,20 @@ impl Executor for RealExecutor {
         std::fs::read_to_string(path)
     }
 
+    /// Opens with `O_NONBLOCK`, so a path that became a FIFO after the
+    /// caller's regular-file check fails to read instead of blocking.
+    fn read_file_prefix(&self, path: &Path, n: usize) -> io::Result<Vec<u8>> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut head = Vec::with_capacity(n);
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)?
+            .take(n as u64)
+            .read_to_end(&mut head)?;
+        Ok(head)
+    }
+
     fn file_exists(&self, path: &Path) -> bool {
         path.exists()
     }

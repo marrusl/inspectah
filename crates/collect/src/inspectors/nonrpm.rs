@@ -488,6 +488,25 @@ fn extract_semver(text: &str) -> Option<String> {
     None
 }
 
+/// The four bytes every ELF file starts with.
+const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
+
+/// Whether `path` resolves to a regular file that starts with the ELF
+/// magic number. The walk asks this before it spawns `readelf` or `file`,
+/// which on a tree of scripts, licences and message catalogues would
+/// otherwise cost two processes per file. A link is followed, as
+/// `readelf` follows it. Anything else (a FIFO, which opening could block
+/// on, a dangling link, an unreadable or short file, a machine-state file
+/// the gate refuses) is not an ELF file and is skipped without a warning,
+/// as `readelf` failing on it was.
+fn has_elf_magic(exec: &dyn Executor, path: &str) -> bool {
+    let path = Path::new(path);
+    exec.file_metadata(path).is_ok_and(|m| m.is_regular())
+        && exec
+            .read_file_prefix(path, ELF_MAGIC.len())
+            .is_ok_and(|head| head == ELF_MAGIC)
+}
+
 /// Check if a file is an ELF binary using the `file` command.
 fn is_elf_binary(exec: &dyn Executor, path: &str) -> bool {
     let result = exec.run("file", &["-b", path]);
@@ -554,6 +573,11 @@ fn walk_for_elf_binaries(
                 scan_root,
                 visited,
             );
+            continue;
+        }
+
+        // Every check below spawns a process, so only an ELF file gets one.
+        if !has_elf_magic(exec, &child) {
             continue;
         }
 
@@ -2848,6 +2872,139 @@ mod tests {
 
         let bc = classify_binary(&exec, "/opt/app/myapp");
         assert!(bc.is_none(), "should return None when readelf fails");
+    }
+
+    // ---- ELF magic gate ----
+
+    fn ok(stdout: &str) -> ExecResult {
+        ExecResult {
+            stdout: stdout.to_string(),
+            exit_code: 0,
+            ..Default::default()
+        }
+    }
+
+    /// The first bytes of a 64-bit little-endian ELF file.
+    const ELF_HEAD: &[u8] = b"\x7fELF\x02\x01\x01\x00rest of the binary";
+
+    /// Only files whose first four bytes are the ELF magic number cost a
+    /// `readelf` or `file` spawn. Text files, files shorter than four
+    /// bytes, unreadable files and FIFOs are skipped quietly, and what the
+    /// ELF files classify as is unchanged: a readelf hit, and a damaged
+    /// ELF file that only `file` recognizes.
+    #[test]
+    fn elf_walk_spawns_only_for_files_with_the_elf_magic() {
+        let exec = MockExecutor::new()
+            .with_dir(
+                "/opt/app",
+                vec![
+                    "myapp",
+                    "broken",
+                    "tool.py",
+                    "COPYING",
+                    "messages.mo",
+                    "ab",
+                    "empty",
+                    "secret",
+                    "fifo",
+                ],
+            )
+            .with_file_bytes("/opt/app/myapp", ELF_HEAD)
+            .with_file_bytes("/opt/app/broken", ELF_HEAD)
+            .with_file("/opt/app/tool.py", "#!/usr/bin/python3\nprint(1)\n")
+            .with_file("/opt/app/COPYING", "MIT License\n")
+            .with_file_bytes("/opt/app/messages.mo", b"\xde\x12\x04\x95\x00\x00")
+            .with_file_bytes("/opt/app/ab", b"\x7fE")
+            .with_file_bytes("/opt/app/empty", b"")
+            .with_file_error("/opt/app/secret", std::io::ErrorKind::PermissionDenied)
+            .with_special_file("/opt/app/fifo")
+            .with_command("readelf -S /opt/app/myapp", ok(readelf_go_fixture()))
+            .with_command(
+                "readelf -d /opt/app/myapp",
+                ok(readelf_dynamic_static_fixture()),
+            )
+            .with_command("strings /opt/app/myapp", ok("version=1.2.3\n"))
+            .with_command(
+                "file -b /opt/app/broken",
+                ok("ELF 64-bit LSB executable, x86-64\n"),
+            )
+            .with_command("strings /opt/app/broken", ok(""));
+        let mut section = NonRpmSoftwareSection {
+            items: Vec::new(),
+            env_files: Vec::new(),
+        };
+
+        scan_dirs(&exec, &mut section, true, true, &["/opt/app".to_string()]);
+
+        let spawned: Vec<String> = exec
+            .command_log()
+            .into_iter()
+            .filter(|c| c.starts_with("readelf") || c.starts_with("file"))
+            .collect();
+        assert_eq!(
+            spawned,
+            vec![
+                "readelf -S /opt/app/myapp",
+                "readelf -d /opt/app/myapp",
+                "readelf -S /opt/app/broken",
+                "file -b /opt/app/broken",
+            ],
+        );
+        let found: Vec<(&str, &str, &str, &str)> = section
+            .items
+            .iter()
+            .map(|i| {
+                (
+                    i.path.as_str(),
+                    i.method.as_str(),
+                    i.confidence.as_str(),
+                    i.version.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("opt/app/myapp", "readelf (go)", "high", "1.2.3"),
+                ("opt/app/broken", "file scan", "low", ""),
+            ],
+        );
+        assert!(section.items[0].r#static);
+    }
+
+    /// A link to an ELF file is classified as before, under the link's
+    /// path; a dangling link spawns nothing.
+    #[test]
+    fn elf_walk_follows_a_link_to_an_elf_file() {
+        let exec = MockExecutor::new()
+            .with_dir("/opt/app", vec!["current", "gone"])
+            .with_dir("/opt/real", vec![])
+            .with_file_bytes("/opt/real/myapp", ELF_HEAD)
+            .with_link("/opt/app/current", "/opt/real/myapp")
+            .with_dangling_link("/opt/app/gone", "/opt/real/missing")
+            .with_command("readelf -S /opt/app/current", ok(readelf_c_fixture()))
+            .with_command(
+                "readelf -d /opt/app/current",
+                ok(readelf_dynamic_linked_fixture()),
+            );
+        let mut section = NonRpmSoftwareSection {
+            items: Vec::new(),
+            env_files: Vec::new(),
+        };
+
+        scan_dirs(&exec, &mut section, true, true, &["/opt/app".to_string()]);
+
+        let paths: Vec<&str> = section.items.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, vec!["opt/app/current"]);
+        assert_eq!(section.items[0].method, "readelf (c/c++)");
+        assert!(
+            !exec
+                .command_log()
+                .iter()
+                .any(|c| c.contains("/opt/app/gone")),
+            "{:?}",
+            exec.command_log()
+        );
     }
 
     // ---- Test 6: test_strings_version_extraction ----
@@ -5667,6 +5824,8 @@ mod tests {
             .with_dir("/opt/app/real", vec!["mybin"])
             .with_dir("/opt/app/escape", vec!["leaked_bin"])
             .with_link("/opt/app/escape", "/usr/bin")
+            .with_file_bytes("/opt/app/real/mybin", ELF_HEAD)
+            .with_file_bytes("/usr/bin/leaked_bin", ELF_HEAD)
             // mybin is a regular file (read_dir fails), detected via `file -b`
             .with_command(
                 "file -b /opt/app/real/mybin",
@@ -5713,6 +5872,7 @@ mod tests {
             .with_dir("/opt/app", vec!["link"])
             .with_dir("/opt/app/link", vec!["goodbin"])
             .with_link("/opt/app/link", "/opt/app/real")
+            .with_file_bytes("/opt/app/real/goodbin", ELF_HEAD)
             .with_command(
                 "file -b /opt/app/link/goodbin",
                 ExecResult {

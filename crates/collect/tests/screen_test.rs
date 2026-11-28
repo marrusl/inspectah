@@ -8,7 +8,7 @@ use inspectah_core::machine_state::{
     KEYTAB_HEADER_LEN, ScreenBypass, Screened, ScreenedExecutor, refusal, validate,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::traits::executor::{ExecResult, Executor};
+use inspectah_core::traits::executor::{ExecResult, Executor, FILE_PREFIX_MAX};
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::completeness::SectionData;
@@ -491,6 +491,40 @@ fn the_walk_and_orphan_branches_withhold_members_once() {
     assert_snapshot_validates(section);
 }
 
+/// The prefix read refuses a withheld path and its hard link unopened,
+/// never opens a FIFO, and returns at most `FILE_PREFIX_MAX` bytes of an
+/// ordinary file however many are asked for.
+#[test]
+fn the_prefix_read_screens_and_is_capped() {
+    let exec = host_with_key()
+        .with_dir("/opt", vec!["app"])
+        .with_dir("/opt/app", vec!["k", "fifo", "big"])
+        .with_hard_link("/opt/app/k", "/etc/pki/tls/private/server.key")
+        .with_special_file("/opt/app/fifo")
+        .with_file("/opt/app/big", &"x".repeat(4096));
+    let gate = ScreenedExecutor::new(&exec);
+
+    for path in ["/etc/pki/tls/private/server.key", "/opt/app/k"] {
+        let err = gate
+            .read_file_prefix(Path::new(path), 4)
+            .expect_err("withheld");
+        assert_eq!(
+            refusal(&err),
+            Some(MachineStateMember::PrivateKeyFile),
+            "{path}"
+        );
+        assert!(!exec.was_read(path), "{path}");
+    }
+    assert!(
+        gate.read_file_prefix(Path::new("/opt/app/fifo"), 4)
+            .is_err()
+    );
+    let head = gate
+        .read_file_prefix(Path::new("/opt/app/big"), 4096)
+        .expect("an ordinary file");
+    assert_eq!(head.len(), FILE_PREFIX_MAX);
+}
+
 /// Collect case 31, the collect half: a hard link in `/opt` to a private
 /// key is a withheld unmanaged row, in no `items` entry; its neighbour is
 /// an item.
@@ -875,6 +909,10 @@ impl Executor for RootedHost {
 
     fn read_file(&self, path: &Path) -> std::io::Result<String> {
         std::fs::read_to_string(self.on_disk(path))
+    }
+
+    fn read_file_prefix(&self, _path: &Path, _n: usize) -> std::io::Result<Vec<u8>> {
+        unimplemented!("the inventory does not read a file prefix")
     }
 
     fn file_exists(&self, path: &Path) -> bool {
