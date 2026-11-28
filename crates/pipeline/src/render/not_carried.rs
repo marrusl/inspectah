@@ -140,10 +140,10 @@ pub enum AutoCarriage {
 /// guard lives here and nowhere else.
 ///
 /// An upload counts only when `uploads`, the uploads this export proved,
-/// holds it ([`PackageRoute::Upload`]); the scan and a fleet pass an empty
-/// map. The package's `uploaded` flag is not read: refine sets it when it
-/// stages a file, and the export renders a FIXME, not an install, for one
-/// it cannot prove.
+/// holds it ([`PackageRoute::Upload`]); the scan and the fleet merge pass
+/// an empty map. The package's `uploaded` flag is not read: refine sets it
+/// when it stages a file, and the export renders a FIXME, not an install,
+/// for one it cannot prove.
 pub fn classify_auto_carriage(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
@@ -688,7 +688,12 @@ pub(crate) struct FleetDrops<'a> {
 impl<'a> FleetDrops<'a> {
     /// `None` for a single host, and for an aggregate that cannot prove a
     /// package absent.
-    pub(crate) fn of(snap: &'a InspectionSnapshot) -> Option<Self> {
+    ///
+    /// `uploads` are the uploads this export proved: an aggregate opened
+    /// in refine takes uploads as a single host does, and a proved one
+    /// installs its package and so its recorded closure. The fleet merge
+    /// itself stages none and passes an empty map.
+    pub(crate) fn of(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Option<Self> {
         snap.aggregate_meta.as_ref()?;
         let rpm = snap.rpm.as_ref()?;
         // `leaf_authority_hosts`, not `leaf_packages`: refine clears an
@@ -699,8 +704,7 @@ impl<'a> FleetDrops<'a> {
             .baseline_package_names
             .as_ref()
             .filter(|_| merge_filtered)?;
-        // A fleet merge stages no upload, so it proves none.
-        let repos = InstallRepos::of(snap, &VerifiedUploads::new());
+        let repos = InstallRepos::of(snap, uploads);
         if !every_installed_package_has_a_closure(rpm, &repos) {
             return None;
         }
@@ -730,8 +734,13 @@ impl<'a> FleetDrops<'a> {
 /// (`units.enabled_on_any_host`): the inventory keeps the state most hosts
 /// have, which a hostname order can tip. The merge keeps only the name, so
 /// `arch` and `source_repo` are empty.
-pub fn fleet_not_carried_packages(snap: &InspectionSnapshot) -> Vec<NotCarriedPackage> {
-    let Some(drops) = FleetDrops::of(snap) else {
+///
+/// `uploads` are the uploads this export proved ([`FleetDrops::of`]).
+pub fn fleet_not_carried_packages(
+    snap: &InspectionSnapshot,
+    uploads: &VerifiedUploads,
+) -> Vec<NotCarriedPackage> {
+    let Some(drops) = FleetDrops::of(snap, uploads) else {
         return Vec::new();
     };
     let mut list: Vec<NotCarriedPackage> = enabled_units_by_owner(snap)
@@ -758,7 +767,7 @@ pub fn export_not_carried_packages(
     uploads: &VerifiedUploads,
 ) -> Vec<NotCarriedPackage> {
     if snap.aggregate_meta.is_some() {
-        fleet_not_carried_packages(snap)
+        fleet_not_carried_packages(snap, uploads)
     } else {
         not_carried_packages(snap, uploads)
     }
@@ -1730,7 +1739,7 @@ mod tests {
             .as_mut()
             .expect("rpm section")
             .baseline_package_names = None;
-        assert!(fleet_not_carried_packages(&no_baseline).is_empty());
+        assert!(fleet_not_carried_packages(&no_baseline, &Default::default()).is_empty());
 
         let mut no_authority = fleet();
         no_authority
@@ -1738,11 +1747,11 @@ mod tests {
             .as_mut()
             .expect("rpm section")
             .leaf_authority_hosts = Some(0);
-        assert!(fleet_not_carried_packages(&no_authority).is_empty());
+        assert!(fleet_not_carried_packages(&no_authority, &Default::default()).is_empty());
 
         let mut single = fleet();
         single.aggregate_meta = None;
-        assert!(fleet_not_carried_packages(&single).is_empty());
+        assert!(fleet_not_carried_packages(&single, &Default::default()).is_empty());
     }
 
     /// `app`, a package only some hosts have, is kept but left out, so

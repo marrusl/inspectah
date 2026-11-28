@@ -72,8 +72,8 @@ pub enum PackageRoute<'a> {
 /// refine's demotion annotation does not change it. A cached RPM is not an operator decision, so
 /// it does not outrank the disabled repo. `repos` is the export's
 /// [`InstallRepos`], built once from the same snapshot and the same proved
-/// uploads; a path with none, the scan tarball, a fleet or refine before
-/// any upload, builds it with an empty map. The package's `uploaded` flag
+/// uploads; a path with none, the scan tarball, the fleet merge or refine
+/// before any upload, builds it with an empty map. The package's `uploaded` flag
 /// plays no part: it deserializes from the snapshot and proves nothing.
 pub fn route_for<'a>(
     rpm: &RpmSection,

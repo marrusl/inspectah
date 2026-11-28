@@ -760,7 +760,8 @@ struct Decisions {
 impl OwnershipPlan {
     /// Resolve the render's include set into the plan. `uploads` are the
     /// uploads the export proved, which decide what installs from one
-    /// ([`effective_var_backing`]); the scan and a fleet pass an empty map.
+    /// ([`effective_var_backing`]); the scan and the fleet merge pass an
+    /// empty map.
     pub fn from_snapshot(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Self {
         let mut resolver = Resolver::new(snap, uploads);
         let mut plan = Self::default();

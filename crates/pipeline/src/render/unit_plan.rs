@@ -3247,8 +3247,8 @@ impl<'a> Presence<'a> {
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
                 .collect(),
             fleet: snap.aggregate_meta.is_some().then(|| FleetPresence {
-                drops: FleetDrops::of(snap),
-                not_carried: fleet_not_carried_packages(snap)
+                drops: FleetDrops::of(snap, uploads),
+                not_carried: fleet_not_carried_packages(snap, uploads)
                     .into_iter()
                     .map(|pkg| pkg.name)
                     .collect(),

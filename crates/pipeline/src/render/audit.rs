@@ -134,7 +134,7 @@ fn collect_group_advisories(snap: &InspectionSnapshot, group: SectionGroup) -> V
 /// Render the audit report markdown from a snapshot.
 ///
 /// `uploads` are the uploads the export proved, which decide what installs
-/// from one; the scan and a fleet pass an empty map.
+/// from one; the scan and the fleet merge pass an empty map.
 pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> String {
     let mut lines = Vec::new();
 

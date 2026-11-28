@@ -2141,3 +2141,77 @@ fn the_decisions_view_and_the_export_agree_about_an_unproved_upload() {
         assert_eq!(exported_listed, !proved, "{what}: the export\n{cf}");
     }
 }
+
+/// [`repoless_leaf_with_a_dependency`] as a fleet merge leaves it: the
+/// dependency is not a leaf on any host, so the merge dropped it from
+/// `packages_added`, and only `epel-release`'s recorded closure, the
+/// baseline and the leaf authority say what the export installs.
+fn aggregate_repoless_leaf_with_a_dependency() -> InspectionSnapshot {
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+    let mut snap = repoless_leaf_with_a_dependency();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "fleet".into(),
+        host_count: 2,
+        hostnames: vec!["a".into(), "b".into()],
+        merged_at: "2026-11-28T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+    });
+    let rpm = snap.rpm.as_mut().unwrap();
+    rpm.packages_added.retain(|p| p.name != DEP);
+    rpm.auto_packages = None;
+    rpm.dep_closures = Some(
+        [(CANONICAL.to_string(), vec![format!("{DEP}.noarch")])]
+            .into_iter()
+            .collect(),
+    );
+    rpm.leaf_authority_hosts = Some(2);
+    rpm.leaf_total_hosts = Some(2);
+    snap.units.as_mut().unwrap().enabled_on_any_host =
+        vec![DEP_UNIT.to_owned().try_into().unwrap()];
+    snap
+}
+
+/// An aggregate refine session reads the uploads it proved as a single
+/// host does. Proved, the upload installs `epel-release`, whose closure
+/// brings the dependency the merge dropped: the unit keeps its command in
+/// the export and the view, and the dependency is not listed as not
+/// carried. Unproved, the upload installs nothing, so both omit the unit
+/// and the export lists the dependency.
+#[test]
+fn an_aggregate_counts_a_proved_upload_among_what_it_installs() {
+    // `(case, the upload is proved)`.
+    for (what, proved) in [("unproved", false), ("proved", true)] {
+        let mut h = Harness::with_snapshot(aggregate_repoless_leaf_with_a_dependency());
+        if proved {
+            h.upload(EXACT_RPM, b"exact").unwrap();
+        } else {
+            let outside = h.tmp.path().join("outside");
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join(EXACT_RPM), b"sentinel").unwrap();
+            h.claim_upload(&outside.join(EXACT_RPM), None);
+        }
+        h.include_all();
+        assert!(h.entry("epel-release").uploaded, "{what}: the flag is set");
+
+        let decisions = h.session.decisions();
+        let row = decisions
+            .unit_states
+            .iter()
+            .find(|row| row.unit.as_str() == DEP_UNIT)
+            .expect("the unit has a row");
+
+        let (out, _) = h.export(None);
+        let cf = containerfile(&out);
+        let omitted = cf.contains(&format!("# Omitted: {DEP_UNIT}"));
+        let commanded = active_lines(&cf).iter().any(|l| l.contains(DEP_UNIT));
+        let exported_listed = cf
+            .lines()
+            .any(|l| l == format!("#   {DEP} ({DEP_UNIT} was enabled)"));
+
+        assert_eq!(row.declined.is_some(), !proved, "{what}: the view\n{cf}");
+        assert_eq!(omitted, !proved, "{what}: the export\n{cf}");
+        assert_eq!(commanded, proved, "{what}: the export\n{cf}");
+        assert_eq!(exported_listed, !proved, "{what}: the export\n{cf}");
+    }
+}

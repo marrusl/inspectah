@@ -28,8 +28,10 @@ refine's `prove_staged_uploads`, and `InstallRepos` carries it, so
 `route_for` returns `PackageRoute::Upload` only for a proved one. Every
 predicate reads the route, never the flag: a `Repoless` route installs
 only `repoless_cached && !uploaded` (what `plan_repoless` installs). The
-scan, a fleet and anything outside an export build `InstallRepos` with an
-empty map. Each entry point that asks what the image installs
+scan, the fleet merge and anything outside an export build `InstallRepos`
+with an empty map. An aggregate opened in refine takes uploads as a single
+host does, so `FleetDrops::of` and `fleet_not_carried_packages` take the
+proved set too. Each entry point that asks what the image installs
 (`plan_units`, `effective_var_backing`, `not_carried_packages`,
 `not_carried_notice`, `OwnershipPlan::from_snapshot`, `render_audit`,
 the refine projections) takes the uploads; refine's view and export pass
@@ -364,8 +366,12 @@ includes in refine as much as a universal leaf. It needs a baseline
 when it opens an aggregate, and a `dep_closures` entry for every package
 the export installs (`every_installed_package_has_a_closure`). Without
 one, what that package pulls in is unknown, so `FleetDrops::of` is
-`None` and every unit emits. A `leaf_dep_tree` entry does not count: it
-leaves out a dependency the host also user-installed.
+`None` and every unit emits. A package refine installs from a proved
+upload is one of those, its closure included: building `FleetDrops` with
+no uploads read an aggregate session's upload as installing nothing, so
+its dependency was listed as not carried and its unit omitted
+(`an_aggregate_counts_a_proved_upload_among_what_it_installs`). A
+`leaf_dep_tree` entry does not count: it leaves out a dependency the host also user-installed.
 `fleet_not_carried_packages` names the dropped owners of enabled units.
 On a fleet, as on one host, only a named package is certain; see
 `service-omission-model.md`.

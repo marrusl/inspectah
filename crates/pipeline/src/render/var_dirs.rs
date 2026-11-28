@@ -95,7 +95,8 @@ pub struct VarDirOutcome {
 /// Reconcile every `/var` directory's verdict against what the export
 /// carries, in `storage.var_directories` order. `uploads` are the uploads
 /// the export proved, which decide what installs from one
-/// ([`export_install_set`]); the scan and a fleet pass an empty map.
+/// ([`export_install_set`]); the scan and the fleet merge pass an empty
+/// map.
 pub fn effective_var_backing(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
