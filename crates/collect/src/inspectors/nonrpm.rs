@@ -488,20 +488,23 @@ fn extract_semver(text: &str) -> Option<String> {
     None
 }
 
-/// Whether `path` resolves to a regular file that starts with the ELF
-/// magic number. The walk asks this before it spawns `readelf` or `file`,
-/// which on a tree of scripts, licences and message catalogues would
-/// otherwise cost two processes per file. A link is followed, as
-/// `readelf` follows it. Anything else (a FIFO or device, a dangling
-/// link, an unreadable or short file, a machine-state file the gate
-/// refuses) is not an ELF file and is skipped without a warning, as
-/// `readelf` failing on it was. The stat first keeps what is a FIFO or
-/// device at walk time from being opened at all; `file_magic` checks the
-/// file it opens.
-fn has_elf_magic(exec: &dyn Executor, path: &str) -> bool {
+/// Whether `path` resolves to a regular file whose magic number says
+/// `readelf` can read it: an ELF file, or an `ar` archive such as a
+/// static library of ELF objects. The walk asks this before it spawns
+/// `readelf` or `file`, which on a tree of scripts, licences and message
+/// catalogues would otherwise cost two processes per file. A link is
+/// followed, as `readelf` follows it. Anything else (a FIFO or device, a
+/// dangling link, an unreadable or short file, a machine-state file the
+/// gate refuses) is skipped without a warning, as `readelf` failing on
+/// it was. The stat first keeps what is a FIFO or device at walk time
+/// from being opened at all; `file_magic` checks the file it opens.
+fn readelf_can_read(exec: &dyn Executor, path: &str) -> bool {
     let path = Path::new(path);
     exec.file_metadata(path).is_ok_and(|m| m.is_regular())
-        && matches!(exec.file_magic(path), Ok(FileMagic::Elf))
+        && matches!(
+            exec.file_magic(path),
+            Ok(FileMagic::Elf | FileMagic::ArArchive)
+        )
 }
 
 /// Check if a file is an ELF binary using the `file` command.
@@ -573,8 +576,9 @@ fn walk_for_elf_binaries(
             continue;
         }
 
-        // Every check below spawns a process, so only an ELF file gets one.
-        if !has_elf_magic(exec, &child) {
+        // Every check below spawns a process, so only a file readelf can
+        // read gets one.
+        if !readelf_can_read(exec, &child) {
             continue;
         }
 
@@ -2967,6 +2971,49 @@ mod tests {
             ],
         );
         assert!(section.items[0].r#static);
+    }
+
+    /// A static library is an `ar` archive of ELF objects, which `readelf`
+    /// reads: the gate lets its magic number through, so the library keeps
+    /// its row, and a text file beside it still spawns nothing.
+    #[test]
+    fn elf_walk_classifies_a_static_library() {
+        let exec = MockExecutor::new()
+            .with_dir("/opt/vendor", vec!["lib"])
+            .with_dir("/opt/vendor/lib", vec!["libvendor.a", "README"])
+            .with_file_bytes("/opt/vendor/lib/libvendor.a", b"!<arch>\n/               0")
+            .with_file("/opt/vendor/lib/README", "Vendor SDK\n")
+            .with_command(
+                "readelf -S /opt/vendor/lib/libvendor.a",
+                ok(readelf_c_fixture()),
+            );
+        let mut section = NonRpmSoftwareSection {
+            items: Vec::new(),
+            env_files: Vec::new(),
+        };
+
+        scan_dirs(
+            &exec,
+            &mut section,
+            true,
+            true,
+            &["/opt/vendor".to_string()],
+        );
+
+        let found: Vec<(&str, &str)> = section
+            .items
+            .iter()
+            .map(|i| (i.path.as_str(), i.method.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            vec![("opt/vendor/lib/libvendor.a", "readelf (c/c++)")]
+        );
+        assert!(
+            !exec.command_log().iter().any(|c| c.contains("README")),
+            "{:?}",
+            exec.command_log()
+        );
     }
 
     /// A link to an ELF file is classified as before, under the link's
