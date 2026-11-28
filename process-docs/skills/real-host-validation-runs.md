@@ -2451,6 +2451,39 @@ root ssh. Drives [machine-state-class](machine-state-class.md#notices).
 - The package-mode guest itself has both NVMe files, unowned and equal
   to its DMI uuid, with nvme-cli not installed.
 
+### Measured, 2026-11-28: the ELF walk's magic-number gate
+
+On `rhel10` (RHEL 10.2 aarch64), reverted, with `binutils`, `strace` and
+`file` installed. Tree: `/usr/share/doc` and `/usr/lib64/python3*` copied
+under `/opt/bulk`, `ls` and `tar` copied to `/opt/bulk/bin`, and an empty
+`python3 -m venv /opt/venv`: 5,113 regular files under `/opt`, 92 of them
+ELF. Binaries `4df6e535` (main) and `9e0fd467` (the gate), each run as:
+
+```
+sudo strace -f -qq -e trace=execve -e signal=none -o trace-<b>.txt \
+  ./inspectah-<b> scan --inspect-only --yes --include-unmanaged \
+  --progress flat -v -o out-<b>
+```
+
+| | main | gate |
+|---|---|---|
+| execve, whole scan | 16,144 | 10,303 |
+| `readelf -S` | 2,916 | 96 |
+| `file -b` from the ELF walk | 2,820 | 0 |
+| Non-RPM step, unstraced | 10.6 s | 0.1 s |
+| Whole scan, unstraced, image cached | 40.5 s | 29.9 s |
+
+Both snapshots hold the same 96 `readelf (c/c++)` items, identical in
+path, language, linkage, shared libraries and version. The remaining
+1,850 `file -b` calls, and the `rpm`, `stat`, `test` and `sha256sum`
+calls, come from the `--include-unmanaged` walk, which this gate does
+not touch. Three of the 96 items are the venv's `bin/python*` links,
+which the walk follows to `/usr/bin/python3`.
+
+Step timings come from piping `--progress flat` through a loop that
+prefixes each line with `date +%s%N`: flat mode prints a step's lines
+when it ends, so the gap before them is the step's duration.
+
 ## A redaction test that checks for the secret proves nothing about the file
 
 The auth scrubber doubled the quotes around every URL it rewrote, so a
