@@ -24,6 +24,45 @@ Generated once with OpenSSL 4.1.0:
 ca.cnf for the CRL names an empty index.txt, a crlnumber file holding 01,
 default_md = sha256 and default_crl_days = 3650.
 
-Positives: pkcs8-ec.der, pkcs8-encrypted.der, pkcs1-rsa.der, sec1-ec.der
-(private keys) and keystore.p12, truststore.p12 (PKCS#12 archives).
+Added later, also with OpenSSL 4.1.0, the key kinds OpenSSL writes in its
+traditional form that are neither PKCS#8 nor two-prime PKCS#1:
+
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 \
+      -pkeyopt rsa_keygen_primes:3 -out rsa3.pem
+  openssl pkey -in rsa3.pem -traditional -outform DER \
+      -out pkcs1-rsa-multiprime.der
+  openssl genpkey -genparam -algorithm DSA -pkeyopt dsa_paramgen_bits:1024 \
+      -out dsaparam.pem
+  openssl genpkey -paramfile dsaparam.pem -out dsa.pem
+  openssl pkey -in dsa.pem -traditional -outform DER -out dsa-traditional.der
+
+Both pass `openssl pkey -inform DER -in <file> -check -noout`.
+
+Positives: pkcs8-ec.der, pkcs8-encrypted.der, pkcs1-rsa.der, sec1-ec.der,
+pkcs1-rsa-multiprime.der, dsa-traditional.der (private keys) and
+keystore.p12, truststore.p12 (PKCS#12 archives).
 Negatives: cert.der, crl.der, spki-ec.der.
+
+BER spellings. The tests build these from the files above rather than
+store them; each was written to a file with Python and checked to import
+with OpenSSL 4.1.0, keys with
+`openssl pkey -inform DER -in <file> -noout` (encrypted PKCS#8 with
+`openssl pkcs8 -inform DER -in <file> -passin pass:fixture -out /dev/null`)
+and archives with `openssl pkcs12 -in <file> -passin pass:fixture -noout`,
+which verifies the MAC. `content(f)` is the outer element's content.
+
+  indefinite outer      b"\x30\x80" + content(f) + b"\x00\x00"
+                        (each key, the multi-prime and DSA ones too; for
+                        pkcs8-ec.der that is b"\x30\x80" + f[3:] + b"\x00\x00")
+  high-tag SEQUENCE     b"\x3f\x10" + f[1:]            (each key, archive)
+  padded high tag       b"\x3f\x80\x10" + f[1:]        (each key, archive)
+  padded length         b"\x30\x85\x00" + len(content(f)).to_bytes(4)
+                        + content(f)    (each key, archive; for
+                        keystore.p12, b"\x30\x85\x00\x00\x00\x04\x14" + f[4:])
+  pkcs8-ec.der inside   an indefinite AlgorithmIdentifier; the private
+                        key OCTET STRING as a constructed 0x24 of two
+                        segments (10 bytes, then the rest), definite and
+                        indefinite; version INTEGER as b"\x1f\x02"
+  pkcs8-encrypted.der   indefinite outer and AlgorithmIdentifier, and the
+                        encrypted data as an indefinite constructed OCTET
+                        STRING of two segments (16 bytes, then the rest)

@@ -1762,6 +1762,46 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
             include_bytes!("../../core/testdata/der-credentials/truststore.p12").to_vec(),
             M::Pkcs12Archive,
         ),
+        (
+            "/opt/certs/dsa.key",
+            include_bytes!("../../core/testdata/der-credentials/dsa-traditional.der").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/rsa3.key",
+            include_bytes!("../../core/testdata/der-credentials/pkcs1-rsa-multiprime.der").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        // BER spellings OpenSSL imports: an indefinite outer length, a
+        // high-tag SEQUENCE and a length padded with zero octets.
+        (
+            "/opt/certs/client.bin",
+            [
+                &[0x30, 0x80][..],
+                &include_bytes!("../../core/testdata/der-credentials/pkcs8-ec.der")[3..],
+                &[0, 0],
+            ]
+            .concat(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/alias.p12",
+            [
+                &[0x3f, 0x10][..],
+                &include_bytes!("../../core/testdata/der-credentials/truststore.p12")[1..],
+            ]
+            .concat(),
+            M::Pkcs12Archive,
+        ),
+        (
+            "/opt/certs/padded.p12",
+            [
+                &[0x30, 0x85, 0x00, 0x00, 0x00, 0x04, 0x14][..],
+                &include_bytes!("../../core/testdata/der-credentials/keystore.p12")[4..],
+            ]
+            .concat(),
+            M::Pkcs12Archive,
+        ),
     ];
     let mut elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
     elf.extend_from_slice(include_bytes!(

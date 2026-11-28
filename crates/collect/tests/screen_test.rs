@@ -61,6 +61,15 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
         .with_file_bytes("/etc/myapp/client.der", DER_KEY)
         .with_file_bytes("/etc/myapp/trust.p12", TRUSTSTORE)
         .with_file_bytes("/etc/myapp/ca.der", DER_CERT)
+        .with_file_bytes(
+            "/etc/myapp/alias.der",
+            &[&[0x3f, 0x10], &DER_KEY[1..]].concat(),
+        )
+        .with_file_bytes(
+            "/etc/myapp/alias.p12",
+            &[&[0x3f, 0x80, 0x10], &TRUSTSTORE[1..]].concat(),
+        )
+        .with_file_bytes("/etc/myapp/dsa.der", DSA_KEY)
         .with_file("/etc/hostname", "host1\n")
         .with_file("/etc/app.conf", "listen = 1\n");
     let gate = ScreenedExecutor::new(&exec);
@@ -76,6 +85,11 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
         ("/opt/app/creds.pem", MachineStateMember::PrivateKeyFile),
         ("/etc/myapp/client.der", MachineStateMember::PrivateKeyFile),
         ("/etc/myapp/trust.p12", MachineStateMember::Pkcs12Archive),
+        // A SEQUENCE tag in the multi-byte form OpenSSL reads, which the
+        // sniff must pass to the classifier as it does `0x30`.
+        ("/etc/myapp/alias.der", MachineStateMember::PrivateKeyFile),
+        ("/etc/myapp/alias.p12", MachineStateMember::Pkcs12Archive),
+        ("/etc/myapp/dsa.der", MachineStateMember::PrivateKeyFile),
     ];
     for (path, member) in cases {
         let err = gate.read_file(Path::new(path)).expect_err(path);
@@ -127,9 +141,11 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
     );
 }
 
-/// A DER PKCS#8 key, a truststore-only PKCS#12 archive and a DER
-/// certificate, generated with OpenSSL as their directory records.
+/// A DER PKCS#8 key, a truststore-only PKCS#12 archive, a traditional
+/// DSA key and a DER certificate, generated with OpenSSL as their
+/// directory records.
 const DER_KEY: &[u8] = include_bytes!("../../core/testdata/der-credentials/pkcs8-ec.der");
+const DSA_KEY: &[u8] = include_bytes!("../../core/testdata/der-credentials/dsa-traditional.der");
 const TRUSTSTORE: &[u8] = include_bytes!("../../core/testdata/der-credentials/truststore.p12");
 const DER_CERT: &[u8] = include_bytes!("../../core/testdata/der-credentials/cert.der");
 
