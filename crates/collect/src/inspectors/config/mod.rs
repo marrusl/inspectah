@@ -310,18 +310,6 @@ impl Inspector for ConfigInspector {
                 // /etc walk failed for other reasons — continue with what we have
             }
         }
-        // The walk enters no directory link, so nothing behind one is
-        // carried under the link's name: say so for each link no package
-        // ships, since the image then lacks it.
-        warnings.extend(
-            links
-                .iter()
-                .filter(|link| {
-                    !rpm_state.is_rpm_owned(Path::new(&link.path))
-                        && !is_excluded_unowned_path(&link.path)
-                })
-                .map(directory_link_warning),
-        );
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::WalkingFilesystem,
@@ -353,6 +341,28 @@ impl Inspector for ConfigInspector {
                 }
             }
         }
+
+        // The walk enters no directory link, so nothing behind one is
+        // carried under the link's name. A link out of /etc always gets a
+        // notice: nothing behind it is carried, whoever ships the link. A
+        // link inside /etc gets one when no package ships it, since the
+        // image then lacks it, saying how much of it was carried.
+        warnings.extend(links.iter().filter_map(|link| {
+            if !is_inside_etc(&link.target) {
+                return Some(directory_link_warning(link, None));
+            }
+            if rpm_state.is_rpm_owned(Path::new(&link.path)) || is_excluded_unowned_path(&link.path)
+            {
+                return None;
+            }
+            let below = format!("{}/", link.target);
+            let carried = collector
+                .files()
+                .iter()
+                .filter(|f| f.path.starts_with(&below) && f.disposition.is_included())
+                .count();
+            Some(directory_link_warning(link, Some(carried)))
+        }));
 
         let (section, degraded_reasons) = collector.into_parts();
 
@@ -595,17 +605,29 @@ fn refused_path_warning(path: &str, refusal: &admit::Refusal) -> Warning {
     }
 }
 
-/// The scan warning for a directory link the walk did not enter.
-fn directory_link_warning(link: &DirectoryLink) -> Warning {
+/// Whether `path` is `/etc` or below it.
+fn is_inside_etc(path: &str) -> bool {
+    path == ETC_DIR || path.starts_with(&format!("{ETC_DIR}/"))
+}
+
+/// The scan warning for a directory link the walk did not enter: for a
+/// link inside `/etc`, `carried` is how many included entries the section
+/// holds under its target; `None` for a link out of `/etc`.
+fn directory_link_warning(link: &DirectoryLink, carried: Option<usize>) -> Warning {
     let (path, target) = (&link.path, &link.target);
-    let inside = target == ETC_DIR || target.starts_with(&format!("{ETC_DIR}/"));
-    let message = if inside {
-        format!(
-            "{path} is a link to {target}: its files are carried there, and the link is \
-             not. Recreate it in the image if it is needed."
-        )
-    } else {
-        format!("{path} is a link to {target}, outside /etc: the files behind it are not carried.")
+    let message = match carried {
+        None => format!(
+            "{path} is a link to {target}, outside /etc: the files behind it are not carried."
+        ),
+        Some(0) => format!(
+            "{path} is a link to {target}: no file under it is carried, and neither is the link."
+        ),
+        Some(n) => format!(
+            "{path} is a link to {target}: {n} {} under it {} carried at {target}, and the link \
+             is not. Recreate it in the image if it is needed.",
+            if n == 1 { "file" } else { "files" },
+            if n == 1 { "is" } else { "are" },
+        ),
     };
     Warning {
         inspector: "config".into(),

@@ -78,9 +78,19 @@ impl<'e> ConfigCollector<'e> {
         &mut self.degraded
     }
 
-    /// Whether a path is already in the section, under either list.
+    /// Whether a path is already in the section, under either list, by
+    /// its real path.
     pub fn contains(&self, path: &str) -> bool {
-        self.seen.contains(&key(path))
+        self.seen.contains(&key(&self.real_path(path)))
+    }
+
+    /// Where `path` is once the directories above it are resolved: an
+    /// entry is recorded only there, never under a directory link above
+    /// it, whichever branch found it, so the export never stages a
+    /// directory where the image may hold the link. A path [`admit::locate`]
+    /// refuses keeps its spelling; every branch refuses those first.
+    fn real_path(&self, path: &str) -> String {
+        admit::locate(self.exec, path).map_or_else(|_| path.to_string(), |l| l.physical)
     }
 
     /// The ordinary or class entry recorded at `path`, to change its
@@ -116,10 +126,13 @@ impl<'e> ConfigCollector<'e> {
         &mut self,
         c: Candidate<'_>,
     ) -> Result<Option<&mut ConfigFileEntry>, admit::Unreadable> {
+        let requested = c.path;
+        let real = self.real_path(requested);
+        let c = Candidate { path: &real, ..c };
         if self.contains(c.path) {
             return Ok(None);
         }
-        if let Some(member) = self.withheld_by_screen(&c) {
+        if let Some(member) = self.withheld_by_screen(&c, requested) {
             self.withhold(&c, member);
             return Ok(None);
         }
@@ -165,10 +178,13 @@ impl<'e> ConfigCollector<'e> {
     /// withheld member is a withheld row, and a carriable member, having
     /// no content here, is withheld as well.
     pub fn admit_advisory(&mut self, c: Candidate<'_>, disposition: FindingKind) {
+        let requested = c.path;
+        let real = self.real_path(requested);
+        let c = Candidate { path: &real, ..c };
         if self.contains(c.path) {
             return;
         }
-        if let Some(member) = self.withheld_by_screen(&c) {
+        if let Some(member) = self.withheld_by_screen(&c, requested) {
             self.withhold(&c, member);
             return;
         }
@@ -186,10 +202,11 @@ impl<'e> ConfigCollector<'e> {
         (self.section, self.degraded)
     }
 
-    /// The withheld member either spelling of the candidate is, by path,
-    /// resolved path or inode.
-    fn withheld_by_screen(&self, c: &Candidate<'_>) -> Option<MachineStateMember> {
-        [c.path, c.read]
+    /// The withheld member any spelling of the candidate is, by path,
+    /// resolved path or inode: its real path, the path it is read from,
+    /// and the spelling the branch asked for.
+    fn withheld_by_screen(&self, c: &Candidate<'_>, requested: &str) -> Option<MachineStateMember> {
+        [c.path, c.read, requested]
             .into_iter()
             .find_map(|p| match self.exec.screen(p) {
                 Screened::Withheld(member) => Some(member),

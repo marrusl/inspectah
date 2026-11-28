@@ -272,8 +272,9 @@ fn t20_unmanaged_symlinks() {
     assert_eq!(paths, expected);
 }
 
-/// A config file read through an `/etc` directory link records the link's
-/// path as a directory, with what the link resolves to.
+/// A packaged config file listed beneath an `/etc` directory link is
+/// recorded at its real path, with the real directory above it, and
+/// nothing is recorded at the link's path.
 #[test]
 fn t21_directory_link_above_content() {
     let exec = host()
@@ -295,18 +296,25 @@ fn t21_directory_link_above_content() {
 
     let root_named = |mode| recorded(named("root", 0), named("named", NAMED_GID), mode);
     assert_eq!(
-        get(&paths, "/etc/named"),
+        get(&paths, "/etc/named.d"),
         &PathRecord::Directory {
             host: root_named(0o750),
             clamp: None
         }
     );
     assert_eq!(
-        get(&paths, "/etc/named/zone.conf"),
+        get(&paths, "/etc/named.d/zone.conf"),
         &PathRecord::File {
             host: root_named(0o640),
             clamp: None
         }
+    );
+    assert!(
+        !paths
+            .keys()
+            .any(|p| p.as_str() == "/etc/named" || p.as_str().starts_with("/etc/named/")),
+        "{:?}",
+        paths.keys()
     );
 }
 

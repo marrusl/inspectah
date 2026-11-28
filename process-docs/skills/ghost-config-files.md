@@ -195,10 +195,24 @@ walk, orphans, authselect's edited files) runs both:
   directory, wherever it points: a link inside `/etc` leads to a
   directory the walk reaches by its own name, and one out of `/etc` holds
   nothing the section carries. Each link goes to the walk's `links`
-  list instead, and the inspector names every link no package owns (and
-  no exclusion list covers) in a scan warning: inside `/etc`, "its files
-  are carried there, and the link is not. Recreate it in the image if it
-  is needed."; out of it, "the files behind it are not carried."
+  list instead, and the inspector names links in scan warnings, after
+  every branch has collected:
+  - a link out of `/etc` (a target that is not `/etc` or below it, so
+    `/etc-other` is outside), always, whoever ships it: "the files
+    behind it are not carried.";
+  - a link inside `/etc` that no package owns and no exclusion list
+    covers, with what was actually collected under its target: "N
+    file(s) under it are carried at <target>, and the link is not.
+    Recreate it in the image if it is needed.", or, when nothing was
+    (the target is excluded, `/etc/rpm/...`, or empty), "no file under
+    it is carried, and neither is the link."
+- **The collector records every entry at its real path,** whichever
+  branch found it (`ConfigCollector::real_path`, through
+  `admit::locate`): an `rpm -Va` row or a `%ghost` file rpm lists
+  beneath a directory link is recorded at the physical path, and
+  `contains` dedupes by it, so the walk's real spelling does not add a
+  second row. The machine-state screen still checks the requested
+  spelling as well as the real one and the read path.
 - **Why not both spellings.** The walk used to enter a link and carry
   each file under the link's name as well, so an application reading
   the alias found it. On RHEL 9.8 and 10.2 (measured 2026-11-27) that
@@ -208,9 +222,11 @@ walk, orphans, authselect's edited files) runs both:
   a directory holding only that file, losing `ca-bundle.crt` there. The
   cost of the rule: an administrator's own directory link
   (`/etc/httpd/conf.d -> ../httpd-live`) is not in the image, and
-  the warning names it. The config `COPY` is also preceded by a link
-  check over every directory it writes into, so a directory on the
-  source host that is a link in the base stops the build.
+  the warning names it. Every directory `COPY` of the staged tree (the
+  repository and GPG key directories before the packages, and each
+  config root) is also preceded by a link check over every directory it
+  writes into, so a directory on the source host that is a link in the
+  base stops the build before any `COPY` replaces it.
 - **Why `/etc/yum/vars` never doubled.** It is a link to `../dnf/vars`
   on both releases, but `/etc/yum/` is on `UNOWNED_EXCLUDE_PREFIX`, so
   the alias spelling was dropped by the exclusion list, not by any link

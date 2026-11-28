@@ -1106,14 +1106,20 @@ fn a_path_through_a_linked_directory_or_to_a_withheld_file_is_never_read() {
         }
     }
     for (path, member) in [
-        ("/etc/app/state/chrony.keys", "service_key"),
-        ("/etc/app/state/machine-id", "machine_id"),
+        ("/etc/chrony.keys", "service_key"),
+        ("/etc/machine-id", "machine_id"),
         ("/etc/app/app.conf", "service_key"),
         ("/etc/app/insights-id", "insights_state"),
     ] {
         assert!(entry(&snap, path).is_none(), "{path} is not a config entry");
         let row = withheld(&snap, path).unwrap_or_else(|| panic!("{path} is withheld"));
         assert_eq!(row.member.as_str(), member, "{path}");
+    }
+    // A packaged path beneath the directory link is recorded at its real
+    // path, above, and never under the link.
+    for path in ["/etc/app/state/chrony.keys", "/etc/app/state/machine-id"] {
+        assert!(entry(&snap, path).is_none(), "{path} is not a config entry");
+        assert!(withheld(&snap, path).is_none(), "{path} is no row");
     }
     for path in ["/etc/app/state/shadow", "/etc/app/data/token"] {
         assert!(entry(&snap, path).is_none(), "{path} is not a config entry");
@@ -1617,8 +1623,8 @@ fn config_under_a_linked_directory_is_carried_at_its_real_path_only() {
     assert_not_carried(&snap, "/etc/httpd/conf.d/site.conf");
     assert_link_notice(
         &snap,
-        "/etc/httpd/conf.d is a link to /etc/httpd-live: its files are carried there, \
-         and the link is not. Recreate it in the image if it is needed.",
+        "/etc/httpd/conf.d is a link to /etc/httpd-live: 1 file under it is carried at \
+         /etc/httpd-live, and the link is not. Recreate it in the image if it is needed.",
     );
 }
 
@@ -1675,6 +1681,101 @@ fn files_behind_a_link_out_of_etc_are_not_carried_and_named() {
     assert_link_notice(
         &snap,
         "/etc/app-data is a link to /srv/app-data, outside /etc: the files behind it are \
+         not carried.",
+    );
+}
+
+/// Packaged files rpm lists beneath a directory link: a modified one
+/// `rpm -Va` reports and a `%ghost` one, each listed only under the link's
+/// spelling. Each is carried once, at its real path, as the walk carries
+/// an unowned file, and never under the link.
+#[test]
+fn packaged_files_listed_beneath_a_link_are_carried_at_their_real_path() {
+    const MODIFIED: &str = "listen = 8443\n";
+    const GHOST: &str = "mode = live\n";
+    let snap = scan(
+        sssd_host()
+            .rpm_owned("/etc/app/live/app.conf", "app")
+            .rpm_va("S.5....T.", "/etc/app/live/app.conf")
+            .file("/etc/app-real/app.conf", MODIFIED)
+            .ghost("app", "g", "/etc/app/live/state.conf")
+            .file("/etc/app-real/state.conf", GHOST)
+            .link("/etc/app/live", "/etc/app-real")
+            .rpm_owned("/etc/app/live", "app"),
+    );
+    assert_staged_everywhere(&snap, "/etc/app-real/app.conf", MODIFIED);
+    assert_staged_everywhere(&snap, "/etc/app-real/state.conf", GHOST);
+    // The packaged branches found them first: one row each, theirs.
+    for path in ["/etc/app-real/app.conf", "/etc/app-real/state.conf"] {
+        let row = entry(&snap, path).expect("collected");
+        assert_eq!(row.kind, ConfigFileKind::RpmOwnedModified, "{path}");
+        assert_eq!(row.package.as_deref(), Some("app"), "{path}");
+    }
+    assert_not_carried(&snap, "/etc/app/live/app.conf");
+    assert_not_carried(&snap, "/etc/app/live/state.conf");
+    let ownership = snap.ownership.as_ref().expect("ownership");
+    assert!(
+        !ownership
+            .paths
+            .keys()
+            .any(|p| p.as_str().starts_with("/etc/app/live")),
+        "{:?}",
+        ownership.paths.keys().collect::<Vec<_>>()
+    );
+}
+
+/// The same link out of `/etc`, shipped by a package: package ownership
+/// does not put the files behind it in the image, so the scan still
+/// names it.
+#[test]
+fn a_package_link_out_of_etc_is_named_too() {
+    let snap = scan(
+        sssd_host()
+            .file("/srv/app-data/app.conf", "data = 1\n")
+            .link("/etc/app-data", "/srv/app-data")
+            .rpm_owned("/etc/app-data", "app"),
+    );
+    assert_not_carried(&snap, "/etc/app-data/app.conf");
+    assert_link_notice(
+        &snap,
+        "/etc/app-data is a link to /srv/app-data, outside /etc: the files behind it are \
+         not carried.",
+    );
+}
+
+/// `/etc/app-live -> /etc/rpm/app`: the target is inside `/etc` but on
+/// the walk's exclusion list, so nothing behind the link is carried, and
+/// the notice says so instead of promising the files are carried at the
+/// target.
+#[test]
+fn a_link_to_an_excluded_directory_says_nothing_is_carried() {
+    let snap = scan(
+        sssd_host()
+            .file("/etc/rpm/app/macros.app", "%app_dir /opt/app\n")
+            .link("/etc/app-live", "/etc/rpm/app"),
+    );
+    assert_not_carried(&snap, "/etc/rpm/app/macros.app");
+    assert_not_carried(&snap, "/etc/app-live/macros.app");
+    assert_link_notice(
+        &snap,
+        "/etc/app-live is a link to /etc/rpm/app: no file under it is carried, and \
+         neither is the link.",
+    );
+}
+
+/// `/etc/app-other -> /etc-other/app`: a target whose name only starts
+/// with `/etc` is outside it, so the outside notice applies.
+#[test]
+fn a_link_to_a_sibling_of_etc_is_outside_it() {
+    let snap = scan(
+        sssd_host()
+            .file("/etc-other/app/app.conf", "data = 1\n")
+            .link("/etc/app-other", "/etc-other/app"),
+    );
+    assert_not_carried(&snap, "/etc/app-other/app.conf");
+    assert_link_notice(
+        &snap,
+        "/etc/app-other is a link to /etc-other/app, outside /etc: the files behind it are \
          not carried.",
     );
 }
