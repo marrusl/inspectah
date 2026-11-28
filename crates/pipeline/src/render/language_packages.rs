@@ -4,6 +4,7 @@
 //! language environment items. High-confidence items render as active
 //! instructions; medium-confidence renders commented-out.
 
+use std::ops::Range;
 use std::path::Path;
 
 use inspectah_core::redaction::{ScrubOutcome, UnscrubbedLine, ValueSyntax, value_span_after_key};
@@ -710,6 +711,9 @@ pub fn is_redaction_active(snap: &InspectionSnapshot) -> bool {
     )
 }
 
+/// What [`scrub_url_auth`] writes in place of a URL's user information.
+const URL_AUTH_PLACEHOLDER: &str = "REDACTED";
+
 /// Characters that end the authority component of a URL, per RFC 3986:
 /// the path, query and fragment delimiters. An `@` after any of these
 /// belongs to the path or query, not to the userinfo.
@@ -720,8 +724,15 @@ const AUTHORITY_TERMINATORS: [char; 3] = ['/', '?', '#'];
 /// `://token@host` with `://REDACTED@host`, for each `://` in `text`: one
 /// argument can hold several URLs (`https://u:a@h1/,https://v:b@h2/`),
 /// and scrubbing only the first shipped the rest.
-pub(crate) fn scrub_url_auth(text: &str) -> String {
+///
+/// Also returns where each `REDACTED` was written, as byte ranges of the
+/// result, including one written over a user information that already
+/// read `REDACTED`: the URL pass that runs after this one skips exactly
+/// those, which no test of the text could tell apart from the host's own
+/// `REDACTED` user name.
+pub(crate) fn scrub_url_auth(text: &str) -> (String, Vec<Range<usize>>) {
     let mut out = String::with_capacity(text.len());
+    let mut written = Vec::new();
     let mut copied = 0;
     let mut search = 0;
     while let Some(found) = text[search..].find("://") {
@@ -738,27 +749,29 @@ pub(crate) fn scrub_url_auth(text: &str) -> String {
         let authority_end = rest.find(AUTHORITY_TERMINATORS).unwrap_or(rest.len());
         if let Some(at_pos) = rest[..authority_end].rfind('@') {
             out.push_str(&text[copied..authority_start]);
-            out.push_str("REDACTED");
+            written.push(out.len()..out.len() + URL_AUTH_PLACEHOLDER.len());
+            out.push_str(URL_AUTH_PLACEHOLDER);
             copied = authority_start + at_pos;
         }
         search = authority_start;
     }
     out.push_str(&text[copied..]);
-    out
+    (out, written)
 }
 
 /// What one line's scrubber decided about the line it was given.
 enum LineOutcome {
     /// Not a line this scrubber handles. No key matched.
     NotMine,
-    /// Handled. The rewritten line, which may be identical.
-    Rewritten(String),
+    /// Handled. The rewritten line, which may be identical, and where in
+    /// it [`scrub_url_auth`] wrote its placeholder.
+    Rewritten(String, Vec<Range<usize>>),
     /// A key matched and routed this line here, and the value that key
     /// names could not be located. The line is emitted with every URL on
     /// it scrubbed ([`located`]), and the caller has to say so: this is
     /// the state that used to pass in silence under a `FullyRedacted`
-    /// label.
-    Unlocatable(String, &'static str),
+    /// label. The ranges are as for `Rewritten`.
+    Unlocatable(String, Vec<Range<usize>>, &'static str),
 }
 
 /// Run a per-line scrubber over `content`, collecting the lines it was
@@ -770,19 +783,23 @@ enum LineOutcome {
 fn scrub_lines(content: &str, mut scrub: impl FnMut(&str) -> LineOutcome) -> ScrubOutcome {
     let mut out = String::with_capacity(content.len());
     let mut unscrubbed = Vec::new();
+    let mut written = Vec::new();
     let mut lines = content.lines().enumerate().peekable();
     while let Some((idx, line)) = lines.next() {
-        match scrub(line) {
-            LineOutcome::Rewritten(new_line) => out.push_str(&new_line),
-            LineOutcome::NotMine => out.push_str(line),
-            LineOutcome::Unlocatable(new_line, key) => {
+        let at = out.len();
+        let (new_line, spans) = match scrub(line) {
+            LineOutcome::Rewritten(new_line, spans) => (new_line, spans),
+            LineOutcome::NotMine => (line.to_owned(), Vec::new()),
+            LineOutcome::Unlocatable(new_line, spans, key) => {
                 unscrubbed.push(UnscrubbedLine {
                     line: idx as u32 + 1,
                     key: key.to_string(),
                 });
-                out.push_str(&new_line);
+                (new_line, spans)
             }
-        }
+        };
+        out.push_str(&new_line);
+        written.extend(spans.into_iter().map(|s| at + s.start..at + s.end));
         if lines.peek().is_some() {
             out.push('\n');
         }
@@ -793,25 +810,31 @@ fn scrub_lines(content: &str, mut scrub: impl FnMut(&str) -> LineOutcome) -> Scr
     ScrubOutcome {
         content: out,
         unscrubbed,
+        written,
     }
 }
 
 /// Rebuild `line` with the URLs in each of `spans` (in order, apart)
-/// scrubbed, leaving every other byte alone.
+/// scrubbed, leaving every other byte alone, and say where in the result
+/// [`scrub_url_auth`] wrote its placeholder.
 ///
 /// Every scrubber reconstructs through here rather than through
 /// `replace`, which rewrote every occurrence of the matched text on the
 /// line instead of the one it had located.
-fn scrub_spans(line: &str, spans: &[std::ops::Range<usize>]) -> String {
+fn scrub_spans(line: &str, spans: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
     let mut out = String::with_capacity(line.len());
+    let mut written = Vec::new();
     let mut copied = 0;
     for span in spans {
         out.push_str(&line[copied..span.start]);
-        out.push_str(&scrub_url_auth(&line[span.clone()]));
+        let (scrubbed, at) = scrub_url_auth(&line[span.clone()]);
+        let base = out.len();
+        written.extend(at.into_iter().map(|w| base + w.start..base + w.end));
+        out.push_str(&scrubbed);
         copied = span.end;
     }
     out.push_str(&line[copied..]);
-    out
+    (out, written)
 }
 
 /// What a scrubber that located `spans` on `line`, and could not locate
@@ -827,16 +850,21 @@ fn scrub_spans(line: &str, spans: &[std::ops::Range<usize>]) -> String {
 fn located(
     line: &str,
     routed: bool,
-    spans: &[std::ops::Range<usize>],
+    spans: &[Range<usize>],
     missed: Option<&'static str>,
 ) -> LineOutcome {
     if !routed {
         return LineOutcome::NotMine;
     }
-    let out = scrub_spans(line, spans);
+    let (out, written) = scrub_spans(line, spans);
     match missed {
-        Some(key) => LineOutcome::Unlocatable(scrub_url_auth(&out), key),
-        None => LineOutcome::Rewritten(out),
+        // The whole-line scrub rewrites every user information again,
+        // the located ones included, so its ranges are all of them.
+        Some(key) => {
+            let (out, written) = scrub_url_auth(&out);
+            LineOutcome::Unlocatable(out, written, key)
+        }
+        None => LineOutcome::Rewritten(out, written),
     }
 }
 
@@ -870,6 +898,7 @@ pub fn scrub_manifest_auth(filename: &str, content: &str) -> ScrubOutcome {
         _ => ScrubOutcome {
             content: content.to_string(),
             unscrubbed: Vec::new(),
+            written: Vec::new(),
         },
     }
 }
@@ -1088,12 +1117,8 @@ fn scrub_gemfile_lock_line(line: &str) -> LineOutcome {
     if spans.is_empty() {
         return LineOutcome::NotMine;
     }
-    let mut out = line.to_string();
-    for span in spans.into_iter().rev() {
-        let scrubbed = scrub_url_auth(&line[span.clone()]);
-        out.replace_range(span, &scrubbed);
-    }
-    LineOutcome::Rewritten(out)
+    let (out, written) = scrub_spans(line, &spans);
+    LineOutcome::Rewritten(out, written)
 }
 
 #[cfg(test)]

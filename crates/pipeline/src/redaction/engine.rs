@@ -1,6 +1,7 @@
 use inspectah_core::machine_state::CLOSED_KEY_MATERIAL_MIN;
 use inspectah_core::redaction::{
-    is_compose_file_name, scrub_compose_secrets, scrub_repo_credentials,
+    URL_USERINFO_PLACEHOLDER, is_compose_file_name, repo_credential_spans, scrub_compose_secrets,
+    scrub_repo_credentials,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::redaction::{
@@ -70,10 +71,28 @@ fn is_repo_file_path(path: &str) -> bool {
 /// `PATTERNS` has no rule for a password in an arbitrary URL's authority,
 /// so without this an ordinary redacted scan kept a repo's password in
 /// both snapshot copies and in the staged `.repo` file.
-fn scrub_repo_urls(text: &str, path: &str) -> Option<(String, RedactionFinding)> {
+///
+/// Also returns where in the result each placeholder was written,
+/// including one written over a user information that already read
+/// `REDACTED`, for the URL pass after it to skip
+/// ([`url_credential_edits`]).
+fn scrub_repo_urls(
+    text: &str,
+    path: &str,
+) -> Option<(String, Vec<Range<usize>>, RedactionFinding)> {
+    let spans = repo_credential_spans(text);
     let Cow::Owned(scrubbed) = scrub_repo_credentials(text) else {
         return None;
     };
+    // `scrub_repo_credentials` replaces exactly these spans, in order.
+    let mut written = Vec::with_capacity(spans.len());
+    let (mut copied, mut at) = (0, 0);
+    for span in &spans {
+        at += span.start - copied;
+        written.push(at..at + URL_USERINFO_PLACEHOLDER.len());
+        at += URL_USERINFO_PLACEHOLDER.len();
+        copied = span.end;
+    }
     let finding = RedactionFinding {
         path: path.to_string(),
         source: "repo_url_credential".into(),
@@ -88,7 +107,7 @@ fn scrub_repo_urls(text: &str, path: &str) -> Option<(String, RedactionFinding)>
         confidence: Some(Confidence::High),
         finding_kind: Some(FindingKind::Password),
     };
-    Some((scrubbed, finding))
+    Some((scrubbed, written, finding))
 }
 
 /// The sections `after`, a `.repo` file as redaction left it, still
@@ -172,6 +191,30 @@ static PROXY_PASSWORD_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("proxy_password line regex")
 });
 
+/// The bytes a URL user name with no password after it never holds, as
+/// the inside of a regex character class: the authority's end (`/`, `?`,
+/// `#`), `@`, whitespace, and the bytes that end a value around the URL.
+/// RFC 3986 allows none of `"`, `<`, `>`, `[`, `]`, `{`, `}`, `|`, `\`,
+/// `^` or a backquote in userinfo, so a name never holds them. It does
+/// allow `'`, `,` and `;`, which are excluded on purpose: they separate
+/// the values of shell, CSV and INI lines, and with no password to show
+/// where the userinfo is, `["https://host","alice@example.com"]` and
+/// `URL=https://host;CONTACT=alice@example.com` read as one user name
+/// that took the host and changed the destination. The cost is a user
+/// name that holds one of the three (`https://a,b@host`), which is left
+/// as written. The other punctuation userinfo holds (`%40`, `.`, `-`,
+/// `_`, `~`, `!`, `$`, `&`, `(`, `)`, `*`, `+`, `=`) stays part of the
+/// name.
+const USER_NAME_STOP: &str = r#"/?#@\s"'<>\[\]{}|\\^`,;"#;
+
+/// Where a network-path reference (`//user@host/path`, RFC 3986 § 4.2)
+/// is a value, as a regex group: the start of the text, after `=` and
+/// any spaces, after `:` and at least one space (YAML), or after a
+/// quote. A `//` anywhere else is a path (`/srv//data`) or a comment.
+/// The start of the text matches empty, which only the first line of a
+/// content may use ([`url_user_name_edits`]).
+const NETWORK_PATH_CONTEXT: &str = r#"(^|=[ \t]*|:[ \t]+|["'])"#;
+
 /// Compiled regex for a URL user name with no password: `://user@host`.
 /// Every user name is masked, whatever it looks like (Mark Russell,
 /// 2026-11-25): a test for "looks like a token" let short, dotted,
@@ -181,10 +224,37 @@ static PROXY_PASSWORD_LINE_RE: LazyLock<Regex> = LazyLock::new(|| {
 ///      authority, as [`PROXY_CRED_RE`]'s password does
 ///   3. `@` (delimiter before host)
 ///
-/// The user name holds no `/`, `?`, `#` or whitespace, so an `@` in a
-/// path or query (`https://host/a@b`) is never taken for userinfo.
+/// The user name holds none of [`USER_NAME_STOP`], so an `@` in a path
+/// or query (`https://host/a@b`) or in the next value is never taken for
+/// userinfo.
 static URL_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(://)([^:/?#@\s]+(?:@[^/?#@\s]*)*)(@)").expect("URL user name regex")
+    Regex::new(&format!(
+        r"(://)([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)(@)"
+    ))
+    .expect("URL user name regex")
+});
+
+/// Compiled regex for the user name of a network-path reference that is
+/// a value ([`NETWORK_PATH_CONTEXT`]) with no password after it:
+/// `url=//user@host/r`. Group 2 is the user name, read as
+/// [`URL_USER_NAME_RE`] reads one.
+static NETWORK_PATH_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"{NETWORK_PATH_CONTEXT}//([^:{USER_NAME_STOP}]+(?:@[^{USER_NAME_STOP}]*)*)@"
+    ))
+    .expect("network-path user name regex")
+});
+
+/// Compiled regex for a network-path reference that is a value, with a
+/// password: `url=//user:password@host/r`. Group 2 is the user name and
+/// group 3 the password, each bounded by [`USER_NAME_STOP`]: with no
+/// scheme to say the text is a URL, the value boundaries decide where
+/// its user information ends.
+static NETWORK_PATH_USER_INFO_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"{NETWORK_PATH_CONTEXT}//([^:{USER_NAME_STOP}]*):([^{USER_NAME_STOP}]*(?:@[^{USER_NAME_STOP}]*)*)@"
+    ))
+    .expect("network-path user information regex")
 });
 
 /// Compiled regex for a URL user name with a password after it:
@@ -197,18 +267,6 @@ static URL_USER_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
 static URL_USER_NAME_WITH_PASSWORD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(://)([^:/@\s]+)(:(?:[^/?#\s]*|[^@\s]*)@)")
         .expect("URL user name with password regex")
-});
-
-/// A user name another scrubber already wrote as its placeholder for the
-/// whole user information: [`URL_USERINFO_PLACEHOLDER`] (repo and
-/// manifest URLs), [`COMPOSE_REDACTED_MARKER`] or a `REDACTED_<KIND>_<N>`
-/// token. Masking it again would report that scrubber's credential twice
-/// and, on a second `redact`, flip the placeholder back and forth.
-///
-/// [`URL_USERINFO_PLACEHOLDER`]: inspectah_core::redaction::URL_USERINFO_PLACEHOLDER
-static USER_INFO_PLACEHOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:REDACTED|<REDACTED>|REDACTED_[A-Z0-9]+_[0-9]+)$")
-        .expect("user information placeholder regex")
 });
 
 /// A value that is one URL and nothing else: a scheme, `://` and no
@@ -1165,7 +1223,7 @@ fn kernel_cmdline_matches(cmdline: &str) -> Vec<(usize, EligibleMatch)> {
         // the URL maskers find it, and it is the argument's secret as a
         // pattern match is, which [`redact_kernel_cmdline`] widens to
         // the whole value and the kargs writer then leaves out.
-        for edit in url_credentials_in_line(arg.raw(), KERNEL_CMDLINE_PATH) {
+        for edit in url_credentials_in_line(arg.raw(), KERNEL_CMDLINE_PATH, false) {
             let span = raw.start + edit.range.start..raw.start + edit.range.end;
             matches.push((
                 generic,
@@ -1401,15 +1459,41 @@ fn apply_credential_edits<'a>(line: &'a str, edits: &[CredentialEdit]) -> Cow<'a
 /// `://user:password@` URL, and every `proxy_password=VALUE` value
 /// ([`merge_credential_edits`] decides their overlaps).
 fn proxy_credential_edits(line: &str, source_path: &str) -> Vec<CredentialEdit> {
-    let (passwords, key_values) = proxy_credential_parts(line, source_path);
+    let (passwords, key_values) = proxy_credential_parts(line, source_path, true);
     merge_credential_edits(line, passwords, key_values)
 }
 
+/// One edit per match of `re`, a network-path regex whose group 1 is
+/// [`NETWORK_PATH_CONTEXT`], replacing capture group `group` when it
+/// holds anything. The empty context, the start of `line`, counts only
+/// when `line` starts its content (`content_start`): an `//` comment
+/// line inside a file (`//alice@example.com wrote this`) is no value.
+fn network_path_edits(
+    re: &Regex,
+    line: &str,
+    content_start: bool,
+    group: usize,
+    finding: &RedactionFinding,
+) -> Vec<CredentialEdit> {
+    re.captures_iter(line)
+        .filter(|caps| content_start || caps.get(1).is_some_and(|c| !c.is_empty()))
+        .filter_map(|caps| caps.get(group))
+        .filter(|m| !m.is_empty())
+        .map(|m| CredentialEdit {
+            range: m.range(),
+            finding: finding.clone(),
+        })
+        .collect()
+}
+
 /// The URL passwords and the `proxy_password=` values in `line`, apart,
-/// each in order.
+/// each in order. A network-path reference's password counts as a URL
+/// password ([`NETWORK_PATH_USER_INFO_RE`]); `content_start` is as for
+/// [`network_path_edits`].
 fn proxy_credential_parts(
     line: &str,
     source_path: &str,
+    content_start: bool,
 ) -> (Vec<CredentialEdit>, Vec<CredentialEdit>) {
     let finding = |remediation: &str| RedactionFinding {
         path: source_path.to_string(),
@@ -1423,13 +1507,18 @@ fn proxy_credential_parts(
         confidence: Some(Confidence::High),
         finding_kind: Some(FindingKind::Password),
     };
-    let passwords = credential_edits(
-        &PROXY_CRED_RE,
-        line,
-        &finding(
-            "Remove embedded credentials from proxy URL; use environment-specific auth configuration",
-        ),
+    let password_finding = finding(
+        "Remove embedded credentials from proxy URL; use environment-specific auth configuration",
     );
+    let mut passwords = credential_edits(&PROXY_CRED_RE, line, &password_finding);
+    passwords.extend(network_path_edits(
+        &NETWORK_PATH_USER_INFO_RE,
+        line,
+        content_start,
+        3,
+        &password_finding,
+    ));
+    passwords.sort_by_key(|e| e.range.start);
     let key_value_finding = finding(
         "Remove plaintext proxy_password from DNF/Yum configuration; use repository-level auth instead",
     );
@@ -1448,12 +1537,16 @@ fn proxy_credential_parts(
     (passwords, key_values)
 }
 
-/// The URL user names in `line`, in order: every `://user@` URL, and
-/// every user name before a password, `://user:password@`.
-fn url_user_name_edits(line: &str, source_path: &str) -> Vec<CredentialEdit> {
+/// The URL user names in `line`, in order and apart: every `://user@`
+/// URL, every user name before a password (`://user:password@`), the
+/// user name before every password a URL pattern reads
+/// ([`user_name_before_password`]), and the user name of every
+/// network-path reference that is a value (`url=//user@host`), where
+/// `content_start` is as for [`network_path_edits`].
+fn url_user_name_edits(line: &str, source_path: &str, content_start: bool) -> Vec<CredentialEdit> {
     let finding = RedactionFinding {
         path: source_path.to_string(),
-        source: "url_user_name".into(),
+        source: URL_USER_NAME_SOURCE.into(),
         kind: RedactionKind::Inline,
         pattern: "url_user_name".into(),
         remediation: "User name in a URL masked; supply it at deploy time with the URL's \
@@ -1471,9 +1564,75 @@ fn url_user_name_edits(line: &str, source_path: &str) -> Vec<CredentialEdit> {
         line,
         &finding,
     ));
-    edits.retain(|e| !USER_INFO_PLACEHOLDER_RE.is_match(&line[e.range.clone()]));
-    edits.sort_by_key(|e| e.range.start);
-    edits
+    for re in [&*NETWORK_PATH_USER_NAME_RE, &*NETWORK_PATH_USER_INFO_RE] {
+        edits.extend(network_path_edits(re, line, content_start, 2, &finding));
+    }
+    // A password the URL patterns read with a space or tab in it
+    // (`postgres://abc123:two words@db`), which the regexes above stop
+    // short of: its user name is masked all the same.
+    if line.contains("://") {
+        for pat in PATTERNS.iter().filter(|p| is_url_password_pattern(p)) {
+            for caps in pat.regex.captures_iter(line) {
+                let (Some(whole), Some(secret)) = (caps.get(0), caps.name(SECRET_GROUP)) else {
+                    continue;
+                };
+                if let Some(range) = user_name_before_password(line, whole.start(), secret.start())
+                {
+                    edits.push(CredentialEdit {
+                        range,
+                        finding: finding.clone(),
+                    });
+                }
+            }
+        }
+    }
+    // Two readers can find one user name: keep it once, as one edit
+    // over every byte either found.
+    edits.sort_by_key(|e| (e.range.start, std::cmp::Reverse(e.range.end)));
+    let mut kept: Vec<CredentialEdit> = Vec::with_capacity(edits.len());
+    for edit in edits {
+        match kept.last_mut() {
+            Some(last) if edit.range.start < last.range.end => {
+                last.range.end = last.range.end.max(edit.range.end);
+            }
+            _ => kept.push(edit),
+        }
+    }
+    kept
+}
+
+/// What a URL user name's finding names as its source.
+const URL_USER_NAME_SOURCE: &str = "url_user_name";
+
+/// Whether `pat` reads the password in a URL's user information.
+fn is_url_password_pattern(pat: &SecretPattern) -> bool {
+    matches!(
+        pat.finding_kind,
+        FindingKind::PostgresPassword
+            | FindingKind::MongodbPassword
+            | FindingKind::RedisPassword
+            | FindingKind::JdbcPassword
+    )
+}
+
+/// The user name before the password a URL pattern matched in `line`
+/// from `from`, whose password starts at `password`: the text between
+/// the match's last `://` before it and the `:` just before the
+/// password. `None` when no `:` opens the password (a JDBC match takes
+/// the whole authority already), the user name is empty (`redis://:pw@`)
+/// or it holds whitespace, `/`, `?`, `#` or `@`, which a pattern that
+/// read a port, path or query as user information
+/// (`postgres://host/db?u=a:b@c`) would otherwise mask as a name.
+fn user_name_before_password(line: &str, from: usize, password: usize) -> Option<Range<usize>> {
+    let colon = password.checked_sub(1)?;
+    if line.as_bytes().get(colon) != Some(&b':') {
+        return None;
+    }
+    let start = from + line.get(from..colon)?.rfind("://")? + "://".len();
+    let name = &line[start..colon];
+    let is_name = !name.is_empty()
+        && !name.contains(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@'));
+    is_name.then_some(start..colon)
 }
 
 /// Mask embedded credentials in a proxy URL line.
@@ -1508,7 +1667,7 @@ pub fn mask_url_user_names<'a>(
     line: &'a str,
     source_path: &str,
 ) -> (Cow<'a, str>, Vec<RedactionFinding>) {
-    let edits = url_user_name_edits(line, source_path);
+    let edits = url_user_name_edits(line, source_path, true);
     let masked = apply_credential_edits(line, &edits);
     (masked, edits.into_iter().map(|e| e.finding).collect())
 }
@@ -1678,13 +1837,31 @@ fn scan_and_redact_field(
     source_path: &str,
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
+    scan_and_redact_scrubbed_field(content, source_path, registry, &[])
+}
+
+/// [`scan_and_redact_field`] over a field a dedicated scrubber has
+/// already rewritten earlier in the same pass, writing its user
+/// information placeholder at each of `written`, which the URL pass
+/// skips ([`url_credential_edits`]).
+fn scan_and_redact_scrubbed_field(
+    content: &mut String,
+    source_path: &str,
+    registry: &mut CounterRegistry,
+    written: &[Range<usize>],
+) -> Vec<RedactionFinding> {
     let mut findings = if is_shadow_path(source_path) {
         scan_shadow(content, source_path)
     } else {
         Vec::new()
     };
-    let mut edits = pattern_edits(content, source_path, registry);
-    let (url_edits, unedited) = url_credential_edits(content, source_path);
+    let (url_edits, unedited) = url_credential_edits(content, source_path, written);
+    let mut edits = pattern_edits(
+        content,
+        source_path,
+        registry,
+        &user_name_ranges(&url_edits),
+    );
     findings.extend(unedited);
     edits.extend(url_edits);
     if !edits.is_empty() {
@@ -1697,11 +1874,14 @@ fn scan_and_redact_field(
 
 /// The pattern pass's replacements in `content`, as edits of that text,
 /// each carrying its match's finding: what [`scan_and_redact_field`]
-/// replaces, its tokens minted in the same order.
+/// replaces, its tokens minted in the same order. A match all inside one
+/// of `user_names` is left to that user name's mask
+/// ([`within_user_name`]).
 fn pattern_edits(
     content: &str,
     source_path: &str,
     registry: &mut CounterRegistry,
+    user_names: &[Range<usize>],
 ) -> Vec<PayloadEdit> {
     let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
     for (idx, pat) in PATTERNS.iter().enumerate() {
@@ -1710,6 +1890,7 @@ fn pattern_edits(
         }
     }
     dedup_overlapping_matches(&mut all_matches);
+    all_matches.retain(|(_, em)| !within_user_name(em, user_names));
     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
     all_matches
         .into_iter()
@@ -1724,6 +1905,27 @@ fn pattern_edits(
             }
         })
         .collect()
+}
+
+/// The ranges of the URL edits that mask a user name.
+fn user_name_ranges(url_edits: &[PayloadEdit]) -> Vec<Range<usize>> {
+    url_edits
+        .iter()
+        .filter(|e| e.findings.iter().any(|f| f.source == URL_USER_NAME_SOURCE))
+        .map(|e| e.range.clone())
+        .collect()
+}
+
+/// Whether the pattern match `em` replaces nothing outside one of
+/// `user_names`: a token used as a URL user name
+/// (`https://AKIA...@host`). The user name's mask covers it, so no token
+/// is minted for it and every URL user name reads `[REDACTED]`. A token
+/// there would read, to a second `redact`, as any other user name, and be
+/// masked then: one pass would not be the last.
+fn within_user_name(em: &EligibleMatch, user_names: &[Range<usize>]) -> bool {
+    user_names
+        .iter()
+        .any(|u| u.start <= em.start && em.end <= u.end)
 }
 
 /// The edits the compose pass (`scrub_compose_secrets`) makes in
@@ -1811,8 +2013,8 @@ fn redact_snapshot_text(
     path: &str,
     registry: &mut CounterRegistry,
 ) -> Vec<RedactionFinding> {
-    let mut edits = pattern_edits(content, path, registry);
-    let (url_edits, mut findings) = url_credential_edits(content, path);
+    let (url_edits, mut findings) = url_credential_edits(content, path, &[]);
+    let mut edits = pattern_edits(content, path, registry, &user_name_ranges(&url_edits));
     edits.extend(url_edits);
     let mut compose_scrubbed = false;
     if kind == SnapshotText::ComposeFile {
@@ -2132,23 +2334,41 @@ fn line_edit(line: &str, masked: &str) -> (Range<usize>, String) {
 /// that password's credential and is not a second edit. A credential the
 /// line already holds masked is not rewritten; its finding is returned
 /// apart.
-fn url_credential_edits(content: &str, path: &str) -> (Vec<PayloadEdit>, Vec<RedactionFinding>) {
+///
+/// `written` holds the ranges of `content` where a scrubber earlier in
+/// the same pass wrote its own placeholder for a whole user information
+/// (`scrub_repo_urls`, `scrub_manifest_auth`). A credential all inside
+/// one is that scrubber's, already replaced and reported, and is
+/// skipped. Nothing else is: text that only reads like a placeholder
+/// (`https://REDACTED_X_1@host`) is the host's, and is masked.
+fn url_credential_edits(
+    content: &str,
+    path: &str,
+    written: &[Range<usize>],
+) -> (Vec<PayloadEdit>, Vec<RedactionFinding>) {
     let mut edits = Vec::new();
     let mut unedited = Vec::new();
     let mut offset = 0;
     for (number, line) in content.split_inclusive('\n').enumerate() {
         let line_number = i32::try_from(number + 1).ok();
-        for CredentialEdit { range, finding } in url_credentials_in_line(line, path) {
+        for CredentialEdit { range, finding } in url_credentials_in_line(line, path, number == 0) {
+            let range = offset + range.start..offset + range.end;
+            if written
+                .iter()
+                .any(|w| w.start <= range.start && range.end <= w.end)
+            {
+                continue;
+            }
             let finding = RedactionFinding {
                 line: line_number,
                 ..finding
             };
-            if &line[range.clone()] == URL_CREDENTIAL_MASK {
+            if content[range.clone()] == *URL_CREDENTIAL_MASK {
                 unedited.push(finding);
                 continue;
             }
             edits.push(PayloadEdit {
-                range: offset + range.start..offset + range.end,
+                range,
                 text: URL_CREDENTIAL_MASK.to_owned(),
                 token: false,
                 findings: vec![finding],
@@ -2162,10 +2382,11 @@ fn url_credential_edits(content: &str, path: &str) -> (Vec<PayloadEdit>, Vec<Red
 /// Every URL credential in `line`, in order and apart: each password
 /// ([`mask_proxy_credentials`]) and each user name
 /// ([`mask_url_user_names`]), overlaps merged
-/// ([`merge_credential_edits`]).
-fn url_credentials_in_line(line: &str, path: &str) -> Vec<CredentialEdit> {
-    let (mut url, key_values) = proxy_credential_parts(line, path);
-    url.extend(url_user_name_edits(line, path));
+/// ([`merge_credential_edits`]). `content_start` says whether `line`
+/// starts its content ([`network_path_edits`]).
+fn url_credentials_in_line(line: &str, path: &str, content_start: bool) -> Vec<CredentialEdit> {
+    let (mut url, key_values) = proxy_credential_parts(line, path, content_start);
+    url.extend(url_user_name_edits(line, path, content_start));
     merge_credential_edits(line, url, key_values)
 }
 
@@ -2175,7 +2396,19 @@ fn url_credentials_in_line(line: &str, path: &str) -> Vec<CredentialEdit> {
 /// manifest, a mount option list, a proxy line), or which a dedicated
 /// pass has already scrubbed for patterns.
 fn redact_url_credentials(content: &mut String, source_path: &str) -> Vec<RedactionFinding> {
-    let (edits, mut findings) = url_credential_edits(content, source_path);
+    redact_scrubbed_url_credentials(content, source_path, &[])
+}
+
+/// [`redact_url_credentials`] over a field a dedicated scrubber has
+/// already rewritten earlier in the same pass, writing its user
+/// information placeholder at each of `written`, which this pass skips
+/// ([`url_credential_edits`]).
+fn redact_scrubbed_url_credentials(
+    content: &mut String,
+    source_path: &str,
+    written: &[Range<usize>],
+) -> Vec<RedactionFinding> {
+    let (edits, mut findings) = url_credential_edits(content, source_path, written);
     if !edits.is_empty() {
         let (text, kept) = apply_payload_edits(content, edits);
         *content = text;
@@ -2205,7 +2438,10 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(is_compose_file_name);
+    let (url_edits, mut findings) = url_credential_edits(content, path, &[]);
+    let user_names = user_name_ranges(&url_edits);
     let mut matches = payload_matches(content, path);
+    matches.retain(|(_, em)| !within_user_name(em, &user_names));
     // Tokens are minted last match first, as every pattern pass mints
     // them.
     matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
@@ -2222,7 +2458,6 @@ pub fn redact_payload(content: &str, path: &str) -> Option<(String, Vec<Redactio
             }
         })
         .collect();
-    let (url_edits, mut findings) = url_credential_edits(content, path);
     edits.extend(url_edits);
     let (mut text, kept) = apply_payload_edits(content, edits);
     findings.extend(kept);
@@ -2422,7 +2657,7 @@ fn redact_sysctl_section(
         let line = format!("{} = {value}", key.as_str());
         let mut line_findings = scan_content(&line, SYSCTL_RUNTIME_PATH);
         // A URL credential removes the value too.
-        let (url_edits, already_masked) = url_credential_edits(&line, SYSCTL_RUNTIME_PATH);
+        let (url_edits, already_masked) = url_credential_edits(&line, SYSCTL_RUNTIME_PATH, &[]);
         line_findings.extend(already_masked);
         line_findings.extend(url_edits.into_iter().flat_map(|edit| edit.findings));
         if line_findings.is_empty() {
@@ -2493,16 +2728,19 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     // Scan config file contents
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
+            let mut written = Vec::new();
             if Destination::new(&file.path).is_ok_and(|d| repo_files.contains(&d))
-                && let Some((scrubbed, finding)) = scrub_repo_urls(&file.content, &file.path)
+                && let Some((scrubbed, at, finding)) = scrub_repo_urls(&file.content, &file.path)
             {
                 file.content = scrubbed;
+                written = at;
                 all_findings.push(finding);
             }
-            all_findings.extend(scan_and_redact_field(
+            all_findings.extend(scan_and_redact_scrubbed_field(
                 &mut file.content,
                 &file.path,
                 &mut registry,
+                &written,
             ));
         }
     }
@@ -2511,15 +2749,19 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     if let Some(ref mut rpm) = snapshot.rpm {
         for repo_file in &mut rpm.repo_files {
             let before = repo_file.content.clone();
-            if let Some((scrubbed, finding)) = scrub_repo_urls(&repo_file.content, &repo_file.path)
+            let mut written = Vec::new();
+            if let Some((scrubbed, at, finding)) =
+                scrub_repo_urls(&repo_file.content, &repo_file.path)
             {
                 repo_file.content = scrubbed;
+                written = at;
                 all_findings.push(finding);
             }
-            all_findings.extend(scan_and_redact_field(
+            all_findings.extend(scan_and_redact_scrubbed_field(
                 &mut repo_file.content,
                 &repo_file.path,
                 &mut registry,
+                &written,
             ));
             repo_file
                 .redaction_changed
@@ -2907,7 +3149,12 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                 // read their keys only, and a direct dependency
                 // (`widget @ https://u:pw@host/w.whl`,
                 // `"git+https://u:pw@host/w.git"`) is under none of them.
-                all_findings.extend(redact_url_credentials(content, &manifest_path));
+                // What they wrote is theirs, already reported.
+                all_findings.extend(redact_scrubbed_url_credentials(
+                    content,
+                    &manifest_path,
+                    &outcome.written,
+                ));
             }
 
             // A dependency's version is the spec as written, which can be
@@ -6000,7 +6247,7 @@ baseurl = https://cdn.redhat.com
             "clean line\n\
              M=https://a:pw1@h1 https://{token}@h2 https://b:pw2@h3 https://a:pw1@h1\n"
         );
-        let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env");
+        let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env", &[]);
         assert!(unedited.is_empty());
         assert_eq!(edits.len(), 7);
         let sources: Vec<&str> = edits
@@ -6029,7 +6276,7 @@ baseurl = https://cdn.redhat.com
         let content = format!(
             "M=https://a:p@tail1@h1/x@y https://{token}@tail2@h2 https://b:q@r@tail3@h3?u=v@w\n"
         );
-        let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env");
+        let (edits, unedited) = url_credential_edits(&content, "/opt/app/.env", &[]);
         assert!(unedited.is_empty());
         assert_eq!(edits.len(), 5);
         let (out, findings) = apply_payload_edits(&content, edits);
@@ -6231,6 +6478,285 @@ baseurl = https://cdn.redhat.com
             screen_link_target("/opt/app/current", "https://host.example/a@b"),
             None
         );
+    }
+
+    /// A user name spelled like a placeholder is the host's own text: the
+    /// spelling proves nothing about who wrote it. Each is masked on the
+    /// first pass, through the line masker, the content pass and the
+    /// link screen.
+    #[test]
+    fn test_placeholder_spelled_user_name_is_masked_on_the_first_pass() {
+        for name in ["REDACTED_SUPERSECRETTOKEN_1", "REDACTED"] {
+            let input = format!("url=https://{name}@host/r");
+            let (out, findings) = mask_url_user_names(&input, "/srv/app");
+            assert_eq!(out, "url=https://[REDACTED]@host/r", "{input}");
+            assert_eq!(findings.len(), 1, "{input}");
+
+            let mut snap = config_snapshot("/etc/app/app.conf", &format!("{input}\n"));
+            redact(&mut snap, &RedactOptions::default());
+            assert_eq!(
+                snap.config.as_ref().unwrap().files[0].content,
+                "url=https://[REDACTED]@host/r\n",
+                "{input}"
+            );
+            assert!(
+                snap.redactions.iter().any(|f| f.source == "url_user_name"),
+                "{input}: {:#?}",
+                snap.redactions
+            );
+
+            let (masked, _) =
+                screen_link_target("/opt/app/current", &format!("https://{name}@host/r"))
+                    .expect("withheld");
+            assert_eq!(masked, "https://[REDACTED]@host/r", "{name}");
+        }
+    }
+
+    /// A pattern match that is all inside a URL user name takes the user
+    /// name's mask, not a token: every URL user name reads `[REDACTED]`
+    /// after one pass, and a second pass, which cannot tell a token from
+    /// the host's own text, finds nothing to change.
+    #[test]
+    fn test_token_user_name_reads_as_a_user_name_and_is_stable() {
+        let input = "url=https://AKIA0123456789ABCDEF@host/r\n";
+        let want = "url=https://[REDACTED]@host/r\n";
+        let mut snap = config_snapshot("/etc/app/app.conf", input);
+        redact(&mut snap, &RedactOptions::default());
+        assert_eq!(snap.config.as_ref().unwrap().files[0].content, want);
+        let patterns: Vec<_> = snap.redactions.iter().map(|f| f.pattern.as_str()).collect();
+        assert_eq!(patterns, ["url_user_name"], "{:#?}", snap.redactions);
+        redact(&mut snap, &RedactOptions::default());
+        assert_eq!(snap.config.as_ref().unwrap().files[0].content, want);
+
+        let (text, _) = redact_payload(input, "/opt/app/app.conf").expect("redacted");
+        assert_eq!(text, want);
+    }
+
+    /// A scrubber that replaced a URL's whole user information earlier in
+    /// the same pass (a `.repo` file's, a manifest's) leaves its
+    /// placeholder where it wrote it, and the user name masker does not
+    /// mask it again: one finding for that credential, and a second
+    /// `redact` changes nothing. A user name that scrubber did not write
+    /// is masked, however it is spelled.
+    #[test]
+    fn test_user_name_masker_skips_only_what_a_scrubber_wrote() {
+        use inspectah_core::types::rpm::{RepoFile, RpmSection};
+        const REPO: &str = "/etc/yum.repos.d/custom.repo";
+        let repo = "[custom]\n\
+            baseurl=https://alice@repo.example.invalid/rpm/\n\
+            metalink=https://REDACTED_SUPERSECRETTOKEN_1@meta.example.invalid/m\n";
+        let repo_want = "[custom]\n\
+            baseurl=https://REDACTED@repo.example.invalid/rpm/\n\
+            metalink=https://REDACTED@meta.example.invalid/m\n";
+        let package_json = "{\n  \"publishConfig\": {\n    \
+            \"registry\": \"https://deploy:s3cret@npm.corp.example.com/\"\n  },\n  \
+            \"dependencies\": {\n    \
+            \"x\": \"git+https://REDACTED_SUPERSECRETTOKEN_1@git.example.com/x.git\"\n  }\n}\n";
+        let package_want = "{\n  \"publishConfig\": {\n    \
+            \"registry\": \"https://REDACTED@npm.corp.example.com/\"\n  },\n  \
+            \"dependencies\": {\n    \
+            \"x\": \"git+https://[REDACTED]@git.example.com/x.git\"\n  }\n}\n";
+
+        let mut snap = config_snapshot(REPO, repo);
+        snap.rpm = Some(RpmSection {
+            repo_files: vec![RepoFile {
+                path: REPO.into(),
+                content: repo.into(),
+                disposition: SnapshotFindingKind::included(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let mut manifest_files = HashMap::new();
+        manifest_files.insert("package.json".to_string(), package_json.to_string());
+        snap.non_rpm_software = Some(NonRpmSoftwareSection {
+            items: vec![NonRpmItem {
+                path: "/srv/web".into(),
+                manifest_files,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        let read = |snap: &InspectionSnapshot| {
+            (
+                snap.config.as_ref().unwrap().files[0].content.clone(),
+                snap.rpm.as_ref().unwrap().repo_files[0].content.clone(),
+                snap.non_rpm_software.as_ref().unwrap().items[0].manifest_files["package.json"]
+                    .clone(),
+            )
+        };
+        redact(&mut snap, &RedactOptions::default());
+        let first = read(&snap);
+        assert_eq!(
+            first,
+            (
+                repo_want.to_string(),
+                repo_want.to_string(),
+                package_want.to_string()
+            )
+        );
+        let user_names: Vec<_> = snap
+            .redactions
+            .iter()
+            .filter(|f| f.source == "url_user_name")
+            .map(|f| f.path.as_str())
+            .collect();
+        assert_eq!(
+            user_names,
+            ["/srv/web/package.json"],
+            "{:#?}",
+            snap.redactions
+        );
+
+        redact(&mut snap, &RedactOptions::default());
+        assert_eq!(read(&snap), first, "a second redact changed the text");
+    }
+
+    /// A password with a space or tab in it, which the PostgreSQL and
+    /// MongoDB patterns read, does not leave the user name before it:
+    /// wherever a password detector reads user information, its user name
+    /// is masked in the same pass.
+    #[test]
+    fn test_user_name_before_a_spaced_password_is_masked() {
+        let cases = [
+            "postgres://abc123:two words@db/app",
+            "postgresql://abc123:tab\tbed@db/app",
+            "mongodb://abc123:two words@db/app",
+            "mongodb+srv://abc123:tab\tbed@cluster.example.com",
+        ];
+        for url in cases {
+            let input = format!("url={url}\n");
+            let mut snap = config_snapshot("/etc/app/app.conf", &input);
+            redact(&mut snap, &RedactOptions::default());
+            let out = &snap.config.as_ref().unwrap().files[0].content;
+            for secret in ["abc123", "two words", "tab\tbed"] {
+                assert!(
+                    !out.contains(secret),
+                    "{secret:?} survives {url:?}: {out:?}"
+                );
+            }
+            assert!(out.contains("://[REDACTED]:REDACTED_"), "{out:?}");
+
+            let (text, _) = redact_payload(&input, "/opt/app/app.conf").expect("redacted");
+            assert!(!text.contains("abc123"), "{text:?}");
+            let (masked, _) = mask_url_user_names(url, "/srv/app");
+            assert!(!masked.contains("abc123"), "{masked:?}");
+        }
+    }
+
+    /// A user name with no password is bounded by the value it is in: it
+    /// never runs across a quote, a list or statement separator, a
+    /// bracket or whitespace into the next value. Punctuation userinfo
+    /// legitimately holds is still part of the name.
+    #[test]
+    fn test_url_user_name_does_not_cross_value_boundaries() {
+        let unchanged = [
+            r#"["https://host","alice@example.com"]"#,
+            r#"['https://host','alice@example.com']"#,
+            "export URL=https://host;CONTACT=alice@example.com",
+            "MIRRORS=https://host,alice@example.com",
+            "<url>https://host</url><mail>alice@example.com</mail>",
+            "<a href=https://host>alice@example.com</a>",
+            "{url = https://host}alice@example.com",
+            "https://host\talice@example.com",
+        ];
+        for input in unchanged {
+            let (out, findings) = mask_url_user_names(input, "/srv/app");
+            assert_eq!(out, input);
+            assert!(findings.is_empty(), "{input}: {findings:#?}");
+            let content = format!("{input}\n");
+            assert_eq!(
+                redact_payload(&content, "/opt/app/app.conf"),
+                None,
+                "{input}"
+            );
+        }
+
+        let masked = [
+            (
+                r#"{"url":"https://alice@host","contact":"bob@example.com"}"#,
+                r#"{"url":"https://[REDACTED]@host","contact":"bob@example.com"}"#,
+            ),
+            (
+                "export URL=https://alice@host;CONTACT=bob@example.com",
+                "export URL=https://[REDACTED]@host;CONTACT=bob@example.com",
+            ),
+            ("https://me%40corp@host/", "https://[REDACTED]@host/"),
+            ("https://first.last@host/", "https://[REDACTED]@host/"),
+            (
+                "https://a-b_c~d!e$f&g+h=i@host/",
+                "https://[REDACTED]@host/",
+            ),
+            ("https://a(b)*c@host/", "https://[REDACTED]@host/"),
+        ];
+        for (input, want) in masked {
+            let (out, findings) = mask_url_user_names(input, "/srv/app");
+            assert_eq!(out, want, "{input}");
+            assert_eq!(findings.len(), 1, "{input}");
+        }
+    }
+
+    /// A network-path reference (`//user@host/path`, no scheme) that is
+    /// a value, after `=`, `:` and a space, or a quote, or the whole
+    /// text, has its user name and password masked as a URL's are, and
+    /// a symlink to one is withheld. A path with `//` in it, a share name
+    /// with no user information, an `//` comment line inside a file and
+    /// an SSH destination are not network-path references.
+    #[test]
+    fn test_network_path_reference_user_information_is_masked() {
+        let masked = [
+            ("url=//abc123@host/r", "url=//[REDACTED]@host/r"),
+            ("url = //abc123@host/r", "url = //[REDACTED]@host/r"),
+            ("url: //abc123@host/r", "url: //[REDACTED]@host/r"),
+            (
+                r#"{"url":"//abc123@host/r"}"#,
+                r#"{"url":"//[REDACTED]@host/r"}"#,
+            ),
+            ("src='//abc123@host/r'", "src='//[REDACTED]@host/r'"),
+            (
+                "url=//abc123:s3cret@host/r",
+                "url=//[REDACTED]:[REDACTED]@host/r",
+            ),
+            ("//abc123@host/r", "//[REDACTED]@host/r"),
+        ];
+        for (input, want) in masked {
+            let content = format!("{input}\n");
+            let (text, findings) = redact_payload(&content, "/opt/app/app.conf").expect(input);
+            assert_eq!(text, format!("{want}\n"), "{input}");
+            assert!(!findings.is_empty(), "{input}");
+        }
+        let (target, finding) =
+            screen_link_target("/opt/app/current", "//abc123@host/r").expect("withheld");
+        assert_eq!(target, "//[REDACTED]@host/r");
+        assert_eq!(finding.pattern, "credential_link_target");
+
+        let unchanged = [
+            "path=/srv//data@x",
+            "share=//server/share",
+            "//server/share",
+            "a = 1\n//alice@example.com wrote this\n",
+            "ssh alice@host",
+            "url=git@github.com:org/repo",
+            "remote = git@github.com:org/repo.git",
+        ];
+        for input in unchanged {
+            let content = if input.ends_with('\n') {
+                input.to_string()
+            } else {
+                format!("{input}\n")
+            };
+            assert_eq!(
+                redact_payload(&content, "/opt/app/app.conf"),
+                None,
+                "{input}"
+            );
+        }
+        assert_eq!(
+            screen_link_target("/opt/app/current", "//server/share"),
+            None
+        );
+        assert_eq!(screen_link_target("/opt/app/current", "/srv//data@x"), None);
     }
 
     /// Two credentials whose ranges partly overlap are masked as one span
@@ -8547,23 +9073,29 @@ baseurl = https://cdn.redhat.com
         assert_eq!(redact_payload(plain, "/usr/local/app/compose.yaml"), None);
     }
 
-    /// Two URL credentials on one line, each also a pattern match, keep
+    /// Two URL passwords on one line, each also a pattern match, keep
     /// the text between them and each take their own token: the URL
     /// maskers' rewrites are separate edits, and each pattern finding is
     /// reported because its token is written.
     #[test]
     fn mixed_url_credentials_keep_separate_tokens() {
-        let line = "mongodb://u:pw@db https://AKIA0123456789ABCDEF@host/\n";
+        let line = "mongodb://u:pw@db https://u:AKIA0123456789ABCDEF@host/\n";
         let (text, findings) = redact_payload(line, "/opt/mixed/app.conf").expect("redacted");
         assert_eq!(
             text,
-            "mongodb://[REDACTED]:REDACTED_MONGODBPASSWORD_1@db https://REDACTED_AWSKEY_1@host/\n"
+            "mongodb://[REDACTED]:REDACTED_MONGODBPASSWORD_1@db \
+             https://[REDACTED]:REDACTED_AWSKEY_1@host/\n"
         );
         let mut patterns: Vec<_> = findings.iter().map(|f| f.pattern.as_str()).collect();
         patterns.sort_unstable();
         assert_eq!(
             patterns,
-            ["awskey", "mongodbpassword", "url_user_name"],
+            [
+                "awskey",
+                "mongodbpassword",
+                "url_user_name",
+                "url_user_name"
+            ],
             "{findings:#?}"
         );
     }

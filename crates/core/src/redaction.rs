@@ -155,6 +155,10 @@ pub struct UnscrubbedLine {
 pub struct ScrubOutcome {
     pub content: String,
     pub unscrubbed: Vec<UnscrubbedLine>,
+    /// Where in `content` the scrubber wrote a URL user information
+    /// placeholder, in order: what it replaced, as opposed to text that
+    /// merely reads like its placeholder.
+    pub written: Vec<Range<usize>>,
 }
 
 impl ScrubOutcome {

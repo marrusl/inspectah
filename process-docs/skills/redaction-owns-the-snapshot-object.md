@@ -139,12 +139,41 @@ base64 tokens through, and `screen_link_target` inherited the miss.
 `URL_USER_NAME_RE` masks `://user@`, `URL_USER_NAME_WITH_PASSWORD_RE`
 masks the user before `PROXY_CRED_RE`'s password, as two edits, and the
 latter reads userinfo exactly as `PROXY_CRED_RE` does, so the two never
-disagree on what is userinfo. A user name that is already another
-scrubber's whole-userinfo placeholder (`REDACTED`, `<REDACTED>`,
-`REDACTED_<KIND>_<N>`) is skipped: masking it again reported that
-credential twice and made a second `redact` rewrite `REDACTED` to
-`[REDACTED]` and back. The finding is `url_user_name` and does not call
-the name a token or a secret.
+disagree on what is userinfo. Wherever a URL pattern reads a password
+(PostgreSQL and MongoDB take one with a space or tab in it), the user
+name before it is masked too (`user_name_before_password`): a password
+detector that recognizes userinfo and leaves its user name shipped
+`abc123` from `postgres://abc123:two words@db`. A network-path reference
+that is a value (`url=//user@host`, after `=`, `: `, a quote, or as the
+whole text) is masked as a URL is. The finding is `url_user_name` and
+does not call the name a token or a secret.
+
+**A user name with no password is bounded by the value around it.**
+With no `:` to show where the userinfo is, a name that ran across a
+quote or a separator took the next value: `["https://host","alice@x"]`
+became `["https://[REDACTED]@x"]`, deleting a value and changing the
+destination. `USER_NAME_STOP` ends such a name at what RFC 3986 never
+allows in userinfo (quotes, brackets, braces, `<`, `>`, whitespace) and
+at `'`, `,` and `;`, which it allows but which separate shell, CSV and
+INI values; a name holding one of those three is left as written. A
+name beside a password is not bounded this way: over-masking
+password-bearing userinfo is acceptable, corrupting a neighbouring value
+is not.
+
+**Skip only what a scrubber wrote, never what reads like it.** A user
+name spelled like a placeholder (`REDACTED`, `REDACTED_X_1`) is the
+host's text until proven otherwise, and `https://REDACTED_SECRET_1@host`
+is a real credential that a spelling test shipped. Provenance is
+positional: `scrub_repo_urls` and `scrub_manifest_auth`
+(`ScrubOutcome::written`) return the ranges where they wrote their
+`REDACTED`, including over a userinfo that already read `REDACTED`, and
+the URL pass after them (`url_credential_edits`'s `written`) skips an
+edit inside one. Because those scrubbers rewrite every userinfo they
+handle on every run, a second `redact` skips the same spans and changes
+nothing, and the credential is reported once per pass. A pattern match
+all inside a URL user name mints no token (`within_user_name`): the
+user name reads `[REDACTED]`, which a second pass leaves alone, where a
+token would read to it as one more user name to mask.
 
 **Overlapping credential edits merge; an edit is dropped only when
 another covers all of it.** `merge_credential_edits` unions partly
