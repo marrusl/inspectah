@@ -62,6 +62,7 @@ export type MachineStateMember =
   | "ssh_host_certificate"
   | "private_key_file"
   | "config_agent_key"
+  | "pkcs12_archive"
   | CarriableMember;
 
 /** Rust: MachineStateReason. */
@@ -77,6 +78,7 @@ export type ProvisioningStep =
   | "insights_register"
   | "resign_ssh_host_certs"
   | "deliver_private_key"
+  | "supply_pkcs12_archive"
   | "rebootstrap_config_agent"
   | "regenerate_nvme_host_id";
 

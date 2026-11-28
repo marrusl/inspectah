@@ -279,8 +279,9 @@ pub struct UnmanagedFileSection {
     #[serde(default)]
     pub total_count: usize,
     /// Files the read gate withheld: aliases or hard links of a withheld
-    /// machine-state member, keytabs, and files holding a PEM private key
-    /// anywhere in their bytes. Never in `items`.
+    /// machine-state member, keytabs, files holding a PEM private key
+    /// anywhere in their bytes, DER private keys and PKCS#12 archives.
+    /// Never in `items`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<super::machine_state::WithheldUnmanagedEntry>,
 }

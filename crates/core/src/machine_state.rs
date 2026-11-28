@@ -234,8 +234,8 @@ fn glob_match_simple(pattern: &str, text: &str) -> bool {
     pi == pat.len()
 }
 
-/// How many bytes the keytab header sniff reads: the only prefix read
-/// the scan makes.
+/// How many bytes the keytab header sniff reads, the first of the gate's
+/// two prefix reads; the DER sniff ([`DER_HEAD_MAX`]) is the second.
 pub const KEYTAB_HEADER_LEN: usize = 2;
 
 /// The first two bytes of a Kerberos keytab: file format version 1 or 2.
@@ -398,14 +398,17 @@ const UNICODE_ESCAPE_DIGITS: u8 = 4;
 
 /// The credential member an unmanaged payload is by its bytes, read from
 /// `reader` to its end, binary-safe and in bounded memory
-/// ([`PAYLOAD_READ_CHUNK`]): a keytab by its first two bytes, which wins,
-/// else a private key when a PEM private-key block appears anywhere in it
-/// ([`PemKeyFinder`]). The verdict is reached only from what the file
-/// holds; no part of a file stands in for the whole of it. DER private
-/// keys and PKCS#12 archives are not recognized.
+/// ([`PAYLOAD_READ_CHUNK`] and [`DER_HEAD_MAX`]): a keytab by its first
+/// two bytes, which wins; a DER private key or a PKCS#12 archive by the
+/// structure its first bytes open ([`der_credential`]); else a private key
+/// when a PEM private-key block appears anywhere in it ([`PemKeyFinder`]).
+/// The verdict is reached only from what the file holds; no part of a
+/// file stands in for the whole of it, except that a DER structure is
+/// read from the start, where its outer header is.
 pub fn payload_credential(reader: &mut dyn io::Read) -> io::Result<Option<MachineStateMember>> {
     let mut buf = vec![0; PAYLOAD_READ_CHUNK];
     let mut head = Vec::with_capacity(KEYTAB_HEADER_LEN);
+    let mut der_judged = false;
     let mut finder = PemKeyFinder::default();
     loop {
         let n = match reader.read(&mut buf) {
@@ -415,20 +418,241 @@ pub fn payload_credential(reader: &mut dyn io::Read) -> io::Result<Option<Machin
             Err(e) => return Err(e),
         };
         let chunk = &buf[..n];
-        if head.len() < KEYTAB_HEADER_LEN {
-            let take = (KEYTAB_HEADER_LEN - head.len()).min(n);
+        if head.len() < DER_HEAD_MAX {
+            let had = head.len();
+            let take = (DER_HEAD_MAX - had).min(n);
             head.extend_from_slice(&chunk[..take]);
-            if is_keytab_header(&head) {
+            if had < KEYTAB_HEADER_LEN && is_keytab_header(&head) {
                 return Ok(Some(MachineStateMember::KerberosKeytab));
+            }
+        }
+        if !der_judged && head.len() == DER_HEAD_MAX {
+            der_judged = true;
+            if let Some(member) = der_credential(&head) {
+                return Ok(Some(member));
             }
         }
         if finder.feed(chunk) {
             return Ok(Some(MachineStateMember::PrivateKeyFile));
         }
     }
+    if !der_judged && let Some(member) = der_credential(&head) {
+        return Ok(Some(member));
+    }
     Ok(finder
         .finish()
         .then_some(MachineStateMember::PrivateKeyFile))
+}
+
+/// How many bytes from a payload's start the DER check reads. Every
+/// structure it recognizes is identified by its outer SEQUENCE header and
+/// the first elements inside it, at the start of the file; the longest
+/// walk is a PKCS#1 RSA key's nine INTEGER headers, which a 16 KiB prefix
+/// holds for keys of over 16,000 bits.
+pub const DER_HEAD_MAX: usize = 16 * 1024;
+
+/// ASN.1 universal tags the DER check reads.
+const DER_INTEGER: u8 = 0x02;
+const DER_OCTET_STRING: u8 = 0x04;
+const DER_OID: u8 = 0x06;
+const DER_SEQUENCE: u8 = 0x30;
+/// SEC1's optional `[0] parameters` and `[1] publicKey`.
+const DER_CONTEXT_0: u8 = 0xa0;
+const DER_CONTEXT_1: u8 = 0xa1;
+/// The low tag bits that mean a multi-byte tag number, which none of the
+/// recognized structures uses.
+const DER_HIGH_TAG: u8 = 0x1f;
+/// BER's indefinite length, which PKCS#12 writers such as Java's and
+/// Windows' use; DER keys never do.
+const DER_INDEFINITE: u8 = 0x80;
+/// The most length octets a long-form length may have here: four, a
+/// length under 4 GiB, so the sum never overflows.
+const DER_LENGTH_OCTETS_MAX: u8 = 4;
+
+/// `pkcs7-data` (1.2.840.113549.1.7.1) and `pkcs7-signedData`
+/// (1.2.840.113549.1.7.2): a PKCS#12 PFX's `authSafe` content type.
+const OID_PKCS7_DATA: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01];
+const OID_PKCS7_SIGNED_DATA: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02];
+/// The password-based encryption arcs an `EncryptedPrivateKeyInfo`'s
+/// algorithm sits under: PKCS#5 (1.2.840.113549.1.5, PBES2 and PBES1) and
+/// PKCS#12 (1.2.840.113549.1.12.1).
+const OID_ARCS_PBE: [&[u8]; 2] = [
+    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x05],
+    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x0c, 0x01],
+];
+/// A PKCS#1 `RSAPrivateKey` (two-prime, version 0): version, modulus,
+/// public and private exponents, two primes, two exponents, coefficient.
+const PKCS1_INTEGERS: usize = 9;
+/// The PFX version PKCS#12 v1 writes.
+const PFX_VERSION: u8 = 3;
+
+/// A DER element header: its tag, where its content starts and where it
+/// ends, `None` for an indefinite length.
+#[derive(Debug, Clone, Copy)]
+struct DerHeader {
+    tag: u8,
+    start: usize,
+    end: Option<usize>,
+}
+
+/// The header at `at` in `head`, or `None` where it is not all in `head`
+/// or is not one the recognized structures use. Reads only the header's
+/// own bytes, so content past `head` costs nothing.
+fn der_header(head: &[u8], at: usize) -> Option<DerHeader> {
+    let tag = *head.get(at)?;
+    if tag & DER_HIGH_TAG == DER_HIGH_TAG {
+        return None;
+    }
+    let first = *head.get(at.checked_add(1)?)?;
+    let after = at + 2;
+    if first == DER_INDEFINITE {
+        return Some(DerHeader {
+            tag,
+            start: after,
+            end: None,
+        });
+    }
+    let (len, start) = if first < DER_INDEFINITE {
+        (usize::from(first), after)
+    } else {
+        let octets = first & !DER_INDEFINITE;
+        if octets > DER_LENGTH_OCTETS_MAX {
+            return None;
+        }
+        let bytes = head.get(after..after + usize::from(octets))?;
+        let len = bytes.iter().try_fold(0usize, |acc, b| {
+            acc.checked_mul(256)?.checked_add(usize::from(*b))
+        })?;
+        (len, after + usize::from(octets))
+    };
+    Some(DerHeader {
+        tag,
+        start,
+        end: Some(start.checked_add(len)?),
+    })
+}
+
+/// The definite-length element with `tag` at `at`, ending within `limit`:
+/// its content range. Its content need not be in `head`.
+fn der_element(head: &[u8], at: usize, limit: usize, tag: u8) -> Option<(usize, usize)> {
+    let h = der_header(head, at)?;
+    let end = h.end?;
+    (h.tag == tag && end <= limit).then_some((h.start, end))
+}
+
+/// The bytes of the definite-length element with `tag` at `at`, which
+/// must be in `head`.
+fn der_bytes(head: &[u8], at: usize, limit: usize, tag: u8) -> Option<(&[u8], usize)> {
+    let (start, end) = der_element(head, at, limit, tag)?;
+    Some((head.get(start..end)?, end))
+}
+
+/// The credential a payload is by the DER structure at its start, read
+/// from `head`, its first [`DER_HEAD_MAX`] bytes or all of it:
+///
+/// - a PKCS#8 `PrivateKeyInfo`: SEQUENCE { INTEGER 0 or 1,
+///   AlgorithmIdentifier SEQUENCE { OID, ... }, OCTET STRING, ... };
+/// - a PKCS#8 `EncryptedPrivateKeyInfo`: SEQUENCE { SEQUENCE { a PKCS#5
+///   or PKCS#12 encryption OID, ... }, OCTET STRING } and nothing after;
+/// - a PKCS#1 `RSAPrivateKey`: SEQUENCE { INTEGER 0, eight more INTEGERs }
+///   and nothing after;
+/// - a SEC1 `ECPrivateKey`: SEQUENCE { INTEGER 1, OCTET STRING, optional
+///   `[0]`, optional `[1]` } and nothing after;
+///
+/// each a [`MachineStateMember::PrivateKeyFile`], or a PKCS#12 PFX:
+/// SEQUENCE { INTEGER 3, ContentInfo SEQUENCE { `pkcs7-data` or
+/// `pkcs7-signedData` OID, ... }, ... }, definite or BER indefinite
+/// lengths, a [`MachineStateMember::Pkcs12Archive`] whatever it holds.
+///
+/// A certificate, CRL or `SubjectPublicKeyInfo` opens its SEQUENCE with
+/// another SEQUENCE whose first element is not an OID, or follows the
+/// AlgorithmIdentifier with a BIT STRING, so none is a candidate. Only
+/// headers and the small INTEGER and OID values are read; lengths are
+/// checked against each other, never used to allocate, and nothing
+/// recurses.
+pub fn der_credential(head: &[u8]) -> Option<MachineStateMember> {
+    let outer = der_header(head, 0)?;
+    if outer.tag != DER_SEQUENCE {
+        return None;
+    }
+    if pfx(head, outer).is_some() {
+        return Some(MachineStateMember::Pkcs12Archive);
+    }
+    let end = outer.end?;
+    let at = outer.start;
+    pkcs8(head, at, end)
+        .or_else(|| encrypted_pkcs8(head, at, end))
+        .or_else(|| pkcs1(head, at, end))
+        .or_else(|| sec1(head, at, end))
+        .map(|()| MachineStateMember::PrivateKeyFile)
+}
+
+/// A PKCS#8 `PrivateKeyInfo` or `OneAsymmetricKey` in `head[at..end]`.
+fn pkcs8(head: &[u8], at: usize, end: usize) -> Option<()> {
+    let (version, at) = der_bytes(head, at, end, DER_INTEGER)?;
+    if version != [0] && version != [1] {
+        return None;
+    }
+    let (alg, at) = der_element(head, at, end, DER_SEQUENCE)?;
+    der_element(head, alg, at, DER_OID)?;
+    der_element(head, at, end, DER_OCTET_STRING).map(|_| ())
+}
+
+/// A PKCS#8 `EncryptedPrivateKeyInfo` in `head[at..end]`.
+fn encrypted_pkcs8(head: &[u8], at: usize, end: usize) -> Option<()> {
+    let (alg, at) = der_element(head, at, end, DER_SEQUENCE)?;
+    let (oid, _) = der_bytes(head, alg, at, DER_OID)?;
+    if !OID_ARCS_PBE
+        .iter()
+        .any(|arc| oid.len() > arc.len() && oid.starts_with(arc))
+    {
+        return None;
+    }
+    let (_, data_end) = der_element(head, at, end, DER_OCTET_STRING)?;
+    (data_end == end).then_some(())
+}
+
+/// A two-prime PKCS#1 `RSAPrivateKey` in `head[at..end]`.
+fn pkcs1(head: &[u8], at: usize, end: usize) -> Option<()> {
+    let (version, mut at) = der_bytes(head, at, end, DER_INTEGER)?;
+    if version != [0] {
+        return None;
+    }
+    for _ in 1..PKCS1_INTEGERS {
+        at = der_element(head, at, end, DER_INTEGER)?.1;
+    }
+    (at == end).then_some(())
+}
+
+/// A SEC1 `ECPrivateKey` in `head[at..end]`.
+fn sec1(head: &[u8], at: usize, end: usize) -> Option<()> {
+    let (version, at) = der_bytes(head, at, end, DER_INTEGER)?;
+    if version != [1] {
+        return None;
+    }
+    let (_, mut at) = der_element(head, at, end, DER_OCTET_STRING)?;
+    for tag in [DER_CONTEXT_0, DER_CONTEXT_1] {
+        if at < end && head.get(at) == Some(&tag) {
+            at = der_element(head, at, end, tag)?.1;
+        }
+    }
+    (at == end).then_some(())
+}
+
+/// A PKCS#12 PFX opened by `outer`, definite or indefinite.
+fn pfx(head: &[u8], outer: DerHeader) -> Option<()> {
+    let limit = outer.end.unwrap_or(usize::MAX);
+    let (version, at) = der_bytes(head, outer.start, limit, DER_INTEGER)?;
+    if version != [PFX_VERSION] {
+        return None;
+    }
+    let content_info = der_header(head, at)?;
+    if content_info.tag != DER_SEQUENCE || content_info.end.is_some_and(|e| e > limit) {
+        return None;
+    }
+    let inner = content_info.end.unwrap_or(limit);
+    let (oid, _) = der_bytes(head, content_info.start, inner, DER_OID)?;
+    (oid == OID_PKCS7_DATA || oid == OID_PKCS7_SIGNED_DATA).then_some(())
 }
 
 /// Finds a PEM private key anywhere in a byte stream fed to it a buffer at
@@ -1720,10 +1944,13 @@ impl Executor for ScreenedExecutor<'_> {
     }
 
     /// Screen (refusing a withheld member and another name for a
-    /// carriable member), sniff the keytab header, read, check the
-    /// content. The header sniff runs only on a regular file, so the gate never opens a
-    /// FIFO a caller did not; a failed sniff falls through to the read,
-    /// which reports its own error.
+    /// carriable member), sniff the keytab header, then, for a file that
+    /// opens with a DER SEQUENCE tag, its first [`DER_HEAD_MAX`] bytes for
+    /// a DER private key or PKCS#12 archive ([`der_credential`]), read,
+    /// check the content. A keytab is refused on its two header bytes. The
+    /// sniffs run only on a regular file, so the gate never opens a FIFO a
+    /// caller did not; a failed sniff falls through to the read, which
+    /// reports its own error.
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let text = path.to_string_lossy();
         match self.screen(&text) {
@@ -1738,11 +1965,16 @@ impl Executor for ScreenedExecutor<'_> {
             .file_metadata(path)
             .map(|m| m.is_regular())
             .unwrap_or(true);
-        if regular
-            && let Ok(head) = self.inner.read_head(path, KEYTAB_HEADER_LEN)
-            && is_keytab_header(&head)
-        {
-            return Err(refused(MachineStateMember::KerberosKeytab));
+        if regular && let Ok(head) = self.inner.read_head(path, KEYTAB_HEADER_LEN) {
+            if is_keytab_header(&head) {
+                return Err(refused(MachineStateMember::KerberosKeytab));
+            }
+            if head.first() == Some(&DER_SEQUENCE)
+                && let Ok(head) = self.inner.read_head(path, DER_HEAD_MAX)
+                && let Some(member) = der_credential(&head)
+            {
+                return Err(refused(member));
+            }
         }
         let content = self.inner.read_file(path)?;
         if let Some(member) = credential_content(content.as_bytes()) {
@@ -2050,7 +2282,12 @@ mod tests {
     fn every_member_is_the_target_of_a_rule() {
         let targets: Vec<MachineStateMember> = RULES.iter().map(|(_, t)| t.member()).collect();
         for member in MachineStateMember::WITHHELD {
-            assert!(targets.contains(member), "{member:?} has no rule");
+            let by_content = MachineStateMember::BY_CONTENT_ONLY.contains(member);
+            assert_eq!(
+                targets.contains(member),
+                !by_content,
+                "{member:?}: a rule exactly when it is not found by content alone"
+            );
         }
         for member in CarriableMember::ALL {
             assert!(
@@ -2366,6 +2603,167 @@ mod tests {
 
     fn judge(bytes: &[u8], n: usize) -> Option<MachineStateMember> {
         payload_credential(&mut Chunked { bytes, n }).expect("an in-memory read")
+    }
+
+    /// The fixtures under `testdata/der-credentials` were generated once
+    /// with OpenSSL; the directory records the commands.
+    ///
+    /// A DER private key at the start of a payload is a private key and a
+    /// PKCS#12 archive is its own member, key-bearing or a truststore;
+    /// certificates, CRLs, public keys and ordinary binaries are not
+    /// credentials. Each case is read whole, a few bytes at a time, and
+    /// with trailing bytes after it.
+    #[test]
+    fn der_keys_and_pkcs12_archives_are_found_by_structure() {
+        let key = Some(M::PrivateKeyFile);
+        let p12 = Some(M::Pkcs12Archive);
+        let mut elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
+        elf.extend_from_slice(
+            include_bytes!("../testdata/der-credentials/pkcs8-ec.der").as_slice(),
+        );
+        let mut gzip = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03".to_vec();
+        gzip.extend_from_slice(
+            include_bytes!("../testdata/der-credentials/keystore.p12").as_slice(),
+        );
+        let mut zip = b"PK\x03\x04\x14\x00\x00\x00\x08\x00".to_vec();
+        zip.extend_from_slice(
+            include_bytes!("../testdata/der-credentials/pkcs1-rsa.der").as_slice(),
+        );
+        // A deterministic run of bytes, starting with a SEQUENCE tag.
+        let mut state: u32 = 0x2545_f491;
+        let noise: Vec<u8> = std::iter::once(0x30)
+            .chain((0..4096).map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[0]
+            }))
+            .collect();
+        // PKCS#12 as Java and Windows write it: BER indefinite lengths.
+        let mut indefinite = vec![0x30, 0x80, 0x02, 0x01, 0x03, 0x30, 0x80, 0x06, 0x09];
+        indefinite.extend_from_slice(&OID_PKCS7_DATA);
+        indefinite.extend_from_slice(&[0xa0, 0x80, 0x04, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0]);
+        // A PKCS#8 version byte that is not 0 or 1, and a PKCS#1 key one
+        // INTEGER short.
+        let mut bad_version = include_bytes!("../testdata/der-credentials/pkcs8-ec.der")
+            .as_slice()
+            .to_vec();
+        bad_version[5] = 0x02;
+        let mut short_rsa = vec![0x30, 0x18, 2, 1, 0];
+        short_rsa.extend([2, 1, 1].repeat(7));
+        let cases: Vec<(&str, Vec<u8>, Option<M>)> = vec![
+            (
+                "PKCS#8 EC",
+                include_bytes!("../testdata/der-credentials/pkcs8-ec.der")
+                    .as_slice()
+                    .to_vec(),
+                key,
+            ),
+            (
+                "PKCS#8 encrypted",
+                include_bytes!("../testdata/der-credentials/pkcs8-encrypted.der")
+                    .as_slice()
+                    .to_vec(),
+                key,
+            ),
+            (
+                "PKCS#1 RSA",
+                include_bytes!("../testdata/der-credentials/pkcs1-rsa.der")
+                    .as_slice()
+                    .to_vec(),
+                key,
+            ),
+            (
+                "SEC1 EC",
+                include_bytes!("../testdata/der-credentials/sec1-ec.der")
+                    .as_slice()
+                    .to_vec(),
+                key,
+            ),
+            (
+                "PKCS#12 with a key",
+                include_bytes!("../testdata/der-credentials/keystore.p12")
+                    .as_slice()
+                    .to_vec(),
+                p12,
+            ),
+            (
+                "PKCS#12 truststore",
+                include_bytes!("../testdata/der-credentials/truststore.p12")
+                    .as_slice()
+                    .to_vec(),
+                p12,
+            ),
+            ("PKCS#12 indefinite lengths", indefinite, p12),
+            (
+                "X.509 certificate",
+                include_bytes!("../testdata/der-credentials/cert.der")
+                    .as_slice()
+                    .to_vec(),
+                None,
+            ),
+            (
+                "CRL",
+                include_bytes!("../testdata/der-credentials/crl.der")
+                    .as_slice()
+                    .to_vec(),
+                None,
+            ),
+            (
+                "public key",
+                include_bytes!("../testdata/der-credentials/spki-ec.der")
+                    .as_slice()
+                    .to_vec(),
+                None,
+            ),
+            ("ELF holding a key later", elf, None),
+            ("gzip holding an archive later", gzip, None),
+            ("zip holding a key later", zip, None),
+            ("noise after a SEQUENCE tag", noise, None),
+            ("PKCS#8 version 2", bad_version, None),
+            ("eight INTEGERs", short_rsa, None),
+            ("a lone SEQUENCE tag", vec![0x30], None),
+            ("empty", Vec::new(), None),
+        ];
+        for (name, bytes, want) in &cases {
+            assert_eq!(judge(bytes, PAYLOAD_READ_CHUNK), *want, "{name}");
+            assert_eq!(judge(bytes, 3), *want, "{name}, 3-byte reads");
+            let mut trailing = bytes.clone();
+            trailing.extend_from_slice(&[0x0a; 100]);
+            if !bytes.is_empty() {
+                assert_eq!(
+                    judge(&trailing, PAYLOAD_READ_CHUNK),
+                    *want,
+                    "{name}, trailing bytes"
+                );
+            }
+        }
+    }
+
+    /// A DER key cut off before its end is still a key once the elements
+    /// that identify it are read, as a cut-off PEM key is; one cut inside
+    /// those elements is not recognized.
+    #[test]
+    fn a_cut_off_der_key_is_judged_by_its_identifying_elements() {
+        let sec1 = include_bytes!("../testdata/der-credentials/sec1-ec.der").as_slice();
+        // SEQUENCE, version, the private key OCTET STRING header and the
+        // [0] parameters header: the identifying elements.
+        assert_eq!(judge(&sec1[..60], 5), Some(M::PrivateKeyFile));
+        assert_eq!(judge(&sec1[..5], 5), None);
+        let p12 = include_bytes!("../testdata/der-credentials/keystore.p12").as_slice();
+        assert_eq!(judge(&p12[..40], 5), Some(M::Pkcs12Archive));
+    }
+
+    proptest::proptest! {
+        /// The DER reader never panics, and never names a payload that
+        /// does not open with a SEQUENCE.
+        #[test]
+        fn der_reader_is_total(bytes in proptest::collection::vec(proptest::num::u8::ANY, 0..512)) {
+            let got = der_credential(&bytes);
+            if bytes.first() != Some(&0x30) {
+                proptest::prop_assert_eq!(got, None);
+            }
+        }
     }
 
     const MIB: usize = 1 << 20;

@@ -58,6 +58,9 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
         .with_hard_link("/opt/app/k", "/etc/pki/tls/private/server.key")
         .with_file("/opt/app/creds.pem", KEY)
         .with_file_bytes("/opt/app/kt", &[0x05, 0x02, 0xff, 0x00, 0x41])
+        .with_file_bytes("/etc/myapp/client.der", DER_KEY)
+        .with_file_bytes("/etc/myapp/trust.p12", TRUSTSTORE)
+        .with_file_bytes("/etc/myapp/ca.der", DER_CERT)
         .with_file("/etc/hostname", "host1\n")
         .with_file("/etc/app.conf", "listen = 1\n");
     let gate = ScreenedExecutor::new(&exec);
@@ -71,6 +74,8 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
         ("/opt/app/k", MachineStateMember::PrivateKeyFile),
         ("/opt/app/kt", MachineStateMember::KerberosKeytab),
         ("/opt/app/creds.pem", MachineStateMember::PrivateKeyFile),
+        ("/etc/myapp/client.der", MachineStateMember::PrivateKeyFile),
+        ("/etc/myapp/trust.p12", MachineStateMember::Pkcs12Archive),
     ];
     for (path, member) in cases {
         let err = gate.read_file(Path::new(path)).expect_err(path);
@@ -110,12 +115,23 @@ fn the_gate_refuses_by_path_resolved_path_inode_header_and_content() {
         gate.read_file(Path::new("/etc/hostname")).unwrap(),
         "host1\n"
     );
+    // A DER certificate is no credential: the sniff passes it to the
+    // read, whatever that makes of its bytes.
+    if let Err(err) = gate.read_file(Path::new("/etc/myapp/ca.der")) {
+        assert_eq!(refusal(&err), None, "{err}");
+    }
     assert_eq!(gate.screen("/etc/app.conf"), Screened::Ordinary);
     assert_eq!(
         gate.read_file(Path::new("/etc/app.conf")).unwrap(),
         "listen = 1\n"
     );
 }
+
+/// A DER PKCS#8 key, a truststore-only PKCS#12 archive and a DER
+/// certificate, generated with OpenSSL as their directory records.
+const DER_KEY: &[u8] = include_bytes!("../../core/testdata/der-credentials/pkcs8-ec.der");
+const TRUSTSTORE: &[u8] = include_bytes!("../../core/testdata/der-credentials/truststore.p12");
+const DER_CERT: &[u8] = include_bytes!("../../core/testdata/der-credentials/cert.der");
 
 /// Another name for a carriable member, by a link at the path, a chain
 /// of links or a directory link above it, screens as an alias of the

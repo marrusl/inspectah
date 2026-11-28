@@ -108,6 +108,11 @@ pub enum MachineStateMember {
     /// A service's shared secret or private key at a fixed path: chrony's
     /// NTP keys, bind's rndc key, unbound's control keys.
     ServiceKey,
+    /// A PKCS#12 archive (`.p12`, `.pfx`) found by its structure in an
+    /// unmanaged payload. Withheld whether or not it holds a private key:
+    /// an encrypted archive hides its entries, so a truststore is
+    /// withheld too (Mark Russell, 2026-11-25).
+    Pkcs12Archive,
     /// Carriable members, withheld only when their read failed and on a
     /// fleet aggregate.
     Carriable(CarriableMember),
@@ -128,7 +133,12 @@ impl MachineStateMember {
         Self::PrivateKeyFile,
         Self::ConfigAgentKey,
         Self::ServiceKey,
+        Self::Pkcs12Archive,
     ];
+
+    /// Withheld members no path rule names: the payload check finds them
+    /// by their bytes alone.
+    pub const BY_CONTENT_ONLY: &'static [MachineStateMember] = &[Self::Pkcs12Archive];
 
     /// The member's JSON name.
     pub const fn as_str(self) -> &'static str {
@@ -144,6 +154,7 @@ impl MachineStateMember {
             Self::PrivateKeyFile => "private_key_file",
             Self::ConfigAgentKey => "config_agent_key",
             Self::ServiceKey => "service_key",
+            Self::Pkcs12Archive => "pkcs12_archive",
             Self::Carriable(m) => m.as_str(),
         }
     }
@@ -169,7 +180,8 @@ impl MachineStateMember {
             | Self::SshHostCertificate
             | Self::PrivateKeyFile
             | Self::ConfigAgentKey
-            | Self::ServiceKey => HostCredential,
+            | Self::ServiceKey
+            | Self::Pkcs12Archive => HostCredential,
             Self::Carriable(m) => match m {
                 CarriableMember::AuthselectSwitchable | CarriableMember::GrubTuned => Generated,
                 CarriableMember::Hostname
@@ -208,6 +220,9 @@ impl MachineStateMember {
             Self::SshHostKey => Automatic { by: FirstBoot },
             Self::PrivateKeyFile | Self::ServiceKey => Owed {
                 step: Step::DeliverPrivateKey,
+            },
+            Self::Pkcs12Archive => Owed {
+                step: Step::SupplyPkcs12Archive,
             },
             Self::ConfigAgentKey => Owed {
                 step: Step::RebootstrapConfigAgent,
@@ -355,6 +370,7 @@ pub enum ProvisioningStep {
     InsightsRegister,
     ResignSshHostCerts,
     DeliverPrivateKey,
+    SupplyPkcs12Archive,
     RebootstrapConfigAgent,
     RegenerateNvmeHostId,
 }
@@ -367,6 +383,7 @@ impl ProvisioningStep {
         Self::InsightsRegister,
         Self::ResignSshHostCerts,
         Self::DeliverPrivateKey,
+        Self::SupplyPkcs12Archive,
         Self::RebootstrapConfigAgent,
         Self::RegenerateNvmeHostId,
     ];
@@ -379,6 +396,7 @@ impl ProvisioningStep {
             Self::InsightsRegister => "insights-client --register or rhc connect",
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "re-issue the key, or deliver it at deploy time",
+            Self::SupplyPkcs12Archive => PKCS12_STEP,
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
             Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
@@ -393,6 +411,10 @@ impl ProvisioningStep {
             Self::InsightsRegister => "insights-client --register (or rhc connect)",
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "deliver the private keys at deploy time",
+            Self::SupplyPkcs12Archive => {
+                "supply the PKCS#12 archives at deploy time (withheld whether or not they \
+                 hold a private key, truststores too)"
+            }
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
             Self::RegenerateNvmeHostId => NVME_HOST_ID_STEP,
         }
@@ -408,11 +430,19 @@ impl ProvisioningStep {
             Self::InsightsRegister => "insights-client --register",
             Self::ResignSshHostCerts => "re-sign the SSH host certificates",
             Self::DeliverPrivateKey => "deliver the private keys at deploy time",
+            Self::SupplyPkcs12Archive => "supply the PKCS#12 archives at deploy time",
             Self::RebootstrapConfigAgent => "re-bootstrap the configuration management agent",
             Self::RegenerateNvmeHostId => NVME_HOST_ID_WRITES,
         }
     }
 }
+
+/// The PKCS#12 step in full. Every archive is withheld, a truststore
+/// holding only certificates included, because an encrypted archive hides
+/// whether it holds a key; the operator supplies each one the deployed
+/// machine needs.
+const PKCS12_STEP: &str = "supply each PKCS#12 archive at deploy time: it is withheld whether \
+     or not it holds a private key, so a truststore holding only certificates is left out too";
 
 /// How a machine gets its own NVMe host id: what `nvme-cli`'s install
 /// scriptlet runs, on the deployed machine instead of at compose time.
@@ -468,8 +498,8 @@ pub struct WithheldConfigEntry {
 }
 
 /// An unmanaged file the read gate withheld: an alias or hard link of a
-/// withheld member's file, a keytab, or a file holding a PEM private key
-/// anywhere in its bytes. No disposition, so it cannot be included.
+/// withheld member's file, a keytab, a file holding a PEM private key
+/// anywhere in its bytes, a DER private key or a PKCS#12 archive. No disposition, so it cannot be included.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithheldUnmanagedEntry {
     pub path: String,

@@ -1,0 +1,29 @@
+Throwaway DER and PKCS#12 fixtures for the unmanaged payload credential
+check (`machine_state::der_credential`). No key here protects anything.
+
+Generated once with OpenSSL 4.1.0:
+
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out ec.pem
+  openssl pkey -in ec.pem -outform DER -out pkcs8-ec.der
+  openssl pkey -in ec.pem -traditional -outform DER -out sec1-ec.der
+  openssl pkcs8 -topk8 -in ec.pem -v2 aes-256-cbc -passout pass:fixture \
+      -outform DER -out pkcs8-encrypted.der
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out rsa.pem
+  openssl pkey -in rsa.pem -traditional -outform DER -out pkcs1-rsa.der
+  openssl req -x509 -new -key ec.pem -subj /CN=fixture.example -days 3650 \
+      -out cert.pem
+  openssl x509 -in cert.pem -outform DER -out cert.der
+  openssl pkey -in ec.pem -pubout -outform DER -out spki-ec.der
+  openssl pkcs12 -export -inkey ec.pem -in cert.pem -passout pass:fixture \
+      -out keystore.p12
+  openssl pkcs12 -export -nokeys -in cert.pem -passout pass:fixture \
+      -out truststore.p12
+  openssl ca -config ca.cnf -gencrl -keyfile ec.pem -cert cert.pem -out crl.pem
+  openssl crl -in crl.pem -outform DER -out crl.der
+
+ca.cnf for the CRL names an empty index.txt, a crlnumber file holding 01,
+default_md = sha256 and default_crl_days = 3650.
+
+Positives: pkcs8-ec.der, pkcs8-encrypted.der, pkcs1-rsa.der, sec1-ec.der
+(private keys) and keystore.p12, truststore.p12 (PKCS#12 archives).
+Negatives: cert.der, crl.der, spki-ec.der.

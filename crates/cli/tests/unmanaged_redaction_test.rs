@@ -1701,3 +1701,259 @@ fn refine_narrows_a_payload_the_scan_tarball_carries_wider() {
         assert_eq!(members.get(*path), Some(expected), "{path}: {members:?}");
     }
 }
+
+/// Where the DER and PKCS#12 cases plant their files; the fixtures were
+/// generated with OpenSSL, as `crates/core/testdata/der-credentials`
+/// records.
+const PEM_KEY_PATH: &str = "/opt/certs/server.pem";
+const P12_PATH: &str = "/opt/certs/keystore.p12";
+const TRUSTSTORE_PATH: &str = "/opt/certs/truststore.p12";
+const DER_KEY_PATH: &str = "/opt/certs/client.der";
+const PEM_LINK: &str = "/opt/certs/current.pem";
+const P12_LINK: &str = "/opt/certs/current.p12";
+const P12_HARD_LINK: &str = "/opt/certs/keystore-copy.bin";
+
+/// A PEM private key of synthetic base64, for the DER cases to match.
+fn pem_key() -> String {
+    format!(
+        "-----BEGIN PRIVATE KEY-----\n{}-----END PRIVATE KEY-----\n",
+        "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n".repeat(4)
+    )
+}
+
+/// DER private keys and PKCS#12 archives (key-bearing and truststore
+/// only) are withheld on a normal scan and under `--no-redaction`, take
+/// the same surfaces a PEM key does, and a symlink or hard link to one
+/// gets the same answer as one to a PEM key. Certificates, CRLs, public
+/// keys and ordinary binaries ship byte for byte.
+#[test]
+fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
+    use inspectah_core::types::machine_state::MachineStateMember as M;
+    use inspectah_refine::types::{ItemId, RefineError, RefinementOp};
+    let positives: Vec<(&str, Vec<u8>, M)> = vec![
+        (PEM_KEY_PATH, pem_key().into_bytes(), M::PrivateKeyFile),
+        (
+            DER_KEY_PATH,
+            include_bytes!("../../core/testdata/der-credentials/pkcs8-ec.der").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/client-enc.der",
+            include_bytes!("../../core/testdata/der-credentials/pkcs8-encrypted.der").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/rsa.key",
+            include_bytes!("../../core/testdata/der-credentials/pkcs1-rsa.der").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            "/opt/certs/ec.key",
+            include_bytes!("../../core/testdata/der-credentials/sec1-ec.der").to_vec(),
+            M::PrivateKeyFile,
+        ),
+        (
+            P12_PATH,
+            include_bytes!("../../core/testdata/der-credentials/keystore.p12").to_vec(),
+            M::Pkcs12Archive,
+        ),
+        (
+            TRUSTSTORE_PATH,
+            include_bytes!("../../core/testdata/der-credentials/truststore.p12").to_vec(),
+            M::Pkcs12Archive,
+        ),
+    ];
+    let mut elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
+    elf.extend_from_slice(include_bytes!(
+        "../../core/testdata/der-credentials/pkcs8-ec.der"
+    ));
+    let mut gzip = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03".to_vec();
+    gzip.extend_from_slice(include_bytes!(
+        "../../core/testdata/der-credentials/keystore.p12"
+    ));
+    let mut jar = b"PK\x03\x04\x14\x00\x00\x00\x08\x00".to_vec();
+    jar.extend_from_slice(include_bytes!(
+        "../../core/testdata/der-credentials/pkcs1-rsa.der"
+    ));
+    let negatives: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "/opt/certs/ca.der",
+            include_bytes!("../../core/testdata/der-credentials/cert.der").to_vec(),
+        ),
+        (
+            "/opt/certs/revoked.crl",
+            include_bytes!("../../core/testdata/der-credentials/crl.der").to_vec(),
+        ),
+        (
+            "/opt/certs/pub.der",
+            include_bytes!("../../core/testdata/der-credentials/spki-ec.der").to_vec(),
+        ),
+        ("/opt/app/tool", elf),
+        ("/opt/app/data.gz", gzip),
+        ("/opt/app/lib.jar", jar),
+        // Every byte value, from NUL up: binary, and no byte-order mark.
+        (
+            "/opt/app/random.bin",
+            (0u8..=255).cycle().take(4096).collect(),
+        ),
+    ];
+
+    for raw in [false, true] {
+        let root = tempfile::tempdir().expect("a host root");
+        let mut host = SysctlHost::new();
+        for (path, bytes) in positives
+            .iter()
+            .map(|(p, b, _)| (*p, b))
+            .chain(negatives.iter().map(|(p, b)| (*p, b)))
+        {
+            host = host.file_bytes(path, bytes);
+            let on_disk = root.path().join(path.trim_start_matches('/'));
+            std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+            std::fs::write(on_disk, bytes).unwrap();
+        }
+        host = host
+            .link(PEM_LINK, PEM_KEY_PATH)
+            .link(P12_LINK, P12_PATH)
+            .hard_link(P12_HARD_LINK, P12_PATH);
+        let on_disk = |p: &str| root.path().join(p.trim_start_matches('/'));
+        std::os::unix::fs::symlink(on_disk(PEM_KEY_PATH), on_disk(PEM_LINK)).unwrap();
+        std::os::unix::fs::symlink(on_disk(P12_PATH), on_disk(P12_LINK)).unwrap();
+        std::fs::hard_link(on_disk(P12_PATH), on_disk(P12_HARD_LINK)).unwrap();
+        let exec = host.build();
+        let Exported {
+            snap,
+            scan_tree,
+            mut session,
+            _packed,
+        } = export(&exec, root.path(), raw);
+        let via = if raw { "--no-redaction" } else { "redacted" };
+
+        let unmanaged = snap.unmanaged_files.as_ref().expect("an unmanaged section");
+        let member_of = |path: &str| {
+            unmanaged
+                .withheld
+                .iter()
+                .find(|w| w.path == path)
+                .map(|w| w.member)
+        };
+        for (path, _, member) in &positives {
+            assert_eq!(member_of(path), Some(*member), "{via}: {path}");
+        }
+        assert_eq!(member_of(P12_HARD_LINK), Some(M::Pkcs12Archive), "{via}");
+        let link_answer = |path: &str| {
+            (
+                member_of(path).map(|m| m.reason()),
+                unmanaged.items.iter().any(|i| i.path == path),
+            )
+        };
+        assert_eq!(link_answer(P12_LINK), link_answer(PEM_LINK), "{via}: links");
+        for (path, _) in &negatives {
+            assert!(member_of(path).is_none(), "{via}: {path} is not withheld");
+            assert!(
+                unmanaged.items.iter().any(|i| i.path == *path),
+                "{via}: {path} is an item"
+            );
+        }
+
+        let refine_tree = export_session(&session);
+        let mut artifacts = vec![(
+            "snapshot".to_string(),
+            serde_json::to_vec(&snap).expect("the snapshot serializes"),
+        )];
+        for (label, tree) in [("scan", scan_tree.path()), ("refine", refine_tree.path())] {
+            crate::copy_source_exists_test::assert_every_copy_source_exists(label, tree);
+            for (path, bytes) in &negatives {
+                let shipped = std::fs::read(tree.join("unmanaged").join(&path[1..])).ok();
+                assert!(
+                    shipped.as_ref() == Some(bytes),
+                    "{via} {label}: {path} ships byte for byte"
+                );
+            }
+            for surface in ["audit-report.md", "secrets-review.md", "Containerfile"] {
+                let text = std::fs::read_to_string(tree.join(surface)).unwrap_or_default();
+                for path in [DER_KEY_PATH, P12_PATH, TRUSTSTORE_PATH] {
+                    assert_eq!(
+                        text.contains(path),
+                        text.contains(PEM_KEY_PATH),
+                        "{via} {label} {surface}: {path} appears where the PEM key does"
+                    );
+                }
+            }
+            let audit = std::fs::read_to_string(tree.join("audit-report.md")).unwrap();
+            assert!(audit.contains(TRUSTSTORE_PATH), "{via} {label}:\n{audit}");
+            assert!(
+                audit.contains("whether or not it holds a private key"),
+                "{via} {label}:\n{audit}"
+            );
+            let cf = std::fs::read_to_string(tree.join("Containerfile")).unwrap();
+            assert!(
+                cf.contains("supply the PKCS#12 archives at deploy time"),
+                "{via} {label}:\n{cf}"
+            );
+            artifacts.extend(files(tree));
+        }
+        for (path, bytes, _) in &positives {
+            // A window of each credential's bytes that no shipped file
+            // holds on its own: a key carries its public key, which the
+            // public-key file ships. The binaries under `/opt/app` hold
+            // copies of some after their own header, which is not where a
+            // DER structure is read.
+            let window = bytes
+                .windows(24)
+                .find(|w| {
+                    !negatives
+                        .iter()
+                        .filter(|(p, _)| p.starts_with("/opt/certs/"))
+                        .any(|(_, n)| n.windows(24).any(|x| x == *w))
+                })
+                .expect("a window only the credential holds");
+            for (file, content) in artifacts
+                .iter()
+                .filter(|(f, _)| !f.contains("/unmanaged/opt/app/"))
+            {
+                assert!(
+                    !content.windows(window.len()).any(|w| w == window),
+                    "{via}: {path}'s bytes are in {file}"
+                );
+            }
+        }
+
+        let view = inspectah_web::adapter::build_web_view(&session);
+        let row = view
+            .machine_state
+            .iter()
+            .find(|r| r.path == TRUSTSTORE_PATH)
+            .expect("a view row for the truststore");
+        assert_eq!(
+            serde_json::to_value(row).unwrap()["override"],
+            serde_json::json!("never")
+        );
+        assert!(row.item_id.is_none());
+        let before = session.generation();
+        match session.apply(RefinementOp::SetInclude {
+            item_id: ItemId::UnmanagedFile {
+                path: TRUSTSTORE_PATH.into(),
+            },
+            include: true,
+        }) {
+            Err(RefineError::NotCarriable(_)) => {}
+            other => panic!("{via}: expected NotCarriable, got {other:?}"),
+        }
+        assert_eq!(session.generation(), before, "{via}: nothing recorded");
+        let out = tempfile::tempdir().unwrap();
+        let warnings: Vec<String> = session
+            .export_plan(session.generation())
+            .unwrap()
+            .render(&out.path().join("e.tar.gz"))
+            .unwrap()
+            .into_iter()
+            .map(|w| w.to_string())
+            .collect();
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("supply the PKCS#12 archives at deploy time")),
+            "{via}: {warnings:?}"
+        );
+    }
+}

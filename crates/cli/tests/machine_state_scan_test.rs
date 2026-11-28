@@ -221,6 +221,60 @@ fn a_keytab_anywhere_is_refused_by_its_header() {
     assert_marker_nowhere(&snap);
 }
 
+/// A DER private key and a PKCS#12 archive at paths no rule names are
+/// refused by the gate's sniff of their start, as a keytab is by its
+/// header, and so is a link to one: each is a withheld configuration row
+/// wherever a PEM key and a link to it are. A DER certificate is not.
+#[test]
+fn der_keys_and_pkcs12_archives_anywhere_are_refused_like_pem_keys() {
+    let exec = SysctlHost::new()
+        .file("/etc/myapp/server.pem", &encrypted_key())
+        .link("/etc/myapp/current.pem", "/etc/myapp/server.pem")
+        .file_bytes(
+            "/etc/myapp/client.der",
+            include_bytes!("../../core/testdata/der-credentials/sec1-ec.der"),
+        )
+        .file_bytes(
+            "/etc/myapp/trust.p12",
+            include_bytes!("../../core/testdata/der-credentials/truststore.p12"),
+        )
+        .link("/etc/myapp/current.p12", "/etc/myapp/trust.p12")
+        .file_bytes(
+            "/etc/myapp/ca.der",
+            include_bytes!("../../core/testdata/der-credentials/cert.der"),
+        )
+        .build();
+    let snap = scan_exec(&exec, std_inspectors());
+
+    let member = |path: &str| withheld(&snap, path).map(|w| w.member);
+    assert_eq!(
+        member("/etc/myapp/server.pem"),
+        Some(MachineStateMember::PrivateKeyFile)
+    );
+    assert_eq!(
+        member("/etc/myapp/client.der"),
+        Some(MachineStateMember::PrivateKeyFile)
+    );
+    assert_eq!(
+        member("/etc/myapp/trust.p12"),
+        Some(MachineStateMember::Pkcs12Archive)
+    );
+    assert_eq!(
+        member("/etc/myapp/current.pem"),
+        Some(MachineStateMember::PrivateKeyFile)
+    );
+    assert_eq!(
+        member("/etc/myapp/current.p12"),
+        Some(MachineStateMember::Pkcs12Archive),
+        "a link to an archive is withheld as a link to a PEM key is"
+    );
+    assert_eq!(
+        has_entry(&snap, "/etc/myapp/current.p12"),
+        has_entry(&snap, "/etc/myapp/current.pem")
+    );
+    assert_eq!(member("/etc/myapp/ca.der"), None);
+}
+
 /// Collect case 3: text keytabs, the drift tool's fixture form, are
 /// withheld by path and never opened.
 #[test]
