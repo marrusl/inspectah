@@ -196,12 +196,13 @@ walk, orphans, authselect's edited files) runs both:
   directory the walk reaches by its own name, and one out of `/etc` holds
   nothing the section carries. Each link goes to the walk's `links`
   list instead, and the inspector names links in scan warnings, after
-  every branch has collected:
+  every branch has collected. A link a package owns is never named:
+  the package puts it in the image, and a target out of `/etc` is
+  runtime or package data (httpd's `logs`, `modules` and `run`). A link
+  no package owns is named:
   - a link out of `/etc` (a target that is not `/etc` or below it, so
-    `/etc-other` is outside), always, whoever ships it: "the files
-    behind it are not carried.";
-  - a link inside `/etc` that no package owns and no exclusion list
-    covers, with what was actually collected under its target: "N
+    `/etc-other` is outside): "the files behind it are not carried.";
+  - a link inside `/etc` that no exclusion list covers, with what was actually collected under its target: "N
     file(s) under it are carried at <target>, and the link is not.
     Recreate it in the image if it is needed.", or, when nothing was
     (the target is excluded, `/etc/rpm/...`, or empty), "no file under

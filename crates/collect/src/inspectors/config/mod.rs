@@ -343,16 +343,19 @@ impl Inspector for ConfigInspector {
         }
 
         // The walk enters no directory link, so nothing behind one is
-        // carried under the link's name. A link out of /etc always gets a
-        // notice: nothing behind it is carried, whoever ships the link. A
-        // link inside /etc gets one when no package ships it, since the
-        // image then lacks it, saying how much of it was carried.
+        // carried under the link's name. A link a package ships gets no
+        // notice: the package puts it in the image, and a target outside
+        // /etc is runtime or package data. A link no package ships gets
+        // one: out of /etc, nothing behind it is carried; inside /etc, the
+        // image lacks the link, so the notice says how much was carried.
         warnings.extend(links.iter().filter_map(|link| {
+            if rpm_state.is_rpm_owned(Path::new(&link.path)) {
+                return None;
+            }
             if !is_inside_etc(&link.target) {
                 return Some(directory_link_warning(link, None));
             }
-            if rpm_state.is_rpm_owned(Path::new(&link.path)) || is_excluded_unowned_path(&link.path)
-            {
+            if is_excluded_unowned_path(&link.path) {
                 return None;
             }
             let below = format!("{}/", link.target);

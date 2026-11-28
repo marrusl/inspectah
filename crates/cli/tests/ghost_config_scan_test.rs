@@ -1724,22 +1724,26 @@ fn packaged_files_listed_beneath_a_link_are_carried_at_their_real_path() {
     );
 }
 
-/// The same link out of `/etc`, shipped by a package: package ownership
-/// does not put the files behind it in the image, so the scan still
-/// names it.
+/// `/etc/httpd/logs -> ../../var/log/httpd`: a link out of `/etc` that
+/// a package ships. The package puts the link in the image and its target
+/// is runtime or package data, so the scan carries nothing behind it and
+/// names nothing.
 #[test]
-fn a_package_link_out_of_etc_is_named_too() {
+fn a_package_link_out_of_etc_is_not_named() {
     let snap = scan(
         sssd_host()
-            .file("/srv/app-data/app.conf", "data = 1\n")
-            .link("/etc/app-data", "/srv/app-data")
-            .rpm_owned("/etc/app-data", "app"),
+            .file("/var/log/httpd/access_log", "GET /\n")
+            .link("/etc/httpd/logs", "../../var/log/httpd")
+            .rpm_owned("/etc/httpd/logs", "httpd"),
     );
-    assert_not_carried(&snap, "/etc/app-data/app.conf");
-    assert_link_notice(
-        &snap,
-        "/etc/app-data is a link to /srv/app-data, outside /etc: the files behind it are \
-         not carried.",
+    assert_not_carried(&snap, "/etc/httpd/logs/access_log");
+    assert!(
+        !snap
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("/etc/httpd/logs")),
+        "{:?}",
+        snap.warnings
     );
 }
 
