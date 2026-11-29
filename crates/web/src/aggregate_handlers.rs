@@ -234,8 +234,24 @@ pub struct VariantPackageList {
 /// Variant payload for unmanaged files — metadata comparison inputs.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct UnmanagedFileVariantPayload {
-    /// Per-variant metadata for comparison rendering.
+    /// Per-variant metadata for comparison rendering: one entry per
+    /// selectable variant, each with the digest of the bytes it ships.
     pub variant_metadata: Vec<VariantFileMetadata>,
+    /// The observations at the path whose export ships no bytes (a
+    /// symlink, a withheld payload), so they have no digest and are no
+    /// variant a selection can name. Absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshipped: Vec<UnshippedFileObservation>,
+}
+
+/// An observation of an unmanaged file whose export ships no bytes, with
+/// the hosts it was seen on.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct UnshippedFileObservation {
+    /// Detected file type, in wire form (`symlink`, `config`, ...).
+    pub file_type: String,
+    pub hosts: Vec<String>,
+    pub host_count: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1360,7 +1376,7 @@ fn build_reference_sections(
                     .filter(|s| s.len() >= 2)
                 {
                     (
-                        Some(build_unmanaged_file_variants(sibs, &unmanaged.items, idx)),
+                        build_unmanaged_file_variants(sibs, &unmanaged.items, idx),
                         build_unmanaged_file_variant_payload(sibs, &unmanaged.items),
                     )
                 } else {
@@ -1504,12 +1520,7 @@ fn build_unmanaged_file_metadata(
     snap: &InspectionSnapshot,
     f: &inspectah_core::types::nonrpm::UnmanagedFile,
 ) -> Option<serde_json::Value> {
-    // Use serde serialization for file_type to get snake_case wire format
-    // (e.g., "elf_binary") instead of Debug format ("ElfBinary").
-    let file_type_wire = serde_json::to_value(&f.file_type)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_else(|| "other".to_string());
+    let file_type_wire = unmanaged_file_type_wire(f);
     let (uid, gid, permissions) = crate::adapter::unmanaged_file_ownership(snap, &f.path);
     serde_json::to_value(UnmanagedFileMetadata {
         file_type: file_type_wire,
@@ -1613,15 +1624,35 @@ fn build_language_package_variant_payload(
     serde_json::to_value(LanguagePackageVariantPayload { variant_packages }).ok()
 }
 
+/// Whether an unmanaged row is a variant a selection can name: one whose
+/// export ships bytes, so it has their digest. Refine's `validate_select`
+/// refuses any other.
+fn is_selectable_unmanaged_variant(f: &inspectah_core::types::nonrpm::UnmanagedFile) -> bool {
+    !f.content_hash.is_empty()
+}
+
+/// Wire form of an unmanaged file's detected type (`elf_binary`, not
+/// `ElfBinary`).
+fn unmanaged_file_type_wire(f: &inspectah_core::types::nonrpm::UnmanagedFile) -> String {
+    serde_json::to_value(&f.file_type)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_else(|| "other".to_string())
+}
+
 /// Build `AggregateVariants` for unmanaged files that share a path but have
-/// different content hashes.
+/// different content hashes: one option per row that ships bytes. Rows
+/// that ship none are listed in the variant payload instead
+/// ([`UnmanagedFileVariantPayload::unshipped`]). `None` when fewer than two
+/// options remain, since then there is no choice to offer.
 fn build_unmanaged_file_variants(
     sibling_indices: &[usize],
     items: &[inspectah_core::types::nonrpm::UnmanagedFile],
     _current_idx: usize,
-) -> AggregateVariants {
+) -> Option<AggregateVariants> {
     let options: Vec<AggregateVariantOption> = sibling_indices
         .iter()
+        .filter(|&&idx| is_selectable_unmanaged_variant(&items[idx]))
         .map(|&idx| {
             let f = &items[idx];
             let fp = f.aggregate.as_ref();
@@ -1637,17 +1668,21 @@ fn build_unmanaged_file_variants(
         })
         .collect();
 
+    if options.len() < 2 {
+        return None;
+    }
+
     let selected_hash = options
         .iter()
         .find(|o| o.selected)
         .map(|o| o.hash.clone())
         .unwrap_or_default();
 
-    AggregateVariants {
+    Some(AggregateVariants {
         count: options.len(),
         selected: selected_hash,
         options,
-    }
+    })
 }
 
 /// Build `UnmanagedFileVariantPayload` for unmanaged files that share a path
@@ -1656,7 +1691,10 @@ fn build_unmanaged_file_variant_payload(
     sibling_indices: &[usize],
     items: &[inspectah_core::types::nonrpm::UnmanagedFile],
 ) -> Option<serde_json::Value> {
-    let variant_metadata: Vec<VariantFileMetadata> = sibling_indices
+    let (selectable, unshipped): (Vec<usize>, Vec<usize>) = sibling_indices
+        .iter()
+        .partition(|&&idx| is_selectable_unmanaged_variant(&items[idx]));
+    let variant_metadata: Vec<VariantFileMetadata> = selectable
         .iter()
         .map(|&idx| {
             let f = &items[idx];
@@ -1675,7 +1713,24 @@ fn build_unmanaged_file_variant_payload(
         })
         .collect();
 
-    serde_json::to_value(UnmanagedFileVariantPayload { variant_metadata }).ok()
+    let unshipped = unshipped
+        .iter()
+        .map(|&idx| {
+            let f = &items[idx];
+            let fp = f.aggregate.as_ref();
+            UnshippedFileObservation {
+                file_type: unmanaged_file_type_wire(f),
+                hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
+                host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
+            }
+        })
+        .collect();
+
+    serde_json::to_value(UnmanagedFileVariantPayload {
+        variant_metadata,
+        unshipped,
+    })
+    .ok()
 }
 
 fn build_triage_dto(
@@ -3176,6 +3231,133 @@ mod tests {
         // Check host counts.
         assert_eq!(payload.variant_metadata[0].host_count, 2);
         assert_eq!(payload.variant_metadata[1].host_count, 1);
+    }
+
+    /// A row whose export ships no bytes (here a withheld Latin-1 file) has
+    /// no digest, and refine refuses a selection without one. The view
+    /// offers only the variants a `SelectVariant` can name, and lists the
+    /// withheld row's hosts apart from them; with one shipped variant
+    /// left, it offers no choice at all.
+    #[test]
+    fn unmanaged_variants_offer_only_selections_refine_accepts() {
+        use inspectah_core::aggregate::merge::{ClassPaths, merge_unmanaged_file_sections};
+        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        use inspectah_core::types::nonrpm::{
+            FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile, UnmanagedFileSection,
+        };
+        use inspectah_refine::types::{ContentHash, RefinementOp};
+
+        const PATH: &str = "/opt/app/service.conf";
+        let shipped = |content: &str| UnmanagedFile {
+            path: PATH.to_string(),
+            file_type: FileType::Config,
+            disposition: FindingKind::included(),
+            content_hash: ContentHash::from_content(content.as_bytes())
+                .as_str()
+                .to_string(),
+            ..Default::default()
+        };
+        let withheld = UnmanagedFile {
+            path: PATH.to_string(),
+            file_type: FileType::Config,
+            disposition: FindingKind::included(),
+            payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::NotUtf8),
+            ..Default::default()
+        };
+
+        // (rows by host, how many selectable variants the view offers)
+        let cases = [
+            (vec![shipped("a=1\n"), withheld.clone()], 0),
+            (
+                vec![shipped("a=1\n"), withheld.clone(), shipped("a=2\n")],
+                2,
+            ),
+        ];
+        for (rows, offered) in cases {
+            let hostnames: Vec<String> = ["host-a", "host-b", "host-c"][..rows.len()]
+                .iter()
+                .map(|h| h.to_string())
+                .collect();
+            let sections = rows
+                .into_iter()
+                .map(|item| {
+                    Some(UnmanagedFileSection {
+                        items: vec![item],
+                        total_count: 1,
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            let merged = merge_unmanaged_file_sections(
+                sections,
+                hostnames.len(),
+                &hostnames,
+                &ClassPaths::default(),
+            )
+            .unwrap();
+            let snap = InspectionSnapshot {
+                schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+                unmanaged_files: Some(merged),
+                ..Default::default()
+            };
+            let ctx = AggregateContext {
+                aggregate_meta: AggregateSnapshotMeta {
+                    label: "test".to_string(),
+                    host_count: hostnames.len(),
+                    hostnames: hostnames.clone(),
+                    merged_at: "2026-01-01T00:00:00Z".to_string(),
+                    baseline_provisional: false,
+                    section_host_counts: BTreeMap::new(),
+                },
+                zones: HashMap::new(),
+                total_hosts: hostnames.len(),
+                zones_active: false,
+                repo_conflicts: HashMap::new(),
+            };
+
+            let session = RefineSession::new(snap.clone());
+            let sections = build_aggregate_sections(&session, &snap, &ctx);
+            let items = sections
+                .iter()
+                .find(|s| s.id == "unmanaged_files")
+                .and_then(|s| s.items.clone())
+                .expect("unmanaged_files flat items");
+            assert_eq!(items.len(), hostnames.len(), "one row per observation");
+
+            for item in &items {
+                let options = item.variants.as_ref().map(|v| v.options.as_slice());
+                assert_eq!(options.map_or(0, <[_]>::len), offered, "{offered} offered");
+                for option in options.unwrap_or_default() {
+                    let target = ContentHash::new(option.hash.clone())
+                        .unwrap_or_else(|e| panic!("offered hash {:?}: {e}", option.hash));
+                    let mut session = RefineSession::new(snap.clone());
+                    session
+                        .apply(RefinementOp::SelectVariant {
+                            item_id: item.item_id.clone(),
+                            target,
+                        })
+                        .unwrap_or_else(|e| {
+                            panic!("refine refuses offered {:?}: {e}", option.hash)
+                        });
+                }
+
+                let payload: UnmanagedFileVariantPayload =
+                    serde_json::from_value(item.variant_payload.clone().expect("payload")).unwrap();
+                assert_eq!(payload.variant_metadata.len(), hostnames.len() - 1);
+                assert!(
+                    payload
+                        .variant_metadata
+                        .iter()
+                        .all(|v| !v.content_hash.is_empty())
+                );
+                let [unshipped] = payload.unshipped.as_slice() else {
+                    panic!("one unshipped observation: {:?}", payload.unshipped.len());
+                };
+                assert_eq!(unshipped.hosts, ["host-b"]);
+                assert_eq!(unshipped.host_count, 1);
+                assert_eq!(unshipped.file_type, "config");
+            }
+        }
     }
 
     #[test]
