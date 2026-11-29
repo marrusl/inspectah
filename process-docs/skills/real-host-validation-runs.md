@@ -18,6 +18,45 @@ Profiles are **cumulative**. A partially-applied larger profile cannot
 host a clean run of a smaller one; revert the VM to a clean snapshot
 instead of trying to undo.
 
+## Record the times of every run
+
+Every real-host run that scans, aggregates or refines records the
+wall-clock time of each of those steps it performed (Mark Russell,
+2026-11-29). A run that only scans records only the scan. inspectah has
+no benchmark harness, so a slowdown is found only when a person notices
+it; this log is how the next person has something to compare against.
+
+Step names, used as written in the log:
+
+- `scan`: one row per host.
+- `aggregate`: note the number of hosts.
+- `refine startup`: from starting `inspectah refine` to its first
+  successful API response.
+- `refine operation`: one include or exclude round trip.
+- `export download`: the tarball request.
+
+Take a time with `time` around a command. For a refine request, add
+`-w '%{time_total}\n'` to the `curl`; the requests are the ones in
+[Driving refine without a browser](#driving-refine-without-a-browser).
+
+Add one row per step to `process-docs/real-host-timings.md`, in the
+run's other notes commit or as its own docs-only commit. A row needs
+what lets two rows be compared: the date, the inspectah version or
+commit, release or debug build, and the host (OS release, architecture,
+vCPUs, memory). Note anything that drives cost: the drift profile
+applied, the number of sections in the host's repo files, the number of
+hosts aggregated. Put no hostnames, addresses or other identifiers of a
+machine in the log; the repo is public.
+
+No limit is set. The log is a history. When a time is much larger than
+the last row for the same step on a comparable host, say so in the
+run's report.
+
+This method was written down before it was first used. The first run
+that follows it should correct anything here that does not work as
+written. Unlike the rest of this file, nothing in this section was
+measured.
+
 ## A unit file directly in `/etc/systemd/system` never reaches `config.files`
 
 The single most valuable finding of the first real-host run, and the
