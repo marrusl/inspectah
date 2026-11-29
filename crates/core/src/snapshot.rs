@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 33;
+pub const SCHEMA_VERSION: u32 = 34;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
@@ -163,7 +163,15 @@ impl InspectionSnapshot {
     /// name. An older payload parses with the section absent, and every
     /// host-byte write would then render as `Unknown`, falling back to
     /// root ownership and a narrow mode. Only a re-scan records it.
-    const MIN_SCHEMA: u32 = 33;
+    ///
+    /// Schema 34 makes an unmanaged file's `content_hash` the digest of
+    /// the copy the export ships, and empty when nothing ships. An older
+    /// payload parses, but its digest may be of the host's file before
+    /// redaction, next to a redacted or withheld copy: anyone who knows
+    /// the rest of the file can test guesses of the secret against it, and
+    /// refine and aggregate would carry it on. Nothing in the payload tells
+    /// that digest from a shipped one. Only a re-scan records it.
+    const MIN_SCHEMA: u32 = 34;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -337,7 +345,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 34, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 35, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

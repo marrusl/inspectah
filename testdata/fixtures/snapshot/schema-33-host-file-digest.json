@@ -1,0 +1,27 @@
+{
+  "schema_version": 33,
+  "unmanaged_files": {
+    "items": [
+      {
+        "path": "/opt/app/service.conf",
+        "size": 20,
+        "file_type": "config",
+        "disposition": {"kind": "actionable", "include": true},
+        "aggregate": null,
+        "content_hash": "6b2058d2d6507763424f4da20e2107a1d8811e1d1edc0027c3f2adec4b946ee8",
+        "payload_redaction": "redacted"
+      },
+      {
+        "path": "/opt/app/legacy.conf",
+        "size": 12,
+        "file_type": "config",
+        "disposition": {"kind": "actionable", "include": true},
+        "aggregate": null,
+        "content_hash": "c02d8da226be3cb1bd075a89ed5296bd2a665fb5f15ab8b0e979fe2be05dca41",
+        "payload_redaction": {"withheld": "not_utf8"}
+      }
+    ],
+    "total_size": 32,
+    "total_count": 2
+  }
+}

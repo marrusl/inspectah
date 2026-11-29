@@ -328,6 +328,26 @@ fn schema_32_refused() {
     }
 }
 
+/// A schema-33 snapshot may hold the SHA-256 of an unmanaged file as the
+/// host had it, beside a redacted or withheld copy. Refine refuses to
+/// open it, so no export carries that digest on.
+#[test]
+fn schema_33_refused() {
+    let dir = tempdir().unwrap();
+    let snap_json =
+        include_str!("../../../testdata/fixtures/snapshot/schema-33-host-file-digest.json");
+    let tarball = write_flat_tarball(dir.path(), snap_json);
+
+    match inspectah_refine::tarball::from_tarball(&tarball) {
+        Err(RefineError::SnapshotLoad(msg)) => assert!(
+            msg.contains("unsupported schema version: 33"),
+            "expected the schema refusal, got: {msg}"
+        ),
+        Err(other) => panic!("expected SnapshotLoad, got: {other:?}"),
+        Ok(_) => panic!("a schema-33 snapshot must not open in refine"),
+    }
+}
+
 /// A schema-27 snapshot holds services only, under `services`: every
 /// socket and timer state the host had is absent from it with nothing to
 /// say so. Refine refuses to open it. The same section under `units` at

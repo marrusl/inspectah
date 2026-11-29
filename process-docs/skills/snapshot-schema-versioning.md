@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 33;
+pub const SCHEMA_VERSION: u32 = 34;
 
 // ...
 
-const MIN_SCHEMA: u32 = 33;
+const MIN_SCHEMA: u32 = 34;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 33). Only `schema_version == 33` loads; any other value is
+(both 34). Only `schema_version == 34` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -33,7 +33,7 @@ Bumping `SCHEMA_VERSION` alone widens the window: 30 with `MIN_SCHEMA`
 still 29 accepts both. Ask what the prior version *is* before leaving it
 accepted, and derive the answer rather than reusing the last one.
 
-Ten bumps, two different arguments, all landing on "reject":
+Eleven bumps, two different arguments, all landing on "reject":
 
 - 23 -> 24 added a cross-inspector annotation written once, at collect
   time, so a schema-23 snapshot is by definition one collected before
@@ -161,6 +161,21 @@ Ten bumps, two different arguments, all landing on "reject":
   `supply_pkcs12_archive` ride the same unreleased bump: a schema-33
   snapshot from before them carried DER keys and PKCS#12 archives as
   ordinary unmanaged payloads.
+- 33 -> 34 changed what `UnmanagedFile.content_hash` is a digest of: the
+  copy the bundler ships, empty when nothing ships, where the walk used to
+  hash the host's file as read. No field changed. A schema-33 payload
+  parses with every digest intact, and one beside a redacted or withheld
+  copy is an oracle for the secret it hid, which refine would re-export
+  and the fleet merge keep as variant identity. Nothing in the payload
+  tells the two kinds of digest apart (an unchanged file's are the same),
+  so no load-time pass could drop only the stale ones. **Semantic
+  staleness**, with a disclosure cost, and the first bump with no change
+  to the JSON at all: the meaning of a field is part of the contract. The
+  refusal tests (`schema_33_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-33-host-file-digest.json`, a redacted
+  and a withheld file each beside its host-file digest; the core test also
+  loads it at the current version, where the digests survive, so the
+  version gate is what refuses it.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale
@@ -182,6 +197,9 @@ struct in a way that changes the JSON shape:
 - Adding a new `SectionData` variant **does not** require a bump
   (new sections are `Option` fields on the snapshot, defaulting to
   `None` for old JSON).
+- Changing what a field's value **means** requires a bump when an old
+  value is wrong or unsafe to keep, even with the JSON unchanged: 33 ->
+  34 changed only what `content_hash` is a digest of.
 
 ### What a Bump Touches Besides the Constant
 
@@ -197,6 +215,11 @@ name specific accepted and rejected versions.
 rewritten at the new version: change the one `schema_version` value in
 its `inspection-snapshot.json` and re-pack it, leaving out any macOS
 `._` AppleDouble member and xattr headers a Finder or `bsdtar` pack adds.
+The System Tuning fixtures under
+`crates/web/ui/src/__tests__/fixtures/system-tuning/` record the health
+body, which states the version; re-record them with
+`UPDATE_SYSTEM_TUNING_FIXTURES=1` (the command is in
+`crates/web/tests/system_tuning_fixtures_test.rs`).
 
 Nothing fails when these go stale: this file,
 `docs/reference/snapshot-schema.md` (it states the current version and

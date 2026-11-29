@@ -481,7 +481,7 @@ fn account_and_path_accessors() {
 /// snapshot lacks still reaches the notice. `-`, a number and a `%`
 /// specifier name no account and are not kept. A line holding only a
 /// refused name is recorded, and the field is left out of the wire form
-/// when absent, so earlier schema-33 snapshots still load.
+/// when absent.
 #[test]
 fn tmpfiles_line_keeps_refused_names() {
     let lines = TmpfilesLine::from_content(

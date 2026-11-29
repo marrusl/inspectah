@@ -184,6 +184,37 @@ fn schema_31_refused() {
     );
 }
 
+/// A schema-33 snapshot written before unmanaged digests covered the
+/// shipped copy: a redacted and a withheld file, each beside the SHA-256
+/// of the host's file as read. The other production loaders' refusal
+/// tests read the same fixture file with `include_str!`.
+const SCHEMA_33_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-33-host-file-digest.json");
+
+/// A schema-33 unmanaged digest may be of the host's file before
+/// redaction, and nothing in the payload tells it from a digest of the
+/// shipped copy: the payload parses at the current version with every
+/// digest intact. Anyone who knows the rest of the file could test
+/// guesses of the secret against it. The version gate refuses it.
+#[test]
+fn schema_33_refused() {
+    match InspectionSnapshot::load(SCHEMA_33_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 33),
+        other => panic!("expected UnsupportedVersion(33), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_33_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let loaded = InspectionSnapshot::load(&current.to_string())
+        .expect("the same payload loads at the current version");
+    let items = loaded.unmanaged_files.expect("unmanaged files").items;
+    assert_eq!(items.len(), 2);
+    assert!(
+        items.iter().all(|f| f.content_hash.len() == 64),
+        "the host-file digests survive a load: {items:#?}"
+    );
+}
+
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
 #[test]
 fn selinux_boolean_wire_form() {
@@ -880,15 +911,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 33 and the key sets of the package
+/// The snapshot format guard: schema 34 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_33_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 33);
+fn schema_34_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 34);
 
     let package = PackageEntry {
         locked: true,
