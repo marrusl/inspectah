@@ -757,10 +757,7 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
             type PayloadCount = (String, usize, usize, bool, Vec<String>);
             let mut payload_counts: Vec<PayloadCount> = Vec::new();
             for (pos, (host_idx, item)) in group.iter().enumerate() {
-                let mut normalized = item.clone();
-                *normalized.aggregate_mut() = None;
-                normalized.set_include(true);
-                let key = serde_json::to_string(&normalized).unwrap_or_default();
+                let key = normalized_row(item);
                 let host = hostnames[*host_idx].clone();
                 if let Some(entry) = payload_counts.iter_mut().find(|(k, ..)| k == &key) {
                     entry.1 += 1;
@@ -803,20 +800,47 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
     result
 }
 
+/// An observation's row as [`merge_items`] compares it: serialized with
+/// its prevalence cleared and its include set, so two hosts' rows that
+/// differ only in those compare equal.
+fn normalized_row<T: AggregateMergeable + serde::Serialize>(item: &T) -> String {
+    let mut normalized = item.clone();
+    *normalized.aggregate_mut() = None;
+    normalized.set_include(true);
+    serde_json::to_string(&normalized).unwrap_or_default()
+}
+
 /// The sub-group an observation joins in [`merge_with_variants`].
 ///
-/// Observations whose content was not captured, and observations with no
-/// variant key (an unmanaged file whose export ships no bytes), share one
-/// group of their own, whatever their (empty) content hashes to. Keying them by hash
+/// Observations whose content was not captured share one group of their
+/// own, whatever their (empty) content hashes to. Keying them by hash
 /// would put a host that could not read a file into the same group as a
 /// host whose copy really is empty, and count it as a vote for that empty
 /// payload: the merged entry would then claim every host and be included,
 /// and the export would copy an empty file over the one the first host
 /// could not read.
+///
+/// An observation with no variant key (an unmanaged file whose export
+/// ships no bytes: a symlink, a withheld payload) is no vote for any
+/// content either, but its row is all there is of it: a link's target, a
+/// withheld payload's reason. So such observations group by the whole
+/// row, as [`merge_items`] compares rows with no key, and each distinct
+/// row is an entry of its own: one host's link target is never reported
+/// as another's, whatever order the hosts come in.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum VariantKey {
     Captured(String),
     NotCaptured,
+    /// The observation's row, serialized with its prevalence cleared and
+    /// its include set, so rows that differ only in those are one entry.
+    NoDigest(String),
+}
+
+impl VariantKey {
+    /// Whether this sub-group carries content a variant can be chosen by.
+    fn is_content(&self) -> bool {
+        matches!(self, Self::Captured(_))
+    }
 }
 
 /// Sub-groups variant-capable items by content hash and assigns variant
@@ -827,13 +851,14 @@ enum VariantKey {
 ///   rest are [`VariantSelection::Alternative`]. Ties are broken by
 ///   lexicographic content hash for deterministic output.
 ///
-/// Observations whose content was not captured form their own entry (see
-/// [`VariantKey`]), keep the disposition the collector gave them, and rank
-/// after every captured variant, so they are never `Selected` over real
-/// content. Every host they name still counts toward the path's
+/// Observations whose content was not captured form their own entry, and
+/// observations with no variant key an entry per distinct row (see
+/// [`VariantKey`]). Both keep the disposition the collector gave them, and
+/// rank after every captured variant, so they are never `Selected` over
+/// real content. Every host they name still counts toward the path's
 /// aggregate host list, so no captured variant reaches `count == total`
 /// while a host could not be read, and narrowing leaves it excluded.
-fn merge_with_variants<T: AggregateMergeable>(
+fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
     group: &mut [(usize, T)],
     total_hosts: usize,
     hostnames: &[String],
@@ -842,7 +867,8 @@ fn merge_with_variants<T: AggregateMergeable>(
     for (idx, item) in group.iter() {
         let key = match item.content_variant_key() {
             Some(key) if item.content_captured() => VariantKey::Captured(key.into_owned()),
-            _ => VariantKey::NotCaptured,
+            Some(_) => VariantKey::NotCaptured,
+            None => VariantKey::NoDigest(normalized_row(item)),
         };
         subgroups.entry(key).or_default().push((*idx, item));
     }
@@ -903,8 +929,8 @@ fn merge_with_variants<T: AggregateMergeable>(
             h.dedup();
             h.len()
         };
-        let uncaptured_a = *key_a == VariantKey::NotCaptured;
-        let uncaptured_b = *key_b == VariantKey::NotCaptured;
+        let uncaptured_a = !key_a.is_content();
+        let uncaptured_b = !key_b.is_content();
         uncaptured_a
             .cmp(&uncaptured_b)
             .then_with(|| count_b.cmp(&count_a))
@@ -4436,6 +4462,103 @@ mod tests {
             assert_eq!(hashed.variant_selection, VariantSelection::Selected);
             assert_eq!(hashed.aggregate.as_ref().unwrap().count, 1);
             assert!(!hashed.disposition.is_included(), "not universal");
+        }
+    }
+
+    /// Rows with no digest beside one that has a digest each keep their
+    /// own row: host A ships a regular file, and B and C either link to
+    /// different targets or one links and the other is withheld. Each
+    /// observation is an entry naming only its own host, ranked after the
+    /// shipped file, with the same result in either host order, so no
+    /// host's link target or classification is reported as another's.
+    #[test]
+    fn unmanaged_rows_without_a_digest_keep_their_own_metadata() {
+        use crate::types::nonrpm::{
+            FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile, UnmanagedFileSection,
+        };
+        const PATH: &str = "/opt/app/current";
+        let section = |item: UnmanagedFile| {
+            Some(UnmanagedFileSection {
+                items: vec![UnmanagedFile {
+                    path: PATH.to_string(),
+                    disposition: FindingKind::included(),
+                    ..item
+                }],
+                total_count: 1,
+                ..Default::default()
+            })
+        };
+        let file = || UnmanagedFile {
+            file_type: FileType::Config,
+            content_hash: "aaa111".to_string(),
+            ..Default::default()
+        };
+        let link = |target: &str| UnmanagedFile {
+            file_type: FileType::Symlink,
+            link_target: target.to_string(),
+            ..Default::default()
+        };
+        let withheld = || UnmanagedFile {
+            file_type: FileType::Config,
+            payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::NotUtf8),
+            ..Default::default()
+        };
+
+        /// Host C's row, and what C's merged entry must hold.
+        type Case = (UnmanagedFile, fn(&UnmanagedFile) -> bool);
+        let cases: [Case; 2] = [
+            (link("release-c"), |f| f.link_target == "release-c"),
+            (withheld(), |f| f.payload_redaction.withheld().is_some()),
+        ];
+        for (host_c, is_host_c) in cases {
+            let forward = (
+                vec![
+                    section(file()),
+                    section(link("release-b")),
+                    section(host_c.clone()),
+                ],
+                vec!["host-a".to_string(), "host-b".into(), "host-c".into()],
+            );
+            let reverse = (
+                vec![
+                    section(host_c.clone()),
+                    section(link("release-b")),
+                    section(file()),
+                ],
+                vec!["host-c".to_string(), "host-b".into(), "host-a".into()],
+            );
+            let mut results = Vec::new();
+            for (sections, hostnames) in [forward, reverse] {
+                let merged = merge_unmanaged_file_sections(
+                    sections,
+                    3,
+                    &hostnames,
+                    &crate::aggregate::merge::ClassPaths::default(),
+                )
+                .unwrap();
+                assert_eq!(merged.items.len(), 3, "{:#?}", merged.items);
+                let hosts = |f: &UnmanagedFile| f.aggregate.as_ref().unwrap().hosts.clone();
+                let shipped = merged.items.iter().find(|f| f.content_hash == "aaa111");
+                let shipped = shipped.expect("the shipped file's entry");
+                assert_eq!(shipped.variant_selection, VariantSelection::Selected);
+                assert_eq!(hosts(shipped), ["host-a"]);
+                let b = merged.items.iter().find(|f| f.link_target == "release-b");
+                let b = b.expect("host B's link keeps its target");
+                assert_eq!(hosts(b), ["host-b"], "{b:#?}");
+                assert_eq!(b.variant_selection, VariantSelection::Alternative);
+                let c = merged.items.iter().find(|f| is_host_c(f));
+                let c = c.expect("host C's row keeps its own metadata");
+                assert_eq!(hosts(c), ["host-c"], "{c:#?}");
+                assert_eq!(c.variant_selection, VariantSelection::Alternative);
+                for f in &merged.items {
+                    let agg = f.aggregate.as_ref().unwrap();
+                    assert_eq!(agg.aggregate_count, Some(3), "{f:#?}");
+                    assert_eq!(agg.payload_hosts, None, "{f:#?}");
+                    assert!(!f.disposition.is_included(), "not universal: {f:#?}");
+                }
+                results.push(merged.items);
+            }
+            assert_eq!(results[0], results[1], "host order changes nothing");
         }
     }
 
