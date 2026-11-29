@@ -12,7 +12,7 @@
 | Prerequisite | The unmanaged-file hash fix (decision 32) lands as its own change before landing 1. |
 | Backlog items | Closes `inspectah-fleet-config-with-variants-is-excluded-by-default`, `inspectah-advisory-vocabulary-unification`, `inspectah-scan-tarball-and-refine-export-disagree-on-defaults`, `inspectah-aggregate-carries-no-hostname-provenance`, `inspectah-aggregate-banner-says-all-reviewed-on-a-section-with-none`, `inspectah-aggregate-export-dialog-config-excluded-count-is-zero`, `inspectah-cross-tree-symlink-placeholders-count-as-payload-votes-in-fleet-merge` and `inspectah-vacuous-aggregate-section-tests`. Also closes, as the author's call, `inspectah-advisory-stats-bucket-counts-inventory-rows-and-the-export-dialog-says-their-files-are-not-copied` (§ 9.3) and `inspectah-refine-frontend-drops-the-var-context-item-advisory` (§ 9.2), whose code this spec rewrites. Leaves `inspectah-systemd-unit-advisory-sentences-read-as-containerfile-comments-with-no-stated-action` open; a headline added there uses § 3's vocabulary. Leaves `inspectah-e2e-fixtures-describe-an-api-the-server-does-not-serve` open for the fixtures this spec does not touch (§ 9.4). |
 | Inputs | A code analysis, 2026-11-24. The carried-file ownership spec, § 6 (`process-docs/specs/implemented/2026-11-25-carried-file-ownership.md`). The machine-state class spec (`process-docs/specs/proposed/2026-11-21-machine-state-class.md`). The unified systemd units spec (`process-docs/specs/implemented/2026-11-13-unified-systemd-units.md`). A product consult and a UX consult on the choice between an advisory and a reason, 2026-11-29: their shared rule is § 3.7. A bootc consult, a security consult, a product consult and a UX consult on accounts whose ids differ across hosts, 2026-11-29: decisions 16, 18 and 19. The bootc consult read bootc `main` at `f6f639e2`, two open bootc pull requests (2586 at `df58b007`, 2384 at `6ea15fef`) and the systemd `v252` man sources. |
-| Verified | Code citations read at `7f7c0ebf` (2026-11-28 and 2026-11-29) or at `b2f31312` (2026-11-29), schema 33; no file under `crates/` differs between the two. Line numbers are a convenience; the symbol name is the identifier. Nothing was built or run for this spec. Claims marked *inferred* were reasoned, not read. |
+| Verified | Code citations read at `7f7c0ebf` (2026-11-28 and 2026-11-29), at `b2f31312` or at `a8258952` (2026-11-29), schema 33; no file under `crates/` differs between the three. Line numbers are a convenience; the symbol name is the identifier. Nothing was built or run for this spec. Claims marked *inferred* were reasoned, not read. |
 
 **No code, documentation, or CHANGELOG entry was written to produce this file.**
 
@@ -279,14 +279,15 @@ Read at `7f7c0ebf`. A default is decided in five places:
 | `load_for_refine` (`crates/refine/src/normalize.rs`) | `normalize_incompatible_services`, `normalize_merge_hostile_configs` |
 | `RefineSession::new` (`crates/refine/src/session.rs`) | `normalize_config_defaults`, `normalize_inspectah_repo_files`, `normalize_package_defaults`, `normalize_language_env_defaults`, on every load, single host and aggregate alike |
 
-Two other passes write dispositions and are reconciliation, not defaults: each follows from another row's decision, not from a rule about the row itself.
+Three other passes write dispositions and are reconciliation, not defaults: each follows from another row's decision, not from a rule about the row itself.
 
 | Where | What it writes |
 |---|---|
 | The cross-inspector shadow passes (`finalize_cross_inspector`, `crates/pipeline/src/collect.rs`) | A file another section carries becomes inventory with `shadowed_by` |
 | `settle_repo_ownership` (`crates/core/src/repo_ownership.rs`), run in `finish_scan`, after the merge and on load | A repo file or key no kept repo section names, a default repo file, and a rejected or base-image key are excluded; config twins of owned files are shadowed |
+| `exclude_units_of_excluded_cron_jobs` (`crates/refine/src/session.rs`), run on every refine projection (read at `a8258952`) | A generated timer whose cron job is excluded is excluded |
 
-The aggregate command renders the merged snapshot directly (`crates/cli/src/commands/aggregate.rs`) and never runs the refine rows, so a fleet tarball and an untouched refine export of it can differ, as a scan tarball and its export can. Every claim in this subsection was read at `7f7c0ebf` or `b2f31312`.
+The aggregate command renders the merged snapshot directly (`crates/cli/src/commands/aggregate.rs`) and never runs the refine rows, so a fleet tarball and an untouched refine export of it can differ, as a scan tarball and its export can. Every claim in this subsection was read at `7f7c0ebf`, `b2f31312` or `a8258952`.
 
 Crates depend in one direction: core, collect, pipeline, refine, web, cli. The package default asks which repo files the export stages (`InstallRepos::of`, `route_for`, `default_carried_unit_owners`, all in `crates/pipeline/src/render/`), and the classifier that drives the package and config defaults is in refine (`crates/refine/src/classify.rs`, about 735 lines without tests).
 
@@ -301,6 +302,7 @@ Crates depend in one direction: core, collect, pipeline, refine, web, cli. The p
 - Collectors record facts and write no default. A collector that sets a default today (the runtime updater) stops, and the rule runs in `decide_host`.
 - **The merge records facts and decides nothing.** `merge_snapshots` returns `MergedFacts`, which has no `Serialize`, no render entry point and private fields with read accessors. Its one conversion to an `InspectionSnapshot` is `decide_fleet`, which takes it by value. Every `set_include` in `merge.rs` goes, and with it `AggregateMergeable::set_include`, `narrow_non_universal` and the merge's call to `apply_runtime_updater_default`. This proves less than it may seem to: `InspectionSnapshot` has public fields and a `Default` (`crates/core/src/snapshot.rs`, read at `b2f31312`), so code can still build a snapshot by hand. What § 12.1 tests is the narrower property, plus the paths that matter: each of the aggregate command's output paths writes exactly the snapshot `decide_fleet` returned.
 - **Refine calls neither pass.** A test fails when `crates/refine` or `crates/web` names `decide_host` or `decide_fleet`. The crate graph does not enforce this, because refine depends on pipeline. Refine does run the lock check of § 9.1, which writes nothing.
+- **What refine's projection still writes.** Read at `a8258952`, every projection runs four passes after the ops (`RefineSession::project_ops`, `crates/refine/src/session.rs`). `clamp_locked_items` goes, because a `Locked` row cannot be included. `demote_lost_routes` writes an annotation, not a disposition. The other two follow from an operator's edit to another row, and each writes the reason a pass writes: the generated-timer reconciliation (`cron_job_excluded`, § 4.5), and `hold_owners_losing_a_repo`, which holds a unit owner with `unit_owner_held { hold: repo_excluded }` when the operator excludes its repo. Neither decides a default.
 
 ### 4.3 Three groups of rule
 
@@ -310,7 +312,7 @@ Crates depend in one direction: core, collect, pipeline, refine, web, cli. The p
 | Context | What else is in the image: which packages are included, which repo files are staged | `decide_host` | `decide_fleet` runs it again on the merged data |
 | Fleet-only | Counts across hosts; also the stock tuned profile, kept from today's merge (§ 6.13) | Not run | `decide_fleet` |
 
-A rule keyed on a name or a path alone (a runtime updater, a machine-state path, inspectah's own repo) gives every host the same answer, so hosts cannot disagree on it. It runs in both passes. A rule that also reads the row's payload (an incompatible service's state) runs in both passes too, and in a fleet it reads the winning payload (§ 4.6).
+A rule keyed on a name or a path alone (a runtime updater, a machine-state path, inspectah's own repo) gives every host the same answer, so hosts cannot disagree on it. It runs in both passes. The exception is the runtime updater, the one such rule that neither locks nor sets a machine-state reason: `decide_fleet` does not run it again, and it reaches the fleet row through each host's contribution (§ 4.4), so an edit in a host's tarball still counts (§ 4.6 step 6). A rule that also reads the row's payload (an incompatible service's state) runs in both passes too, and in a fleet it reads the winning payload (§ 4.6).
 
 ### 4.4 Combining host defaults
 
@@ -318,17 +320,18 @@ A rule keyed on a name or a path alone (a runtime updater, a machine-state path,
 
 - "Every host has it" is the presence rule (§ 6.1).
 - **A host that is present and made no decision does not veto** (Mark Russell, 2026-11-29). A host holding the vendor default has no row for the path, a host whose copy could not be read has an informational one, and a host whose state is unknown has neither (§ 6.1). "Every host included it" counts only the hosts that contribute a decision, as below. The merged row records how many hosts had no decision, and refine shows it.
-- **What each host contributes** (decision 34). A host's decided row is read by its `edited` field and its reason:
+- **What each host contributes** (decision 34). A host's row is read in this order, and the first line that matches applies:
 
   | The host's row | Contributes |
   |---|---|
+  | `Locked`, or a machine-state reason, whatever its `edited` | Nothing here. Locks and machine state are decided before this step and are final (§ 4.6 steps 3 and 4). |
+  | `Informational`, or no row on a host that § 6.1 or § 6.4 counts as present | No decision |
   | `edited: true` | Its `include` |
-  | `edited: false`, with a host-fact reason (§ 4.5) | Excluded, with that reason |
-  | `edited: false`, with a context reason, or with no reason | Included: no host-fact rule excluded it. The context rules run again on the merged data (§ 4.6 step 6). |
-  | `Locked`, or a machine-state reason | Nothing here. Locks and machine state are decided before this step and are final (§ 4.6). |
+  | `edited: false`, with a host-fact reason or `runtime_updater` (§ 4.5) | Excluded, with that reason |
+  | `edited: false`, with any other reason, or with no reason | Included: no host-fact rule excluded it. The context, fleet-only and reconciliation rules run again on the merged data (§ 4.6 steps 5, 7 and 9). |
 
 - The merged row records how many of the hosts that have it included it, and how many of those contributions were edits. Refine shows the counts ("on 20/20, included on 15, 3 by an edit").
-- The package rule "explicit on every host" (Mark Russell, 2026-11-24) is this rule: a package that is not explicit on a host contributes "excluded, `installed_with`" there, read from the fact the host recorded (explicit or not), not from the host's own `installed_with` exclusion.
+- The package rule "explicit on every host" (Mark Russell, 2026-11-24) is this rule: a package that is not explicit on a host contributes "excluded, `installed_with`" there, read from the fact the host recorded (explicit or not), not from the host's own `installed_with` exclusion. A host whose scan has no leaf data (`leaf_packages` absent) records no such fact: this rule reads nothing from it, and its row contributes as the table above says, as today's merge leaves such a host out of the leaf sets (`merge_rpm_sections`, read at `a8258952`).
 - **Which reason the fleet row carries** (*author's call*). When every host that excluded the row gave the same reason, the fleet row carries that reason. Otherwise it carries `not_included_on_every_host`. The merge records which hosts gave each reason, so refine can show them.
 - **Only host-fact defaults and operator edits are combined this way.** A host's untouched context-rule result is not carried into the fleet. The context rules run again on the merged data (§ 4.6).
 
@@ -346,6 +349,7 @@ The levels below are confirmed (Mark Russell, 2026-11-29).
 | `low_confidence` | Host fact | A language environment below high confidence | `plain` |
 | `installer_default` | Host fact | An anaconda default package | `plain` |
 | `unknown_provenance` | Context | A package whose install route is repo-less (`route_for`, which reads the repo files the export stages) | `warn` |
+| `needs_review { cause }` | Host fact | A package the classifier puts in its investigate bucket and the anaconda rules do not classify, with `cause` one of `local_install`, `no_repo_source`, `version_downgrade` (older than the base image's) and `no_baseline` (no base image list to compare with) (`classify_package`, read at `a8258952`; *author's call* for the name) | `plain` |
 | `installed_with { parents }` | Context | A package that is not explicit | `plain` |
 | `not_needed` | Context | An auto package nothing included pulls in | `plain` |
 | `unit_owner_held { hold }` | Context | An auto package that owns an enabled unit and is held (`OwnerHold`: `disabled_repo`, `no_repo`, `unresolved`, `repo_excluded`) | `plain` |
@@ -359,23 +363,66 @@ The levels below are confirmed (Mark Russell, 2026-11-29).
 
 A reconciliation exclusion (§ 4.1) carries the reason `repo_ownership { cause }`, with `cause` one of `unnamed`, `default_repo`, `rejected_key` and `base_image_key`, at `plain`. It is not a default: refine's repo switch decides it, as today.
 
-In `decide_host` a row has at most one reason. When more than one rule matches, a lock wins, then the first match in the order of the tables above. `decide_fleet`'s order is § 4.6.
+A generated timer whose cron job is excluded is excluded with the reason `cron_job_excluded { cron_job }`, at `plain`, and an include of it is refused while the cron job stays excluded, as today. Read at `a8258952`, this runs only in refine's projection (`exclude_units_of_excluded_cron_jobs`, `crates/refine/src/session.rs`), and the render carries a generated timer by its own include (`plan_generated`, `crates/pipeline/src/render/unit_plan.rs`), so a fleet that excluded a cron job and kept its timer would render differently from its untouched export. The pass moves to pipeline and runs in both passes' reconciliation (`finish_scan`, § 4.6 step 9) as well as in the projection. It keeps the row's `edited`. It is reconciliation, not a default.
+
+In `decide_host` a row has at most one reason. When more than one rule matches, a lock wins, then the first match in the order of the tables above, so `unknown_provenance` comes before `needs_review` and a repo-less package keeps its `warn` level. `decide_fleet`'s order is § 4.6.
 
 ### 4.6 The order of rules in the fleet pass
 
 `decide_fleet` applies its rules in this order (decision 30). Each step says what it may set and what it may not change. A row that a step marks final keeps its disposition to the end of the pass, so for any fleet there is exactly one answer.
 
-1. **Rows with nothing to carry.** A path where no host's copy could be read stays `Informational` with "content not captured" (§ 6.1). *Final.*
+1. **Rows with nothing to carry.** A path where no host's copy could be read stays `Informational` with "content not captured" (§ 6.1), except a carriable class path, which stays one withheld row (§ 7.1). *Final.*
 2. **The winner** among a row's variants or payloads (§ 6.2, § 6.4, § 6.6, § 6.8), for every row that has them, whatever its presence (decision 10). Sets the selected variant and the `tied_winner`, `minority_winner` and `payload_differs` advisories. Sets no disposition.
 3. **Locks**, judged on the row's key and its winning payload, never read from a host's own lock: `incompatible_service` on a state row whose winning state enables the unit (§ 6.5), `inspectah_own_repo` by path, `installer_platform` on a package an anaconda host classed as platform plumbing, and `machine_identity` (§ 6.9). *Final:* no later step changes a locked row, and no op makes it ship (§ 9.1). A variant that would enable an incompatible unit is therefore never shipped.
 4. **Machine state** (§ 6.9): `machine_state` or `machine_state_varies` on a carriable class path that step 3 did not lock. *Final:* no later step removes the reason or changes its level. Presence, the per-host rule and host agreement are recorded on these rows as counts and advisories, not as reasons, and § 4.4 does not include them.
 5. **Content and presence exclusions**, in this order, the first that applies: `vendor_default_prevails` when the vendor default is the winner, `not_on_every_host` (§ 6.1), and `per_host_content` (§ 6.2). *Final:* host agreement and the context rules never include a row this step excluded. The per-host content rule therefore beats host agreement.
-6. **Host agreement** (§ 4.4) on every row steps 1 to 5 left open. A unit's state row takes decision 28's rule instead, in step 8, unless a host edited it, when it takes host agreement over the contributions like any row.
-7. **Context rules** on the merged data, on rows step 6 decided and that no host edited: the package rules of § 6.3 and the install route. A context rule may include a package that step 6 excluded with `installed_with` (an owner of an enabled unit), and may exclude a row step 6 included (`not_needed`, `unit_owner_held`, `unknown_provenance`). It changes nothing else.
-8. **Unit state rows** that step 6 did not decide: included when the unit will exist in the image, by the packages steps 6 and 7 decided (§ 6.4, decision 28); otherwise excluded with `unit_not_in_image`.
-9. **Reconciliation**: `settle_repo_ownership` on the decided snapshot, as after today's merge. It changes only repo files, keys and the shadows of their config twins, and never a locked or machine-state row.
+6. **Host agreement** (§ 4.4) on every row steps 1 to 5 left open. A unit's state row takes decision 28's rule instead, in step 8, unless a host edited it or a host contributes `runtime_updater`, when it takes host agreement over the contributions like any row.
+7. **Context rules and the fleet-only default** on the merged data, on rows step 6 decided and that no host edited: the package rules of § 6.3, the install route, and `stock_tuned_profile` when the winning tuned profile is a stock one (§ 6.13). A context rule may include a package that step 6 excluded with `installed_with` (an owner of an enabled unit), and may exclude a row step 6 included (`not_needed`, `unit_owner_held`, `unknown_provenance`, `stock_tuned_profile`). On a package step 6 excluded with another reason, `unknown_provenance` takes that reason's place when the merged route is repo-less, as it would on a single host (§ 4.5). It changes nothing else.
+8. **Unit state rows** that no earlier step decided: included when the unit will exist in the image, by the packages steps 6 and 7 decided (§ 6.4, decision 28); otherwise excluded with `unit_not_in_image`.
+9. **Reconciliation** on the decided snapshot: `settle_repo_ownership`, as after today's merge, and the generated-timer reconciliation (§ 4.5). They change only repo files, keys, the shadows of their config twins and generated timers, and never a locked or machine-state row.
 
 Operator edits in a refined host tarball are read in step 6 only. Steps 3 to 5 do not read them, so an edit on every host includes neither a locked row nor a row the content rules excluded (§ 12.1, the precedence test).
+
+**Where each reason is set.** One row per `DefaultReason` and `LockReason` of § 4.5 and § 6.13. "A host edited it" means at least one host's row at the key has `edited: true`. "Today" is the code that writes the exclusion at `a8258952`.
+
+| Reason | Today | `decide_host` | `decide_fleet` | A host edited it | A unit state row |
+|---|---|---|---|---|---|
+| `machine_state { member }` | The config collector (`MachineState`) | Name rule, by path | Step 4 | Counted on the row; changes nothing | Not a unit row |
+| `machine_state_varies { member }` | None: the merge writes a withheld row | Never | Step 4 | Counted on the row; changes nothing | Not a unit row |
+| `runtime_updater` | The units collector and the merge (`apply_runtime_updater_default`) | Name rule, by unit name | Step 6: each untouched host contributes it (§ 4.4) | Host agreement over the contributions | Step 6 decides it, so step 8 never does |
+| `removed_package_leftover { package }` | `normalize_config_defaults` | Host fact | Step 6, from the contributions | Host agreement | Not a unit row |
+| `low_confidence` | `normalize_language_env_defaults` | Host fact | Step 6 | Host agreement | Not a unit row |
+| `installer_default` | The anaconda classifier, through `normalize_package_defaults` | Host fact | Step 6 | Host agreement | Not a unit row |
+| `needs_review { cause }` | `normalize_package_defaults`, the investigate bucket | Host fact | Step 6; step 7 puts `unknown_provenance` in its place when the merged route is repo-less | Host agreement | Not a unit row |
+| `unknown_provenance` | `normalize_package_defaults`, the trust gate | Context | Step 7 | Not set: step 7 skips the row | Not a unit row |
+| `installed_with { parents }` | `normalize_package_defaults` (not a leaf); the merge's leaf filter | Context | Step 6, from each host's explicit fact (§ 4.4); step 7 may include an owner of an enabled unit | Host agreement | Not a unit row |
+| `not_needed` | `apply_scan_package_defaults` (`Unneeded`) | Context | Step 7 | Not set | Not a unit row |
+| `unit_owner_held { hold }` | `apply_scan_package_defaults` (`HeldOwner`); `hold_owners_losing_a_repo` in refine's projection | Context | Step 7 | Not set | Not a unit row |
+| `not_on_every_host` | `narrow_non_universal`; the prevalence gates of `normalize_config_defaults` and `normalize_package_defaults`; `merge_default_target`, `merge_fcontext_rules` and the tuned gate, where a host lacks the item | Never | Step 5 | Final: no edit includes the row | Step 5 decides a state row a host lacks, before step 8 |
+| `per_host_content` | None | Never | Step 5 | Final | Step 5, as for any payload (§ 6.8) |
+| `vendor_default_prevails` | None | Never | Step 5 | Final | Not a unit row |
+| `not_included_on_every_host` | None | Never | Step 6, when the hosts that excluded the row did not all give one reason (§ 4.4) | Set by host agreement | An edited state row, in step 6 |
+| `unit_not_in_image { package }` | None | Never | Step 8 | Not set: step 6 decides an edited state row | Step 8 |
+| `stock_tuned_profile` | `merge_kernelboot_sections` | Never: a single host includes its active profile | Step 7 | Not set: host agreement decides | Not a unit row |
+| `repo_ownership { cause }` | `settle_repo_ownership`; the repo collector (a default repo file, a rejected key, a key the base image ships) | Reconciliation in `finish_scan` | Step 9 | The repo switch decides it, as today | Not a unit row |
+| `cron_job_excluded { cron_job }` | `exclude_units_of_excluded_cron_jobs`, refine's projection only | Reconciliation in `finish_scan` | Step 9 | Set whatever the edit; `edited` is kept | Not a unit row |
+| `incompatible_service` (lock) | `normalize_incompatible_services` | Name and state rule | Step 3, on the winning state | Final | Step 3 decides it |
+| `inspectah_own_repo` (lock) | `normalize_config_defaults`, `normalize_inspectah_repo_files` | By path | Step 3 | Final | Not a unit row |
+| `installer_platform` (lock) | The anaconda classifier | Host fact read by a lock rule | Step 3 | Final | Not a unit row |
+| `machine_identity { member }` (lock) | None | Never | Step 3 | Final | Not a unit row |
+
+**Today's exclusions that take no reason.** Each other exclusion the scan, the merge and refine write at `a8258952` goes, as follows:
+
+- A variant held by fewer hosts than the fleet, on a row every host has (`narrow_non_universal` on a variant's own count): gone. The variant's count no longer gates (decision 10).
+- A default target, a tuned profile or a SELinux file-context rule that hosts set differently (`merge_default_target`, the tuned gate in `merge_kernelboot_sections`, `merge_fcontext_rules`): the most prevalent wins, with `payload_differs` (§ 6.8).
+- A config in the classifier's baseline bucket (`RpmOwnedDefault`, `BaselineMatch`): the rule is deleted (§ 5.5).
+- fstab and crypttab (`normalize_merge_hostile_configs`): deleted; a fstab entry is informational (§ 5.3).
+- A state row that disables or masks an incompatible unit, and a drop-in for one: ordinary rows (decision 13).
+- `clamp_locked_items`: removed (§ 4.2).
+- `rpm.base_image_only` entries, recorded excluded: `Informational`. Their readers count them (`render/baseline_fmt.rs`) or read their names (`crates/web/src/adapter.rs`); none reads their include.
+- `leaf_packages` cleared on a fleet in `RefineSession::new`: removed in landing 2 (§ 5.1).
+- `demote_lost_routes`: writes no disposition (§ 4.2).
+- A SELinux boolean that hosts set differently (`merge_selinux_booleans`): it has no row and no disposition, and stays a listed conflict that is not carried (§ 13).
 
 ## 5. Single-host defaults at scan
 
@@ -392,6 +439,7 @@ Every default in the refine rows of § 4.1's first table moves into `decide_host
 | Orphaned config excluded | `Decided { include: false, removed_package_leftover }` (Mark Russell, 2026-11-29) |
 | A package that is not a leaf excluded | `installed_with` |
 | A package whose install route is repo-less excluded (the trust gate in `normalize_package_defaults`) | `unknown_provenance`, at `warn` |
+| A package in the classifier's investigate bucket excluded: a local install, no repo source, a downgrade, or no baseline to compare with | `needs_review { cause }`, or `unknown_provenance` where the route is repo-less (§ 4.5) |
 | Anaconda platform package excluded and locked | `Locked { installer_platform }` |
 | Anaconda installer-default package excluded | `installer_default` |
 | Anaconda package promoted by a service or config signal, or ambiguous: included | Included, no reason |
@@ -432,14 +480,37 @@ The merge records the facts below. `decide_fleet` applies the rules. Where a sub
 - **An item is present on a host when it exists there at all, with any content.** Defaults include only what is on every host (Mark Russell, 2026-11-24). A row present on fewer hosts is excluded with the reason `not_on_every_host`, and shows n/N.
 - **A host whose copy could not be read is present** (decision 12). It holds no variant. The row has the advisory `content_not_read`, with the number of such hosts. When no host's copy could be read, the row stays informational with "content not captured".
 - **A host holding the vendor default is present** (decision 14). It holds the variant "vendor default", which has no content. Hosts on different package versions hold the same variant. The merge asks this only for paths that have a row on at least one host, in one pass over each host's `rpm.file_ownership`, and builds no index of the whole list: that list holds every file of every package on the host. This is the author's call, and the cost it avoids is expected, not measured.
-- **A host votes "vendor default" only on affirmative evidence.** All of these hold on that host: its `rpm.file_ownership` query succeeded and an installed package owns the path; `rpm -Va` ran to the end (`rpm.rpm_va_complete`, which the scan now keeps, § 7); `rpm.rpm_va` has no entry for the path, or only one whose flags change no content (the `RpmOwnedDefault` kind, which the config collector skips); and the host has no row of any kind at the path, decided, informational or withheld. Read at `b2f31312`: `rpm_va_complete` is `#[serde(skip)]` (`crates/core/src/types/rpm.rs`), so after a load an empty `rpm_va` proves nothing; the config collector skips some modified paths by policy (DHCP connection files, the SELinux file-context store, authselect's PAM links, `crates/collect/src/inspectors/config/mod.rs`); and `classify_rpm_va_kind` is in collect, so it moves to core beside `RpmVaEntry` for the merge to call.
-- **A host is absent** from an RPM-owned path when `rpm -Va` ran to the end and reported it missing. Read at `b2f31312`: `parse_rpm_va` keeps a `missing` line as an entry whose `flags` field reads `missing` (`crates/collect/src/inspectors/rpm/modules.rs`), and the config collector skips it because the file does not exist. What `rpm` prints on RHEL 9 and RHEL 10 is in § 12.5.
-- **Otherwise the host's state at the path is unknown:** present, no decision, holding no variant, with the advisory `vendor_state_unknown` and the number of such hosts by cause (*author's call*). The causes: `rpm -Va` did not run to the end; it lists the path as changed and the host has no row (a path skipped by policy); or the host's ownership query failed while another host's records the path as RPM-owned. A host whose query failed at a path no host records as RPM-owned is absent (*inferred*: the config walk would have taken an administrator's file there; how the walk behaves after a failed ownership query was not checked). An unknown host does not veto (§ 4.4) and holds no vote, so the fleet ships the winner to it, as decision 12 accepts for an unread copy.
+- **A host's state at a `config.files` path** is read from the evidence its scan recorded, by the table below. Each line's conditions exclude every earlier line's, and every case falls on one line. An item of another kind (a package, a unit, an unmanaged file) is present exactly where the host has its row, as today.
+
+  Two terms. **Owned**: the host's ownership query succeeded (`rpm.file_ownership_complete`) and an installed package owns the path in its `rpm.file_ownership`. **The walk would have recorded it**: the host's config section is complete (`completeness` names it neither degraded nor failed), and no walk rule leaves the path out by its name (`is_excluded_unowned_path`, `is_rpm_backup_copy`, `is_dev_artifact`). Read at `a8258952`, the unowned walk takes every file under `/etc` it can read that no package owns, apart from what those rules leave out and what it skips for what the file is on that host, such as a DHCP connection file or a unit link (`crates/collect/src/inspectors/config/mod.rs`). With a failed ownership query no path counts as owned, so it takes every such file. A host whose walk was complete and recorded nothing at the path therefore has no file there. A file the walk skipped for what it is on that host reads as absent, which excludes the row (`not_on_every_host`) rather than ships it.
+
+  | Evidence on the host at the path | State |
+  |---|---|
+  | A cross-tree symlink placeholder | Present, no variant |
+  | A row whose content could not be read, or the withheld row of § 6.9's carve-out after a failed read | Present, copy not read |
+  | A withheld row or a class entry at a class path outside § 6.9's carve-out | Not asked: that path stays one withheld row (§ 6.9) |
+  | Any other row, of any disposition | Holds the variant of its content |
+  | No row. Not owned, either its ownership query succeeded or no other host records the path as owned, and the walk would have recorded it | Absent |
+  | No row. As the line above, but the walk would not have recorded it | Unknown: `walk_incomplete` |
+  | No row. Its ownership query failed, and another host records the path as owned | Unknown: `ownership_failed` |
+  | No row. Owned, and the file-flags query failed (`config.ghost_files` absent) | Unknown: `ghost_query_failed` |
+  | No row. Owned, `%ghost` on this host, and not a regular file there | Absent |
+  | No row. Owned, `%ghost` on this host, and a regular file there | Unknown: `skipped` |
+  | No row. Owned, not `%ghost`, and `rpm -Va` did not run to the end (`rpm.rpm_va_complete` false) | Unknown: `verification_incomplete` |
+  | No row. Owned, not `%ghost`, verification complete, and it reports the path missing | Absent |
+  | No row. Owned, not `%ghost`, verification complete, and it reports a change to the content | Unknown: `skipped` |
+  | No row. Owned, not `%ghost`, verification complete, and it reports nothing for the path, or only flags that change no content (the `RpmOwnedDefault` kind) | Vendor default |
+
+- **Why `%ghost` never gives a vendor default.** A package ships no content for a `%ghost` file, and `rpm -V` never checks its digest or size (`crates/collect/src/inspectors/config/ghost.rs`, read at `a8258952`), so a clean verification proves nothing about it. The ghost branch takes every regular `%ghost` file under `/etc` that no other section owns and the host does not generate (`collect_ghost_configs`), so a regular file with no row was left out by a rule, and the state is unknown.
+- **What the scan keeps for this table** (§ 7). `rpm.rpm_va_complete`: read at `b2f31312` it is `#[serde(skip)]` (`crates/core/src/types/rpm.rs`), so after a load an empty `rpm_va` proves nothing. `rpm.file_ownership_complete`: read at `a8258952`, a failed ownership query is stored as an empty `file_ownership` with a warning (`query_file_ownership`, `crates/collect/src/inspectors/rpm/mod.rs`). `config.ghost_files`: every `%ghost` path under `/etc` the file-flags query lists, each with whether it is a regular file on the host, absent when the query failed or could not be read; read at `a8258952`, `collect_ghost_configs` keeps none of it and records a failure only as degraded text. The config section's `completeness` and `rpm.rpm_va` are kept already. `classify_rpm_va_kind`, `is_excluded_unowned_path`, `is_rpm_backup_copy` and `is_dev_artifact` move from collect to core for the merge to call.
+- **What `skipped` covers.** The config collector skips some modified paths by policy (DHCP connection files, the SELinux file-context store, authselect's PAM links, `crates/collect/src/inspectors/config/mod.rs`, read at `b2f31312`), and the ghost branch skips a `%ghost` file another section records, the host generates, or a walk rule leaves out. The missing case: `parse_rpm_va` keeps a `missing` line as an entry whose `flags` field reads `missing` (`crates/collect/src/inspectors/rpm/modules.rs`, read at `b2f31312`), and the config collector skips it because the file does not exist. What `rpm` prints on RHEL 9 and RHEL 10 is in § 12.5.
+- **An unknown host** is present, makes no decision and holds no variant (*author's call*). The row has the advisory `host_state_unknown`, with the number of such hosts by cause. An unknown host does not veto (§ 4.4) and holds no vote, so the fleet ships the winner to it, as decision 12 accepts for an unread copy.
 - **A row with no payload never votes for content.** A cross-tree symlink placeholder and an uncaptured file are informational (§ 3.2) and are kept out of every content variant. Today the placeholder counts as a vote and hashes like an empty file, because `content_captured()` is false only for `ContentNotCaptured` (read at `7f7c0ebf`). Tested in both hostname orders. Closes `inspectah-cross-tree-symlink-placeholders-count-as-payload-votes-in-fleet-merge`.
 
 ### 6.2 Variants and the winner
 
-- **Variant identity** is SHA-256 over the stored content, byte for byte (Mark Russell, 2026-11-24; decision 11), with each redaction placeholder's number removed first (*author's call*). Read at `b2f31312`, placeholders are numbered per snapshot by first appearance (`CounterRegistry::token_for`, `crates/pipeline/src/redaction/engine.rs`), so one file redacted on two hosts can read `REDACTED_PASSWORD_1` on one and `REDACTED_PASSWORD_2` on the other when the hosts hold different secrets earlier in scan order. Hashed as stored, that file would be two variants, which breaks decision 11's accepted consequence that such a file looks the same on every host. Removing the number is the comparison `is_redacted_copy_of` already makes (`TOKEN_NUMBER`, the same file); the pattern moves to core for the merge. The key still never covers content as it was before redaction. The carried bytes are the stored content of the variant's first host in hostname order.
+- **Variant identity** is SHA-256 over the stored content, byte for byte (Mark Russell, 2026-11-24; decision 11). Nothing in the content is rewritten before it is hashed, because the spelling of a placeholder does not prove that redaction wrote it: two hosts' `/etc/salt/minion_id` can read `REDACTED_NODE_1` and `REDACTED_NODE_2` as their real ids, and the redactor says the same of a password spelled like a token (`crates/pipeline/src/redaction/engine.rs`, read at `a8258952`).
+- **Placeholders are numbered within each stored text** (*author's call*). Read at `a8258952`, `redact` numbers them across the whole snapshot with one registry (`CounterRegistry`), so one file redacted on two hosts can read `REDACTED_PASSWORD_1` on one and `REDACTED_PASSWORD_2` on the other when the hosts hold different secrets in other files. The redaction pass instead starts each stored text's numbering afresh, as the bundler already does for unmanaged payloads (`process-docs/skills/machine-state-class.md`), and keeps one snapshot-wide set of the tokens it issued, which its hint check reads (`CounterRegistry::issued`). A placeholder then depends only on its own text, so no provenance needs to reach the merge: a file that differs between hosts only in its secrets' values is one variant, which is decision 11's accepted consequence; a scan taken with redaction off, and a file redaction left unchanged, hash as read; two copies that differ in which of their secrets are equal are two variants, as their stored text shows; and literal text spelled like a token is compared as written, so the two minion ids above are two variants and § 6.9 locks them. The secrets report already says a token proves nothing across files (`render/secrets.rs`). The key never covers content as it was before redaction. The carried bytes are the stored content of the variant's first host in hostname order.
 - **Unmanaged files** take the same key once decision 32's fix has landed: over the bytes the export emits, never over content as it was before redaction. Read at `b2f31312`, `content_hash` is `sha256sum` of the host file (`crates/collect/src/inspectors/nonrpm.rs`), the bundler leaves it in place when it redacts or withholds the payload (`render/unmanaged.rs`), and the merge keys unmanaged variants on it (`merge.rs`). **Invariant:** no hash of content as it was before redaction is kept in a snapshot or a tarball when the payload is redacted or withheld (decision 32).
 - The merge warns when its inputs differ in redaction state.
 - **Every path gets a winner and per-variant counts**, whatever its presence (decision 10). Presence gates only the default.
@@ -448,7 +519,7 @@ The merge records the facts below. `decide_fleet` applies the rules. Where a sub
 - **A winner held by fewer than half the hosts** has the advisory `minority_winner` (Mark Russell, 2026-11-24).
 - **Per-host content.** When a path is on every host, the fleet has at least 3 hosts, and the winning variant is held by one host, the row is excluded with the reason `per_host_content`, "every host has different content, likely per-host" (Mark Russell, 2026-11-24). This replaces an exclusion list: static NetworkManager and ifcfg files, host certificates at fixed paths, and configs with the host's name in them all meet it.
 - **When the vendor default wins**, the fleet carries nothing for the path. The row is excluded with the reason `vendor_default_prevails`.
-- **One disposition per path.** Selecting a different variant moves the include with it, as it does today (landed 2026-11-25 at `6f042503`; `process-docs/skills/variant-selection-carries-the-include.md`), with two exceptions for the vendor default, because selecting it means "carry nothing": selecting the vendor default sets the path excluded, and selecting a captured variant on a path whose selection is the vendor default sets it included. An include on a path whose selection is the vendor default is refused with 422. Each of these ops sets `edited` (§ 3.2), and one that starts shipping a `warn` row needs the acknowledgement (§ 9.1). The skill file is updated in the task that changes this.
+- **One disposition per path.** Selecting a different variant moves the include with it, as it does today (landed 2026-11-25 at `6f042503`; `process-docs/skills/variant-selection-carries-the-include.md`), with two exceptions for the vendor default, because selecting it means "carry nothing": selecting the vendor default sets the path excluded, and selecting a captured variant on a path whose selection is the vendor default sets it included. An include on a path whose selection is the vendor default is refused with 422. Each of these ops sets `edited` (§ 3.2), and one that changes what an included `warn` row ships needs the acknowledgement (§ 9.1). The skill file is updated in the task that changes this.
 
 The first acceptance case under these rules: on the two-host fleet, `/etc/sysctl.d/99-driftify.conf` is on 2/2 hosts with two variants at 1/1. The fleet is smaller than 3, so the per-host rule does not apply. The winner is the first by hash order, the row is included, and it has the `tied_winner` advisory.
 
@@ -465,10 +536,10 @@ The first acceptance case under these rules: on the two-host fleet, `/etc/sysctl
 
 - **The default state of a unit is the most prevalent state across hosts**, for native units and quadlets alike (Mark Russell, 2026-11-24).
 - **A unit's state is a payload with a winner, as § 6.8** (Mark Russell, 2026-11-29). Every host that has the unit votes with its state. A host where the unit is at its preset has no state row, and its vote is read from the scan's unit inventory. The merged inventory already keeps the state most hosts have (`UnitSection.enabled_on_any_host`'s comment, read at `7f7c0ebf`).
-- **The state row is included by default when the unit will exist in the image:** its owning package is in the image, named or pulled in as a dependency, or its own unit file is carried. This is the "package in the image" reading (Mark Russell, 2026-11-24), and for a unit's state row it takes the place of § 4.4, unless a host edited the row (§ 4.6 steps 6 and 8). A unit enabled on 15 of 20 hosts and at a disabled preset on the other 5 is enabled in the fleet. A unit missing from 5 hosts has a package that is not on every host, so the package is excluded and the state row with it.
+- **The state row is included by default when the unit will exist in the image:** its owning package is in the image, named or pulled in as a dependency, or its own unit file is carried. This is the "package in the image" reading (Mark Russell, 2026-11-24), and for a unit's state row it takes the place of § 4.4, unless a host edited the row or a host's row is a runtime updater's (§ 4.6 steps 6 and 8). A unit enabled on 15 of 20 hosts and at a disabled preset on the other 5 is enabled in the fleet. A unit missing from 5 hosts has a package that is not on every host, so the package is excluded and the state row with it.
 - **Ties:** enabled beats anything, for working images; disabled beats masked, since a mask could break the hosts that only disabled the unit (Mark Russell, 2026-11-24).
 - A unit file or a quadlet is also config, and its content follows § 6.2. *Inferred:* a quadlet's enablement mostly lives in its `[Install]` section, so it follows the content variant.
-- The runtime-updater default (`apply_runtime_updater_default`) moves into the passes like every other default (§ 4.2).
+- The runtime-updater default (`apply_runtime_updater_default`) moves into the passes like every other default (§ 4.2). In a fleet each host's untouched runtime-updater row contributes its exclusion (§ 4.4), so a runtime updater enabled on every host stays excluded (§ 4.6 step 6).
 
 ### 6.5 Incompatible services
 
@@ -489,9 +560,9 @@ Decision 13. The units are `dnf-makecache.service`, `dnf-makecache.timer` and `p
 - **Arguments merge one by one.** Each argument is an item, carried when it is on every host; a differing value takes the most prevalent (Mark Russell, 2026-11-24). This replaces the pick of one whole command line (`merge_kernelboot_sections`, `most_prevalent_scalar`).
 - **Where it runs.** The parser that reads a command line the kernel's way (`kernel_args`) and the bootloader filter (`is_bootloader_karg`) are in pipeline (`crates/pipeline/src/render/safety.rs`, read at `b2f31312`). The merge therefore records each host's `kernel_boot.cmdline` as a fact, and `decide_fleet` merges the arguments.
 - **Identity.** An argument is identified by its parsed name, compared as the kernel compares names, with `-` and `_` equal (`kernel_name_eq`). Only operator arguments take part: the ones `operator_kargs` keeps after the bootloader filter, which removes `root`, `resume`, `rd.luks.uuid`, `rd.lvm.lv`, `console`, `crashkernel` and the rest of `KARGS_BOOTLOADER_NAMES` before any merge.
-- **A host's value for a name** is the ordered list of every value that name has on the host's line, so a repeated argument (`rd.md.uuid=A rd.md.uuid=B`) is one value of two parts, and a bare flag (`nosmt`) is a list of one empty value. Each host votes once per name.
-- **The winner** is the most prevalent value; a tie breaks by the value's hash, as § 6.8. § 6.2's per-host rule applies to the value, so a per-host `ip=` address on three or more hosts is not carried. `minority_winner`, `tied_winner` and `payload_differs` apply.
-- **Order.** Carried arguments are written in the order of their first appearance, reading each host's line in hostname order. The values of one name keep their order within the winning value.
+- **A host's value for a name** is the ordered list of every occurrence of that name on the host's line, each kept as `KernelArg::value` gives it (read at `a8258952`): none for an argument with no `=` (a bare flag, `nosmt`), and the text after the `=` otherwise, which may be empty. So `printk.time` and `printk.time=` are two values, as they are to the kernel, and a repeated argument (`rd.md.uuid=A rd.md.uuid=B`) is one value of two parts. Each host votes once per name. The comparison key, the tallies of § 7 and the tie hash all read this form, in which a bare occurrence serializes as `null`.
+- **The winner** is the most prevalent value; a tie breaks by the hash of the value's serialized form, as § 6.8. § 6.2's per-host rule applies to the value, so a per-host `ip=` address on three or more hosts is not carried. `minority_winner`, `tied_winner` and `payload_differs` apply.
+- **Order and spelling.** Carried arguments are written in the order of their first appearance, reading each host's line in hostname order. The values of one name keep their order within the winning value. Each carried occurrence is written as the first host in hostname order that holds the winning value wrote it (`KernelArg::raw`), so a bare flag stays bare and an empty assignment keeps its `=`.
 - **No edit, as on a single host** (*author's call*). Read at `b2f31312`, a single host shows its command line as one read-only context item and carries every operator argument; there is no item id for an argument. A fleet keeps that: the arguments are not rows with a disposition, and refine shows each one read-only with its n/N, its values with their hosts, whether it is carried and why not (§ 9.2). The fleet's `kernel_boot.cmdline` holds the carried operator arguments, and `kernel_boot.argument_tallies` holds every argument's facts (§ 7).
 - A redacted argument is tallied like any other; when carried, the kargs.d file leaves it out and the owed-argument notice names it, as on a single host (`kargs_toml`, `owed_kernel_arguments`).
 - Output stays the kargs.d TOML inspectah writes under `/usr/lib/bootc/kargs.d/`.
@@ -511,6 +582,7 @@ Decision 9. Cron jobs, timers, module streams, version locks, flatpaks and SELin
 - § 6.2's per-host rule and its `minority_winner` and `tied_winner` advisories apply.
 - The row shows "k of n hosts have this payload" (the advisory `payload_differs`).
 - **Repo files become a variant kind**, with the picker configs have.
+- **The active tuned profile, the default target and SELinux file-context rules** are payloads too (decision 9). Read at `a8258952`, the merge excludes each of them when hosts disagree (the tuned gate in `merge_kernelboot_sections`, `merge_default_target`, `merge_fcontext_rules`); after, the most prevalent wins with `payload_differs`, and a host that has none is absent (§ 6.1). A stock tuned profile keeps its exclusion (§ 6.13).
 - NetworkManager, firewall and kernel-module rows are informational. For them this is display only.
 
 ### 6.9 Machine state
@@ -549,7 +621,7 @@ The merge fills the ownership fields the carried-file ownership spec lists in it
 | `storage.var_directories[].ownership` | The same rule as `ownership.paths`, across the hosts that have the directory. Today the first host in hostname order wins. |
 | `users_groups.local_user_delivery` | One value per aggregate, `provisioning` unless edited. Unchanged. |
 
-A host whose `rpm.file_ownership` query failed cannot say whether it holds a vendor default; § 6.1 counts it under `vendor_state_unknown`.
+A host whose `rpm.file_ownership` query failed takes the state § 6.1's table gives it.
 
 **Id collisions** (*author's call*, pending Mark because it refines decision 18). Pinning each name on its own can give two accounts one id: host A has `postgres` 996 and `redis` 995, host B has `postgres` 995 and `redis` 996, both names tie, and both pin to 995. Read at `b2f31312`, a created account is made with `useradd -u` and `groupadd -g` and no `-o` (`crates/pipeline/src/render/containerfile.rs`), so the second one fails the build. The rule, per namespace:
 
@@ -585,7 +657,7 @@ These add to § 4.5's tables. Each is a wire name with a catalog sentence.
 | `not_included_on_every_host` | § 4.4, when no other reason names why | `plain` |
 | `installed_with { parents }` | § 6.3 | `plain` |
 | `unit_not_in_image { package }` | § 4.6 step 8, § 6.4 | `plain` |
-| `stock_tuned_profile` | A stock tuned profile in a fleet, kept from today's merge (`is_stock_tuned_profile`). A single host keeps including its active profile, as today (*author's call*: unchanged behavior). | `plain` |
+| `stock_tuned_profile` | A stock tuned profile in a fleet, kept from today's merge (`is_stock_tuned_profile`), set in § 4.6 step 7. A single host keeps including its active profile, as today (*author's call*: unchanged behavior). | `plain` |
 | `machine_state { member }` | § 6.9, same content on every host | By member, as on a single host |
 | `machine_state_varies { member }` | § 6.9, a configuration member whose content differs | `warn` |
 
@@ -599,7 +671,7 @@ These add to § 4.5's tables. Each is a wire name with a catalog sentence.
 | `tied_winner`, `minority_winner` | § 6.2 |
 | `payload_differs` | § 6.8 |
 | `content_not_read` | § 6.1 |
-| `vendor_state_unknown { by_cause }` | § 6.1 |
+| `host_state_unknown { by_cause }` | § 6.1 |
 | `ownership_differs`, `narrower_mode_elsewhere`, `ownership_unknown_on_hosts` | § 6.10 |
 | `account_id_varies`, `account_source_differs`, `account_not_pinned` | § 6.10 |
 
@@ -617,13 +689,16 @@ The schema version goes up once per landing that changes a type: **34** with the
 | `SystemdDropIn.shadow_rationale` removed | 1 |
 | `kernel_boot.grub_defaults` removed | 1 |
 | `rpm.rpm_va_complete` is written to the snapshot, default `false` (§ 6.1) | 2 |
+| `rpm.file_ownership_complete` added, default `false`: whether the ownership query succeeded (§ 6.1) | 2 |
+| `config.ghost_files` added: each `%ghost` path under `/etc` the file-flags query lists, with whether it is a regular file on the host; absent when the query failed or could not be read (§ 6.1) | 2 |
+| Redaction placeholders are numbered within each stored text (§ 6.2) | 2 |
 | Aggregate prevalence gains the included-on, edited-on, no-decision and unknown counts, and the hosts per exclusion reason | 2 |
 | Each package gains the number of hosts on which it is explicit | 2 |
 | A variant selection can name the vendor default (`vendor_default`) as well as a content key; repo files gain variants | 2 |
 | Per-account ids with their hosts; ownership tallies | 2 |
 | Per-host metadata records replace the merged `meta` map | 2 |
 | Carriable machine-state rows keep content and variants in a fleet | 2 |
-| `kernel_boot.argument_tallies` added; a fleet's `kernel_boot.cmdline` holds the carried operator arguments | 2 |
+| `kernel_boot.argument_tallies` added, each value a list of occurrences that are `null` for a bare flag or a string; a fleet's `kernel_boot.cmdline` holds the carried operator arguments | 2 |
 | `network.hosts_additions` removed from the merged snapshot | 2 |
 
 The scan already keeps what `rpm -Va` reports missing, as entries whose `flags` read `missing` (§ 6.1), so nothing is added for it.
@@ -632,16 +707,36 @@ The aggregate DTO's deprecated fields go with § 9.2: `AggregateItem.include`, `
 
 ### 7.1 What the snapshot may hold
 
-`machine_state::validate` runs at every load, at the snapshot writer and at refine resume (read at `b2f31312`, `crates/core/src/machine_state.rs`). It keeps every rule it has, restated for the new types, and gains the fleet rules. None of the withheld-path checks is loosened.
+`machine_state::validate` runs at every load, at the snapshot writer and at refine resume (read at `a8258952`, `crates/core/src/machine_state.rs`). The table lists every rule and exception it has today and what each becomes. A rule marked restated checks the same thing on the new types and refuses exactly what it refused before: none is widened or narrowed. Paths are compared after `normal_path`, as today. A "file row" is any object holding a string `path` beside a string `content` or `raw_content`, in any section, as today. A "class row" is a `config.files` row that rule 10's function recognizes.
 
-1. **A carriable rule path.** A `config.files` row there is `Decided` with the reason `machine_state` or `machine_state_varies`, or `Locked` with `machine_identity`, each naming that path's member. Any other disposition at the path is refused. A row with one of those reasons, or that lock, at any other path is refused.
-2. **One holder.** A carriable path's content is held only by `config.files` rows at that path: one row on a single host, one per variant in a fleet. No other section and no other object holds a file row at the path. In a fleet, every row at the path has the same disposition kind, reason or lock, and member; at most one is included, and it is the selected variant; and when one is `Locked`, all are.
-3. **A locked row with content** is allowed only as rule 1's `machine_identity` row. It is never included, which its type already ensures.
-4. **The class row is read from the typed disposition.** Read at `b2f31312`, the JSON walker recognizes a class row by the string `disposition.kind == "machine_state"`, and rule 2 matches `FindingKind::MachineState`. Both are replaced by one core function that answers whether a serialized disposition is a class row, and § 12.1 tests it against the serializer's own output for each of rule 1's dispositions, so a rename fails a test instead of passing every snapshot.
-5. **Unchanged:** no content at a withheld path, in any section or variant; a path never both withheld and a row; no credential string anywhere in the snapshot.
-6. An operator edit keeps the reason (§ 3.2 rule 10), so an included machine-state row keeps its member and passes rule 1.
+| # | Today | After | Change |
+|---|---|---|---|
+| 1 | A `config.files` row at a withheld rule's path is refused | The same | Unchanged |
+| 2 | A `config.files` row at a carriable rule's path must be a `MachineState` row naming that path's member | It must be `Decided` with `machine_state` or `machine_state_varies`, or `Locked` with `machine_identity`, naming that path's member. Any other disposition there is refused, a `Locked` row with another lock reason included | Restated |
+| 3 | A `MachineState` row at a path no carriable rule names is refused | A row with one of rule 2's reasons or its lock, at a path no carriable rule names, is refused | Restated |
+| 4 | No path is both a `config.files` row and a `config.withheld` row, and no path is in `config.withheld` twice | The same | Unchanged |
+| 5 | A path in `unmanaged_files.withheld` is in no `items` entry and is listed once | The same | Unchanged |
+| 6 | No string anywhere is a keytab or a whole-file private key (`credential_content`) | The same | Unchanged |
+| 7 | No file row is at a withheld path: a withheld rule's path, or a path in `config.withheld` or `unmanaged_files.withheld` | The same | Unchanged |
+| 8 | A path that holds a class row has exactly one file row, and it is that class row | On a single host, the same. In a fleet, every file row at the path is a class row, one per variant | Restated for fleet variants |
+| 9 | Rules 6, 7 and 8 skip the `subscription` section, which `--preserve subscription --ack-sensitive` fills with certificates and keys on purpose (`UNCHECKED_SECTION`) | The same | Unchanged |
+| 10 | The walker recognizes a class row by the string `disposition.kind == "machine_state"`, and rule 2 matches `FindingKind::MachineState` | One core function answers whether a serialized disposition is one of rule 2's, for rules 2, 3 and 8. § 12.1 tests it against the serializer's own output for each of them, so a rename fails a test instead of passing every snapshot | Restated |
+| 11 | None | In a fleet, every row at a carriable path has the same disposition kind, the same reason or lock, and the same member | New |
+| 12 | None | In a fleet, at most one row at a carriable path is included, and it is the selected variant | New |
+| 13 | None | In a fleet, when one row at a carriable path is `Locked`, all are. Rule 11 implies it; it is checked on its own so the refusal names it | New |
 
-The lock check of § 9.1 is separate: it compares dispositions with the lock rules and writes nothing.
+**Every lock against these rules.** A lock reason can sit on four kinds of row, and two of them hold content:
+
+| Lock | Rows that carry it | Content | Rules that reach it |
+|---|---|---|---|
+| `machine_identity` | `config.files` rows at a carriable path, one per variant | Yes | 2, 6, 7, 8, 11, 12 and 13 |
+| `inspectah_own_repo` | inspectah's own COPR `.repo` file, as a `config.files` row and as an `rpm.repo_files` row | Yes | 6 and 7. Every carriable rule names one exact path and none is under `/etc/yum.repos.d/` (`every_carriable_rule_names_one_path`), so rules 2, 3, 8 and 11 to 13 never reach it, and its two file rows at one path are allowed |
+| `incompatible_service` | A unit state row | No | None: it is not a file row |
+| `installer_platform` | A package row | No | None |
+
+**A failed read at a carriable path.** In a fleet, a host whose read failed at a path § 6.9's carve-out merges is counted on the row as an unread copy and keeps no row of its own; a path where every host's read failed stays one withheld row, as today. So rules 2 and 4 hold.
+
+An operator edit keeps the reason (§ 3.2 rule 10), so an included machine-state row keeps its member and passes rule 2. The lock check of § 9.1 is separate: it compares dispositions with the lock rules and writes nothing.
 
 ## 8. The export
 
@@ -663,15 +758,39 @@ What that snapshot gives a reader today, stated as fact and with no promise atta
 - **The lock check.** `inspectah_pipeline::defaults::check_locks` evaluates every lock rule keyed on a name or a path, and the path-wide lock of a fleet's variants, against the snapshot's dispositions. It refuses, and never repairs, a snapshot that contradicts them: a row a rule locks that is not `Locked` (a state row that enables an incompatible unit, inspectah's own repo file, a platform package an anaconda host classed), a `Locked` row no rule locks, a fleet path where one row is `Locked` and another is not, and a machine-identity path whose variants differ and are not `Locked`. It runs in `load_for_refine`, at resume after the autosaved ops are replayed, and before an export is written. It writes nothing, so refine still decides no default (§ 4.2). Read at `b2f31312`, the normalizers re-lock these rows on every load instead (`normalize_incompatible_services`, `normalize_inspectah_repo_files`); after this spec a crafted or hand-edited snapshot is refused. This is not a privilege boundary: whoever writes a snapshot already controls every included row's content.
 - **Every op on a `Locked` row is refused with 422:** `SetInclude` either way, `SelectVariant`, `EditVariant` and `DiscardVariant`. Read at `b2f31312`, `apply` treats `SetInclude { include: true }` on a locked row as a silent no-op (`crates/refine/src/session.rs`, where the test `set_include_on_locked_item_is_rejected` asserts `Ok`), and the variant ops check no lock (`validate_target`, `variant_ops::validate_select`); both change. Batch toggles, group switches and repo cascades skip a `Locked` row rather than fail the whole op. Replaying an autosaved timeline stops at the first op that is now refused and names it.
 - An edit to a withheld row is refused with 422, as today.
-- **The `warn` acknowledgement** (decision 33). `SetInclude` and `SelectVariant` gain `acknowledged: bool`, default `false`:
+- **The `warn` acknowledgement** (decision 33). `SetInclude`, `SelectVariant`, `EditVariant` and `DiscardVariant` gain `acknowledged: bool`, default `false`:
 
   ```json
   {"op": "SetInclude", "target": {"item_id": {"kind": "Package", "key": {"name": "mytool", "arch": "x86_64"}}, "include": true, "acknowledged": true}}
   ```
 
-  The server refuses with 422 and `{"error": "warn_unacknowledged", "item_id": ...}` an op that would leave a `warn` row included and change what it ships, unless it carries `acknowledged: true`: a `SetInclude` that includes it; a `SelectVariant` on it while it is included; and a `SelectVariant` that includes it, from the vendor default (§ 6.2). The `warn` rows are those whose reason is at `warn` (§ 4.5, § 6.13): `unknown_provenance`, `machine_state` at a `warn` member, and `machine_state_varies`. Read at `b2f31312`, `SetInclude` carries only `item_id` and `include` (`crates/refine/src/types.rs`), and the machine-state dialog sends an ordinary `SetInclude` once it closes (`MainContent.tsx`), so the server cannot tell a confirmed include from a direct one.
+  **The rule.** The server refuses with 422 and `{"error": "warn_unacknowledged", "item_id": ...}` an op after which a `warn` row is included and whose include, selected variant or that variant's content the op changed, unless the op carries `acknowledged: true`. The `warn` rows are those whose reason is at `warn` (§ 4.5, § 6.13): `unknown_provenance`, `machine_state` at a `warn` member, and `machine_state_varies`. Edit and discard carry the field rather than require the row to be excluded first, so a `machine_state_varies` row is edited the way it is selected, behind the same confirmation (*author's call*). Read at `b2f31312`, `SetInclude` carries only `item_id` and `include` (`crates/refine/src/types.rs`), and the machine-state dialog sends an ordinary `SetInclude` once it closes (`MainContent.tsx`), so the server cannot tell a confirmed include from a direct one.
+
+  Every request that changes a session, read at `a8258952` (`RefinementOp`, `crates/refine/src/types.rs`; `variant_ops.rs`; the routes in `crates/web/src/lib.rs`):
+
+  | Request | Can it change what an included `warn` row ships | Acknowledgement | Without it |
+  |---|---|---|---|
+  | `SetInclude { include: true }` | Yes: the row starts shipping | Carried | 422 |
+  | `SetInclude { include: false }` | No: the row stops shipping | Not needed | Applies |
+  | `SetInclude` on `ItemId::Repo`, the repo cascade | Yes, through the packages it includes | Never: a cascade does not acknowledge | Each `warn` row is left unchanged and listed in the response |
+  | `SetInclude` on `ItemId::Group`, a group switch | Yes, through its members | Never | As the repo cascade |
+  | A batch toggle (`/api/batch-toggle/{group_slug}`, "Include all" and "Exclude all") | Yes, when it includes | Never | As the repo cascade |
+  | `SelectVariant` | Yes, on an included row, and from the vendor default to captured content, which includes the row (§ 6.2) | Carried | 422 |
+  | `EditVariant` | Yes, on an included row: it selects the edited content (`apply_edit`) | Carried | 422 |
+  | `DiscardVariant` | Yes, on an included row whose selected variant it discards: the selection falls back to another (`apply_discard`) | Carried | 422 |
+  | `SetPackagePin`, `SetBulkPackagePin` | No: they pin a language package's version, and no language environment row is at `warn` | None | Applies |
+  | `SetLocalUserDelivery`, `UserPassword` | No: an account row has no `warn` reason | None | Applies |
+  | `UngroupGroup`, a view directive | No: it changes no disposition and no content | None | Applies |
+  | Marking a section viewed (`/api/viewed`) | No: it records review progress only | None | Applies |
+  | An RPM upload and its removal (`/api/upload-rpm`) | No: it changes a package's install route, not its include or its content (§ 5.2). An included `unknown_provenance` package was acknowledged when it was included | None | Applies |
+  | Undo | Only back to a state the timeline already reached, each of whose ops carried what this rule asked | Not asked again | Applies |
+  | Redo | As the op it makes active again | The recorded one, not asked again | Applies |
+  | Reset | Only back to the opened snapshot's dispositions | Not asked | Applies |
+  | Replay of an autosaved timeline at resume | As each op it replays | The recorded one | Replay stops at the first op now refused and names it |
+  | The projection's cascades (§ 4.2) | No: they only exclude | None | Not a request |
+
+  The UI sets `acknowledged` only from its confirmation dialog.
 - **Bulk includes never acknowledge.** A batch toggle, group switch or repo cascade that would include a `warn` row leaves it unchanged, and the response lists the rows it skipped so the UI can say so. Read at `b2f31312`, the sidebar's "Include all" on Configuration adds a `SetInclude` for every config entry that is neither advisory nor locked (`batch_toggle_group`, `crates/web/src/handlers.rs`), and `apply_batch` filters only locked rows, so it includes machine-state rows with no prompt today. This closes that path.
-- **Undo and redo** replay the recorded op with its acknowledgement and do not ask again. The UI sets `acknowledged` only from its confirmation dialog.
 - **A `machine_state_varies` override** is two ops: `SelectVariant`, which ships nothing while the row is excluded, then an acknowledged `SetInclude`. Undo reverts the include first.
 - Refine computes nothing about a fleet that the aggregate command did not. There is no host exclusion in refine at `7f7c0ebf`, and this spec adds none (§ 13).
 
@@ -683,16 +802,23 @@ Read at `b2f31312` unless marked. Every row DTO in either shell that carries `in
 
 | DTO | Today | After |
 |---|---|---|
-| Package rows (`RefinedPackage`) and the UI's `PackageListPackage` | `PackageListPackage` holds `include` only (`PackageList.tsx`), and both shells convert to it | `disposition`, `level`, `advisories` on both, so an `unknown_provenance` package shows its reason and asks for the acknowledgement |
-| Config rows (`RefinedConfig`) | `disposition`, `locked`, `attention_reason` | `disposition`, `level`, `advisories` |
+| Package rows (`RefinedPackage`, whose `entry` is the core row with `disposition` and `locked`) and the UI's `PackageListPackage` | `PackageListPackage` holds `include` only (`PackageList.tsx`), and both shells convert to it | `disposition`, `level`, `advisories` on both, so an `unknown_provenance` package shows its reason and asks for the acknowledgement |
+| Config rows (`ConfigFileDto`, which wraps `RefinedConfig`) | `disposition`, `locked`, `attention_reason` | `disposition`, `level`, `advisories` |
 | Unit state rows (`ServiceDecisionDto`) | `include`, `locked`, `attention_reason` | `disposition`, `level`, `advisories` (§ 3.4) |
-| Drop-in rows | `include`, `locked`, `attention_reason`, `shadow_rationale` | `disposition`, `level`, `advisories` (`full_shadow`) |
-| Container, quadlet, tuned, language environment and unmanaged rows | `include` and `locked` | `disposition`, `level`, `advisories` |
-| `ContextDecision` | An include flag | The `disposition` of the row it governs |
-| Generated timer rows | No decision | Unchanged: the timer's state is its unit row's |
+| Drop-in rows (`DropInDecisionDto`) | `include`, `locked`, `attention_reason`, `shadow_rationale` | `disposition`, `level`, `advisories` (`full_shadow`) |
+| Quadlet, flatpak and tuned rows (`QuadletDecisionDto`, `FlatpakDecisionDto`, `TunedDecisionDto`) and the default target (`DefaultTargetView`) | `include` and `locked` | `disposition`, `level`, `advisories` |
+| Language environment and unmanaged file rows (`LanguagePackageEnvDto`, `UnmanagedFileItemDto`) | `include` | `disposition`, `level`, `advisories` |
+| Generated timer rows (`GeneratedTimerDto`), whose control sends `ItemId::GeneratedTimer` (`MainContent.tsx`) | `include`, `locked`, and `cron_job_excluded`, the excluded cron job that excludes the row; an include is refused while it is set (`validate_generated_timer`, `crates/refine/src/session.rs`) | `disposition`, `level`, `advisories`, with `cron_job_excluded` kept and read from the row's `cron_job_excluded` reason (§ 4.5). The refusal is kept. Read at `a8258952` |
+| Account rows (`UserGroupDecision`, the core row the view sends as it is) | `disposition` | `disposition`, `level`, `advisories` |
+| `ContextDecision` | `include` and `locked` | The `disposition` and `level` of the row it governs |
 | `ContextItem` | The server sends `advisory`; the TypeScript type omits it | The TypeScript type gains it, and the shared control's advisory list renders it. Closes `inspectah-refine-frontend-drops-the-var-context-item-advisory`. |
 | `RepoGroupInfo.effective_member_count` | "Actionable and not locked" | "Decided", the same set, read from the new type |
+| `GroupInfo.effective_member_count` and `locked_count`, `GroupMemberInfo.locked` | Read from the rows' `locked` | Read from the `Locked` disposition, the same set |
 | `SectionStats` | `included`, `excluded`, `advisory` | `included`, `excluded`, `informational` |
+
+These are every row type the single-host view sends (`ViewResponse`, `crates/web/src/web_types.rs`) that carries an include, a lock, an attention reason or a disposition, read at `a8258952`. The aggregate row and the machine-state row follow; `BatchTogglePayload.include` is a request field.
+
+The examples below are excerpts. Each shows the fields this spec adds or changes and leaves out fields it keeps as they are, such as `source_repo`, `repo_conflict`, `shadowed_by`, `variants.count`, the package row's `triage`, the triage `zone`, and the machine-state row's `mode` and `size`. The fixtures of § 9.4 are complete.
 
 **An aggregate row:**
 
@@ -729,7 +855,7 @@ A package explicit on 5 of 20 hosts:
 
 `reasons` lists every host in full; the example is cut short.
 
-- **The prevalence contract.** `AggregateItem.prevalence` is the one home for host counts: `count` (hosts where the item is present, § 6.1), `total`, `included_on`, `edited_on`, `no_decision`, `unknown`, `explicit_on` (packages only), and `reasons`, the hosts per exclusion reason. Read at `b2f31312`, Rust's `AggregateTriageDto.prevalence` is a bare `u32` while the TypeScript type declares it `{ count, total }`, and every n/N in the UI reads `item.prevalence` (`AggregateItemRow.tsx`, `ItemDetailPane.tsx`, the package conversion in `AggregateApp.tsx`). So `triage.prevalence` is removed, and the TypeScript `triage` type becomes `{ bucket, reason }`, which is what the server sends.
+- **The prevalence contract.** `AggregateItem.prevalence` is the one home for host counts: `count` (hosts where the item is present, § 6.1), `total`, `included_on`, `edited_on`, `no_decision`, `unknown`, `explicit_on` (packages only), and `reasons`, the hosts per exclusion reason. Read at `b2f31312`, Rust's `AggregateTriageDto.prevalence` is a bare `u32` while the TypeScript type declares it `{ count, total }`, and every n/N in the UI reads `item.prevalence` (`AggregateItemRow.tsx`, `ItemDetailPane.tsx`, the package conversion in `AggregateApp.tsx`). So `triage.prevalence` is removed, and the TypeScript `triage` type becomes `{ bucket, reason, zone? }`, which is what the server sends.
 - **`triage.reason` is a triage key, not the row's exclusion reason.** The row's reason is `disposition.reason`. The single-host `AUTO_EXCLUDE_LABELS` map (`DecisionItem.tsx`) gives way to `DefaultReason` from the catalog, and `ItemDetailPane`'s test for a `"universal"` bucket, which the server never sends, is rewritten on the buckets it does send.
 - `section_metadata` and `variant_payload` become tagged enums, one variant per section or kind that has one. The aggregate language-package metadata takes the single-host field names `detected_version` and `pinned`; read at `b2f31312` it sends `version`, which the TypeScript type and `ItemDetailPane` do not read.
 - `AggregateSummary.informational_variant_count` is renamed `variant_count_without_picker`, so "informational" has one meaning (§ 3.3).
@@ -742,15 +868,15 @@ A package explicit on 5 of 20 hosts:
 | Config | `Config { path }` | `captured { key }` or `vendor_default` | Yes | Between two captured options. The vendor default is refused with 422, because its content is not stored. |
 | Drop-in, quadlet, compose, unmanaged file, language environment | As today | `captured { key }` | As today | As today |
 | Repo file (decision 9) | `RepoFile { path }`, new | `captured { key }` | Yes, on the file, in its repo group's detail | Yes |
-| Carriable machine state, `machine_state_varies` | `Config { path }` | `captured { key }` | Yes; the include needs the acknowledgement | Yes |
+| Carriable machine state, `machine_state_varies` | `Config { path }` | `captured { key }` | Yes; the include, and a choice, edit or discard while it is included, need the acknowledgement | Yes |
 | Machine identity, locked | `Config { path }` | None | No: each host's value in a read-only table | No |
-| Unit state (§ 6.4) | `Unit { name }` | None: the winning state and the hosts per state, as payload | No | No |
+| Unit state (§ 6.4) | `Unit { unit }` | None: the winning state and the hosts per state, as payload | No | No |
 | Cron job, timer, module stream, version lock, flatpak, SELinux port label (§ 6.8) | As today | None: payload counts and hosts | No | No |
 | Kernel argument (§ 6.6) | None: not a row | None | No | No |
 
 - `SelectVariant.target` becomes an option, `{"kind": "captured", "key": "..."}` or `{"kind": "vendor_default"}`. `EditVariant.based_on` and `DiscardVariant` name captured keys only.
 - Read at `b2f31312`: `variant_ops::item_path` accepts neither repo files nor unit states, `aggregate_diff` accepts only `Config` (`crates/web/src/aggregate_handlers.rs`), and `ItemId::Repo` names a repo section, not a file, so the repo-file picker needs `ItemId::RepoFile` and the diff endpoint must accept it. Repo rows keep `ItemId::Repo` for the repo switch.
-- The aggregate Kernel & Boot section gains a read-only list: `{"name": "audit", "carried": true, "values": [{"value": ["1"], "hosts": ["a", "b"], "winner": true}, {"value": ["0"], "hosts": ["c"], "winner": false}], "advisories": [{"key": "payload_differs", ...}]}`, with a `reason` when not carried.
+- The aggregate Kernel & Boot section gains a read-only list: `{"name": "audit", "carried": true, "values": [{"value": ["1"], "hosts": ["a", "b"], "winner": true}, {"value": ["0"], "hosts": ["c"], "winner": false}], "advisories": [{"key": "payload_differs", ...}]}`, with a `reason` when not carried. A bare flag's occurrence is `null` in `value`, so `printk.time` reads `[null]` and `printk.time=` reads `[""]`.
 
 **Machine-state rows.** Read at `b2f31312`, they come from `MachineStateRowDto` (`crates/web/src/web_types.rs`, built by `adapter::machine_state_rows`), not from `AggregateItem`, and its `override` is `never | warn | plain`, where `never` means withheld with no content. After:
 
@@ -761,17 +887,19 @@ A package explicit on 5 of 20 hosts:
   "names_machine": true,
   "disposition": {"kind": "locked", "reason": {"kind": "machine_identity", "member": "iscsi_initiator_name"}},
   "override": "locked",
-  "include": false,
   "content_captured": true,
   "notice": {"kind": "owed", ...},
   "values": [
     {"hosts": ["db1"], "content": "InitiatorName=iqn.1994-05.com.redhat:0a1b2c3d4e5f"},
     {"hosts": ["db2"], "content": "InitiatorName=iqn.1994-05.com.redhat:6a7b8c9d0e1f"}
   ],
-  "unread_hosts": []
+  "unread_hosts": [],
+  "prevalence": {"count": 2, "total": 2, "included_on": 0, "edited_on": 0, "no_decision": 0, "unknown": 0,
+                 "reasons": [{"reason": {"kind": "machine_state", "member": "iscsi_initiator_name"}, "hosts": ["db1", "db2"]}]}
 }
 ```
 
+- **`prevalence`** is the aggregate row's prevalence contract (`count`, `total`, `included_on`, `edited_on`, `no_decision`, `unknown`, `reasons`), built from the same merged facts, on every fleet machine-state row that holds content. It is how § 6.9's edited count and § 9.3's n/N and included-on figures reach these rows, which are not `AggregateItem`s; a variant's own host list cannot give them. Each host's row counts by what that host's snapshot holds, as on any row, though step 4 of § 4.6 decides the fleet row alone. A withheld row has none: it has no hosts' decisions to count.
 - `override` gains `locked`, kept apart from `never`, so the UI does not draw a row that holds content as a withheld one.
 - `values` is sent only on a `Locked { machine_identity }` row, in the view (*author's call*: the values are small, and refine is the one surface § 6.9 lets show them). A `machine_state_varies` row sends `variants` in the aggregate row's form instead. `item_id` is present exactly when `override` is `plain` or `warn`.
 - `names_machine` is the member's property (§ 6.9). Read at `b2f31312`, the Export dialog calls every included `warn` machine-state row a host identity (`ExportDialog.tsx`); it reads `names_machine` instead, so a differing configuration member is not described as one.
@@ -821,7 +949,7 @@ Left for the later UI convergence work: replacing the aggregate row with the sin
 
 The hand-maintained fixtures change in the same task as the DTOs they mirror (decision 25).
 
-- **A Rust test deserializes each fixture into its DTO** with unknown fields refused, serializes it again and compares the result with the file, so a fixture that lacks a field the server always sends, or carries one it never sends, fails. Read at `b2f31312`, the aggregate DTOs derive `Serialize` only, and `ProvisioningNoticeDto::Owed` holds `command: &'static str`, which cannot be deserialized; the DTOs gain `Deserialize` and that field becomes an owned string.
+- **A Rust test deserializes each fixture into its DTO** with unknown fields refused, serializes it again and compares the result with the file, so a fixture that lacks a field the server always sends, or carries one it never sends, fails. Read at `b2f31312`, the aggregate DTOs derive `Serialize` only. Read at `a8258952`, two fields in these responses borrow a `&'static str`, which cannot be deserialized into: `ProvisioningNoticeDto::Owed.command` and `ProvisioningStepDto.command` (`crates/web/src/web_types.rs`), and no other field of `web_types.rs` or `aggregate_handlers.rs` does. The DTOs, and the types they hold, gain `Deserialize`, and both fields become owned strings.
 - Where a fixture can be recorded from the real handler on a small snapshot, it is, as `crates/web/tests/system_tuning_fixtures_test.rs` already records the single-host system-tuning bodies.
 - **The touched components' Vitest tests read these fixtures**, not hand-built objects. A hand-built object is how the language-package mismatch of § 9.2 stays hidden.
 - Read at `b2f31312`, `e2e/fixtures/aggregate/aggregate-view.json` carries no `locked` on its items and a `triage` of `{ "bucket": "universal", "prevalence": {...} }`, neither of which the server sends, so it is re-recorded.
@@ -843,15 +971,15 @@ The hand-maintained fixtures change in the same task as the DTOs they mirror (de
 Each of these is a `**Breaking:**` entry that says what changed and to re-scan:
 
 - The snapshot's disposition format, with `edited`, and schema 34 and 35.
-- A scan's defaults now match an untouched refine export: an Orphaned config is excluded, a repo-less package is excluded until included, incompatible services follow § 6.5, and the remaining rows of § 5.1.
+- A scan's defaults now match an untouched refine export: an Orphaned config is excluded, a repo-less package is excluded until included, a package refine marks for review is excluded with its cause, incompatible services follow § 6.5, and the remaining rows of § 5.1.
 - Only a row that would enable an incompatible unit is locked; a disable or a mask of one is carried.
-- Refine refuses a snapshot whose locks contradict the lock rules, refuses every edit to a locked row with an error where an include was silently ignored, and refuses a `warn` include without an acknowledgement; "Include all" leaves `warn` rows unchanged and says so.
-- Fleet defaults: a config on every host with differing content is included with a chosen variant; a package explicit on only some hosts has a row and is excluded; per-host content is excluded; a host votes for the vendor default only when its scan proves it; kernel arguments merge one by one; a carriable machine-state file is kept.
+- Refine refuses a snapshot whose locks contradict the lock rules, refuses every edit to a locked row with an error where an include was silently ignored, and refuses an include, a variant choice, an edit or a discard that changes what a `warn` row ships without an acknowledgement; "Include all" leaves `warn` rows unchanged and says so.
+- Fleet defaults: a config on every host with differing content is included with a chosen variant; a package explicit on only some hosts has a row and is excluded; per-host content is excluded; a host votes for the vendor default only when its scan proves it, and a host that lacks a file makes the row not on every host; kernel arguments merge one by one, and a bare flag and an empty assignment stay apart; the default target, the tuned profile and SELinux file-context rules take the most prevalent value; a carriable machine-state file is kept.
 - A fleet never creates an account that any host resolves from a directory, and pins no id twice.
 - The kickstart no longer lists every host's added `/etc/hosts` lines.
 - `kernel_boot.grub_defaults` is removed.
 
-Two entries are not breaking: the aggregate command and the export warn about hosts' changes they did not carry (§ 10), and the audit report lists accounts whose ids differ with the consequence on a host that keeps its own state.
+Three entries are not breaking: the aggregate command and the export warn about hosts' changes they did not carry (§ 10); the audit report lists accounts whose ids differ with the consequence on a host that keeps its own state; and redaction placeholders are numbered within each file, not across the scan (§ 6.2).
 
 Docs pages that describe a difference between the scan tarball and a refine export, or the fleet's defaults, are updated in the landing that removes the difference. The fleet docs say that a fleet tarball holds every host's hostname, initiator name, minion id and NVMe ids and is private fleet inventory (§ 6.9).
 
@@ -867,21 +995,21 @@ Docs pages that describe a difference between the scan tarball and a refine expo
 | § 3.5 | Catalog keys equal the wire names in both directions; each sentence's placeholders equal its key's fields; the shared rendering fixture through the Rust and the TypeScript lookup; an unknown key in the UI shows the generic label |
 | § 4.2 | `MergedFacts` cannot be rendered or serialized; each of the aggregate command's output paths writes the snapshot `decide_fleet` returned; `crates/refine` and `crates/web` do not name either pass; every disposition after unmanaged bundling equals the one `decide_host` wrote |
 | § 4.4 | Included only when every host has it and every host with a decision included it; a vendor-default, an unread and an unknown host do not veto; an untouched host and an edited host are treated as § 4.4's table says, through serialized host exports; the included-on, edited-on and no-decision counts |
-| § 4.6 | The precedence test below |
-| § 5 | One case per row of § 5.1; fstab and crypttab are never config rows, on the RPM and the ostree branch |
-| § 6.1 | Unread copy present; vendor default present only on its evidence; `failed_verification_never_votes_vendor_default`, through serialized host snapshots; each cause of the unknown state; a deleted RPM-owned config is absent; a withheld row is a row; a no-payload row never votes, in both hostname orders |
-| § 6.2 | Winner, tie by hash, minority winner, per-host rule at 3 hosts and not at 2; vendor default wins; captured content against the vendor default in a tie, and the vendor default against an empty file, each in both hostname orders; one file redacted with different placeholder numbers is one variant; selection moves the include, and the two vendor-default exceptions |
+| § 4.6 | The precedence test below; one case per row of the reason table, each through serialized host snapshots |
+| § 5 | One case per row of § 5.1, each cause of `needs_review` included; fstab and crypttab are never config rows, on the RPM and the ostree branch |
+| § 6.1 | Unread copy present; vendor default present only on its evidence; `failed_verification_never_votes_vendor_default`, through serialized host snapshots; each cause of the unknown state; a deleted RPM-owned config is absent; a withheld row is a row; a no-payload row never votes, in both hostname orders; one case per line of the evidence table, through serialized host snapshots; a package installed on two hosts and not on the third, whose queries all succeeded, and an unowned file present on two hosts and absent from the third, each excluded `not_on_every_host` with a count of 2/3; the three-host `%ghost` case, where A holds an administrator's `/etc/authselect/user-nsswitch.conf` and B and C completed the ownership query and `rpm -Va` but failed the file-flags query, asserting that B and C give no vendor-default vote and are `host_state_unknown` with `ghost_query_failed` |
+| § 6.2 | Winner, tie by hash, minority winner, per-host rule at 3 hosts and not at 2; vendor default wins; captured content against the vendor default in a tie, and the vendor default against an empty file, each in both hostname orders; one file redacted on two hosts whose other files hold different secrets is one variant; literal `REDACTED_NODE_1` and `REDACTED_NODE_2` in two hosts' `/etc/salt/minion_id`, in a fleet scanned with redaction on and in one scanned with it off, are two variants and the row is `Locked { machine_identity }`; selection moves the include, and the two vendor-default exceptions |
 | § 6.3 | Explicit on every host; the explicit-on-some row asserted by `name.arch` with both counts; unit owner carried; a held owner's `unit_owner_held`; excluding the parent leaves the row unchanged |
 | § 6.4, § 6.5 | Most prevalent state with preset hosts voting from the inventory; each tie rule; the state row follows its package; the three rows of § 6.5's table |
-| § 6.6, § 6.7 | Each example of § 6.6, on arguments the bootloader filter keeps; a repeated argument; the written order; no merged hosts list in the kickstart |
-| § 6.8 | Tie by payload hash in both hostname orders; repo file variants |
+| § 6.6, § 6.7 | Each example of § 6.6, on arguments the bootloader filter keeps; a repeated argument; the written order; a bare flag against an empty assignment (`printk.time` on two hosts, `printk.time=` on one, then the reverse), in both hostname orders, giving two values with their own counts and writing the winner's spelling; no merged hosts list in the kickstart |
+| § 6.8 | Tie by payload hash in both hostname orders; repo file variants; a default target, a tuned profile and a file-context rule that hosts set differently take the most prevalent value |
 | § 6.9 | Each row of the table; the class-path carve-out and each case it leaves withheld, in both hostname orders; withheld members unchanged; no credential string in the merged snapshot; no member content in any report, notice or warning |
 | § 6.10 | Each row of the table; the tied ownership pair in both hostname orders; the id collision rule with the two-host example and id 0; a directory account on one host and local on another, under both delivery modes, creates no account |
 | § 6.11 | One record per host; an overridden name is marked on its own host only |
-| § 7.1 | One case per rule, including `fleet_machine_state_variants_survive_validated_write_and_load` for both differing-content rows, a fleet hostname variant copied into another section (refused), and an included machine-state row that round-trips with its member; the class-row recognizer against the serializer's output |
+| § 7.1 | One case per rule, including `fleet_machine_state_variants_survive_validated_write_and_load` for both differing-content rows, a fleet hostname variant copied into another section (refused), and an included machine-state row that round-trips with its member; the class-row recognizer against the serializer's output; inspectah's own COPR repo file, captured with content as a config row and a repo-file row, survives a validated write, `InspectionSnapshot::load` and `load_for_refine`, and stays `Locked { inspectah_own_repo }` with every op on it refused; a snapshot whose subscription section was preserved with `--preserve subscription --ack-sensitive` survives validation; a fleet path where every host's read failed stays one withheld row |
 | § 8 | `/usr` entries survive the merge |
-| § 9.1 | The lock check refuses each contradiction it names, at load, at resume and before export; every op on a locked row is 422, one case per op, and a batch skips it; each `warn` op without the acknowledgement is 422 and with it applies; a batch include on Configuration leaves every machine-state row unchanged |
-| § 9.2, § 9.3 | Every aggregate section id is a registry id; the switch follows the disposition, not the section |
+| § 9.1 | The lock check refuses each contradiction it names, at load, at resume and before export; every op on a locked row is 422, one case per op, and a batch skips it; each `warn` op without the acknowledgement is 422 and with it applies; a batch include on Configuration leaves every machine-state row unchanged; on an included `warn` row, an `EditVariant` and a `DiscardVariant` of the selected variant are each 422 without the acknowledgement and apply with it, live and during replay; each other row of the request table |
+| § 9.2, § 9.3 | Every aggregate section id is a registry id; the switch follows the disposition, not the section; a generated timer whose cron job is excluded keeps `cron_job_excluded` and its include is refused; a fleet machine-state row carries `prevalence` |
 | § 9.4 | Each fixture deserializes into its DTO with unknown fields refused and serializes back to the same JSON |
 
 **The precedence test** (`fleet_rule_precedence_matrix`, § 4.6):
@@ -893,6 +1021,8 @@ Docs pages that describe a difference between the scan tarball and a refine expo
 | A machine-identity file on two hosts of three with different values | `Locked { machine_identity }` (step 3). Presence does not change it. |
 | Every host's refined tarball included its own differing identity value | `Locked { machine_identity }`. The edits are counted on the row and change nothing. |
 | A `machine_state_varies` row that also meets the per-host content rule | `machine_state_varies`, excluded, at `warn` (step 4), with `tied_winner` and `minority_winner`. Not `per_host_content`. |
+| Every host has `dnf-automatic.timer` enabled, untouched by an operator, and its package will be in the image | `runtime_updater`, excluded (step 6): each host contributes it, and step 8 does not reach the row. |
+| Every host includes the stock tuned profile `virtual-guest`, untouched | `stock_tuned_profile`, excluded (step 7). |
 
 ### 12.2 Parity
 
@@ -967,6 +1097,7 @@ None of these was run for this spec.
 - **The UI convergence work** beyond § 9.3's three shared pieces.
 - **A fuller end-to-end test scope** than § 12.4.
 - **A performance test harness**: timed checks in the commit gate or in CI, benchmark fixtures, and limits (decision 29). It is specified separately.
+- **SELinux booleans that hosts set differently.** They stay a listed conflict with no row, not carried, as today (§ 4.6).
 
 ## 14. Strongest case against
 
@@ -977,6 +1108,8 @@ None of these was run for this spec.
 - **The unknown state ships content to hosts nobody saw** (§ 6.1). A fleet whose `rpm -Va` failed on several hosts carries the winner to all of them, as decision 12 already accepts for unread copies.
 - **The refine API gains a request contract** (the acknowledgement, § 9.1) and a refusal for locked rows, so every client that posts ops changes in landing 1.
 - **The catalog is plumbing for a translation that does not exist yet.**
+- **Every redacted snapshot's placeholders change** (§ 6.2). A reader who matched a token across two files of one scan loses that, though the secrets report already says a token proves nothing across files.
+- **The unknown state has five causes** (§ 6.1), and a host whose config section degraded for any reason is unknown at every unowned path it lacks, so it ships the winner there rather than vetoing.
 
 Evidence that would change the design:
 
@@ -1033,6 +1166,7 @@ Taken in the drafting session, in order.
 5. **Which carriable members name the machine** (§ 6.9). The author's assignment, with `ipa_default_conf` unverified.
 6. **The real-host checks of § 12.5.** The `dnf-makecache.timer` preset is a gate before § 6.5 is built; the `rpm -Va` form is verified before vendor-default voting is enabled; the others are verified in the release run or before the task that relies on them.
 7. **A threshold for § 4.4.** The every-host rule lets one host veto. Whether a large fleet needs "all but k" is left until there is fleet data (§ 14).
+8. **This revision's author's calls**: the `needs_review` reason and its causes (§ 4.5), placeholders numbered within each stored text (§ 6.2), the causes of the unknown state (§ 6.1), and an acknowledgement carried by edit and discard (§ 9.1). Not decided.
 
 ## 17. Size
 
@@ -1047,15 +1181,15 @@ Taken in the drafting session, in order.
 **Landing 1: vocabulary and single-host defaults. Schema 34.** After it, a scan tarball equals an untouched refine export of it. Fleet snapshots keep refine's passes, rewritten onto the new types (decision 31).
 
 1. **Core types:** `Disposition` with `edited`, `DefaultReason`, `LockReason`, the two advisory sets, the bucket function, the helpers of § 3.2 rule 10, strict field checks; `locked`, `attention_reason`, `shadow_rationale` and `grub_defaults` removed; schema 34; fixture churn.
-2. **Validation:** `machine_state::validate` restated for the new types (§ 7.1, single-host rules) and the class-row recognizer.
+2. **Validation:** `machine_state::validate` restated for the new types (§ 7.1's table, its single-host rules), the class-row recognizer, and the own-repo and preserved-subscription round trips.
 3. **Unit advisories:** the collector's typed facts, the core function, the plan's advisories and `unit_row_advisories` (§ 3.4).
 4. **Catalog:** the English catalog, the lookups in Rust and TypeScript, the formatting rules, and the key, field and rendering tests (§ 3.5).
 5. **Reports:** the HTML report and the audit markdown read labels from the catalog; a full shadow is shown as a carried file with its advisory.
 6. **The classifier moves** to pipeline with its triage types; refine builds its display types from the result (§ 4.2).
-7. **The defaults module:** tables and rules in core; `decide_host` in `finish_scan`; collectors stop deciding; the rows of § 5.1; the bundling boundary test.
-8. **Refine load and locks:** single-host default passes and the disposition patch removed; fleet passes kept on the new types; `check_locks` at load, resume and export; every op on a locked row refused; cascades skip locked rows; the merge-hostile normalizer deleted and the collector test added.
-9. **The acknowledgement:** the request field, the server's refusal, bulk includes that skip `warn` rows, and the UI's confirmation sending it, for machine state and `unknown_provenance` packages (§ 9.1).
-10. **Single-host DTOs and types** for every family in § 9.2's table, with their recorded fixtures; the aggregate handlers read the new disposition into the old aggregate DTO's fields so they compile: `include` from `is_included()`, `locked` from the `Locked` variant, `attention_reason` empty. This is a direct read, not an adapter layer, and landing 2 removes it with the old fields.
+7. **The defaults module:** tables and rules in core; `decide_host` in `finish_scan`; collectors stop deciding; the rows of § 5.1, `needs_review` included; the generated-timer reconciliation moved to pipeline and run in `finish_scan`; `base_image_only` entries informational; the bundling boundary test.
+8. **Refine load and locks:** single-host default passes and the disposition patch removed; fleet passes kept on the new types; `clamp_locked_items` removed and the projection's cascades writing their reasons (§ 4.2); `check_locks` at load, resume and export; every op on a locked row refused; cascades skip locked rows; the merge-hostile normalizer deleted and the collector test added.
+9. **The acknowledgement:** the request field on `SetInclude`, `SelectVariant`, `EditVariant` and `DiscardVariant`, the server's refusal, every row of § 9.1's request table, bulk includes that skip `warn` rows, and the UI's confirmation sending it, for machine state and `unknown_provenance` packages (§ 9.1).
+10. **Single-host DTOs and types** for every family in § 9.2's table, the generated-timer and account rows included, with their recorded fixtures; the aggregate handlers read the new disposition into the old aggregate DTO's fields so they compile: `include` from `is_included()`, `locked` from the `Locked` variant, `attention_reason` empty. This is a direct read, not an adapter layer, and landing 2 removes it with the old fields.
 11. **The shared disposition control** in `DecisionItem`, the package list, the unit rows, `MachineStateGroup` and `ContextItem`.
 12. **Single-host counts:** `stats` from core, the TypeScript bucket function with the shared fixture test, and the Export dialog's text.
 13. **Single-host tests:** the fixture round-trip test, the single-host parity test over § 12.2's manifest, Vitest and Playwright for the flows touched.
@@ -1063,13 +1197,13 @@ Taken in the drafting session, in order.
 
 **Landing 2: the fleet and its row. Schema 35.** After it, an aggregate tarball equals an untouched refine export of it, and refine shows a fleet through the new aggregate row and counts (decision 31). The variant view, the sidebar and the machine-state and account views are still the old ones until landing 3.
 
-15. **`MergedFacts`:** the merge returns facts; every `set_include` removed; the included-on, edited-on, explicit-on and reason tallies; `rpm_va_complete` kept; each host's command line.
-16. **Presence:** unread copies, the vendor-default evidence and the unknown state, no-payload rows kept out of variants.
-17. **Payload groups for every kind;** the vendor-default key; placeholder numbers removed from the key; repo files as a variant kind with `ItemId::RepoFile`; ties by hash.
-18. **`decide_fleet`:** § 4.6's order, host agreement with `edited`, the context rules run again; the precedence test.
+15. **`MergedFacts`:** the merge returns facts; every `set_include` removed; the included-on, edited-on, explicit-on and reason tallies; the scan keeping `rpm_va_complete`, `file_ownership_complete` and `config.ghost_files`; each host's command line.
+16. **Presence:** § 6.1's evidence table, with unread copies, the vendor default, absence and each cause of the unknown state; the walk and verification helpers moved to core; no-payload rows kept out of variants.
+17. **Payload groups for every kind,** the tuned profile, the default target and file-context rules included; the vendor-default key; placeholders numbered within each stored text in the redaction pass; repo files as a variant kind with `ItemId::RepoFile`; ties by hash.
+18. **`decide_fleet`:** § 4.6's order and its reason table, host agreement with `edited`, the context rules and `stock_tuned_profile` run again, the generated-timer reconciliation; the precedence test.
 19. **Packages:** the explicit-on-some row, the unit-owner rule and `unit_owner_held`, the fleet not-carried notice and its parity case.
 20. **Units:** the most prevalent state and its tie rules; § 6.5 in a fleet; state rows that follow their package.
-21. **Kernel arguments** one by one in `decide_fleet`; the `/etc/hosts` list removed.
+21. **Kernel arguments** one by one in `decide_fleet`, a bare flag kept apart from an empty assignment; the `/etc/hosts` list removed.
 22. **Ownership:** `paths`, accounts with the collision rule, `tmpfiles_accounts` and `/var` directories merged by § 6.10.
 23. **Directory accounts** on every path that creates an account: the users union, the resolver's order, provisioning and image delivery.
 24. **Machine state in a fleet:** the class-path carve-out, the names-the-machine property, the three rows of § 6.9, § 7.1's fleet rules and the path-wide lock check.
@@ -1084,7 +1218,7 @@ Taken in the drafting session, in order.
 
 31. **The variant view:** the option contract of § 9.2 with the vendor-default option, counts and hosts on the existing select and diff, the repo-file picker and its diff, the read-only unit-state and kernel-argument lists.
 32. **The sidebar** on the groups endpoint with the registry ids; the banner's own fix.
-33. **Machine-state rows and the accounts list** in the fleet view, with `MachineStateRowDto`'s new fields and the `users_groups` section.
+33. **Machine-state rows and the accounts list** in the fleet view, with `MachineStateRowDto`'s new fields, `prevalence` included, and the `users_groups` section, with their fixtures recorded and round-trip tested.
 34. **Fleet tests and docs:** the remaining aggregate fixtures, the vacuous tests fixed, Playwright and the accessibility pass for the fleet flows; changelog and docs.
 
 **Gate B.** The release run (§ 12.4).
