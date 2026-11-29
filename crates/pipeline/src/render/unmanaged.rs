@@ -2389,4 +2389,110 @@ mod tests {
         assert!(err.to_string().contains(PATH), "{err}");
         assert!(!render.path().join("unmanaged/opt/app/app.conf").exists());
     }
+
+    /// A digest a row came in holding, as a snapshot from before the
+    /// bundler recorded them would: of the host's file as read.
+    const SEEDED_DIGEST: &str = "6b2058d2d6507763424f4da20e2107a1d8811e1d1edc0027c3f2adec4b946ee8";
+
+    fn digest_of(bytes: &[u8]) -> String {
+        let mut item = UnmanagedFile::default();
+        item.record_shipped_payload(bytes).expect("hashes");
+        item.content_hash
+    }
+
+    fn digest_at<'a>(snap: &'a InspectionSnapshot, path: &str) -> &'a str {
+        let items = &snap.unmanaged_files.as_ref().unwrap().items;
+        &items.iter().find(|f| f.path == path).unwrap().content_hash
+    }
+
+    /// Whatever digest a row comes in holding, the bundle leaves only the
+    /// digest of the copy it wrote, read from that copy: an excluded row,
+    /// a payload withheld, a recreated link and a link withheld for its
+    /// target's credential come out with none, and a redacted payload
+    /// with the digest of its redacted copy.
+    #[test]
+    fn bundling_keeps_no_digest_but_of_a_copy_it_wrote() {
+        use inspectah_core::machine_state::ScreenedExecutor;
+        const WRITTEN: &str = "/opt/app/app.env";
+        const EXCLUDED: &str = "/opt/app/old.conf";
+        const WITHHELD: &str = "/opt/app/legacy.env";
+        const LINK: &str = "/opt/app/current";
+        const CREDENTIAL_LINK: &str = "/opt/app/mirror";
+        const SECRET_TEXT: &[u8] = b"API_TOKEN=supersecretvalue123\n";
+        let (root, host) = bundle_host(&[
+            (WRITTEN, SECRET_TEXT),
+            (EXCLUDED, b"a = 1\n"),
+            (WITHHELD, b"# caf\xe9\nAPI_TOKEN=supersecretvalue123\n"),
+        ]);
+        let gate = ScreenedExecutor::new(&host);
+        let mut snap = test_snapshot_with_unmanaged(
+            [
+                payload(WRITTEN, FileType::Config),
+                UnmanagedFile {
+                    disposition: FindingKind::excluded(),
+                    ..payload(EXCLUDED, FileType::Config)
+                },
+                payload(WITHHELD, FileType::Config),
+                link(LINK, "release-1"),
+                link(CREDENTIAL_LINK, "https://u:linkpw8812@host.example/repo"),
+            ]
+            .into_iter()
+            .map(|item| UnmanagedFile {
+                content_hash: SEEDED_DIGEST.into(),
+                ..item
+            })
+            .collect(),
+        );
+        let render = tempfile::tempdir().unwrap();
+        bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate).expect("bundles");
+
+        assert_eq!(
+            redaction_of(&snap, WITHHELD),
+            PayloadRedaction::Withheld(UncheckedPayload::NotUtf8)
+        );
+        assert_eq!(
+            redaction_of(&snap, CREDENTIAL_LINK),
+            PayloadRedaction::LinkTargetCredential
+        );
+        for path in [EXCLUDED, WITHHELD, LINK, CREDENTIAL_LINK] {
+            assert_eq!(digest_at(&snap, path), "", "{path} ships no bytes");
+        }
+        assert_eq!(redaction_of(&snap, WRITTEN), PayloadRedaction::Redacted);
+        let copy = shipped(render.path(), WRITTEN);
+        assert_ne!(copy, SECRET_TEXT, "the copy is redacted");
+        assert_eq!(digest_at(&snap, WRITTEN), digest_of(&copy));
+    }
+
+    /// The digests are cleared before the bundle reads or writes anything,
+    /// so a bundle that fails its first check (here a payload the gate
+    /// cannot read) leaves none of the digests the rows came in holding.
+    #[test]
+    fn a_bundle_that_fails_before_copying_leaves_no_digest() {
+        use inspectah_core::machine_state::ScreenedExecutor;
+        const PRESENT: &str = "/opt/app/app.conf";
+        const GONE: &str = "/opt/app/gone";
+        let (root, host) = bundle_host(&[(PRESENT, b"a = 1\n")]);
+        let gate = ScreenedExecutor::new(&host);
+        let mut snap = test_snapshot_with_unmanaged(
+            [
+                payload(PRESENT, FileType::Config),
+                payload(GONE, FileType::Config),
+                link("/opt/app/current", "release-1"),
+            ]
+            .into_iter()
+            .map(|item| UnmanagedFile {
+                content_hash: SEEDED_DIGEST.into(),
+                ..item
+            })
+            .collect(),
+        );
+        let render = tempfile::tempdir().unwrap();
+        let err = bundle_unmanaged_files(&mut snap, render.path(), root.path(), &gate)
+            .expect_err("the bundle fails");
+        assert!(err.to_string().contains(GONE), "{err}");
+        assert!(!render.path().join("unmanaged").exists(), "nothing written");
+        for item in &snap.unmanaged_files.as_ref().unwrap().items {
+            assert_eq!(item.content_hash, "", "{}", item.path);
+        }
+    }
 }
