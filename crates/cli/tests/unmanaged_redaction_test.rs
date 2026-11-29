@@ -1997,3 +1997,152 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
         );
     }
 }
+
+const SERVICE_CONF: &str = "/opt/app/service.conf";
+const LEGACY_CONF: &str = "/opt/legacy/app.conf";
+
+/// An INI file whose only credential is `password`, with `port` set.
+fn service_conf(port: u16, password: &str) -> Vec<u8> {
+    format!("[db]\nport={port}\nuser=svc\npassword={password}\n").into_bytes()
+}
+
+/// A Latin-1 file holding the token: text redaction cannot check it.
+fn latin1_conf() -> Vec<u8> {
+    let mut bytes = b"# caf\xe9\npassword=".to_vec();
+    bytes.extend_from_slice(TOKEN.as_bytes());
+    bytes.push(b'\n');
+    bytes
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// `files` on a host named `hostname` whose `sha256sum` answers for each
+/// of them as a real host's does, so a collector that hashes the host's
+/// file gets the digest of the unredacted bytes.
+fn hashing_host(hostname: &str, files: &[(&str, Vec<u8>)]) -> (MockExecutor, tempfile::TempDir) {
+    let mut host = SysctlHost::new().file("/etc/hostname", &format!("{hostname}\n"));
+    for (path, bytes) in files {
+        host = host.command(
+            &format!("sha256sum {path}"),
+            0,
+            &format!("{}  {path}\n", sha256_hex(bytes)),
+            "",
+        );
+    }
+    host_with(host, files)
+}
+
+fn unmanaged_item<'a>(
+    snap: &'a InspectionSnapshot,
+    path: &str,
+) -> &'a inspectah_core::types::nonrpm::UnmanagedFile {
+    snap.unmanaged_files
+        .as_ref()
+        .expect("a section")
+        .items
+        .iter()
+        .find(|f| f.path == path)
+        .unwrap_or_else(|| panic!("{path} is an item"))
+}
+
+/// No digest of a payload's unredacted bytes leaves the host: not in the
+/// snapshot the walk writes (`--inspect-only`), not in the bundled
+/// snapshot, the scan tarball's tree or the refine export, for a payload
+/// shipped redacted and for one withheld unchecked. A digest beside a
+/// redacted copy would let anyone who knows the rest of the file test
+/// guesses of the secret. The redacted payload's digest is that of the
+/// bytes it ships, and the withheld one has none.
+#[test]
+fn no_digest_of_an_unredacted_payload_is_exported() {
+    let payloads = vec![
+        (SERVICE_CONF, service_conf(5432, TOKEN)),
+        (LEGACY_CONF, latin1_conf()),
+    ];
+    let (exec, root) = hashing_host("host-a", &payloads);
+    let host_digests: Vec<String> = payloads.iter().map(|(_, b)| sha256_hex(b)).collect();
+
+    let walked = scan(&exec, false, Vec::new());
+    let inspect_only = serde_json::to_vec(&walked).expect("the snapshot serializes");
+    for digest in &host_digests {
+        assert!(
+            !contains(&inspect_only, digest),
+            "the --inspect-only snapshot holds {digest}"
+        );
+    }
+
+    let Exported {
+        snap,
+        scan_tree,
+        session,
+        _packed,
+    } = export_snapshot(walked, &exec, root.path());
+    let service = unmanaged_item(&snap, SERVICE_CONF);
+    let legacy = unmanaged_item(&snap, LEGACY_CONF);
+    assert_eq!(service.payload_redaction, PayloadRedaction::Redacted);
+    assert_eq!(
+        legacy.payload_redaction,
+        PayloadRedaction::Withheld(UncheckedPayload::NotUtf8)
+    );
+    let shipped = std::fs::read(scan_tree.path().join("unmanaged").join(&SERVICE_CONF[1..]))
+        .expect("the redacted copy ships");
+    assert!(!contains(&shipped, TOKEN));
+    assert_eq!(service.content_hash, sha256_hex(&shipped));
+    assert_eq!(legacy.content_hash, "", "a withheld payload has no digest");
+
+    let refine_tree = export_session(&session);
+    let mut all = vec![(
+        "snapshot".to_string(),
+        serde_json::to_vec(&snap).expect("the snapshot serializes"),
+    )];
+    all.extend(files(scan_tree.path()));
+    all.extend(files(refine_tree.path()));
+    for digest in &host_digests {
+        for (where_, bytes) in &all {
+            assert!(!contains(bytes, digest), "{where_} holds {digest}");
+        }
+    }
+}
+
+/// Two hosts whose file differs only in a secret redaction replaces ship
+/// the same bytes, so the fleet merge makes them one variant on both
+/// hosts. A difference redaction leaves in place still makes two.
+#[test]
+fn hosts_differing_only_in_a_redacted_secret_are_one_fleet_variant() {
+    use inspectah_core::types::aggregate::VariantSelection;
+    let merged_rows = |a: Vec<u8>, b: Vec<u8>| {
+        let hosts = [("host-a", a), ("host-b", b)]
+            .into_iter()
+            .map(|(name, content)| {
+                let (exec, root) = hashing_host(name, &[(SERVICE_CONF, content)]);
+                reload(&export(&exec, root.path(), false).snap)
+            })
+            .collect();
+        let (merged, _) =
+            inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
+        merged
+            .unmanaged_files
+            .expect("a section")
+            .items
+            .into_iter()
+            .filter(|f| f.path == SERVICE_CONF)
+            .collect::<Vec<_>>()
+    };
+
+    let rows = merged_rows(
+        service_conf(5432, "alpha-secret-1"),
+        service_conf(5432, "bravo-secret-2"),
+    );
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].variant_selection, VariantSelection::Only);
+    assert_eq!(rows[0].aggregate.as_ref().expect("prevalence").count, 2);
+    assert!(!rows[0].content_hash.is_empty());
+
+    let rows = merged_rows(
+        service_conf(5432, "alpha-secret-1"),
+        service_conf(6432, "alpha-secret-1"),
+    );
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+}

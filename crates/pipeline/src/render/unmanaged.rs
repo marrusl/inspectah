@@ -767,6 +767,11 @@ fn unchecked_finding(path: &str, reason: UncheckedPayload) -> RedactionFinding {
 /// surface reads that ([`unmanaged_file_withheld`]), and an excluded
 /// finding names it in `secrets-review.md`. Binary files ship byte for
 /// byte.
+///
+/// Each regular file written gets the digest of the copy written, read
+/// back from it ([`UnmanagedFile::record_shipped_payload`]); every other
+/// item has none, so no digest of a host's file before redaction stays
+/// in the snapshot.
 pub fn bundle_unmanaged_files(
     snap: &mut InspectionSnapshot,
     render_dir: &std::path::Path,
@@ -781,6 +786,11 @@ pub fn bundle_unmanaged_files(
     let Some(section) = snap.unmanaged_files.as_mut() else {
         return Ok(());
     };
+    // A digest is recorded below for each copy written, from that copy,
+    // and for nothing else, whatever the snapshot came in holding.
+    for item in &mut section.items {
+        item.content_hash.clear();
+    }
     let payloads: Vec<usize> = section
         .items
         .iter()
@@ -884,6 +894,9 @@ pub fn bundle_unmanaged_files(
             std::fs::Permissions::from_mode(modes.mode(&item.path, host_mode)),
         )
         .with_context(|| format!("failed to set the mode of {}", item.path))?;
+        std::fs::File::open(&dest)
+            .and_then(|copy| item.record_shipped_payload(copy))
+            .with_context(|| format!("failed to read back the copy of {}", item.path))?;
     }
     record_late_findings(snap, findings);
     Ok(())

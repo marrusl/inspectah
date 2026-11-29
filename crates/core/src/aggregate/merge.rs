@@ -573,9 +573,10 @@ impl AggregateMergeable for UnmanagedFile {
         self.disposition = self.disposition.with_include(val);
     }
 
+    /// The digest of the bytes the export ships, so hosts whose files
+    /// differ only in a secret redaction replaced are one variant. `None`
+    /// when nothing ships: such a row joins no variant's vote.
     fn content_variant_key(&self) -> Option<Cow<'_, str>> {
-        // Use the content hash to detect divergent file content across hosts.
-        // content_hash is added by Task 5a — empty in single-host mode.
         if self.content_hash.is_empty() {
             None
         } else {
@@ -740,7 +741,11 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
         hosts.sort();
         hosts.dedup();
 
-        let has_variants = group[0].1.content_variant_key().is_some();
+        // Any row with a key: a row without one (an unmanaged file that
+        // shipped no bytes) joins the uncaptured sub-group.
+        let has_variants = group
+            .iter()
+            .any(|(_, item)| item.content_variant_key().is_some());
 
         if has_variants {
             result.extend(merge_with_variants(group, total_hosts, hostnames));
@@ -800,8 +805,9 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
 
 /// The sub-group an observation joins in [`merge_with_variants`].
 ///
-/// Observations whose content was not captured share one group of their
-/// own, whatever their (empty) content hashes to. Keying them by hash
+/// Observations whose content was not captured, and observations with no
+/// variant key (an unmanaged file whose export ships no bytes), share one
+/// group of their own, whatever their (empty) content hashes to. Keying them by hash
 /// would put a host that could not read a file into the same group as a
 /// host whose copy really is empty, and count it as a vote for that empty
 /// payload: the merged entry would then claim every host and be included,
@@ -834,11 +840,9 @@ fn merge_with_variants<T: AggregateMergeable>(
 ) -> Vec<T> {
     let mut subgroups: HashMap<VariantKey, Vec<(usize, &T)>> = HashMap::new();
     for (idx, item) in group.iter() {
-        let key = if item.content_captured() {
-            // Safe to unwrap: caller verified content_variant_key().is_some()
-            VariantKey::Captured(item.content_variant_key().unwrap().into_owned())
-        } else {
-            VariantKey::NotCaptured
+        let key = match item.content_variant_key() {
+            Some(key) if item.content_captured() => VariantKey::Captured(key.into_owned()),
+            _ => VariantKey::NotCaptured,
         };
         subgroups.entry(key).or_default().push((*idx, item));
     }
@@ -4390,6 +4394,49 @@ mod tests {
         // Totals recomputed from the two variant items
         assert_eq!(merged.total_count, 2);
         assert_eq!(merged.total_size, 104_000_000);
+    }
+
+    /// A host whose row ships no bytes (withheld, or a snapshot written
+    /// without bundling) has no digest. Beside a host that has one, it
+    /// joins no variant's vote, ranks after it, and keeps that variant
+    /// from reading as universal; it never panics the merge, in either
+    /// host order.
+    #[test]
+    fn unmanaged_file_without_a_digest_joins_no_variant() {
+        use crate::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+        let section = |hash: &str| {
+            Some(UnmanagedFileSection {
+                items: vec![UnmanagedFile {
+                    path: "/opt/app/service.conf".to_string(),
+                    disposition: FindingKind::included(),
+                    content_hash: hash.to_string(),
+                    ..Default::default()
+                }],
+                total_count: 1,
+                ..Default::default()
+            })
+        };
+        for sections in [
+            vec![section("aaa111"), section("")],
+            vec![section(""), section("aaa111")],
+        ] {
+            let merged = merge_unmanaged_file_sections(
+                sections,
+                2,
+                &["host-a".into(), "host-b".into()],
+                &crate::aggregate::merge::ClassPaths::default(),
+            )
+            .unwrap();
+            assert_eq!(merged.items.len(), 2, "{:#?}", merged.items);
+            let hashed = merged
+                .items
+                .iter()
+                .find(|f| f.content_hash == "aaa111")
+                .expect("the digested row");
+            assert_eq!(hashed.variant_selection, VariantSelection::Selected);
+            assert_eq!(hashed.aggregate.as_ref().unwrap().count, 1);
+            assert!(!hashed.disposition.is_included(), "not universal");
+        }
     }
 
     #[test]

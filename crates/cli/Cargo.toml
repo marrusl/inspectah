@@ -43,6 +43,9 @@ predicates = "3"
 comrak = { version = "0.59", default-features = false }
 # Parses the kernel arguments file as bootc does.
 toml = "0.8"
+# Computes the digests a host's `sha256sum` prints, independently of the
+# code under test.
+sha2 = "0.10"
 
 [[bin]]
 name = "inspectah"

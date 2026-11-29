@@ -154,12 +154,15 @@ pub struct UnmanagedFile {
     pub link_target: String,
     /// Aggregate prevalence (populated in aggregate mode)
     pub aggregate: Option<AggregatePrevalence>,
-    /// SHA-256 hash of the actual file content, for aggregate variant
-    /// detection. Empty in single-host mode — populated by the collector
-    /// during scan (the file content is read for bundling anyway when
-    /// --include-unmanaged is used, so hashing adds negligible cost).
-    /// Same file content across hosts produces the same hash; different
-    /// content at the same path produces different hashes.
+    /// SHA-256 of the bytes the export ships for this file, the fleet
+    /// merge's variant identity: hosts that ship the same bytes are one
+    /// variant. Set only by the scan's bundler, from the copy it wrote
+    /// ([`Self::record_shipped_payload`]), so a redacted payload's digest
+    /// is that of its redacted copy. Empty when nothing ships: a symlink,
+    /// a payload withheld, a snapshot written without bundling
+    /// (`--inspect-only`). Never a digest of the host's file as read: next
+    /// to a redacted copy, that would let anyone who knows the rest of the
+    /// file test guesses of the secret against it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
     /// Variant selection state for aggregate mode.
@@ -171,6 +174,21 @@ pub struct UnmanagedFile {
     /// scan's bundler when it writes the file into `unmanaged/`.
     #[serde(default, skip_serializing_if = "PayloadRedaction::is_unchanged")]
     pub payload_redaction: PayloadRedaction,
+}
+
+impl UnmanagedFile {
+    /// Record the digest of the payload the export ships, read from
+    /// `shipped`, the copy as written: the only way `content_hash` is set.
+    pub fn record_shipped_payload(
+        &mut self,
+        mut shipped: impl std::io::Read,
+    ) -> std::io::Result<()> {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut shipped, &mut hasher)?;
+        self.content_hash = format!("{:x}", hasher.finalize());
+        Ok(())
+    }
 }
 
 /// What redaction did to an unmanaged payload before it entered the

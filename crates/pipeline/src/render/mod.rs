@@ -906,6 +906,8 @@ mod tests {
             // (`redact_unmanaged_link_targets`)
             link_target: _,
             aggregate: _,
+            // the digest of the copy the bundler ships, set only from that
+            // copy; empty when nothing ships, never the host file's
             content_hash: _,
             variant_selection: _,
             payload_redaction: _, // classification

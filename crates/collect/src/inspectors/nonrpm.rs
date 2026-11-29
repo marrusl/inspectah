@@ -2410,22 +2410,6 @@ fn walk_for_unmanaged(
         let writable_mount = is_on_writable_mount(&child, mounts);
         let service_working_dir = is_under_service_workdir(&child, service_workdirs);
 
-        // Compute content hash for aggregate variant detection.
-        // Uses sha256sum to handle binary files without String corruption.
-        let content_hash = {
-            let result = exec.run("sha256sum", &[&child]);
-            if result.exit_code == 0 {
-                result
-                    .stdout
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .to_string()
-            } else {
-                String::new()
-            }
-        };
-
         ownership.record_unmanaged(exec, &child);
         *total_size += size;
         items.push(UnmanagedFile {
@@ -2441,7 +2425,8 @@ fn walk_for_unmanaged(
             },
             disposition: FindingKind::included(),
             under_var: false, // Not possible -- /var is not a scan root
-            content_hash,
+            // No digest here: the host's file is not yet redacted. The
+            // bundler records the digest of the copy it ships.
             ..Default::default()
         });
     }

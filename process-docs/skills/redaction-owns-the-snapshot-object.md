@@ -782,6 +782,43 @@ writer leaves the argument out and names it as an install-time step (see
 line points at that step. A new writer of executable configuration from
 a redacted field needs the same split.
 
+## A digest of host content is that content
+
+A hash of text redaction rewrites or withholds is an oracle for the
+secret: with the rest of the file known (a stock config, a template), a
+guess of `password=<guess>` can be checked against the digest offline.
+So no snapshot field holds a digest of host bytes taken before
+redaction. `UnmanagedFile.content_hash` was one: the walk ran
+`sha256sum` over the host file, and the bundler then shipped a redacted
+copy, or none, beside the original's digest, in the snapshot, the
+tarball and every fleet aggregate built from it.
+
+The rule now: **a stored digest is of the bytes the export ships, taken
+from the copy written**. The walk computes none. `bundle_unmanaged_files`
+clears every item's digest, then records one per regular file it wrote,
+read back from the written copy (`UnmanagedFile::record_shipped_payload`).
+A withheld payload, a credentialed link, any symlink and an
+`--inspect-only` snapshot have none. Under `--no-redaction` the shipped
+bytes are the host's, as the payload is.
+
+The fleet merge reads the digest as variant identity, so this is also
+what makes two hosts whose file differs only in a secret one variant:
+`redact_payload` numbers tokens per payload, so both ship
+`password=REDACTED_PASSWORD_1`. A row with no digest joins the uncaptured
+sub-group (`VariantKey::NotCaptured`), never a variant's vote. The one
+gap: a file the snapshot also holds (an `.env` or compose twin) ships
+the twin, whose tokens are numbered scan-wide, so the same file can be
+two variants on two hosts. That costs merging, not a secret.
+
+Other merged digests (config, drop-in, quadlet, language package
+variants) are computed at merge time from snapshot content, which
+`redact()` already scrubbed, so they need no such rule. A new stored
+digest of host bytes follows this one: take it from what ships, after
+redaction, or not at all.
+`no_digest_of_an_unredacted_payload_is_exported` plants a `sha256sum`
+answer on the mock host and checks that the host file's digest is in no
+snapshot or export file.
+
 ## Testing it
 
 Assert over the **whole export directory**, not over one named file:
