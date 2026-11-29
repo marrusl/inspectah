@@ -799,13 +799,31 @@ clears every item's digest, then records one per regular file it wrote,
 read back from the written copy (`UnmanagedFile::record_shipped_payload`).
 A withheld payload, a credentialed link, any symlink and an
 `--inspect-only` snapshot have none. Under `--no-redaction` the shipped
-bytes are the host's, as the payload is.
+bytes are the host's, as the payload is. The clear comes before the
+bundler's first check or read, so a bundle that fails part way leaves no
+incoming digest behind: `bundling_keeps_no_digest_but_of_a_copy_it_wrote`
+seeds a digest on every kind of row, and
+`a_bundle_that_fails_before_copying_leaves_no_digest` fails the first
+check.
+
+A snapshot written before this rule is refused, not cleaned: schema 34
+exists for it (`schema_33_refused` in all three loaders). Nothing in a
+schema-33 payload tells a host-file digest from a shipped one, since an
+unchanged file has the same digest either way, so a load-time pass could
+only clear every digest or guess.
 
 The fleet merge reads the digest as variant identity, so this is also
 what makes two hosts whose file differs only in a secret one variant:
 `redact_payload` numbers tokens per payload, so both ship
-`password=REDACTED_PASSWORD_1`. A row with no digest joins the uncaptured
-sub-group (`VariantKey::NotCaptured`), never a variant's vote. The one
+`password=REDACTED_PASSWORD_1`. A row with no digest is never a
+variant's vote: it groups by its whole row (`VariantKey::NoDigest`), so
+each distinct link target or withheld payload at a path is an entry naming
+only its own hosts, ranked after every shipped variant. Grouping all such
+rows into one entry would report one host's link target as every
+host's. Refine's `validate_select` refuses a selection with no digest, so
+the aggregate view offers only rows with one as variants and lists the
+rest apart (`UnmanagedFileVariantPayload::unshipped`), with no choice
+offered when fewer than two shipped variants remain. The one
 gap: a file the snapshot also holds (an `.env` or compose twin) ships
 the twin, whose tokens are numbered scan-wide, so the same file can be
 two variants on two hosts. That costs merging, not a secret.
