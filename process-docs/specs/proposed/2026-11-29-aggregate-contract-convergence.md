@@ -637,6 +637,8 @@ It must show:
 - Carried files in the built fleet image owned as § 6.10 resolves them.
 - The Export dialog, the sidebar and the banner agreeing on counts.
 
+The run also records its times (decision 29): the wall-clock time of each scan, the aggregate, refine startup, one refine operation and the export download, added to `process-docs/real-host-timings.md` as the real-host validation skill describes. The log has no run of the previous release on these VMs yet, so this run times the same steps with beta.8 as well. A large difference is raised before the tag. No limit is set.
+
 ### 12.5 Real-host checks owed
 
 None of these was run for this spec.
@@ -661,6 +663,7 @@ None of these was run for this spec.
 - **Converting the advisory sentences already stored in snapshots** to typed data (§ 3.4).
 - **The UI convergence work** beyond § 9.3's three shared pieces.
 - **A fuller end-to-end test scope** than § 12.4.
+- **A performance test harness**: timed checks in the commit gate or in CI, benchmark fixtures, and limits (decision 29). It is specified separately.
 
 ## 14. Strongest case against
 
@@ -707,6 +710,7 @@ Taken in the drafting session, in order.
 26. **A carriable machine-state file is kept in a fleet, with its content, its variants and their hosts**, § 6.9 (Mark Russell, 2026-11-29, after a product consult and a UX consult). Same content on every host: an excluded row the operator can override, as on a single host. Content differs and the member names the machine: locked, with each host's value shown read-only. Content differs and the member is configuration: an excluded row with variants, overridable behind a confirmation. A fleet operator aggregates first and does not refine each member, so fleet refine needs effectively the same edit scope as a single host (Mark Russell, 2026-11-29); a lock is the exception where one value cannot stand for all the hosts it would ship to. Rejected: keeping every class path withheld in a fleet, under which a file that is safe to hold and was dropped looks the same in refine as a credential the scan refused. Rejected: locking every member whose content differs, which fails decision 7's bar for a file that is ordinary configuration. The security review is asked by name whether holding every host's identifiers in one snapshot is acceptable.
 27. **A host that is present and made no decision does not veto a fleet default**, § 4.4 (Mark Russell, 2026-11-29). Rejected: the literal reading of decision 8, under which a host on the vendor default or with an unread copy blocks the default, which defeats counting it as present.
 28. **A unit's state is a payload with a winner, and its row is included when the unit will exist in the image**, § 6.4 (Mark Russell, 2026-11-29). Rejected: treating a state row as present only on the hosts that have one, under which a unit enabled on most hosts and at its preset on the rest reads as not on every host.
+29. **Performance is not tested by this spec, and timings are recorded by hand**, § 12.4 (Mark Russell, 2026-11-29). Recording times is standard for every real-host run that scans, aggregates or refines, not only this release run, and the record is kept as history. Those runs already happen for full UX testing, so the record costs little and is added to often. Rejected for this spec and left to a separate one: a timed test in the commit gate, which every commit would pay for and which fails falsely on a busy machine; and a performance job in the release workflow, which needs fixtures, regenerated at every schema version because a snapshot is read only at its exact version. What this leaves: nothing automatic notices a slowdown, and two hosts cannot show a cost that grows with the number of hosts.
 
 ## 16. Open questions
 
