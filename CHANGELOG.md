@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An upload refine cannot verify no longer counts as installed**: when a staged RPM failed verification, the Containerfile asked you to upload it again but kept the `systemctl` commands for units its dependencies own, which could fail the build. Those units are now omitted, the dependencies' `/var` directories provisioned, and the dependencies listed as not carried, in the refine view and the export alike.
 
 ### Security
-- **Unmanaged file hashes no longer reveal redacted secrets**: with `--include-unmanaged`, the snapshot kept a SHA-256 of each file as read on the host, beside a copy whose credentials were replaced or withheld, so a reader who knew the rest of a file could test guesses of the secret. The hash now covers only the copy the export ships, and a withheld file has none. Snapshots and tarballs from earlier releases may hold such a hash: treat them as sensitive and re-scan the host.
+- **Unmanaged file hashes no longer reveal redacted secrets**: with `--include-unmanaged`, the snapshot kept a SHA-256 of each file as read on the host, so anyone who knew the rest of a redacted or withheld file could test guesses of its secret. The hash now covers only the copy the export ships. Snapshots and tarballs from earlier releases may hold such a hash: treat them as sensitive and re-scan the host.
 
 ## [0.9.0-beta.8] - 2026-11-24
 
