@@ -1,0 +1,154 @@
+{
+  "baseline_summary": null,
+  "config_files": [],
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# === Custom Repositories (1) ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n\n# === Packages (1) ===\nRUN dnf install -y \\\n    vendor-agent \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Configuration Files ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 5,
+  "has_unmanaged_scan": false,
+  "local_user_delivery": "provisioning",
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "vendor-agent",
+        "release": "1",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "vendor",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "vendor-tools",
+        "release": "1",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "vendor",
+        "state": "added",
+        "version": "1.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "preserved_hash_in_image": false,
+  "quadlets": [],
+  "repo_groups": [
+    {
+      "carriage_count": 1,
+      "carriage_included": 1,
+      "control": "full",
+      "effective_included": 1,
+      "effective_member_count": 2,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/vendor.repo"
+      ],
+      "package_count": 2,
+      "provenance": "verified",
+      "section_id": "vendor",
+      "tier": "third_party"
+    }
+  ],
+  "repo_owned": [
+    {
+      "destination": "/etc/yum.repos.d/vendor.repo",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "full",
+          "kept": true,
+          "section_id": "vendor"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/yum.repos.d/vendor.repo"
+      ]
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 0,
+    "ops_applied": 3,
+    "sections": [
+      {
+        "excluded": 1,
+        "included": 1,
+        "informational": 0,
+        "kind": "package",
+        "total": 2
+      },
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "config",
+        "total": 0
+      }
+    ]
+  },
+  "sysctl": {
+    "reason": "",
+    "state": "unavailable"
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [],
+  "users_groups_decisions": [],
+  "version_changes": []
+}

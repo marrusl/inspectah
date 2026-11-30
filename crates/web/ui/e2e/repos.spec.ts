@@ -215,4 +215,76 @@ test.describe("Repo disagreement (position 29)", () => {
     await expect(vendorSwitch).toBeChecked();
     await expect(page.getByText("2 of 2 packages included", { exact: true })).toBeVisible();
   });
+
+  // Decision 56: a repo excluded while its members held a mixed selection
+  // is included again with that selection restored, not with every member
+  // included. The switch posts include (it reads off, since not every
+  // member is in), and the restored view keeps `vendor-tools` out, so the
+  // switch still reads off and the count says 1 of 2. Each view is the
+  // router's answer to the same ops (`repo-restore-single-host`).
+  test("excluded with a mixed selection, then included: the selection is restored; undo and redo", async ({
+    page,
+  }) => {
+    await mockSequence(
+      page,
+      "/api/view",
+      [
+        "sequences/repo-restore-single-host/00-excluded-mixed.json",
+        "sequences/repo-restore-single-host/01-after-include.json",
+        "sequences/repo-restore-single-host/02-after-undo.json",
+        "sequences/repo-restore-single-host/03-after-redo.json",
+      ],
+      { triggerOn: ["/api/op", "/api/undo", "/api/redo"] },
+    );
+    const opPayloads: unknown[] = [];
+    page.on("request", (req) => {
+      if (req.method() === "POST" && req.url().includes("/api/op")) {
+        opPayloads.push(req.postDataJSON());
+      }
+    });
+
+    await page.goto("/");
+    await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages").click();
+
+    const statsBar = page.locator(".inspectah-statsbar");
+    const vendorSwitch = page.locator("#repo-toggle-vendor");
+    const agent = page.locator("input[type=checkbox][aria-label='vendor-agent.x86_64']");
+    const tools = page.locator("input[type=checkbox][aria-label='vendor-tools.x86_64']");
+    const excluded = async () => {
+      await expect(vendorSwitch).not.toBeChecked();
+      await expect(vendorSwitch).toHaveAttribute(
+        "aria-label",
+        /^vendor: 2 packages excluded, .*excluded in refine$/,
+      );
+      await expect(statsBar.getByText(/Packages:\s*0 included \/ 2 excluded/)).toBeVisible();
+    };
+    const restored = async () => {
+      // Include-every-member would read "2 of 2" with the switch on.
+      await expect(vendorSwitch).toHaveAttribute(
+        "aria-label",
+        "vendor: 1 of 2 packages included",
+      );
+      await expect(vendorSwitch).not.toBeChecked();
+      await expect(statsBar.getByText(/Packages:\s*1 included \/ 1 excluded/)).toBeVisible();
+      await expect(agent).toBeChecked();
+      await expect(tools).not.toBeChecked();
+    };
+
+    await excluded();
+    await vendorSwitch.click({ force: true });
+    expect(opPayloads.at(-1)).toMatchObject({
+      target: {
+        item_id: { kind: "Repo", key: { path: "vendor" } },
+        include: true,
+      },
+    });
+    await restored();
+
+    await page.getByRole("button", { name: "Undo" }).click();
+    await excluded();
+
+    await page.getByRole("button", { name: "Redo" }).click();
+    await restored();
+    expect(opPayloads).toHaveLength(1);
+  });
 });

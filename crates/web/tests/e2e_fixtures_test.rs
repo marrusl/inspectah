@@ -320,6 +320,33 @@ async fn vendor_repo_excluded_with_members_included() {
     record(&format!("{DIR}/13-after-redo.json"), view(&app).await, None);
 }
 
+/// Decision 56: the vendor repo excluded while its members held a mixed
+/// selection (`vendor-agent` included, `vendor-tools` excluded by hand),
+/// then included again, which restores that selection rather than
+/// including every member; undo; redo.
+#[tokio::test]
+async fn vendor_repo_restores_a_mixed_selection() {
+    const DIR: &str = "sequences/repo-restore-single-host";
+    let app = app(e2e_presets::vendor_repo(true));
+    op(&app, set_include(package("vendor-tools"), false)).await;
+    op(&app, set_include(repo("vendor"), false)).await;
+    record(
+        &format!("{DIR}/00-excluded-mixed.json"),
+        view(&app).await,
+        None,
+    );
+    op(&app, set_include(repo("vendor"), true)).await;
+    record(
+        &format!("{DIR}/01-after-include.json"),
+        view(&app).await,
+        None,
+    );
+    step(&app, "/api/undo").await;
+    record(&format!("{DIR}/02-after-undo.json"), view(&app).await, None);
+    step(&app, "/api/redo").await;
+    record(&format!("{DIR}/03-after-redo.json"), view(&app).await, None);
+}
+
 /// The six fields of a view the units section reads, as the Vitest units
 /// fixtures hold them.
 const UNIT_FIELDS: [&str; 6] = [

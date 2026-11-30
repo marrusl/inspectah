@@ -155,6 +155,22 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "sequences/repo-restore-single-host/00-excluded-mixed.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-restore-single-host/01-after-include.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-restore-single-host/02-after-undo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-restore-single-host/03-after-redo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
     "sequences/units-exclude-tmp-mount/01-after-exclude.json": {
       "category": "body",
       "schema": "ViewResponse"
