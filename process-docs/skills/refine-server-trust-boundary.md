@@ -47,6 +47,21 @@ tarball, run `inspectah refine` locally), so the SSH tunnel is now a
 caveated side note. The tunnel, with refine running on a shared host, is
 the case the deferred per-session token would protect.
 
+## The acknowledgement is not a guard
+
+`acknowledged: true` on `SetInclude` and the variant ops (convergence
+spec § 9.1) is a request field like any other: any client that passes
+the two guards above can send it. It exists so that no request
+includes a `warn` row (an identity file, a package with no repo source)
+without the operator having confirmed it, against a bulk path or a
+direct call that goes around the UI's dialog. It authenticates nothing.
+The server enforces its half regardless of the caller: it refuses an
+unacknowledged include with 422, refuses `include: true` on
+`/api/batch-toggle` and any `Batch` posted to `/api/op` with 400, and
+builds the one batch it accepts itself. A new request field that
+changes what ships gets the same treatment: the server checks it, the
+UI only sets it.
+
 ## The fallback-layer trap (axum 0.8)
 
 `Router::layer` wraps only the routes and the fallback that exist when it

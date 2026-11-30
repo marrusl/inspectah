@@ -140,6 +140,12 @@ runGuarded(key, () =>
   until it settles.
 - **Disable the control from `pendingKeys`.** That is what the operator
   sees; the ref inside the hook is what actually drops a second call.
+- **A confirmation sits in front of the guard, not inside it.** A
+  package with no repo source opens `MainContent`'s confirmation before
+  any request; only its confirm button calls the guarded request
+  (`sendPackageInclude`, keyed `name.arch` as the toggle is), with
+  `acknowledged: true`. The machine-state dialog does the same through
+  `onSetInclude`. Opening the dialog sends nothing, so it holds no key.
 
 ## Guarded controls and their keys
 
@@ -180,9 +186,9 @@ explicit values, so they cannot double-apply.
 
 - A disabled checkbox does not stop a keyboard path to the same handler.
   The quadlet, flatpak and tuned rows toggle on Space or `x` on the row,
-  a language package row pins on Enter or Space, and the sidebar batch
-  toggles on Ctrl+Shift+A or X. None of those is blocked by a disabled
-  control.
+  a language package row pins on Enter or Space, and the sidebar's
+  "Exclude all" runs on Ctrl+Shift+X (there is no include shortcut).
+  None of those is blocked by a disabled control.
 - Observed in the vitest suite: two clicks on a PatternFly `Button` inside
   one `act` both reach the handler before the disabled state renders, so
   only the ref drops the second. A controlled checkbox re-renders between

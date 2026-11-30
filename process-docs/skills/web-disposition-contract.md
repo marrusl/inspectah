@@ -45,9 +45,29 @@ An op on a `Locked` row (`SetInclude` either way, `SelectVariant`,
 `EditVariant`, `DiscardVariant`) is refused the same way, with the body
 `{"error": "row_locked", "item_id": ...}`: keys and typed data, no
 message. Each key-only refusal (`REFUSAL_KEYS` in `error.rs`:
-`row_locked`, `locks_contradicted`) has a catalog entry, and the UI's
-`ApiError` takes its message from the catalog when `error` is a catalog
-key (`errorText` in `api/types.ts`); any other `error` is shown as sent.
+`row_locked`, `locks_contradicted`, `warn_unacknowledged`) has a catalog
+entry, and the UI's `ApiError` takes its message from the catalog when
+`error` is a catalog key (`errorText` in `api/types.ts`); any other
+`error` is shown as sent.
+
+**The `warn` acknowledgement** (convergence spec § 9.1, decision 33).
+`SetInclude` and the three variant ops carry `acknowledged: bool`,
+default `false`. `RefineSession::check_acknowledgement` refuses, with
+`RefineError::WarnUnacknowledged` (422 `{"error": "warn_unacknowledged",
+"item_id": ...}`), an op after which the row it names is included at
+`warn` (`Disposition::level`) and ships something it did not before: its
+include, its selected variant or that variant's content changed. The
+test compares `warn_shipment` before and after the op, so an exclusion,
+a discard of a variant that is not selected and any op on an excluded
+row pass without it. A `warn` reason is written on a package
+(`unknown_provenance`) and a config path (`machine_state`,
+`machine_state_varies`); `may_be_warn` reads the opened snapshot, since
+no op writes a reason. A repo cascade and a group switch never
+acknowledge: `cascade_include` leaves an excluded `warn` row unchanged
+and the op's `OpOutcome::left_unchanged` lists it, which `/api/op`
+returns as `left_unchanged`. Only a confirmation dialog in the UI sets
+`acknowledged`: the machine-state dialog in `MachineStateGroup` and the
+package dialog in `MainContent` for `unknown_provenance`.
 
 ## 1a. `ContextItem` — the reference-row decision path
 
@@ -321,7 +341,17 @@ before that guard shipped can replay a toggle on an advisory config path.
 `edited` only on rows it changes; a locked or informational row is never
 changed. That covers every `SetInclude` arm, the unit's drop-in cascade,
 the group switch, the cron job's generated units, the repo cascade and
-the repo's owned files and keys. **Do not write `from_bool` or a
+the repo's owned files and keys. The group switch and the repo cascade
+go through `cascade_include`, which is `edit_include` except that a
+`warn` row they would include is left as it is. A repo's include
+restores what its exclude found (decision 56): `exclude_repo_packages`
+remembers each decided member's disposition before and after the
+exclude, in a `RepoMemory` local to the replay and never stored, and
+`include_repo_packages` sets back each member whose disposition is still
+the one the exclude left, unless it was included at `warn`. A second
+exclude while one is in effect keeps the first memory; a repo with none
+includes every member. Undo, redo, reset and resume need no rule: the
+memory is rebuilt from the active timeline. **Do not write `from_bool` or a
 constructor for an operator op.** It overwrites an advisory wholesale,
 loses a machine-state row's member and its level, and clears `edited`,
 and the consequence is not cosmetic: `render_refine_export` renders from

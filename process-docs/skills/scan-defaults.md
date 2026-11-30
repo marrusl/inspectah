@@ -67,11 +67,15 @@ route; not 409, which the client reads as a stale generation):
 Every op naming a locked row (`SetInclude` either way and the three
 variant ops) is refused with `RefineError::RowLocked` before any target
 check, and the web layer answers 422 `{"error": "row_locked",
-"item_id": ...}`. A batch, a group switch and a repo cascade skip a
-locked row. Resume refuses a saved timeline at the first entry, counted
-from one, holding an op on a locked row (`ReplayRefused`), the redo tail
-included: no op can change a lock, so the opened snapshot answers for
-every point of the timeline.
+"item_id": ...}`. A group switch and a repo cascade skip a locked row;
+"Exclude all" builds no op for one (`batch_toggle_group` takes decided
+rows only), and `apply_batch` refuses a batch that holds one. Resume
+refuses a saved timeline at the first entry, counted from one, that the
+session now refuses (`ReplayRefused`, with the refusal as its `cause`),
+the redo tail included: an op on a locked row, an op that needed the
+`warn` acknowledgement it does not carry, or a batch holding anything
+but exclusions that pass the target and lock checks. Each entry is
+judged against the projection of the entries before it.
 
 ## One reason per row
 
