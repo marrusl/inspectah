@@ -659,6 +659,60 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
     }
 }
 
+/// The repo index in force at each point of a replay of the timeline: the
+/// original snapshot's until a repo-file selection, then one rebuilt from
+/// the versions selected so far. The projection, the repo exclusions the
+/// controls read and the operator's explicit package includes all walk the
+/// timeline through it, so each repo op is read under the index it was made
+/// under and the three cannot disagree.
+struct ReplayRepoIndex<'a> {
+    base: &'a RepoIndex,
+    original: &'a InspectionSnapshot,
+    /// The repo files with the selections so far applied (only `rpm` is
+    /// set), and the index built from them, once there is a selection.
+    selected: Option<(InspectionSnapshot, RepoIndex)>,
+}
+
+impl<'a> ReplayRepoIndex<'a> {
+    fn new(session: &'a RefineSession) -> Self {
+        Self {
+            base: &session.base_repo_index,
+            original: &session.original,
+            selected: None,
+        }
+    }
+
+    /// The index after the ops observed so far.
+    fn current(&self) -> &RepoIndex {
+        self.selected.as_ref().map_or(self.base, |(_, index)| index)
+    }
+
+    /// Advance past `op`: a repo-file selection rebuilds the index from the
+    /// selected versions; every other op leaves it as it is.
+    fn observe(&mut self, op: &RefinementOp) {
+        let RefinementOp::SelectVariant {
+            item_id: ItemId::RepoFile { path },
+            target,
+            ..
+        } = op
+        else {
+            return;
+        };
+        let mut snap = match self.selected.take() {
+            Some((snap, _)) => snap,
+            None => InspectionSnapshot {
+                rpm: self.original.rpm.clone(),
+                ..Default::default()
+            },
+        };
+        if let Some(rpm) = snap.rpm.as_mut() {
+            variant_ops::select_repo_file(rpm, path, target);
+        }
+        let index = RepoIndex::build(&snap);
+        self.selected = Some((snap, index));
+    }
+}
+
 /// What an op the session applied reports besides the new view.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OpOutcome {
@@ -3336,10 +3390,9 @@ impl RefineSession {
         // decisions made before it, as every cascade rule reads the
         // projection at that point (§ 6.1).
         let mut excluded_repos: HashSet<String> = HashSet::new();
-        // The repo index at this point of the replay: the original's until
-        // a repo-file selection, then rebuilt from the selected versions,
-        // so a repo op reads the sections and keys the selection ships.
-        let mut selected_repo_index: Option<RepoIndex> = None;
+        // The repo index at this point of the replay, so a repo op reads
+        // the sections and keys the selection at that point ships.
+        let mut replay_index = ReplayRepoIndex::new(self);
         let timeline_ops = self.timeline[..self.cursor]
             .iter()
             .flat_map(|entry| match entry {
@@ -3351,6 +3404,7 @@ impl RefineSession {
         {
             let timeline_ops = timeline_ops.map(|op| (op, false));
             for (op, is_extra) in timeline_ops.chain(extra.map(|op| (op, true))) {
+                replay_index.observe(op);
                 // Only the op being tried reports what it left.
                 let mut discarded = Vec::new();
                 let left: &mut Vec<ItemId> = if is_extra {
@@ -3399,9 +3453,7 @@ impl RefineSession {
                                 // exact spelling: `[site]` and `[SITE]` are
                                 // two repos, and a toggle reaches only the
                                 // packages, files and keys of its own.
-                                let repo_index = selected_repo_index
-                                    .as_ref()
-                                    .unwrap_or(&self.base_repo_index);
+                                let repo_index = replay_index.current();
                                 let repo = repo_index.repo_identity(section_id).to_owned();
                                 if *include {
                                     excluded_repos.remove(&repo);
@@ -3652,7 +3704,6 @@ impl RefineSession {
                             && let Some(rpm) = snap.rpm.as_mut()
                         {
                             variant_ops::select_repo_file(rpm, path, target);
-                            selected_repo_index = Some(RepoIndex::build(&snap));
                         }
                     }
                     RefinementOp::EditVariant {
@@ -3813,8 +3864,12 @@ impl RefineSession {
                 TimelineEntry::Batch { ops } => ops.as_slice(),
                 TimelineEntry::View(_) => &[],
             });
+        // Each repo op reaches the packages it reached in the projection's
+        // replay: read under the repo index in force when it was made.
+        let mut replay_index = ReplayRepoIndex::new(self);
         {
             for op in timeline_ops.chain(extra) {
+                replay_index.observe(op);
                 let RefinementOp::SetInclude {
                     item_id, include, ..
                 } = op
@@ -3824,13 +3879,14 @@ impl RefineSession {
                 let reached: Vec<String> = match item_id {
                     ItemId::Package { name, arch } => vec![canonical_package_id(name, arch)],
                     ItemId::Repo { path: section_id } => {
-                        let repo = self.repo_index.repo_identity(section_id);
-                        if !self.repo_index.is_toggleable(repo) {
+                        let index = replay_index.current();
+                        let repo = index.repo_identity(section_id);
+                        if !index.is_toggleable(repo) {
                             continue;
                         }
                         rpm.packages_added
                             .iter()
-                            .filter(|p| package_attributed_to_repo(p, &self.repo_index, repo))
+                            .filter(|p| package_attributed_to_repo(p, index, repo))
                             .filter(|p| p.disposition.is_decided())
                             .map(id_of)
                             .collect()
@@ -4109,9 +4165,13 @@ impl RefineSession {
     ///
     /// Keyed by [`RepoIndex::repo_identity`], so a target spelled as the
     /// lone case variant of a section still matches that section, while
-    /// `[site]` and `[SITE]` stay two entries.
+    /// `[site]` and `[SITE]` stay two entries. Each op is read under the
+    /// repo index in force when it was made ([`ReplayRepoIndex`]), as the
+    /// projection replays it, so the controls and the export agree on which
+    /// repos are excluded.
     fn excluded_sections_at(&self, _snap: &InspectionSnapshot) -> HashSet<String> {
         let mut excluded = HashSet::new();
+        let mut replay_index = ReplayRepoIndex::new(self);
         for entry in &self.timeline[..self.cursor] {
             let ops: &[RefinementOp] = match entry {
                 TimelineEntry::Op(op) => std::slice::from_ref(op),
@@ -4119,13 +4179,14 @@ impl RefineSession {
                 _ => continue,
             };
             for op in ops {
+                replay_index.observe(op);
                 if let RefinementOp::SetInclude {
                     item_id: ItemId::Repo { path: section_id },
                     include,
                     ..
                 } = op
                 {
-                    let repo = self.repo_index.repo_identity(section_id);
+                    let repo = replay_index.current().repo_identity(section_id);
                     if *include {
                         excluded.remove(repo);
                     } else {

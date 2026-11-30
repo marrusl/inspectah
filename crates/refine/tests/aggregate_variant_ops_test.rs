@@ -1827,3 +1827,63 @@ fn repo_toggles_follow_the_selected_repo_file_version() {
     assert!(package_included(&session, "tool-b"));
     assert_eq!(staged(&session).as_deref(), Some(b.as_str()));
 }
+
+/// A repo op is read with the repo index in force when it was made, by the
+/// export and the controls alike. Version A defines `[site]` and `[other]`,
+/// sharing a file and a key; `site` is excluded; version B, defining
+/// `[SITE]` and `[other]`, is selected; `other` is excluded. The exclusion
+/// named `site`, which B does not define, so `SITE` was never excluded:
+/// it keeps the file and the key, and its control says it is kept.
+#[test]
+fn repo_controls_read_each_op_with_the_index_it_was_made_under() {
+    use inspectah_core::types::rpm::RepoFile;
+
+    const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-site";
+    let section = |id: &str| {
+        format!(
+            "[{id}]\nbaseurl=https://{id}.example.com/\nenabled=1\ngpgcheck=1\ngpgkey=file://{KEY}\n"
+        )
+    };
+    let a = format!("{}\n{}", section("site"), section("other"));
+    let b = format!("{}\n{}", section("SITE"), section("other"));
+    let mut snap = repo_variant_snapshot(&a, &b);
+    snap.rpm.as_mut().unwrap().gpg_keys = vec![RepoFile {
+        path: KEY.into(),
+        content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }];
+    let mut session = RefineSession::new(snap);
+    let set_repo = |session: &mut RefineSession, id: &str, include: bool| {
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Repo { path: id.into() },
+                include,
+                acknowledged: false,
+            })
+            .unwrap_or_else(|e| panic!("repo {id} can be set to {include}: {e:?}"));
+    };
+    set_repo(&mut session, "site", false);
+    session
+        .apply(RefinementOp::SelectVariant {
+            item_id: ItemId::RepoFile {
+                path: REPO_PATH.into(),
+            },
+            target: ContentHash::from_content(b.as_bytes()),
+            acknowledged: false,
+        })
+        .expect("a repo-file variant can be selected");
+    set_repo(&mut session, "other", false);
+
+    let rpm = session.snapshot_projected().rpm.unwrap();
+    let carried = |path: &str| {
+        rpm.repo_files
+            .iter()
+            .chain(rpm.gpg_keys.iter())
+            .any(|f| f.path == path && f.disposition.is_included())
+    };
+    assert!(carried(REPO_PATH), "SITE keeps the file");
+    assert!(carried(KEY), "SITE keeps the key");
+    assert!(session.repo_state("SITE").kept, "no op excluded SITE");
+    assert!(!session.repo_state("other").kept);
+}

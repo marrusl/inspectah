@@ -52,7 +52,12 @@ So every writer of a variant-kind disposition sets the **path**:
   later repo toggle must reach the sections, keys and ownership of the
   version selected at that point. The session's own `repo_index`, which
   every repo view and no-op check reads, is rebuilt the same way whenever
-  the selections up to the cursor change (`refresh_repo_index`). The
+  the selections up to the cursor change (`refresh_repo_index`). Anything
+  that reads repo ops from the timeline (the replay, `excluded_sections_at`,
+  `packages_included_explicitly_with`) walks it through `ReplayRepoIndex`,
+  so each op is resolved under the index in force when it was made; reading
+  old ops through the final index lets the controls disagree with the
+  export when a selection changes which sections exist. The
   selection also marks every decided entry at the path `edited`, keeping
   its include and reason. It names only a recorded repo-file variant,
   never an operator-written config variant at the same path. Test:
