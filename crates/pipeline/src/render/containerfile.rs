@@ -3044,8 +3044,11 @@ const SYSUSERS_PARSE_AWK: &str = "        { n = fields($0); if (n > 0 && substr(
 /// The command that prunes [`ACCOUNTS_MIRROR`] by namespace and name: a
 /// `g n` line goes when another file declares `g n`, or a user line
 /// `u n` or `u! n` with no `:` in its id field; a `u n` line goes only
-/// when another file declares the user. Fields are read as the scan
-/// reads them ([`SYSUSERS_FIELDS_AWK`]). It names no account.
+/// when another file declares the user. A line stays when that
+/// declaration fixes an id other than the mirror's: the image gave the
+/// account another id (a fleet left it unpinned), and the package's line
+/// must not be the only one left. Fields are read as the scan reads them
+/// ([`SYSUSERS_FIELDS_AWK`]). It names no account.
 fn mirror_prune_command() -> ShellCommand {
     let mut command = vec![
         format!("f={ACCOUNTS_MIRROR}; m={ACCOUNTS_MIRROR_ASIDE}; \\"),
@@ -3057,10 +3060,14 @@ fn mirror_prune_command() -> ShellCommand {
     command.extend(SYSUSERS_FIELDS_AWK.iter().map(|l| l.to_string()));
     command.extend([
         SYSUSERS_PARSE_AWK.to_string(),
-        "        FILENAME != m && n >= 2 && isu { u[F[2]] = 1; if (n < 3 || index(F[3], \":\") == 0) g[F[2]] = 1 } \\"
+        "        function fixed(v,    c) { c = index(v, \":\"); if (c > 0) v = substr(v, 1, c - 1); return (v ~ /^[0-9]+$/ ? v : \"\") } \\"
             .to_string(),
-        "        FILENAME != m && n >= 2 && t == \"g\" { g[F[2]] = 1 } \\".to_string(),
-        "        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u)) || (t == \"g\" && (F[2] in g)))) \\"
+        "        FILENAME != m && n >= 2 && isu { id = fixed(n >= 3 ? F[3] : \"-\"); u[F[2]] = id; if (n < 3 || index(F[3], \":\") == 0) g[F[2]] = id } \\"
+            .to_string(),
+        "        FILENAME != m && n >= 2 && t == \"g\" { g[F[2]] = fixed(n >= 3 ? F[3] : \"-\") } \\"
+            .to_string(),
+        "        FILENAME == m { id = fixed(n >= 3 ? F[3] : \"-\") } \\".to_string(),
+        "        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u) && (u[F[2]] == \"\" || u[F[2]] == id)) || (t == \"g\" && (F[2] in g) && (g[F[2]] == \"\" || g[F[2]] == id)))) \\"
             .to_string(),
         "      ' \"$@\" \"$m\" > \"$f\" \\".to_string(),
         "        || { echo \"inspectah: could not prune $f\" >&2; exit 1; }; \\".to_string(),
@@ -10001,6 +10008,100 @@ mod account_block_tests {
                 "{package:?}: the mirror keeps only what the package does not declare"
             );
         }
+    }
+
+    /// A package that fixes an account's id cannot win over the id the
+    /// image gave an account a fleet left unpinned: the package's file is
+    /// overridden at the image's id, and the mirror keeps its lines,
+    /// since the package's fixed id is not the image's.
+    #[test]
+    fn unpinned_account_overrides_fixed_package_id() {
+        use inspectah_core::types::advisory::{IdHosts, SourceHosts};
+        use inspectah_core::types::ownership::AccountTally;
+        let declared = |id: SysusersId| {
+            Some(SysusersDeclaration {
+                file: SysusersFile::Named {
+                    name: file_name("app.conf"),
+                },
+                id,
+            })
+        };
+        let unpinned_tally = || AccountTally {
+            ids: vec![IdHosts {
+                id: 995,
+                hosts: vec!["a".into()],
+            }],
+            pinned: None,
+            sources: vec![SourceHosts {
+                source: AccountSource::LocalFiles,
+                hosts: vec!["a".into()],
+            }],
+        };
+        let mut host = Host::new()
+            .config(
+                "/etc/app.conf",
+                "x\n",
+                named("app", 995),
+                named("app", 995),
+                0o640,
+            )
+            .group_declared(
+                "app",
+                995,
+                declared(SysusersId::Unpinned),
+                AccountSource::LocalFiles,
+            )
+            .user_declared(
+                "app",
+                995,
+                named("app", 995),
+                "/var/lib/app",
+                "/sbin/nologin",
+                declared(SysusersId::Pinned { id: 995 }),
+                AccountSource::LocalFiles,
+            );
+        host.section()
+            .fleet
+            .users
+            .insert(name("app"), unpinned_tally());
+        host.section()
+            .fleet
+            .groups
+            .insert(name("app"), unpinned_tally());
+        assert_eq!(
+            host.plan().overrides,
+            vec![override_for("app.conf", &["app"], &["app"])]
+        );
+        let output = host.render();
+        let script = fold(&run_after(&output, "# === System Account Declarations ==="));
+
+        if !shell_tools_present("unpinned_account_overrides_fixed_package_id") {
+            return;
+        }
+        const MIRROR: &str = "g app 1001\nu app 1001:1001 - /var/lib/app /sbin/nologin\n";
+        let image = Image::new(
+            &["app:x:1001:1001::/var/lib/app:/sbin/nologin"],
+            &["app:x:1001:"],
+        );
+        image.write("usr/lib/sysusers.d/inspectah-accounts.conf", MIRROR);
+        image.write("usr/lib/sysusers.d/app.conf", "u app 995 - /var/lib/app\n");
+        let (ok, stderr) = image.run(&script);
+        assert!(ok, "the sysusers RUN failed: {stderr}\n{script}");
+        let written = image
+            .read("etc/sysusers.d/app.conf")
+            .unwrap_or_else(|| panic!("no override:\n{script}"));
+        assert_eq!(
+            file_lines(&written),
+            ["u app 1001 - /var/lib/app", "g app 1001"],
+            "the override declares the image's ids"
+        );
+        assert_eq!(
+            image
+                .read("usr/lib/sysusers.d/inspectah-accounts.conf")
+                .as_deref(),
+            Some(MIRROR),
+            "the package's fixed 995 is not the image's 1001: no line is pruned"
+        );
     }
 
     #[test]

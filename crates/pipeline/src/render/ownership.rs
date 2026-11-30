@@ -1551,7 +1551,7 @@ impl<'a> Resolver<'a> {
             return;
         }
         self.create_groups.insert(name.clone(), gid);
-        self.declared(Namespace::Group, name, declared_by);
+        self.declared(Namespace::Group, name, gid, declared_by);
     }
 
     /// Plan a system user and its primary group (step 5's closure), or
@@ -1593,25 +1593,32 @@ impl<'a> Resolver<'a> {
             home: path(&user.home, FALLBACK_HOME),
             shell: path(&user.shell, FALLBACK_SHELL),
         };
+        let uid = planned.uid;
         self.create_group(primary, gid, declared_by);
         self.create_users.insert(name.clone(), planned);
-        self.declared(Namespace::User, name, user.declared_by.as_ref());
+        self.declared(Namespace::User, name, uid, user.declared_by.as_ref());
         Ok(())
     }
 
     /// Record a planned account's package declaration: an override when
-    /// the package leaves its id unpinned, or a row when the file's name
-    /// cannot be written.
+    /// the package leaves its id unpinned, or fixes one other than `id`,
+    /// the id the build creates it at (`None` when the image numbers it,
+    /// for an account a fleet left unpinned), so the package's line never
+    /// wins over the image's id; or a row when the file's name cannot be
+    /// written.
     fn declared(
         &mut self,
         namespace: Namespace,
         name: &AccountName,
+        id: Option<u32>,
         declared_by: Option<&SysusersDeclaration>,
     ) {
         let Some(declaration) = declared_by else {
             return;
         };
-        if let SysusersId::Pinned { .. } = declaration.id {
+        if let SysusersId::Pinned { id: fixed } = declaration.id
+            && id == Some(fixed)
+        {
             return;
         }
         match &declaration.file {

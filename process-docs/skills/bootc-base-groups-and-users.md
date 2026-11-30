@@ -70,11 +70,15 @@ never re-derive which accounts to create in the renderer.
 - **The mirror is pruned by namespace after packages** (the sysusers
   block). Its `g n` line goes when another file declares `g n`, or `u n`
   with no `:` in the id field, which implies the same-named group; its
-  `u n` line goes only when another file declares `u n`. The mirror is
+  `u n` line goes only when another file declares `u n`. A line stays
+  when the declaration that would prune it fixes an id other than the
+  mirror's (a fleet left the account unpinned and the image numbered
+  it): the package's line must not be the only one left. The mirror is
   moved aside first so the glob lists only the other files and it is read
   last. No account name is written into that `RUN`.
 - **The override.** A package that declares a planned account without a
-  fixed id gets `/etc/sysusers.d/<its file name>`: its file, read once,
+  fixed id, or with a fixed id other than the one the build creates it
+  at (an account a fleet left unpinned), gets `/etc/sysusers.d/<its file name>`: its file, read once,
   with every such account pinned at the image's id. A group the file only
   implies (a `u` line with no `:`) gets a `g <name> <gid>` line appended;
   `systemd-sysusers` handles groups first and a `u` line takes a queued

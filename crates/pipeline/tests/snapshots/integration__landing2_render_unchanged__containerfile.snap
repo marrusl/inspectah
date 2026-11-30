@@ -66,9 +66,11 @@ RUN f=/usr/lib/sysusers.d/inspectah-accounts.conf; m=/tmp/inspectah-accounts.con
           return n \
         } \
         { n = fields($0); if (n > 0 && substr($0, S[1], 1) == "#") n = 0; t = (n >= 1 ? F[1] : ""); isu = (t == "u" || t == "u!") } \
-        FILENAME != m && n >= 2 && isu { u[F[2]] = 1; if (n < 3 || index(F[3], ":") == 0) g[F[2]] = 1 } \
-        FILENAME != m && n >= 2 && t == "g" { g[F[2]] = 1 } \
-        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u)) || (t == "g" && (F[2] in g)))) \
+        function fixed(v,    c) { c = index(v, ":"); if (c > 0) v = substr(v, 1, c - 1); return (v ~ /^[0-9]+$/ ? v : "") } \
+        FILENAME != m && n >= 2 && isu { id = fixed(n >= 3 ? F[3] : "-"); u[F[2]] = id; if (n < 3 || index(F[3], ":") == 0) g[F[2]] = id } \
+        FILENAME != m && n >= 2 && t == "g" { g[F[2]] = fixed(n >= 3 ? F[3] : "-") } \
+        FILENAME == m { id = fixed(n >= 3 ? F[3] : "-") } \
+        FILENAME == m && !(n >= 2 && ((isu && (F[2] in u) && (u[F[2]] == "" || u[F[2]] == id)) || (t == "g" && (F[2] in g) && (g[F[2]] == "" || g[F[2]] == id)))) \
       ' "$@" "$m" > "$f" \
         || { echo "inspectah: could not prune $f" >&2; exit 1; }; \
       rm -f "$m"; \
