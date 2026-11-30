@@ -80,16 +80,6 @@ pub trait AggregateMergeable: Clone {
     fn observation_can_win(&self) -> bool {
         false
     }
-
-    /// Whether a tie between two payloads goes to the first host's in
-    /// host order, as the units spec's § 12 has it, rather than to the
-    /// lower payload hash (spec § 6.8). Only a unit's state change and a
-    /// mount finding keep that rule: spec § 6.4 gives a unit's state a tie
-    /// rule of its own (enabled, then disabled, then masked), which replaces
-    /// it there.
-    fn tie_to_first_host(&self) -> bool {
-        false
-    }
 }
 
 /// Normalized paths that are a machine-state class row on at least one
@@ -351,13 +341,10 @@ use crate::types::units::{MountUnitFinding, SystemdDropIn, UnitStateChange};
 
 /// Identity on the unit name, as for a state change (§ 12). Hosts that
 /// disagree about a field collapse to one finding: [`merge_items`] keeps
-/// the whole finding the most hosts recorded, a tie going to the first host
-/// by hostname.
+/// the whole finding the most hosts recorded, a tie broken by the
+/// finding's hash (spec § 6.8, which a mount finding follows as a payload
+/// with no rule of its own).
 impl AggregateMergeable for MountUnitFinding {
-    fn tie_to_first_host(&self) -> bool {
-        true
-    }
-
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -382,11 +369,11 @@ impl AggregateMergeable for MountUnitFinding {
     }
 }
 
+/// A unit's state rows are merged by [`merge_unit_states`], not by
+/// [`merge_items`]: a unit's state is a payload whose votes include the
+/// hosts at their preset (spec § 6.4). The trait gives the fleet pass the
+/// row's identity and disposition.
 impl AggregateMergeable for UnitStateChange {
-    fn tie_to_first_host(&self) -> bool {
-        true
-    }
-
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -1034,19 +1021,12 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
                 }
             }
             // A usable payload first, then the most prevalent; a tie goes
-            // to the lower payload hash (spec § 6.8), or for a kind that
-            // keeps the first-host rule to the first host's.
-            let first_host = group[0].1.tie_to_first_host();
+            // to the lower payload hash (spec § 6.8).
             payload_counts.sort_by(|a, b| {
-                let tie = if first_host {
-                    a.first.cmp(&b.first)
-                } else {
-                    a.hash.cmp(&b.hash)
-                };
                 b.usable
                     .cmp(&a.usable)
                     .then_with(|| b.hosts.len().cmp(&a.hosts.len()))
-                    .then(tie)
+                    .then_with(|| a.hash.cmp(&b.hash))
             });
             let winner_idx = payload_counts[0].first;
             let mut winner_hosts = payload_counts[0].hosts.clone();
@@ -2273,7 +2253,7 @@ pub fn merge_service_sections(
     }
 
     let observed = collect_items(&sections, |s| &s.state_changes);
-    let mut state_changes = merge_items(observed.clone(), total_hosts, hostnames, class);
+    let mut state_changes = merge_unit_states(&sections, &observed, total_hosts, hostnames);
     for change in &mut state_changes {
         union_lists(change, &observed);
     }
@@ -2325,6 +2305,121 @@ pub fn merge_service_sections(
         default_target: merge_default_target(&sections, total_hosts, hostnames),
         enabled_on_any_host,
     })
+}
+
+/// The order a tie between two unit states breaks in (spec § 6.4):
+/// enabled beats anything, for working images, and disabled beats masked,
+/// since a mask could break the hosts that only disabled the unit.
+fn unit_state_tie_rank(state: UnitState) -> u8 {
+    match state {
+        UnitState::Enabled => 0,
+        UnitState::Disabled => 1,
+        UnitState::Masked => 2,
+    }
+}
+
+/// Merge the hosts' unit state rows: one row per unit, carrying the
+/// winning state (spec § 6.4).
+///
+/// A unit's state is a payload with a winner. Every host that has the unit
+/// votes with its state: a host with a state row votes with the row's, and
+/// a host at its preset, which has no row, with its inventory entry's
+/// ([`UnitInventoryEntry::matches_preset`]). A host with neither has no
+/// state for the unit to vote with: it does not have the unit, or records
+/// it another way (an administrator's storage unit is a mount finding).
+/// The most prevalent state wins, a tie broken by [`unit_state_tie_rank`].
+/// The row's prevalence counts every voting host, the winning state's
+/// hosts in `payload_hosts` when they are fewer, and each other state's
+/// host count in `other_payload_counts`, in rank order.
+///
+/// The merged row is the first host's row, in host order, with the winning
+/// state. When the winning state comes only from hosts at their preset, it
+/// is the first host's row given that state ([`UnitStateChange::new`]),
+/// with its decision fields fresh; a state the unit's fragment cannot take
+/// is passed over for the next in rank, so the row always holds a state
+/// the hosts voted for. A unit no host has a row for has no merged row.
+fn merge_unit_states(
+    sections: &[Option<UnitSection>],
+    observed: &[(usize, UnitStateChange)],
+    total_hosts: usize,
+    hostnames: &[String],
+) -> Vec<UnitStateChange> {
+    let mut by_unit: BTreeMap<&str, Vec<(usize, &UnitStateChange)>> = BTreeMap::new();
+    for (idx, row) in observed {
+        by_unit
+            .entry(row.unit().name().as_str())
+            .or_default()
+            .push((*idx, row));
+    }
+    let mut merged = Vec::new();
+    for (name, mut rows) in by_unit {
+        rows.sort_by_key(|(idx, _)| *idx);
+        let mut votes: Vec<(UnitState, Vec<String>)> = Vec::new();
+        for (idx, section) in sections.iter().enumerate() {
+            let state = rows
+                .iter()
+                .find(|(host, _)| *host == idx)
+                .map(|(_, row)| row.current_state())
+                .or_else(|| {
+                    section
+                        .as_ref()?
+                        .inventory
+                        .iter()
+                        .find(|entry| entry.unit.as_str() == name && entry.matches_preset())
+                        .map(|entry| entry.state)
+                });
+            let Some(state) = state else {
+                continue;
+            };
+            let host = hostnames[idx].clone();
+            match votes.iter_mut().find(|(s, _)| *s == state) {
+                Some((_, hosts)) => hosts.push(host),
+                None => votes.push((state, vec![host])),
+            }
+        }
+        votes.sort_by(|(a, a_hosts), (b, b_hosts)| {
+            b_hosts
+                .len()
+                .cmp(&a_hosts.len())
+                .then_with(|| unit_state_tie_rank(*a).cmp(&unit_state_tie_rank(*b)))
+        });
+        let representative = |state: UnitState| {
+            rows.iter()
+                .find(|(_, row)| row.current_state() == state)
+                .map(|(_, row)| (*row).clone())
+                .or_else(|| {
+                    let (_, first) = rows[0];
+                    UnitStateChange::new(first.unit().clone(), state, first.default_state).ok()
+                })
+        };
+        let Some((w, mut row)) = votes
+            .iter()
+            .enumerate()
+            .find_map(|(i, (state, _))| representative(*state).map(|row| (i, row)))
+        else {
+            continue;
+        };
+        let mut hosts: Vec<String> = votes.iter().flat_map(|(_, h)| h.clone()).collect();
+        hosts.sort();
+        let mut winner_hosts = votes[w].1.clone();
+        winner_hosts.sort();
+        let other_payload_counts = votes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != w)
+            .map(|(_, (_, h))| u32::try_from(h.len()).unwrap_or(u32::MAX))
+            .collect();
+        row.aggregate = Some(AggregatePrevalence {
+            count: hosts.len() as i32,
+            total: total_hosts as i32,
+            payload_hosts: (winner_hosts != hosts).then_some(winner_hosts),
+            hosts,
+            other_payload_counts,
+            ..Default::default()
+        });
+        merged.push(row);
+    }
+    merged
 }
 
 /// The default target of an aggregate (§ 12; spec § 6.8): the target the

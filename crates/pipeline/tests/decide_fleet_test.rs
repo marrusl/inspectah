@@ -3082,3 +3082,532 @@ fn a_shadowed_alternative_definition_is_no_evidence() {
     let tool = package_row(&fleet, "extra-tool");
     assert_eq!(route_for(rpm, &repos, tool), PackageRoute::ByName);
 }
+
+// ---------------------------------------------------------------------------
+// Units (spec § 6.4, § 6.5 in a fleet, § 4.6 steps 3, 6 and 8)
+// ---------------------------------------------------------------------------
+
+/// A unit whose vendor file `owner` owns (`None`: no known owner).
+fn owned_unit(name: &str, owner: Option<&str>) -> CarriedUnit {
+    let fragment = UnitFragment::Vendor {
+        file: unit_name(name),
+        owning_package: owner.map(Into::into),
+    };
+    CarriedUnit::try_from(UnitSubject::new(unit_name(name), fragment).expect("file is the unit"))
+        .expect("a test unit is carried")
+}
+
+/// The preset a state row differs from: a row records a state its preset
+/// does not give, so an enabled row's preset disables and the others'
+/// enables.
+fn preset_against(state: UnitState) -> PresetDefault {
+    match state {
+        UnitState::Enabled => PresetDefault::Disable,
+        UnitState::Disabled | UnitState::Masked => PresetDefault::Enable,
+    }
+}
+
+/// The preset a unit at its preset has: the one that gives its state.
+fn preset_giving(state: UnitState) -> Option<PresetDefault> {
+    match state {
+        UnitState::Enabled => Some(PresetDefault::Enable),
+        UnitState::Disabled => Some(PresetDefault::Disable),
+        UnitState::Masked => None,
+    }
+}
+
+/// A state row as `decide_host` writes it.
+fn unit_row(name: &str, owner: Option<&str>, state: UnitState) -> UnitStateChange {
+    use inspectah_core::defaults::rules::{UnitFacts, decide_unit};
+    let mut change =
+        UnitStateChange::new(owned_unit(name, owner), state, Some(preset_against(state))).unwrap();
+    change.disposition = decide_unit(&UnitFacts::of(&change));
+    change
+}
+
+/// A host's unit section as the scan writes it: each row with its
+/// inventory entry, and each unit at its preset with an inventory entry
+/// alone. As `decide_host` does, an incompatible unit's enabled entry is
+/// dropped from the inventory.
+fn unit_section(rows: Vec<UnitStateChange>, at_preset: &[(&str, UnitState)]) -> UnitSection {
+    use inspectah_core::defaults::tables::is_incompatible_service;
+    use inspectah_core::types::units::UnitInventoryEntry;
+    let mut inventory: Vec<UnitInventoryEntry> = rows
+        .iter()
+        .map(|row| UnitInventoryEntry {
+            unit: row.unit().name().clone(),
+            state: row.current_state(),
+            preset: row.default_state,
+        })
+        .collect();
+    inventory.extend(at_preset.iter().map(|(unit, state)| UnitInventoryEntry {
+        unit: unit_name(unit),
+        state: *state,
+        preset: preset_giving(*state),
+    }));
+    inventory
+        .retain(|e| !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str())));
+    UnitSection {
+        state_changes: rows,
+        inventory,
+        ..Default::default()
+    }
+}
+
+/// The fleet of one unit section per host, each host written and read
+/// back.
+fn units_fleet(named: &[(&str, UnitSection)]) -> InspectionSnapshot {
+    rows_fleet(named, |s, units| s.units = Some(units))
+}
+
+/// The merged state row of `unit`.
+fn state_row<'a>(fleet: &'a InspectionSnapshot, unit: &str) -> &'a UnitStateChange {
+    let units = fleet.units.as_ref().expect("the fleet has a unit section");
+    let rows: Vec<&UnitStateChange> = units
+        .state_changes
+        .iter()
+        .filter(|c| c.unit().name().as_str() == unit)
+        .collect();
+    assert_eq!(rows.len(), 1, "one merged row for {unit}: {rows:#?}");
+    rows[0]
+}
+
+fn unit_item(unit: &str) -> ItemKey {
+    ItemKey {
+        kind: RowKind::UnitState,
+        key: unit.into(),
+    }
+}
+
+fn hosts(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| (*n).to_string()).collect()
+}
+
+/// § 6.4: a unit's state is a payload with a winner. Every host that has
+/// the unit votes with its state; a host at its preset has no state row
+/// and votes from its inventory. The row is on every host that has the
+/// unit, carries the winning state, and records the other states' counts.
+#[test]
+fn unit_state_most_prevalent_with_preset_votes() {
+    use UnitState::{Disabled, Enabled};
+    let enabled = || unit_section(vec![unit_row("app.service", None, Enabled)], &[]);
+    let at_preset = || unit_section(Vec::new(), &[("app.service", Disabled)]);
+
+    // Enabled on two hosts, at a disabled preset on the third: enabled,
+    // present on 3/3, `payload_differs`, included.
+    let fleet = units_fleet(&[("a", enabled()), ("b", enabled()), ("c", at_preset())]);
+    let row = state_row(&fleet, "app.service");
+    assert_eq!(row.current_state(), Enabled);
+    let p = row.aggregate.as_ref().unwrap();
+    assert_eq!((p.count, p.total), (3, 3), "{p:?}");
+    assert_eq!(p.payload_hosts, Some(hosts(&["a", "b"])));
+    assert_eq!(p.other_payload_counts, vec![1]);
+    assert_eq!(row.disposition, Disposition::included());
+    assert_eq!(
+        inspectah_core::aggregate::advisories::item_advisories(&fleet, &unit_item("app.service")),
+        vec![CarryAdvisory::PayloadDiffers {
+            winner_hosts: 2,
+            total: 3
+        }]
+    );
+
+    // Enabled on one host, at a disabled preset on two: the preset hosts'
+    // votes win, so the row carries the disabled state, from whichever
+    // host holds the row.
+    for names in [["a", "b", "c"], ["c", "a", "b"]] {
+        let fleet = units_fleet(&[
+            (names[0], enabled()),
+            (names[1], at_preset()),
+            (names[2], at_preset()),
+        ]);
+        let row = state_row(&fleet, "app.service");
+        assert_eq!(row.current_state(), Disabled, "{names:?}");
+        let p = row.aggregate.as_ref().unwrap();
+        assert_eq!((p.count, p.total), (3, 3), "{names:?}: {p:?}");
+        let mut winners = hosts(&names[1..]);
+        winners.sort();
+        assert_eq!(p.payload_hosts, Some(winners), "{names:?}");
+        assert_eq!(p.other_payload_counts, vec![1], "{names:?}");
+        assert_eq!(row.disposition, Disposition::included(), "{names:?}");
+    }
+
+    // A host that does not have the unit at all is absent: 2/3,
+    // `not_on_every_host`.
+    let fleet = units_fleet(&[
+        ("a", enabled()),
+        ("b", at_preset()),
+        ("c", unit_section(Vec::new(), &[])),
+    ]);
+    let row = state_row(&fleet, "app.service");
+    let p = row.aggregate.as_ref().unwrap();
+    assert_eq!((p.count, p.total), (2, 3), "{p:?}");
+    assert_eq!(
+        row.disposition,
+        excluded_with(DefaultReason::NotOnEveryHost)
+    );
+}
+
+/// § 6.4's ties: enabled beats anything, and disabled beats masked, in
+/// both hostname orders, whether the tied states come from rows or from a
+/// preset host's inventory. A tie is shown as one (`tied_winner`).
+#[test]
+fn unit_state_tie_rules() {
+    use UnitState::{Disabled, Enabled, Masked};
+    let row = |state| unit_section(vec![unit_row("app.service", None, state)], &[]);
+    let preset = |state| unit_section(Vec::new(), &[("app.service", state)]);
+    let cases: Vec<(&str, UnitSection, UnitSection, UnitState)> = vec![
+        (
+            "enabled beats disabled",
+            row(Enabled),
+            row(Disabled),
+            Enabled,
+        ),
+        ("enabled beats masked", row(Enabled), row(Masked), Enabled),
+        (
+            "disabled beats masked",
+            row(Disabled),
+            row(Masked),
+            Disabled,
+        ),
+        (
+            "a preset enable beats a disable",
+            preset(Enabled),
+            row(Disabled),
+            Enabled,
+        ),
+        (
+            "a preset disable beats a mask",
+            preset(Disabled),
+            row(Masked),
+            Disabled,
+        ),
+    ];
+    for (label, first, second, winner) in cases {
+        for (a, b) in [(&first, &second), (&second, &first)] {
+            let fleet = units_fleet(&[("a", a.clone()), ("b", b.clone())]);
+            let merged = state_row(&fleet, "app.service");
+            assert_eq!(merged.current_state(), winner, "{label}");
+            let advisories = inspectah_core::aggregate::advisories::item_advisories(
+                &fleet,
+                &unit_item("app.service"),
+            );
+            assert!(
+                matches!(
+                    advisories.first(),
+                    Some(CarryAdvisory::TiedWinner {
+                        tied_count: 1,
+                        winner_hosts: 1,
+                        total: 2,
+                        ..
+                    })
+                ),
+                "{label}: {advisories:?}"
+            );
+        }
+    }
+}
+
+/// § 6.4 and § 4.6 step 8: a state row no host edited is included when
+/// its unit will exist in the image, by the packages steps 6 and 7
+/// decided, and otherwise excluded with `unit_not_in_image` naming the
+/// package.
+#[test]
+fn state_row_follows_its_package() {
+    use UnitState::Enabled;
+    let rhcd = |disposition: Option<Disposition>| {
+        let mut row = unit_row("rhcd.service", Some("rhc"), Enabled);
+        if let Some(d) = disposition {
+            row.disposition = d;
+        }
+        unit_section(vec![row], &[])
+    };
+    let fleet_of = |named: Vec<(&'static str, RpmSection, UnitSection)>| {
+        rows_fleet(
+            &named
+                .into_iter()
+                .map(|(n, r, u)| (n, (r, u)))
+                .collect::<Vec<_>>(),
+            |s, (rpm, units)| {
+                s.rpm = Some(rpm);
+                s.units = Some(units);
+            },
+        )
+    };
+    let edited_out = |mut rpm: RpmSection, name: &str| {
+        for pkg in &mut rpm.packages_added {
+            if pkg.name == name {
+                pkg.disposition = pkg.disposition.with_edit(false);
+            }
+        }
+        rpm
+    };
+
+    // Named: the owner is explicit on every host, so it is installed.
+    let named = || leaf_rpm(&["rhc"], &["rhc"], &[("rhc", &[])]);
+    let fleet = fleet_of(vec![("a", named(), rhcd(None)), ("b", named(), rhcd(None))]);
+    assert!(package_row(&fleet, "rhc").disposition.is_included());
+    assert_eq!(
+        state_row(&fleet, "rhcd.service").disposition,
+        Disposition::included(),
+        "named"
+    );
+
+    // Not in the image: every host's operator excluded the owner.
+    let out = || edited_out(named(), "rhc");
+    let fleet = fleet_of(vec![("a", out(), rhcd(None)), ("b", out(), rhcd(None))]);
+    assert!(!package_row(&fleet, "rhc").disposition.is_included());
+    assert_eq!(
+        state_row(&fleet, "rhcd.service").disposition,
+        excluded_with(DefaultReason::UnitNotInImage {
+            package: "rhc".into()
+        }),
+        "not in the image"
+    );
+
+    // Pulled in: the owner is excluded, but an included leaf depends on it.
+    let pulled = || {
+        edited_out(
+            leaf_rpm(&["httpd", "rhc"], &["httpd"], &[("httpd", &["rhc"])]),
+            "rhc",
+        )
+    };
+    let fleet = fleet_of(vec![
+        ("a", pulled(), rhcd(None)),
+        ("b", pulled(), rhcd(None)),
+    ]);
+    assert!(!package_row(&fleet, "rhc").disposition.is_included());
+    assert_eq!(
+        state_row(&fleet, "rhcd.service").disposition,
+        Disposition::included(),
+        "pulled in"
+    );
+
+    // An owner no host added is in the base image.
+    let base = || leaf_rpm(&["httpd"], &["httpd"], &[("httpd", &[])]);
+    let fleet = fleet_of(vec![("a", base(), rhcd(None)), ("b", base(), rhcd(None))]);
+    assert_eq!(
+        state_row(&fleet, "rhcd.service").disposition,
+        Disposition::included(),
+        "base image owner"
+    );
+
+    // A host edited the state row: step 6's host agreement decides it
+    // (both hosts included it), not step 8, so the row stays included
+    // although its owner is out.
+    let fleet = fleet_of(vec![
+        (
+            "a",
+            out(),
+            rhcd(Some(Disposition::included().with_edit(true))),
+        ),
+        ("b", out(), rhcd(None)),
+    ]);
+    assert_eq!(
+        state_row(&fleet, "rhcd.service").disposition,
+        Disposition::included(),
+        "edited"
+    );
+}
+
+/// § 6.5 in a fleet, on the presets Gate A measured on RHEL 9.8 and 10.2:
+/// `dnf-makecache.timer` is enabled by preset, `dnf-makecache.service` is
+/// static, and `packagekit.service` exists only where a host installed
+/// `PackageKit` (here at a disabled preset). Each rule is judged on the
+/// winning state, never read from a host's own lock.
+#[test]
+fn incompatible_service_fleet_rows() {
+    use UnitState::{Disabled, Enabled, Masked};
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::units::SystemdDropIn;
+    let locked = Disposition::Locked {
+        reason: LockReason::IncompatibleService,
+    };
+    let timer = |state| unit_row("dnf-makecache.timer", Some("dnf"), state);
+    let pk = |state| unit_row("packagekit.service", Some("PackageKit"), state);
+    let pk_rpm = || leaf_rpm(&["PackageKit"], &["PackageKit"], &[("PackageKit", &[])]);
+    let with_rpm = |named: Vec<(&'static str, UnitSection)>| {
+        rows_fleet(
+            &named
+                .into_iter()
+                .map(|(n, u)| (n, (pk_rpm(), u)))
+                .collect::<Vec<_>>(),
+            |s, (rpm, units)| {
+                s.rpm = Some(rpm);
+                s.units = Some(units);
+            },
+        )
+    };
+
+    // A state row that enables one: locked. Its drop-in is an ordinary
+    // row, included.
+    let enabling = || {
+        let mut units = unit_section(vec![pk(Enabled)], &[]);
+        units.drop_ins.push(SystemdDropIn {
+            unit: "packagekit.service".into(),
+            path: "/etc/systemd/system/packagekit.service.d/override.conf".into(),
+            content: "[Service]\nNice=10\n".into(),
+            ..Default::default()
+        });
+        units
+    };
+    let fleet = with_rpm(vec![
+        ("a", enabling()),
+        ("b", enabling()),
+        ("c", enabling()),
+    ]);
+    assert_eq!(state_row(&fleet, "packagekit.service").disposition, locked);
+    let units = fleet.units.as_ref().unwrap();
+    assert_eq!(units.drop_ins.len(), 1);
+    assert_eq!(
+        units.drop_ins[0].disposition,
+        Disposition::included(),
+        "drop-in"
+    );
+    assert!(
+        !units
+            .enabled_on_any_host
+            .iter()
+            .any(|u| u.as_str() == "packagekit.service"),
+        "an incompatible unit never counts as enabled"
+    );
+
+    // A state row that disables or masks one: ordinary, included.
+    for state in [Disabled, Masked] {
+        let section = || unit_section(vec![timer(state)], &[]);
+        let fleet = units_fleet(&[("a", section()), ("b", section()), ("c", section())]);
+        assert_eq!(
+            state_row(&fleet, "dnf-makecache.timer").disposition,
+            Disposition::included(),
+            "{state:?}"
+        );
+    }
+
+    // Judged on the winning state: one host enables PackageKit's unit and
+    // two leave it at its disabled preset. The winner is disabled, so the
+    // row is ordinary, with `payload_differs`, and included: the unit's
+    // package is in the image.
+    let at_preset = || unit_section(Vec::new(), &[("packagekit.service", Disabled)]);
+    let fleet = with_rpm(vec![
+        ("a", unit_section(vec![pk(Enabled)], &[])),
+        ("b", at_preset()),
+        ("c", at_preset()),
+    ]);
+    let row = state_row(&fleet, "packagekit.service");
+    assert_eq!(row.current_state(), Disabled);
+    assert_eq!(row.disposition, Disposition::included());
+
+    // And the reverse: two enable it, one leaves it at its preset. The
+    // winner enables it, so the row is locked.
+    let fleet = with_rpm(vec![
+        ("a", unit_section(vec![pk(Enabled)], &[])),
+        ("b", unit_section(vec![pk(Enabled)], &[])),
+        ("c", at_preset()),
+    ]);
+    let row = state_row(&fleet, "packagekit.service");
+    assert_eq!(row.current_state(), Enabled);
+    assert_eq!(row.disposition, locked);
+
+    // A stock host leaves the timer at its enabled preset, and the scan
+    // drops that enabled entry from its inventory (`decide_host`, as
+    // § 6.5's first bullet has it), so the host has no vote to give. Two
+    // hosts disabling the timer beside one stock host is then a row on
+    // 2/3 hosts, excluded `not_on_every_host`: deterministic, but not the
+    // answer § 6.4's preset vote would give (disabled wins 2/3, included).
+    let stock = || unit_section(Vec::new(), &[("dnf-makecache.timer", Enabled)]);
+    let fleet = units_fleet(&[
+        ("a", unit_section(vec![timer(Disabled)], &[])),
+        ("b", unit_section(vec![timer(Disabled)], &[])),
+        ("c", stock()),
+    ]);
+    let row = state_row(&fleet, "dnf-makecache.timer");
+    assert_eq!(row.current_state(), Disabled);
+    assert_eq!(
+        row.disposition,
+        excluded_with(DefaultReason::NotOnEveryHost)
+    );
+}
+
+/// § 12.1's precedence test, rows 1 and 6.
+#[test]
+fn fleet_rule_precedence_matrix_unit_rows() {
+    use UnitState::{Disabled, Enabled};
+
+    // Row 1: one host enables an incompatible unit and two disable it. The
+    // winning state is disabled, so step 3 does not lock it: an ordinary
+    // state row, included because the unit will exist in the image, with
+    // `payload_differs`.
+    let pk_rpm = || leaf_rpm(&["PackageKit"], &["PackageKit"], &[("PackageKit", &[])]);
+    let at_preset = || unit_section(Vec::new(), &[("packagekit.service", Disabled)]);
+    let enabling = || {
+        unit_section(
+            vec![unit_row("packagekit.service", Some("PackageKit"), Enabled)],
+            &[],
+        )
+    };
+    let fleet = rows_fleet(
+        &[
+            ("a", (pk_rpm(), enabling())),
+            ("b", (pk_rpm(), at_preset())),
+            ("c", (pk_rpm(), at_preset())),
+        ],
+        |s, (rpm, units)| {
+            s.rpm = Some(rpm);
+            s.units = Some(units);
+        },
+    );
+    let row = state_row(&fleet, "packagekit.service");
+    assert_eq!(row.current_state(), Disabled, "row 1");
+    assert_eq!(row.disposition, Disposition::included(), "row 1");
+    assert_eq!(
+        inspectah_core::aggregate::advisories::item_advisories(
+            &fleet,
+            &unit_item("packagekit.service")
+        ),
+        vec![CarryAdvisory::PayloadDiffers {
+            winner_hosts: 2,
+            total: 3
+        }],
+        "row 1"
+    );
+
+    // Row 6: every host has `dnf-automatic.timer` enabled, untouched, and
+    // its package will be in the image: each host contributes
+    // `runtime_updater` (step 6), and step 8 does not reach the row.
+    let updater_rpm = || {
+        leaf_rpm(
+            &["dnf-automatic"],
+            &["dnf-automatic"],
+            &[("dnf-automatic", &[])],
+        )
+    };
+    let updater = || {
+        unit_section(
+            vec![unit_row(
+                "dnf-automatic.timer",
+                Some("dnf-automatic"),
+                Enabled,
+            )],
+            &[],
+        )
+    };
+    let fleet = rows_fleet(
+        &[
+            ("a", (updater_rpm(), updater())),
+            ("b", (updater_rpm(), updater())),
+        ],
+        |s, (rpm, units)| {
+            s.rpm = Some(rpm);
+            s.units = Some(units);
+        },
+    );
+    assert!(
+        package_row(&fleet, "dnf-automatic")
+            .disposition
+            .is_included()
+    );
+    assert_eq!(
+        state_row(&fleet, "dnf-automatic.timer").disposition,
+        excluded_with(DefaultReason::RuntimeUpdater),
+        "row 6"
+    );
+}

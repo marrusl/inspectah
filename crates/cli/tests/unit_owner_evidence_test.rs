@@ -2228,12 +2228,15 @@ fn helper_host(app: bool, helper_leaf: bool, state: &str, preset: &str) -> UnitH
 /// both hosts, and `helper.service` is disabled on both against a preset
 /// that enables it. The fleet excludes `app`, not on every host, and
 /// `helper`, which is not explicit everywhere (`installed_with`). Left
-/// out, `app` installs nothing, so `helper.service`'s recorded disable is
-/// omitted. Once the operator includes `app` in refine, dnf installs
-/// `helper` with it, so the command survives and `helper` is not listed.
-/// A package only some hosts have cannot show that another host's
-/// package will not take its dependency's place, so the command runs
-/// only if the unit file is in the image.
+/// out, `app` installs nothing, so `helper.service` will not exist in the
+/// image and the fleet excludes its state row (`unit_not_in_image`, spec
+/// § 6.4): the recorded disable is omitted. Including `app` in refine
+/// does not cascade to the state row, which keeps the fleet's default, so
+/// the disable stays omitted. Once the operator includes the state row
+/// too, dnf installs `helper` with `app`, so the command survives and
+/// `helper` is not listed. A package only some hosts have cannot show
+/// that another host's package will not take its dependency's place, so
+/// the command runs only if the unit file is in the image.
 ///
 /// Refine still runs its fleet default passes on an aggregate, and
 /// `normalize_package_defaults` includes `helper`; the edit excludes it
@@ -2251,16 +2254,35 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
             .filter(|(state, _, _)| *state == "disabled")
         {
             let ctx = format!("helper a leaf on host-a: {helper_leaf_on_a}; {state}");
-            let fleet = fleet_with(
+            let hosts = || {
                 vec![
                     ("host-a", helper_host(true, helper_leaf_on_a, state, preset)),
                     ("host-b", helper_host(false, false, state, preset)),
-                ],
-                |session| {
-                    set_package(session, "helper", "x86_64", false);
-                    set_package(session, "app", "x86_64", true);
-                },
+                ]
+            };
+            let app_only = fleet_with(hosts(), |session| {
+                set_package(session, "helper", "x86_64", false);
+                set_package(session, "app", "x86_64", true);
+            });
+            let (label, app_alone) = &app_only.paths[1];
+            assert!(
+                !acts(&app_alone.containerfile, verb, "helper.service"),
+                "{ctx}, {label}: the state row keeps the fleet's exclusion:\n{}",
+                app_alone.containerfile
             );
+            let fleet = fleet_with(hosts(), |session| {
+                set_package(session, "helper", "x86_64", false);
+                set_package(session, "app", "x86_64", true);
+                session
+                    .apply(RefinementOp::SetInclude {
+                        item_id: ItemId::Unit {
+                            unit: "helper.service".to_owned().try_into().expect("a unit name"),
+                        },
+                        include: true,
+                        acknowledged: false,
+                    })
+                    .unwrap_or_else(|e| panic!("include helper.service: {e}"));
+            });
             let (_, unchanged) = &fleet.paths[0];
             assert!(
                 !acts(&unchanged.containerfile, verb, "helper.service"),

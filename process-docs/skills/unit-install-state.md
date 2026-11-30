@@ -536,17 +536,47 @@ Since the state comes from the links, a test host that lists a unit
 
 ## Fleet merge
 
+- A unit's state is a payload with a winner (spec § 6.4):
+  `merge_unit_states` gives one row per unit. A host with a state row
+  votes with its state; a host with no row votes from its inventory entry
+  only when that entry `matches_preset()`. A host whose unit is an
+  administrator's storage unit records a mount finding and an inventory
+  entry with no matching preset, so it does not vote. The most prevalent
+  state wins; a tie goes enabled, then disabled, then masked
+  (`unit_state_tie_rank`), never to host order. The row's prevalence
+  counts every voting host, so a unit enabled on most hosts and at a
+  disabled preset on the rest is on every host, with `payload_differs`.
+- When the winning state comes only from preset hosts, the row is the
+  first host's row given that state through `UnitStateChange::new`, with
+  fresh decision fields; `union_lists` then fills the lists.
 - `merge_service_sections` unions a state change's `also`,
   `install_drop_ins`, `vendor_drop_ins`, `required_config` and
-  `data_paths` after `merge_items` picks the representative
-  (`union_lists`), so the lists do not depend on which host won.
+  `data_paths` after the representative is picked (`union_lists`), so the
+  lists do not depend on which host won.
+- **`decide_host` drops an incompatible unit's enabled inventory entry**,
+  so a stock host with `dnf-makecache.timer` at its enabled preset has no
+  vote in a fleet: the scan tarball holds neither a row nor an entry for
+  it. Two hosts disabling the timer beside one stock host is a row on 2/3,
+  `not_on_every_host`, where § 6.4's preset vote would make it 3/3.
+- Mount findings have no tie rule of their own: `merge_items` breaks a
+  tie by the finding's hash, as for any payload (§ 6.8). A test that
+  needs one finding to win gives it a majority, not the first hostname.
 - Link findings and undetermined records keep the first host's version by
   hostname order (`merge_by_first_host`).
 - The default target keeps the most common target, excluded unless every
   host sets it (`merge_default_target`).
-- An aggregate starts refine with added packages excluded, so a refine
-  test on an aggregate must include the package before it can see a
-  command.
+- **Step 8 of the fleet pass** (`unit_state_rows` in
+  `pipeline/src/defaults/fleet.rs`) includes a state row no host edited
+  when its unit will exist in the image, and otherwise excludes it with
+  `unit_not_in_image { package }`. Only a `Vendor` or package-owned
+  storage unit depends on its package (`unit_plan::needs_its_package`);
+  the package is out when the fleet added it and no row of it is in
+  `export_installs(..).possible`. An owner no host added is the base
+  image's, so its unit is in the image.
+- Refine does not rerun step 8: including the owner package in refine
+  leaves the state row excluded. A refine test on an aggregate whose
+  hosts have no baseline or leaf data (their packages excluded) must
+  include both the package and the unit row before it can see a command.
 
 ## Related
 

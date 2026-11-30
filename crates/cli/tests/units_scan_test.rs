@@ -1579,8 +1579,8 @@ fn matrix_host(hostname: &str, other: Option<MatrixOther>) -> InspectionSnapshot
 /// § 12's merged `Vendor` row beside another host's `Local` or `Shadowed`
 /// row for one ordinary unit, in both hostname orders, through
 /// `merge_snapshots`, a refine session, its projection and its export.
-/// The two state change rows tie, so the merged row is the first host's.
-/// The other host's file (its config entry or drop-in row) is then
+/// Both rows enable the unit, one state, so the merged row is the first
+/// host's. The other host's file (its config entry or drop-in row) is then
 /// included and excluded:
 ///
 /// - a `Vendor` row: with the file included, the command is declined with
@@ -1603,11 +1603,34 @@ fn a_merged_vendor_row_beside_a_local_or_shadowed_row_in_both_orders() {
             };
             let merged = merged(matrix_host("host-a", first), matrix_host("host-b", second));
             let mut session = session(&merged);
-            // Refine sorts an aggregate's packages with no leaf data as
-            // excluded; the unit's package is in the image here.
-            session
-                .apply(set_include(package_item("sockpkg"), true))
-                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            // These hosts have no leaf data or baseline, so the fleet
+            // excludes `sockpkg`, and with it a `Vendor` state row, whose
+            // file the package installs (`unit_not_in_image`, spec § 6.4);
+            // a `Local` or `Shadowed` row does not need its package. The
+            // operator includes both: the unit's package is in the image
+            // here.
+            let expected = if vendor_first {
+                Disposition::decided(
+                    false,
+                    Some(
+                        inspectah_core::defaults::reasons::DefaultReason::UnitNotInImage {
+                            package: "sockpkg".into(),
+                        },
+                    ),
+                )
+            } else {
+                Disposition::included()
+            };
+            assert_eq!(
+                change(&merged, MATRIX_UNIT).disposition,
+                expected,
+                "{label}"
+            );
+            for item in [package_item("sockpkg"), unit_item(MATRIX_UNIT)] {
+                session
+                    .apply(set_include(item, true))
+                    .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            }
             let representative = |session: &RefineSession| match fragment_of(
                 &session.snapshot_projected(),
                 MATRIX_UNIT,
@@ -3516,7 +3539,12 @@ fn named(host: UnitHost, hostname: &str) -> InspectionSnapshot {
 
 /// The two hosts merged, written and read back.
 fn merged(a: InspectionSnapshot, b: InspectionSnapshot) -> InspectionSnapshot {
-    let (merged, _) = merge_snapshots(vec![a, b], None, None).expect("the two hosts merge");
+    merged_hosts(vec![a, b])
+}
+
+/// The hosts merged, written and read back.
+fn merged_hosts(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
+    let (merged, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
     let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
@@ -3701,35 +3729,52 @@ fn t18_a_case(package_hostname: &str, copy_hostname: &str) {
     );
 }
 
-/// T18 (c): a mask on one host and a local unit file of the same name on
-/// another. The merged row is the first host's mask (the two rows tie),
-/// and the local file is a config entry on one host of two. Through
-/// `RefineSession`: with the file included, T16's result, the mask
-/// declined with `MaskPathOccupied` and the file staged; excluding it
-/// brings the mask back. The mask follows its package (§ 10.2 rule 5,
-/// T34): `kexec-tools` is on one host of two, so the merge excludes it,
-/// and with the file excluded the mask is omitted for the package until
-/// the package is included too.
+/// T18 (c): a mask on two hosts and a local unit file of the same name on
+/// a third. The merged row is the mask, the state most hosts have (with
+/// one host each, the enable would win the tie: spec § 6.4, and
+/// [`t18_c_with_the_local_host_first_the_row_is_the_local_unit`]), and the
+/// local file is a config entry on one host of three. The mask follows
+/// its package (§ 10.2 rule 5, T34): `kexec-tools` is on two hosts of
+/// three, so the merge excludes it, and the state row with it
+/// (`unit_not_in_image`). Through `RefineSession`, with the state row
+/// included: with the file included, T16's result, the mask declined with
+/// `MaskPathOccupied` and the file staged; with the file excluded the mask
+/// is omitted for the package until the package is included too.
 #[test]
 fn t18_c_a_mask_beside_another_hosts_unit_file_is_t16() {
     const UNIT: &str = "kdump.service";
     let path = etc_path(UNIT);
-    let masked = named(
-        owned_unit_host(UNIT, "kexec-tools", "masked", VENDOR_SERVICE),
-        "host-a",
-    );
+    let masked = |hostname| {
+        named(
+            owned_unit_host(UNIT, "kexec-tools", "masked", VENDOR_SERVICE),
+            hostname,
+        )
+    };
     let local = named(t18_c_local_host(), "host-b");
     assert!(
         matches!(fragment_of(&local, UNIT), UnitFragment::Local { .. }),
         "host-b records a local unit"
     );
-    let merged = merged(masked, local);
+    let merged = merged_hosts(vec![masked("host-a"), local, masked("host-c")]);
     assert_eq!(change(&merged, UNIT).current_state(), UnitState::Masked);
+    assert_eq!(
+        change(&merged, UNIT).disposition,
+        Disposition::decided(
+            false,
+            Some(
+                inspectah_core::defaults::reasons::DefaultReason::UnitNotInImage {
+                    package: "kexec-tools".into()
+                }
+            )
+        )
+    );
 
     let mut session = session(&merged);
-    session
-        .apply(set_include(config_item(&path), true))
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    for item in [unit_item(UNIT), config_item(&path)] {
+        session
+            .apply(set_include(item, true))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+    }
     let tree = export_session(&session);
     let occupied = containerfile_in(&tree);
     assert_eq!(
@@ -3781,22 +3826,33 @@ fn t18_c_local_host() -> UnitHost {
         .etc_unit("kdump.service", T18_C_LOCAL)
 }
 
-/// T18 (c) with the hostnames swapped: the local unit file's host is first,
-/// so the two state change rows tie and the merged row is that host's,
-/// `enabled` from a `Local` fragment, not the mask. With the file
-/// included, the file's bytes are staged and the enable is carried; with
-/// it excluded, the enable is declined because its unit file is not in the
-/// export, and nothing masks the unit.
+/// T18 (c) on two hosts: the two state change rows tie, and the enable
+/// beats the mask (spec § 6.4), so the merged row is the local unit
+/// file's host's, `enabled` from a `Local` fragment, in both hostname
+/// orders. With the file included, the file's bytes are staged and the
+/// enable is carried; with it excluded, the enable is declined because
+/// its unit file is not in the export, and nothing masks the unit.
 #[test]
 fn t18_c_with_the_local_host_first_the_row_is_the_local_unit() {
     const UNIT: &str = "kdump.service";
     let path = etc_path(UNIT);
-    let local = named(t18_c_local_host(), "host-a");
-    let masked = named(
-        owned_unit_host(UNIT, "kexec-tools", "masked", VENDOR_SERVICE),
-        "host-b",
+    let masked = |hostname| {
+        named(
+            owned_unit_host(UNIT, "kexec-tools", "masked", VENDOR_SERVICE),
+            hostname,
+        )
+    };
+    let mask_first = merged(masked("host-a"), named(t18_c_local_host(), "host-b"));
+    assert_eq!(
+        change(&mask_first, UNIT).current_state(),
+        UnitState::Enabled
     );
-    let merged = merged(local, masked);
+    assert!(
+        matches!(fragment_of(&mask_first, UNIT), UnitFragment::Local { .. }),
+        "host-b's row"
+    );
+    let local = named(t18_c_local_host(), "host-a");
+    let merged = merged(local, masked("host-b"));
     assert_eq!(change(&merged, UNIT).current_state(), UnitState::Enabled);
     assert!(
         matches!(fragment_of(&merged, UNIT), UnitFragment::Local { .. }),
@@ -3883,25 +3939,26 @@ fn a_mount_unit_with_drop_ins_gets_no_nofail_line() {
 }
 
 /// A merged mask finding beside another host's administrator file for the
-/// same mount unit: one host masked `data.mount`, the other wrote it. The
-/// merged finding is the first host's mask. While the file's config row is
-/// included, the advisory gives no mask recipe, since `systemctl mask`
-/// fails on the occupied path; excluded (the default, as the file is on
-/// one host of two), the recipe is there. Both hosts recorded the unit, so
-/// the advisory says the staged copy may differ from the one it describes.
-/// Through `merge_snapshots`, a refine session and its export.
+/// same mount unit: two hosts masked `data.mount`, the third wrote it. The
+/// merged finding is the mask, the finding most hosts recorded. While the
+/// file's config row is included, the advisory gives no mask recipe, since
+/// `systemctl mask` fails on the occupied path; excluded (the default, as
+/// the file is on one host of three), the recipe is there. Every host
+/// recorded the unit, so the advisory says the staged copy may differ from
+/// the one it describes. Through `merge_snapshots`, a refine session and
+/// its export.
 #[test]
 fn a_merged_mask_finding_beside_a_staged_file_gets_no_mask_recipe() {
     const UNIT: &str = "data.mount";
     let path = etc_path(UNIT);
-    let masked = named(UnitHost::new().unit(UNIT, "masked").mask(UNIT), "host-a");
+    let masked = |hostname| named(UnitHost::new().unit(UNIT, "masked").mask(UNIT), hostname);
     let written = named(
         UnitHost::new()
             .unit(UNIT, "enabled")
             .etc_unit(UNIT, &mount_file("/data", Some("nofail"))),
         "host-b",
     );
-    let merged = merged(masked, written);
+    let merged = merged_hosts(vec![masked("host-a"), written, masked("host-c")]);
     let findings = &merged
         .units
         .as_ref()
@@ -3911,7 +3968,7 @@ fn a_merged_mask_finding_beside_a_staged_file_gets_no_mask_recipe() {
     assert_eq!(
         findings[0].state_change.map(|(state, _)| state),
         Some(UnitState::Masked),
-        "the first host's mask"
+        "the mask most hosts recorded"
     );
 
     let mut session = session(&merged);
@@ -4010,16 +4067,16 @@ fn an_aggregate_shows_a_shared_mount_advisory_once() {
 }
 
 /// A known aggregate limit, pinned as current behavior for the project
-/// owner, not a requirement: two hosts whose administrator's files for one
-/// mount unit differ (`host-a`'s has `nofail`, `host-b`'s has none) merge
-/// to one finding, `host-a`'s whole finding (the two tie, and the tie goes
-/// to the first host by hostname). The advisory describes that finding
-/// whichever config variant is staged, so with `host-b`'s file staged it
-/// still has no line warning that the file lacks `nofail`. The limit
-/// remains; the advisory now discloses it, with a line after its first
-/// saying it describes one host's copy and the copy staged may differ.
-/// Control: with the hostnames swapped, the finding is the host without
-/// `nofail` and the line is there.
+/// owner, not a requirement: hosts whose administrator's files for one
+/// mount unit differ (`host-a`'s and `host-c`'s have `nofail`, `host-b`'s
+/// has none) merge to one finding, the whole finding most hosts recorded.
+/// The advisory describes that finding whichever config variant is
+/// staged, so with `host-b`'s file staged it still has no line warning
+/// that the file lacks `nofail`. The limit remains; the advisory now
+/// discloses it, with a line after its first saying it describes one
+/// host's copy and the copy staged may differ. Control: with the majority
+/// reversed, the finding is the one without `nofail` and the line is
+/// there.
 #[test]
 fn a_merged_mount_finding_describes_one_hosts_file_whatever_variant_is_staged() {
     const UNIT: &str = "srv.mount";
@@ -4034,7 +4091,11 @@ fn a_merged_mount_finding_describes_one_hosts_file_whatever_variant_is_staged() 
     };
     let with_nofail = mount_file("/srv", Some("nofail"));
     let without = mount_file("/srv", None);
-    let fleet = merged(host("host-a", Some("nofail")), host("host-b", None));
+    let fleet = merged_hosts(vec![
+        host("host-a", Some("nofail")),
+        host("host-b", None),
+        host("host-c", Some("nofail")),
+    ]);
     let findings = &fleet
         .units
         .as_ref()
@@ -4044,7 +4105,7 @@ fn a_merged_mount_finding_describes_one_hosts_file_whatever_variant_is_staged() 
     assert_eq!(
         findings[0].nofail,
         Some(true),
-        "host-a's finding: {findings:?}"
+        "the majority's finding: {findings:?}"
     );
     let variants: Vec<String> = fleet
         .config
@@ -4055,7 +4116,7 @@ fn a_merged_mount_finding_describes_one_hosts_file_whatever_variant_is_staged() 
         .filter(|f| f.path == path)
         .map(|f| f.content.clone())
         .collect();
-    assert_eq!(variants.len(), 2, "one config variant per host");
+    assert_eq!(variants.len(), 2, "one config variant per content");
 
     for (selected, has_nofail) in [(&with_nofail, true), (&without, false)] {
         let mut snap = fleet.clone();
@@ -4093,10 +4154,14 @@ fn a_merged_mount_finding_describes_one_hosts_file_whatever_variant_is_staged() 
         );
     }
 
-    // Control: the same two files with the hostnames swapped. The finding
-    // is again the first host's, now the one without `nofail`, and the
+    // Control: the same two files with the majority reversed. The finding
+    // is again the majority's, now the one without `nofail`, and the
     // advisory has the line.
-    let swapped = merged(host("host-a", None), host("host-b", Some("nofail")));
+    let swapped = merged_hosts(vec![
+        host("host-a", None),
+        host("host-b", Some("nofail")),
+        host("host-c", None),
+    ]);
     let containerfile = containerfile_in(&render_export(&swapped));
     assert!(
         advisory_for(&containerfile, UNIT).contains(&NOFAIL_LINE.to_owned()),
@@ -4223,20 +4288,24 @@ fn t15_a_vendor_row_shows_another_rows_unit_file() {
 }
 
 /// On an aggregate, the view shows what the merged export renders: T18
-/// (c)'s pair of hosts, the mask row declined with `MaskPathOccupied`
-/// while the other host's unit file is included. Once it is excluded the
-/// mask follows its package (§ 10.2 rule 5): `kexec-tools` is on one host
-/// of two, so the merge excludes it and the row shows `PackageExcluded`;
-/// with the package included the row is not declined.
+/// (c)'s hosts, the mask row, which the operator includes, declined with
+/// `MaskPathOccupied` while the other host's unit file is included. Once
+/// it is excluded the mask follows its package (§ 10.2 rule 5):
+/// `kexec-tools` is on two hosts of three, so the merge excludes it and
+/// the row shows `PackageExcluded`; with the package included the row is
+/// not declined.
 #[test]
 fn an_aggregate_row_shows_the_merged_exports_reason() {
     const UNIT: &str = "kdump.service";
     let path = etc_path(UNIT);
-    let merged = merged(
+    let masked = |hostname| {
         named(
             owned_unit_host(UNIT, "kexec-tools", "masked", VENDOR_SERVICE),
-            "host-a",
-        ),
+            hostname,
+        )
+    };
+    let merged = merged_hosts(vec![
+        masked("host-a"),
         named(
             UnitHost::new()
                 .unit(UNIT, "enabled")
@@ -4247,11 +4316,14 @@ fn an_aggregate_row_shows_the_merged_exports_reason() {
                 ),
             "host-b",
         ),
-    );
+        masked("host-c"),
+    ]);
     let mut refine = session(&merged);
-    refine
-        .apply(set_include(config_item(&path), true))
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    for item in [unit_item(UNIT), config_item(&path)] {
+        refine
+            .apply(set_include(item, true))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+    }
     assert_eq!(
         declined_in(&refine, UNIT),
         Some(inspectah_refine::projection::DeclinedView {
@@ -14065,7 +14137,8 @@ fn t25_j_a_fleet_aggregate_advises_every_command_with_members() {
 /// § 12: an owner row made by § 7.4's owner check on one host merges as
 /// any state change, and in the aggregate it is the `FleetAggregate`
 /// advisory. Host A: `m.service` at its `enable` preset with `m.socket`
-/// unlinked, so an owner row. Host B: `m.socket` linked, so no owner row.
+/// unlinked, so an owner row. Host B: `m.socket` linked, so no owner row;
+/// its `m.service` at its preset votes `enabled` (spec § 6.4).
 #[test]
 fn an_owner_row_from_one_host_is_a_fleet_advisory() {
     let socket = "[Socket]\nListenStream=/run/m.sock\n\n[Install]\nWantedBy=sockets.target\n";
@@ -14084,13 +14157,17 @@ fn an_owner_row_from_one_host_is_a_fleet_advisory() {
         named(host("disabled"), "host-a"),
         named(host("enabled"), "host-b"),
     );
+    // Host B has `m.service` at its preset, so it votes `enabled` from its
+    // inventory (spec § 6.4): the unit is on both hosts, one state, and
+    // the row is host A's, the only host with a row.
+    let prevalence = change(&fleet, "m.service")
+        .aggregate
+        .clone()
+        .expect("an aggregate row");
     assert_eq!(
-        change(&fleet, "m.service")
-            .aggregate
-            .as_ref()
-            .map(|a| a.count),
-        Some(1),
-        "the owner row is host A's"
+        (prevalence.count, prevalence.payload_hosts),
+        (2, None),
+        "both hosts vote enabled"
     );
     let block = fleet_block("m.service", "enable", "m.socket");
     assert_fleet_advisory(&fleet, "m.service", &block, &[], &collected);

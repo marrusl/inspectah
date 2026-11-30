@@ -2672,7 +2672,7 @@ fn trigger_file(snap: &InspectionSnapshot, trigger: &UnitName) -> UnitName {
 /// the package; a `Local` unit has no owner; `Absent`, reached only by a
 /// mask on a name with no unit file, has no owner either, so its mask is
 /// carried.
-fn needs_its_package(unit: &CarriedUnit) -> bool {
+pub(crate) fn needs_its_package(unit: &CarriedUnit) -> bool {
     match unit {
         CarriedUnit::PackagedStorage(_) => true,
         CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {

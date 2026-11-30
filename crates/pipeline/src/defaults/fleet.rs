@@ -35,6 +35,9 @@ use inspectah_core::types::units::UnitState;
 
 use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
+use crate::render::repoless::InstallRepos;
+use crate::render::unit_plan::{export_installs, needs_its_package};
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 /// Decide a fleet's defaults on the merge's facts, and return the
 /// aggregate snapshot. This is the merge's one conversion to an
@@ -110,7 +113,7 @@ pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
     items.fcontext_rules(&mut snapshot);
     let stages = items.stages;
     context_rules(&mut snapshot, &stages);
-    unit_state_rows(&mut snapshot, &contributions, &stages);
+    unit_state_rows(&mut snapshot, &stages);
     reconciliation(&mut snapshot);
     snapshot
 }
@@ -592,14 +595,31 @@ fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stag
     }
 }
 
-/// Step 8: the unit state rows no earlier step decided. Until the fleet's
-/// unit rule is written (the unit will exist in the image), each takes
-/// host agreement over its hosts' contributions.
-fn unit_state_rows(
-    snapshot: &mut InspectionSnapshot,
-    contributions: &Contributions,
-    stages: &BTreeMap<ItemKey, Stage>,
-) {
+/// Step 8: the unit state rows no earlier step decided (spec § 6.4,
+/// decision 28). A row is included when its unit will exist in the image,
+/// and otherwise excluded with `unit_not_in_image` naming the package.
+///
+/// The unit will not exist only when its file comes from its package (a
+/// `Vendor` unit or a package-owned storage unit, as the unit plan asks:
+/// [`needs_its_package`]), the fleet added that package, and no row of it
+/// is in what the export may install: neither included by steps 6 and 7
+/// nor something an installed package may pull in
+/// ([`export_installs`]'s `possible`). A unit the plan does not tie to
+/// its package (a local or shadowed file, a mask on a name with no file)
+/// and one whose owner no host added, which the base image provides, are
+/// in the image. Reading `possible`, not `certain`, matches the plan,
+/// which omits a unit's commands only outside it.
+fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, Stage>) {
+    let possible = export_installs(
+        snapshot,
+        &InstallRepos::of(snapshot, &VerifiedUploads::new()),
+    )
+    .possible;
+    let mut added: BTreeMap<String, bool> = BTreeMap::new();
+    for pkg in snapshot.rpm.iter().flat_map(|rpm| &rpm.packages_added) {
+        let in_image = possible.contains(&format!("{}.{}", pkg.name, pkg.arch));
+        *added.entry(pkg.name.clone()).or_default() |= in_image;
+    }
     for change in snapshot
         .units
         .iter_mut()
@@ -609,9 +629,22 @@ fn unit_state_rows(
             kind: RowKind::UnitState,
             key: change.identity_key().into_owned(),
         };
-        if stages.get(&item) == Some(&Stage::UnitState) {
-            change.disposition = host_agreement(contributions.of(&item));
+        if stages.get(&item) != Some(&Stage::UnitState) {
+            continue;
         }
+        let missing = needs_its_package(change.unit())
+            .then(|| change.unit().owning_package())
+            .flatten()
+            .filter(|owner| added.get(*owner) == Some(&false));
+        change.disposition = match missing {
+            Some(package) => Disposition::decided(
+                false,
+                Some(DefaultReason::UnitNotInImage {
+                    package: package.to_string(),
+                }),
+            ),
+            None => Disposition::included(),
+        };
     }
 }
 

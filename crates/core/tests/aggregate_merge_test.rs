@@ -3803,10 +3803,11 @@ fn admin_mount_finding(
 
 /// § 12: `mount_findings` merge by unit name, one row per name, its
 /// `aggregate` naming every host that recorded it. Hosts that disagree
-/// about a field keep one host's whole finding, as a state change does:
-/// the value the most hosts recorded, a tie going to the first host by
-/// hostname. A finding on some hosts only is still a row (it has no
-/// include flag to narrow), with its count.
+/// about a field keep one host's whole finding: the value the most hosts
+/// recorded, a tie broken by the finding's hash (spec § 6.8; § 6.4 gives a
+/// mount finding no tie rule of its own), so the same finding wins in
+/// either hostname order. A finding on some hosts only is still a row (it
+/// has no include flag to narrow), with its count.
 #[test]
 fn mount_findings_merge_to_one_row_per_unit_name() {
     use UnitState::{Enabled, Masked};
@@ -3815,29 +3816,43 @@ fn mount_findings_merge_to_one_row_per_unit_name() {
         ..Default::default()
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into()];
-    let result = merge_service_sections(
-        vec![
-            Some(section(vec![
-                admin_mount_finding("srv.mount", Some(Enabled), "/srv", false),
-                admin_mount_finding("data.mount", Some(Enabled), "/data", true),
-                admin_mount_finding("opt.mount", Some(Masked), "/opt", true),
-            ])),
-            Some(section(vec![
-                admin_mount_finding("srv.mount", Some(Enabled), "/srv", true),
-                admin_mount_finding("opt.mount", None, "/opt/x", false),
-            ])),
-            Some(section(vec![admin_mount_finding(
-                "srv.mount",
-                Some(Enabled),
-                "/srv",
-                true,
-            )])),
-        ],
-        3,
-        &hostnames,
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
-    )
-    .unwrap();
+    let masked_opt = || admin_mount_finding("opt.mount", Some(Masked), "/opt", true);
+    let other_opt = || admin_mount_finding("opt.mount", None, "/opt/x", false);
+    let merge = |h1_opt, h2_opt| {
+        merge_service_sections(
+            vec![
+                Some(section(vec![
+                    admin_mount_finding("srv.mount", Some(Enabled), "/srv", false),
+                    admin_mount_finding("data.mount", Some(Enabled), "/data", true),
+                    h1_opt,
+                ])),
+                Some(section(vec![
+                    admin_mount_finding("srv.mount", Some(Enabled), "/srv", true),
+                    h2_opt,
+                ])),
+                Some(section(vec![admin_mount_finding(
+                    "srv.mount",
+                    Some(Enabled),
+                    "/srv",
+                    true,
+                )])),
+            ],
+            3,
+            &hostnames,
+            &inspectah_core::aggregate::merge::ClassPaths::default(),
+        )
+        .unwrap()
+    };
+    let result = merge(masked_opt(), other_opt());
+    let swapped = merge(other_opt(), masked_opt());
+    // The tied opt.mount finding wins by its hash, whichever host has it.
+    let opt = result.mount_findings[1].clone();
+    let mut opt_swapped = swapped.mount_findings[1].clone();
+    assert_eq!(opt.unit.name().as_unit_name().as_str(), "opt.mount");
+    opt_swapped.aggregate = opt.aggregate.clone();
+    assert_eq!(opt, opt_swapped, "the tie does not follow host order");
+    let opt_point = opt.mount_point.clone();
+    let opt_nofail = opt.nofail;
     // Unit name, mount point, nofail, count and hosts of each merged row.
     type Row<'a> = (&'a str, Option<&'a str>, Option<bool>, i32, Vec<String>);
     let rows: Vec<Row<'_>> = result
@@ -3859,11 +3874,12 @@ fn mount_findings_merge_to_one_row_per_unit_name() {
         rows,
         [
             ("data.mount", Some("/data"), Some(true), 1, hosts(&["h1"])),
-            // A tie between h1 and h2: h1's finding, both hosts counted.
+            // A tie between h1 and h2: the finding the hash picks, both
+            // hosts counted.
             (
                 "opt.mount",
-                Some("/opt"),
-                Some(true),
+                opt_point.as_deref(),
+                opt_nofail,
                 2,
                 hosts(&["h1", "h2"])
             ),
@@ -3877,8 +3893,13 @@ fn mount_findings_merge_to_one_row_per_unit_name() {
             ),
         ]
     );
-    let opt = &result.mount_findings[1];
-    assert_eq!(opt.state_change, Some((Masked, None)), "h1's whole finding");
+    assert!(
+        [masked_opt(), other_opt()]
+            .iter()
+            .any(|f| (&f.mount_point, f.nofail, f.state_change)
+                == (&opt.mount_point, opt.nofail, opt.state_change)),
+        "one host's whole finding: {opt:?}"
+    );
     assert!(
         result
             .mount_findings
