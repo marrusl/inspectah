@@ -18,6 +18,7 @@ pub use types::{
 
 use std::collections::{HashMap, HashSet};
 
+use inspectah_core::defaults::tables::is_platform_plumbing;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
 use inspectah_core::types::redaction::RedactionState;
@@ -120,10 +121,6 @@ fn is_os_default_sensitive(path: &str) -> bool {
         || OS_DEFAULT_SENSITIVE_EXACT.contains(&path)
 }
 
-/// Boot-chain packages that conflict with bootc's bootloader management.
-/// These are unconditionally excluded and locked.
-const PLATFORM_PLUMBING_PREFIXES: &[&str] = &["grub2-", "grubby", "shim-", "efibootmgr"];
-
 /// High-confidence installer noise that would never be intentionally
 /// selected via group-install or kickstart.
 const INSTALLER_NOISE_PATTERNS: &[&str] = &[
@@ -146,12 +143,6 @@ const INSTALLER_NOISE_PATTERNS: &[&str] = &[
 /// Packages that can promote on config-modified signal alone
 /// (no service signal required).
 const CONFIG_ONLY_PROMOTION: &[&str] = &["sudo", "logrotate", "chrony", "sssd", "pam"];
-
-fn is_platform_plumbing(name: &str) -> bool {
-    PLATFORM_PLUMBING_PREFIXES
-        .iter()
-        .any(|p| name.starts_with(p) || name == *p)
-}
 
 fn is_installer_noise(name: &str) -> bool {
     INSTALLER_NOISE_PATTERNS.iter().any(|pattern| {

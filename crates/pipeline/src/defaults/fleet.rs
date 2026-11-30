@@ -16,7 +16,7 @@ use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, I
 use inspectah_core::aggregate::{MergedFacts, MergedRows};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
-    AnacondaClass, Candidate, ConfigFacts, PackageFacts, RepoFileFacts, UnitFacts,
+    Candidate, ConfigFacts, PackageFacts, RepoFileFacts, UnitFacts, fleet_installer_platform,
     incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, not_needed,
     unknown_provenance,
 };
@@ -31,7 +31,6 @@ use inspectah_core::types::units::UnitState;
 
 use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
-use crate::classify::classify_packages;
 
 /// The fewest hosts at which § 6.2's per-host content rule applies: with
 /// two, a path held one way on each host is a tie, not per-host content.
@@ -283,9 +282,10 @@ fn host_agreement(contributions: &[HostContribution]) -> Disposition {
 /// Step 3's locks on the generic lists, by item, judged on each item's
 /// key and its rows' payloads, never read from a host's own lock:
 /// `incompatible_service` on a state row whose state enables the unit,
-/// `inspectah_own_repo` by path, and `installer_platform` on a package the
-/// anaconda classifier classes as platform plumbing over the merged
-/// packages. An incompatible unit's enabled inventory entries are removed,
+/// `inspectah_own_repo` by path, and `installer_platform` on a package
+/// any host installed with the anaconda installer and whose name is
+/// platform plumbing, read from every host's row through the merge's
+/// count, whichever payload won. An incompatible unit's enabled inventory entries are removed,
 /// as `decide_host` removes them, so it never counts as enabled when the
 /// packages are decided.
 fn fleet_locks(snapshot: &mut InspectionSnapshot) -> BTreeMap<ItemKey, LockReason> {
@@ -303,13 +303,14 @@ fn fleet_locks(snapshot: &mut InspectionSnapshot) -> BTreeMap<ItemKey, LockReaso
                 inspectah_own_repo_file(&RepoFileFacts { path: &file.path }),
             );
         }
-        for (pkg, classified) in rpm.packages_added.iter().zip(classify_packages(snapshot)) {
-            let platform =
-                classified.tag.primary_reason.anaconda_class() == Some(AnacondaClass::Platform);
+        for pkg in &rpm.packages_added {
             lock(
                 RowKind::Package,
                 pkg.identity_key().into_owned(),
-                platform.then_some(Candidate::Lock(LockReason::InstallerPlatform)),
+                fleet_installer_platform(
+                    &pkg.name,
+                    pkg.aggregate.as_ref().map_or(0, |a| a.anaconda_on),
+                ),
             );
         }
     }

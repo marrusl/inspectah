@@ -54,11 +54,22 @@ pub struct AggregatePrevalence {
     /// on every other kind, and on a package until the merge records it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explicit_on: Option<u32>,
+    /// For a package, the number of hosts that installed it with the
+    /// anaconda installer (`source_repo` `anaconda`), whichever host's
+    /// payload the merge kept. The `installer_platform` lock reads it
+    /// (spec § 4.6 step 3). Zero on every other kind.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub anaconda_on: u32,
     /// The hosts that excluded the item, untouched, by a host-fact rule or
     /// as a runtime updater, grouped by that reason in the order the
     /// reasons were first seen in host order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<ReasonHosts>,
+}
+
+/// Serde helper: skip a zero count.
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// The hosts that gave one exclusion reason for a fleet item.

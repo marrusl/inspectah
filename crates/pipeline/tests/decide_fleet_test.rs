@@ -2325,3 +2325,86 @@ fn informational_kinds_keep_their_display_advisories() {
         );
     }
 }
+
+/// `grub2-tools` on three hosts: two installed it from a repo, one from
+/// the anaconda installer, which classes it as platform plumbing.
+fn platform_fleet() -> InspectionSnapshot {
+    use inspectah_core::defaults::reasons::LockReason;
+    let grub = |source: &str, disposition: Disposition| {
+        vec![PackageEntry {
+            source_repo: source.into(),
+            ..pkg_row("grub2-tools", disposition, false)
+        }]
+    };
+    packages_fleet(&[
+        ("a", grub("baseos", Disposition::included())),
+        ("b", grub("baseos", Disposition::included())),
+        (
+            "c",
+            grub(
+                "anaconda",
+                Disposition::Locked {
+                    reason: LockReason::InstallerPlatform,
+                },
+            ),
+        ),
+    ])
+}
+
+/// § 4.6 step 3: `installer_platform` locks a package an anaconda host
+/// classed as platform plumbing, whichever host's payload won the merge.
+/// Two hosts with a repo payload and one with the anaconda payload still
+/// lock it, and the fleet passes the lock check.
+#[test]
+fn a_platform_package_locks_whichever_payload_wins() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_pipeline::defaults::check_locks;
+    let fleet = platform_fleet();
+    let pkg = &fleet.rpm.as_ref().unwrap().packages_added[0];
+    assert_eq!(pkg.source_repo, "baseos", "the repo payload wins: {pkg:#?}");
+    assert_eq!(
+        pkg.disposition,
+        Disposition::Locked {
+            reason: LockReason::InstallerPlatform
+        }
+    );
+    assert_eq!(check_locks(&fleet), Ok(()));
+}
+
+/// The lock check reads a fleet's package locks against the hosts'
+/// platform facts the merge kept: a missing lock and a lock no host's
+/// fact gives are each refused.
+#[test]
+fn the_lock_check_reads_fleet_package_locks() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_pipeline::defaults::{LockViolation, LockedRow, check_locks};
+    let grub = || LockedRow::Package {
+        name: "grub2-tools".into(),
+        arch: "x86_64".into(),
+    };
+
+    let mut missing = platform_fleet();
+    missing.rpm.as_mut().unwrap().packages_added[0].disposition = Disposition::included();
+    assert_eq!(
+        check_locks(&missing),
+        Err(LockViolation::NotLocked { item: grub() }),
+        "missing lock"
+    );
+
+    let no_anaconda = || {
+        vec![PackageEntry {
+            source_repo: "baseos".into(),
+            ..pkg_row("grub2-tools", Disposition::included(), false)
+        }]
+    };
+    let mut wrong = packages_fleet(&[("a", no_anaconda()), ("b", no_anaconda())]);
+    assert_eq!(check_locks(&wrong), Ok(()));
+    wrong.rpm.as_mut().unwrap().packages_added[0].disposition = Disposition::Locked {
+        reason: LockReason::InstallerPlatform,
+    };
+    assert_eq!(
+        check_locks(&wrong),
+        Err(LockViolation::LockedWithoutRule { item: grub() }),
+        "wrong lock"
+    );
+}

@@ -10,8 +10,8 @@ use std::collections::HashSet;
 
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::defaults::rules::{
-    AnacondaClass, Candidate, ConfigFacts, RepoFileFacts, UnitFacts, incompatible_service,
-    inspectah_own_repo_config, inspectah_own_repo_file,
+    AnacondaClass, Candidate, ConfigFacts, RepoFileFacts, UnitFacts, fleet_installer_platform,
+    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -83,9 +83,10 @@ pub enum LockViolation {
 /// does not apply to it. A locked row anywhere else is
 /// `LockedWithoutRule`, since no rule locks one there.
 ///
-/// On a fleet snapshot the anaconda platform rule is not checked: refine
-/// still writes a fleet's package defaults after it loads the snapshot,
-/// from the merged classification, until the fleet pass decides them.
+/// On a fleet snapshot the anaconda platform rule reads the merge's count
+/// of hosts that installed the package with the installer
+/// (`AggregatePrevalence::anaconda_on`), as the fleet pass does, not the
+/// classification of whichever payload won the merge.
 /// The fleet's path-wide and machine-identity locks are not written yet,
 /// so [`LockViolation::MixedLockAtPath`] and
 /// [`LockViolation::IdentityVariantsUnlocked`] are not yet checked.
@@ -96,24 +97,36 @@ pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
     let fleet = snapshot.aggregate_meta.is_some();
 
     if let Some(rpm) = snapshot.rpm.as_ref() {
-        // Covered on a fleet too, where the rule is not checked, so the
-        // walk below does not take a fleet's package lock as one no rule
-        // gives.
         covered.extend((0..rpm.packages_added.len()).map(|i| format!("/rpm/packages_added/{i}")));
-        if !fleet {
-            for (pkg, classified) in rpm.packages_added.iter().zip(classify_packages(snapshot)) {
-                let lock = (classified.tag.primary_reason.anaconda_class()
-                    == Some(AnacondaClass::Platform))
-                .then_some(LockReason::InstallerPlatform);
-                judge(
-                    &pkg.disposition,
-                    lock,
-                    LockedRow::Package {
-                        name: pkg.name.clone(),
-                        arch: pkg.arch.clone(),
-                    },
-                )?;
-            }
+        let package_locks: Vec<Option<LockReason>> = if fleet {
+            rpm.packages_added
+                .iter()
+                .map(|pkg| {
+                    lock_of(fleet_installer_platform(
+                        &pkg.name,
+                        pkg.aggregate.as_ref().map_or(0, |a| a.anaconda_on),
+                    ))
+                })
+                .collect()
+        } else {
+            classify_packages(snapshot)
+                .iter()
+                .map(|classified| {
+                    (classified.tag.primary_reason.anaconda_class()
+                        == Some(AnacondaClass::Platform))
+                    .then_some(LockReason::InstallerPlatform)
+                })
+                .collect()
+        };
+        for (pkg, lock) in rpm.packages_added.iter().zip(package_locks) {
+            judge(
+                &pkg.disposition,
+                lock,
+                LockedRow::Package {
+                    name: pkg.name.clone(),
+                    arch: pkg.arch.clone(),
+                },
+            )?;
         }
         for (i, file) in rpm.repo_files.iter().enumerate() {
             covered.insert(format!("/rpm/repo_files/{i}"));
@@ -261,23 +274,21 @@ mod tests {
         }
     }
 
-    /// The package rule is checked on a single host only: a fleet's
-    /// package locks are refine's fleet normalizer's until the fleet pass.
+    /// The package rule is checked on a single host and on a fleet: a
+    /// lock on a package no rule locks is refused on both.
     #[test]
-    fn a_fleet_package_lock_is_not_checked() {
+    fn a_package_lock_no_rule_gives_is_refused() {
         let lock = Disposition::Locked {
             reason: LockReason::InstallerPlatform,
         };
-        assert_eq!(
-            check_locks(&with_package(lock.clone(), false)),
-            Err(LockViolation::LockedWithoutRule {
-                item: LockedRow::Package {
-                    name: "tool".into(),
-                    arch: "x86_64".into(),
-                },
-            })
-        );
-        assert_eq!(check_locks(&with_package(lock, true)), Ok(()));
+        let refused = Err(LockViolation::LockedWithoutRule {
+            item: LockedRow::Package {
+                name: "tool".into(),
+                arch: "x86_64".into(),
+            },
+        });
+        assert_eq!(check_locks(&with_package(lock.clone(), false)), refused);
+        assert_eq!(check_locks(&with_package(lock, true)), refused);
         assert_eq!(
             check_locks(&with_package(Disposition::included(), false)),
             Ok(())

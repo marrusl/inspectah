@@ -10,7 +10,7 @@
 //! to one kind of row.
 
 use crate::defaults::reasons::{DefaultReason, LockReason, NeedsReviewCause, OwnerHold};
-use crate::defaults::tables::{is_incompatible_service, is_runtime_updater};
+use crate::defaults::tables::{is_incompatible_service, is_platform_plumbing, is_runtime_updater};
 use crate::machine_state::{RuleTarget, classify_path};
 use crate::repo_ownership::is_inspectah_own_repo_path;
 use crate::types::Disposition;
@@ -384,6 +384,19 @@ pub fn decide_language_env(f: &LanguageEnvFacts) -> Disposition {
     resolve(low_confidence(f))
 }
 
+// ---------------------------------------------------------------------------
+// Fleet-only rules (spec § 4.6), read on the merged data
+// ---------------------------------------------------------------------------
+
+/// A fleet package is locked `installer_platform` when any host installed
+/// it with the anaconda installer (`anaconda_on`, the merge's count of
+/// those hosts) and its name is boot-chain plumbing, whichever host's
+/// payload won the merge (§ 4.6 step 3).
+pub fn fleet_installer_platform(name: &str, anaconda_on: u32) -> Option<Candidate> {
+    (anaconda_on > 0 && is_platform_plumbing(name))
+        .then_some(Candidate::Lock(LockReason::InstallerPlatform))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +408,25 @@ mod tests {
 
     fn excluded(r: DefaultReason) -> Disposition {
         Disposition::decided(false, Some(r))
+    }
+
+    /// A fleet package is locked when any host installed it with anaconda
+    /// and its name is platform plumbing, and only then.
+    #[test]
+    fn fleet_installer_platform_reads_the_hosts_count() {
+        let lock = Some(Candidate::Lock(LockReason::InstallerPlatform));
+        for (name, anaconda_on, expected) in [
+            ("grub2-tools", 1, lock.clone()),
+            ("grub2-tools", 3, lock),
+            ("grub2-tools", 0, None),
+            ("httpd", 2, None),
+        ] {
+            assert_eq!(
+                fleet_installer_platform(name, anaconda_on),
+                expected,
+                "{name} on {anaconda_on}"
+            );
+        }
     }
 
     /// A lock beats a `warn` reason, which beats table order; with none

@@ -1679,6 +1679,29 @@ where
         .and_then(|s| extractor(s).clone())
 }
 
+/// Records on each merged package how many hosts installed it with the
+/// anaconda installer, read from every host's row, so the
+/// `installer_platform` lock does not depend on which host's payload the
+/// merge kept (spec § 4.6 step 3).
+fn record_anaconda_hosts(merged: &mut [PackageEntry], sections: &[Option<RpmSection>]) {
+    let mut on: HashMap<String, BTreeSet<usize>> = HashMap::new();
+    for (idx, section) in sections.iter().enumerate() {
+        for pkg in section.iter().flat_map(|s| &s.packages_added) {
+            if pkg.source_repo == crate::defaults::tables::ANACONDA_SOURCE_REPO {
+                on.entry(pkg.identity_key().into_owned())
+                    .or_default()
+                    .insert(idx);
+            }
+        }
+    }
+    for pkg in merged {
+        let hosts = on.get(pkg.identity_key().as_ref()).map_or(0, BTreeSet::len);
+        if let Some(prevalence) = pkg.aggregate.as_mut() {
+            prevalence.anaconda_on = u32::try_from(hosts).unwrap_or(u32::MAX);
+        }
+    }
+}
+
 /// Merge RPM sections from multiple hosts.
 ///
 /// `baseline_host_idx` identifies which sorted host's baseline-bearing fields
@@ -1699,12 +1722,13 @@ pub fn merge_rpm_sections(
         return None;
     }
 
-    let packages_added = merge_items(
+    let mut packages_added = merge_items(
         collect_items(&sections, |s| &s.packages_added),
         total_hosts,
         hostnames,
         class,
     );
+    record_anaconda_hosts(&mut packages_added, &sections);
     let base_image_only = merge_items(
         collect_items(&sections, |s| &s.base_image_only),
         total_hosts,

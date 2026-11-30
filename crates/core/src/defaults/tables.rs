@@ -1,6 +1,7 @@
 //! The name lists the defaults read: the services incompatible with an
-//! image-based host and the runtime package updaters. Each is keyed on a
-//! unit name alone, so every host gives a unit the same answer.
+//! image-based host, the runtime package updaters and the boot-chain
+//! packages the anaconda installer lays down. Each is keyed on a name
+//! alone, so every host gives a name the same answer.
 
 /// A systemd service known to be incompatible with immutable /usr.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +55,22 @@ pub fn is_runtime_updater(unit: &str) -> bool {
 /// Whether `unit` is on [`INCOMPATIBLE_SERVICES`].
 pub fn is_incompatible_service(unit: &str) -> bool {
     INCOMPATIBLE_SERVICES.iter().any(|e| e.unit == unit)
+}
+
+/// The `source_repo` a package installed by the anaconda installer
+/// records.
+pub const ANACONDA_SOURCE_REPO: &str = "anaconda";
+
+/// Boot-chain packages that conflict with bootc's bootloader management.
+/// Installed by anaconda, they are platform plumbing: locked.
+const PLATFORM_PLUMBING_PREFIXES: &[&str] = &["grub2-", "grubby", "shim-", "efibootmgr"];
+
+/// Whether package `name` is boot-chain plumbing
+/// ([`PLATFORM_PLUMBING_PREFIXES`]).
+pub fn is_platform_plumbing(name: &str) -> bool {
+    PLATFORM_PLUMBING_PREFIXES
+        .iter()
+        .any(|p| name.starts_with(p) || name == *p)
 }
 
 #[cfg(test)]
