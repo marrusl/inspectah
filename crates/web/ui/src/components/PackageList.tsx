@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Label } from "@patternfly/react-core";
 import { UploadIcon } from "@patternfly/react-icons";
 import { SortHeader } from "./SortHeader";
-import { ExcludedZone } from "./ExcludedZone";
+import { ExcludedZone, type ExcludedPackage } from "./ExcludedZone";
 import { GroupRow } from "./GroupRow";
 import { RepoConflictPopover } from "./aggregate/RepoConflictPopover";
 import { PrevalenceBadge } from "./PrevalenceBadge";
@@ -105,8 +105,13 @@ const repoStyles: Record<string, React.CSSProperties> = {
     textUnderlineOffset: "3px",
   },
   third_party: {
-    color: "var(--pf-t--global--color--status--warning--default)",
+    // The text takes the regular text token and the warning colour goes to
+    // the underline: no PatternFly warning token holds 4.5:1 as text on the
+    // light background (the status colour reads 1.51:1, and the light
+    // theme's warning text token is the same yellow family).
+    color: "var(--pf-t--global--text--color--regular)",
     textDecoration: "underline",
+    textDecorationColor: "var(--pf-t--global--color--status--warning--default)",
     textDecorationStyle: "solid" as const,
     textUnderlineOffset: "3px",
   },
@@ -200,13 +205,15 @@ export function PackageList({
   // Split packages: included vs excluded
   const { includedPackages, excludedPackages } = useMemo(() => {
     const included: PackageListPackage[] = [];
-    const excluded: { name: string; repo: string; include: boolean }[] = [];
+    const excluded: ExcludedPackage[] = [];
     for (const pkg of packages) {
       if (disabledRepos.has(pkg.source_repo)) {
         excluded.push({
           name: pkg.name,
           repo: pkg.source_repo,
-          include: isIncluded(pkg.disposition),
+          disposition: pkg.disposition,
+          level: pkg.level,
+          advisories: pkg.advisories,
         });
       } else {
         included.push(pkg);
@@ -546,12 +553,10 @@ export function PackageList({
       </div>
 
       <ExcludedZone
+        mode={mode}
         packages={excludedPackages}
         hasEverToggled={hasEverToggled}
-        onToggle={(name) => {
-          const pkg = excludedPackages.find((p) => p.name === name);
-          if (pkg) onToggle(name, !pkg.include, false);
-        }}
+        onToggle={onToggle}
         pendingKeys={pendingKeys}
         rpmRowStates={rpmRowStates}
         onUploadClick={onUploadClick}

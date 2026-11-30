@@ -165,12 +165,9 @@ test.describe("Accessibility: the disposition control", () => {
     await expect(row.getByTestId("disposition-reason-label")).toHaveText(
       "Unknown provenance",
     );
-    // Scoped to the row's left column, which holds the control: the row's
-    // third-party repo text fails colour contrast on main as well, apart
-    // from this control.
-    await expectControlClean(page, [
-      '[data-testid="package-row-localtool.x86_64"] > [data-testid="left-column"]',
-    ]);
+    // The whole row: its control and its third-party repo text, whose
+    // colour is the status text token so it holds 4.5:1.
+    await expectControlClean(page, ['[data-testid="package-row-localtool.x86_64"]']);
 
     await row.getByRole("checkbox", { name: "localtool.x86_64" }).click();
     const dialog = page.getByRole("dialog", {

@@ -1,18 +1,36 @@
 import { useState } from "react";
 import { Button } from "@patternfly/react-core";
 import { UploadIcon } from "@patternfly/react-icons";
-import type { RpmUploadRowState } from "../api/types";
+import type {
+  CarryAdvisory,
+  Disposition,
+  OverrideLevel,
+  RpmUploadRowState,
+} from "../api/types";
+import { isIncluded } from "../api/disposition";
+import { DispositionControl } from "./DispositionControl";
+import { packageWarnConfirmation } from "./packageConfirmation";
 
 export interface ExcludedPackage {
+  /** `name.arch`. */
   name: string;
   repo: string;
-  include: boolean;
+  /** The row's decision fields, as the server sends them (spec § 9.2). */
+  disposition: Disposition;
+  level: OverrideLevel;
+  advisories: CarryAdvisory[];
 }
 
 export interface ExcludedZoneProps {
+  /** A single host's rows get the shared control; the fleet's a plain switch. */
+  mode: "single" | "aggregate";
   packages: ExcludedPackage[];
   hasEverToggled: boolean;
-  onToggle: (name: string) => void;
+  /**
+   * A package's include changed. `acknowledged` is true only from the
+   * `warn` confirmation.
+   */
+  onToggle: (name: string, include: boolean, acknowledged: boolean) => void;
   /** Packages (by name) whose toggle request is in flight. */
   pendingKeys?: ReadonlySet<string>;
   /** Per-package RPM upload row state, mirroring PackageRow's upload gate. */
@@ -24,6 +42,7 @@ export interface ExcludedZoneProps {
 const COLLAPSE_THRESHOLD = 50;
 
 export function ExcludedZone({
+  mode,
   packages,
   hasEverToggled,
   onToggle,
@@ -107,6 +126,8 @@ export function ExcludedZone({
       >
         {packages.map((pkg) => {
           const isBlocked = rpmRowStates?.[pkg.name] === "needs_upload";
+          const included = isIncluded(pkg.disposition);
+          const pending = pendingKeys?.has(pkg.name) ?? false;
           // A <label> implicitly associates with a labelable descendant.
           // That's the point for the checkbox branch (clicking the name
           // toggles it), but `button` is also labelable, so wrapping the
@@ -119,6 +140,9 @@ export function ExcludedZone({
               key={`${pkg.repo}/${pkg.name}`}
               style={{
                 display: "inline-flex",
+                // The shared control's notes take a line of their own.
+                flexWrap: "wrap",
+                maxWidth: "100%",
                 alignItems: "center",
                 gap: "var(--pf-t--global--spacer--xs)",
               }}
@@ -133,19 +157,33 @@ export function ExcludedZone({
                   }}
                   icon={<UploadIcon />}
                 />
+              ) : mode === "single" ? (
+                <DispositionControl
+                  disposition={pkg.disposition}
+                  level={pkg.level}
+                  advisories={pkg.advisories}
+                  label={pkg.name}
+                  pending={pending}
+                  onChange={(include, acknowledged) =>
+                    onToggle(pkg.name, include, acknowledged)
+                  }
+                  confirmation={packageWarnConfirmation(pkg.name)}
+                />
               ) : (
+                // The fleet list keeps its plain switch until the aggregate
+                // row sends its own disposition (convergence spec § 9.3).
                 <input
                   type="checkbox"
                   role="checkbox"
-                  checked={pkg.include}
+                  checked={included}
                   aria-label={pkg.name}
-                  disabled={pendingKeys?.has(pkg.name)}
-                  onChange={() => onToggle(pkg.name)}
+                  disabled={pending}
+                  onChange={() => onToggle(pkg.name, !included, false)}
                 />
               )}
               <span
                 style={{
-                  textDecoration: pkg.include ? "none" : "line-through",
+                  textDecoration: included ? "none" : "line-through",
                   color: "var(--pf-t--global--text--color--subtle)",
                   fontSize: "var(--pf-t--global--font--size--body--sm)",
                 }}

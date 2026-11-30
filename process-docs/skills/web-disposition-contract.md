@@ -48,7 +48,8 @@ reason shows as its catalog label and sentence, a locked row's lock reason
 as its sentence, and the advisory list, headed "Advisories", holds an
 informational row's stored advisory (label and stored rationale) and then
 each carry advisory (label and catalog sentence). The single-host
-consumers are `DecisionItem`, the single-host `PackageList` rows, the unit
+consumers are `DecisionItem`, the single-host `PackageList` rows (an
+excluded repository's rows in `ExcludedZone` included), the unit
 state rows (`ServiceSection`, from `unitRowPresentation`, which hands the
 control no advisory on a declined or locked row), `MachineStateGroup` and
 `ContextItem`'s advisory list. Drop-in, default-target and the other

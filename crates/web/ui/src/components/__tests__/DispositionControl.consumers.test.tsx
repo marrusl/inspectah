@@ -127,6 +127,64 @@ describe("PackageList renders the shared control on single-host rows", () => {
   });
 });
 
+describe("PackageList renders the shared control on an excluded repository's rows", () => {
+  /**
+   * The recorded `vendor` repository, switched off with its packages: the
+   * fields a full exclude changes, and nothing else.
+   */
+  function excludedVendor() {
+    const repo = recordedView("row-families").repo_groups.find((r) => r.section_id === "vendor");
+    if (!repo) throw new Error("row-families has no vendor repo");
+    return { ...repo, kept: false, control: "full" as const };
+  }
+
+  function renderExcluded(onToggle = vi.fn()) {
+    const pkg = recordedPackage(LOCALTOOL);
+    const listed: PackageListPackage = {
+      name: `${pkg.entry.name}.${pkg.entry.arch}`,
+      source_repo: pkg.entry.source_repo,
+      disposition: pkg.entry.disposition,
+      level: pkg.level,
+      advisories: pkg.advisories,
+    };
+    const user = userEvent.setup();
+    render(
+      <PackageList
+        mode="single"
+        packages={[listed]}
+        repoGroups={[excludedVendor()]}
+        onToggle={onToggle}
+        onRepoToggle={vi.fn()}
+      />,
+    );
+    const zone = screen.getByTestId("excluded-zone");
+    return { user, onToggle, zone, name: listed.name };
+  }
+
+  it("shows the row's reason and sends nothing when the warn confirmation is cancelled", async () => {
+    const { user, onToggle, zone, name } = renderExcluded();
+    const control = within(zone).getByTestId("disposition-control");
+    expect(control).toHaveAttribute("data-level", "warn");
+    expect(within(control).getByTestId("disposition-reason")).toHaveTextContent(
+      catalogSentence({ kind: "unknown_provenance" }),
+    );
+    await user.click(within(zone).getByRole("checkbox", { name }));
+    const dialog = screen.getByRole("dialog", { name: "Include a package with no repo source?" });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it("sends the acknowledgement from the warn confirmation", async () => {
+    const { user, onToggle, zone, name } = renderExcluded();
+    await user.click(within(zone).getByRole("checkbox", { name }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Include in image" }),
+    );
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onToggle).toHaveBeenCalledWith(name, true, true);
+  });
+});
+
 describe("the unit rows render the shared control", () => {
   it("draws the recorded included unit's switch and the locked unit's lock", () => {
     const view = recordedView("row-families");

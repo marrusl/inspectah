@@ -355,7 +355,7 @@ describe("PackageList", () => {
     });
   });
 
-  it("renders third-party repo with amber text and solid underline", () => {
+  it("renders third-party repo text with an amber solid underline, the text itself at full contrast", () => {
     const pkgs = [makePkg("nginx", "epel")];
     render(
       <PackageList
@@ -369,7 +369,8 @@ describe("PackageList", () => {
     const row = screen.getByTestId("package-row-nginx");
     const repoText = within(row).getByTestId("repo-text");
     expect(repoText).toHaveStyle({
-      color: "var(--pf-t--global--color--status--warning--default)",
+      color: "var(--pf-t--global--text--color--regular)",
+      textDecorationColor: "var(--pf-t--global--color--status--warning--default)",
       textDecorationStyle: "solid",
     });
   });
