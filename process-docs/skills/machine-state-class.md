@@ -539,6 +539,12 @@ credential, return `RefineError::NotCarriable` (422, `not carried:`).
 generic idempotency shortcut, which would answer 200. The HTTP contract is
 pinned in `crates/web/tests/machine_state_api_test.rs`.
 
+A row that holds content sends its `disposition` (decided, with its
+`machine_state` reason) and its `advisories`, and its `override` is that
+disposition's level; a withheld row sends neither and is `never`
+([web-disposition-contract](web-disposition-contract.md)). The UI reads
+whether a row is in the image through `rowIncluded`.
+
 The UI (`MachineStateGroup.tsx`) takes a row's control from `override`
 alone, never from its path, member or reason: `never` shows the text
 "Not carried" and no control, `plain` an Include button, `warn` an

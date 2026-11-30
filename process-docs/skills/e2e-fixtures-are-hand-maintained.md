@@ -1,6 +1,6 @@
 ---
 name: e2e-fixtures-are-hand-maintained
-description: The Playwright e2e fixtures under crates/web/ui/e2e/fixtures/ are hand-written JSON, not generated from the server's real DTOs, so they cannot drift-detect a server change — and `npm run test:e2e` can report green while its real-server coverage silently skips.
+description: The Playwright e2e fixtures under crates/web/ui/e2e/fixtures/ are hand-written JSON, not generated from the server's real DTOs, so only their layout is held to the server types (`fixture_round_trip_test`), and `npm run test:e2e` can report green while its real-server coverage silently skips.
 ---
 
 # The e2e Fixtures Are Not Contract Tests
@@ -10,8 +10,14 @@ The JSON files under `crates/web/ui/e2e/fixtures/` (`single-host/`,
 `manifest.json`) are hand-maintained JSON that `e2e/helpers/mock-api.ts`
 serves back through `page.route()` in place of a real refine server. Nothing
 generates them from `build_web_sections`, `build_web_view`, or any other
-real adapter output, and nothing deserializes them into the Rust
-response types before trusting them.
+real adapter output. Since the single-host DTO convergence, the ones
+`manifest.json` types as `ViewResponse` or `ContextSections` are held to
+the Rust response types: `crates/web/tests/fixture_round_trip_test.rs`
+deserializes each into its type, serializes it again and compares, so a
+missing always-sent field or a retired one fails there (see
+[web-disposition-contract](web-disposition-contract.md)). That proves
+the layout, not the content: a hand-written row can still describe a host
+no scan produces.
 
 **Treat them as test doubles you must update by hand whenever a DTO
 changes, not as proof the DTO matches what ships.** They have already
@@ -48,6 +54,23 @@ drifted in two independent ways:
    now carry `{ "kind": "decided", "include": ..., "edited": false }`, the form
    `contract_snapshots__contract_view.snap` shows; the group fixtures
    carry the full `GroupInfo` field set from `grouped_view.snap`.
+4. **A hand-written triage tag read as a bucket it did not say.** The
+   view fixtures wrote a single-host triage as `{"mode": "single_host",
+   "baseline": "<bucket>"}`. The server writes the bucket as the key,
+   `{"mode": "single_host", "<bucket>": null}`, and `extractTriageBucket`
+   reads the key, so every such row showed as baseline. The specs were
+   written against that, so the round-trip conversion kept the bucket
+   the UI showed, `{"baseline": null}`, not the one the value named.
+
+**Rewriting a fixture after a DTO change.** A fixture in a retired layout
+does not deserialize, so convert the changed fields by script first (the
+single-host DTO change mapped `include` and `locked` to `disposition`,
+`level` and `advisories`, and a unit row's old note text to its typed
+advisory). Then `UPDATE_ROUND_TRIP_FIXTURES=1 cargo test -p inspectah-web
+--test integration fixture_round_trip_test::` writes each fixture as its
+type serializes it, with every always-sent field filled in and keys in
+sorted order; restore the hand-written key order afterwards if the diff
+should show only the change, and read it.
 
 **A fixture edit changes a Rust snapshot.**
 `crates/web/tests/fixture_structure_test.rs` snapshots several of these
@@ -60,7 +83,8 @@ fixture edit, run the test yourself first and review the snapshot diff:
 cargo test -p inspectah-web --test integration fixture_structure_test::
 ```
 
-**A new always-present view key goes into every view fixture.** The
+**A new always-present view key goes into every view fixture.** `fixture_round_trip_test`
+refuses a view fixture without it. The
 single-host view fixtures (`single-host/view*.json`,
 `post-responses/*/success.json` and `sequences/**`) carry every key
 `ViewResponse` always serializes, `manual_links` and

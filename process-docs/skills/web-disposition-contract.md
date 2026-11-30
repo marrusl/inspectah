@@ -1,6 +1,6 @@
 ---
 name: web-disposition-contract
-description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool — the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/advisory.
+description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool, and every single-host row DTO sends `disposition`, `level` and `advisories` in place of `include`, `locked` and `attention_reason`; the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/advisory.
 ---
 
 # Finding Dispositions Across the Web API
@@ -33,8 +33,9 @@ TypeScript type is a discriminated union (`Disposition` in
 - `advisoryOf(d)` — the advisory an informational row carries
 
 `DecisionItem` reads a row's lock from `disposition.kind === "locked"`:
-core rows no longer carry a `locked` field. The hand-built DTOs below
-still send `locked`, set from the `Locked` variant.
+no single-host row carries a `locked` field. A locked row's words are its
+`LockReason`'s catalog label (`lockLabelOf` in `api/disposition.ts`),
+never a slug.
 
 Never read `.include` directly and never fall back to `?? true`. That
 fallback is what shipped advisories to the browser as items the user had
@@ -87,10 +88,14 @@ pub struct ContextItem {
 }
 ```
 
-`decision` (`item_id: ItemId`, `include: bool`, `locked: bool`) is
-present when the row is the place a `SetInclude` op targets; `advisory`
-(`advisory_type`, `rationale`) is present when the row states something
-the export reports and nobody decides. Both are
+`decision` (`item_id: ItemId`, `disposition`, `level`: the disposition and
+`Disposition::level(false)` of the row it governs) is present when the
+row is the place a `SetInclude` op targets; `advisory` (`advisory_type`,
+`rationale`) is present when the row states something the export reports
+and nobody decides. The TypeScript `ContextItem` carries both, and
+`ContextItem.tsx` renders the advisory as an "Advisory: <catalog label>"
+label with the stored rationale beside it
+(`context-item-advisory-<id>`). Both are
 `#[serde(skip_serializing_if = "Option::is_none")]`, so a plain
 reference row carrying neither serializes byte-identically to the
 pre-phase-0 shape — this is the only byte-identity guarantee the
@@ -98,9 +103,8 @@ design makes.
 
 `adapter::context_decision()` is the single place that fills `decision`:
 it returns `Some` for a decided row that is not a machine-state row and
-for a locked one (`include: false`, `locked: true`), and `None` for an
-informational row, so a row that offers no decision renders with no
-control to offer.
+for a locked one, and `None` for an informational row, so a row that
+offers no decision renders with no control to offer.
 
 ## 1b. Scheduled Tasks rows: identity, and the generated-timer exception
 
@@ -113,11 +117,15 @@ changes with every operation, including one on another row (excluding
 its cron job excludes it). So the state is in `/api/view`, which is
 recomputed per operation:
 
-- `generated_timers[]`: `name`, `include`, `locked`, and
-  `cron_job_excluded` (the excluded cron job it is generated from).
-  `include` is true while any record of the name is included, since the
-  export carries the name while one is: two cron files can generate one
-  name.
+- `generated_timers[]`: `name`, `disposition`, `level`, `advisories`,
+  and `cron_job_excluded`. The disposition is one record's, the
+  projection's `generated_timer_views` ranking locked, then included,
+  then an exclusion with a `cron_job_excluded` reason, so the row is
+  included while any record of the name is, since the export carries the
+  name while one is: two cron files can generate one name.
+  `cron_job_excluded` is read from a `cron_job_excluded` reason on any
+  record of the name (`exclude_timers_of_excluded_cron_jobs` writes it
+  after the operator's ops), so it can be set on an included row.
 - `declined_generated[]`: a generated request the export declines, with
   `row: { row: "scheduled", name }`.
 
@@ -205,9 +213,10 @@ wrong:
   shows the three under the row (`instance-of-<unit>`,
   `required-config-<unit>`, `data-paths-<unit>`) and ties them to the
   row's toggle. A carried instance's § 10.8 data advisory is in the
-  projection's `UnitStateView.advisories` (`unit_row_advisories`), with
-  the row's other carry advisories; `ServiceDecisionDto` does not send
-  that list yet.
+  row's `advisories` (`unit_row_advisories`), with its other carry
+  advisories; the row shows their catalog sentences under it
+  (`attention-service-<unit>`), never on a declined or locked row. A
+  drop-in's full-shadow sentence is its `full_shadow` advisory's.
 - **Link rows and undetermined records have no toggle.** They carry no
   `include`; their state follows the unit's install files, and
   `not_applied` lists the files the export leaves out, absent while the
@@ -295,32 +304,43 @@ The default target's pending-guard key is `["default_target"]`.
 The Systemd units bulk toggle does not send `DefaultTarget`: the target has its
 own toggle. The fleet view shows none of these rows and still calls its section Services.
 
-## 2. The hand-built decision DTOs — still `include: bool`
+## 2. The hand-built decision DTOs: `disposition`, `level`, `advisories`
 
+Every single-host row DTO sends three fields in place of `include`,
+`locked` and `attention_reason` (convergence spec § 9.2):
 `ServiceDecisionDto`, `DropInDecisionDto`, `QuadletDecisionDto`,
-`FlatpakDecisionDto`, `TunedDecisionDto`,
-`LanguagePackageEnvDto`, `UnmanagedFileItemDto` and the aggregate
-`AggregateItem` collapse the disposition: `include` from
-`.is_included()`, `locked` from the `Locked` variant, and
-`attention_reason` `None`. A unit state row's carry advisories are typed
-(`UnitStateView.advisories`), never text, so its `attention_reason` holds
-nothing but a lock slug: a row locked as `incompatible_service` sends the slug
-`service-image-mode-incompatible` there (`projection::unit_lock_slug`),
-a key the UI maps to its words. `UnmanagedFileItemDto` also carries
-`withheld`, as a config row does, found by the row's recorded `path` and
-present only on an included row: a file under `/etc/systemd/system/` is
-withheld there (`UnmanagedUnitPath`).
+`FlatpakDecisionDto`, `TunedDecisionDto`, `DefaultTargetDto`,
+`LanguagePackageEnvDto`, `UnmanagedFileItemDto`, `GeneratedTimerDto`,
+and the account rows (`UserGroupDecisionDto`, the core row flattened).
+Package and config rows (`PackageRowDto`, `ConfigFileDto`) keep the
+disposition on `entry` and add `level` and `advisories` beside it.
 
-That is currently sound: as of v0.9.0-beta.2 the only producers of
-informational dispositions are the config inspector (modernization,
-cross-tree symlink), the storage inspector (unbacked `/var`, which reaches
-renderers through a dedicated field, not these DTOs), and the network
-inspector (inventory, which renders as reference sections). **None of
-these DTOs can carry an informational disposition today.**
+- `disposition` is the row's `Disposition` as the projection holds it,
+  reason and `edited` included.
+- `level` is `Disposition::level(false)`: `plain` or `warn` on a decided
+  row, read from its reason, `locked` on a locked or informational row.
+  The UI never derives it. `adapter::SINGLE_HOST` names the `false`.
+- `advisories` are `CarryAdvisory` values (`{"key": ..., <typed
+  fields>}`), never text: a unit row's from `unit_row_advisories`, a
+  full-shadow drop-in's `[{"key": "full_shadow"}]`, and none on the
+  other single-host rows. The UI takes each sentence from the catalog
+  (`advisorySentences`).
 
-If you ever make one of those entry types informational, the
-collapse becomes the same bug: convert the DTO to carry the disposition
-rather than teaching the frontend to guess.
+`UnmanagedFileItemDto` also carries `withheld`, as a config row does,
+found by the row's recorded `path` and present only on an included row: a
+file under `/etc/systemd/system/` is withheld there
+(`UnmanagedUnitPath`).
+
+**Machine-state rows** (`MachineStateRowDto`, `adapter::machine_state_rows`)
+send `disposition` and `advisories` on a row that holds content, and
+neither on a withheld row, whose `override` is `never`. `override` on a
+row with content is the disposition's level. The UI reads a row's
+inclusion through `rowIncluded` (`MachineStateGroup.tsx`).
+
+The aggregate `AggregateItem` still collapses the disposition into
+`include`, `locked` and `attention_reason` until its own DTO work; a unit
+state row there sends the lock slug from `projection::unit_lock_slug`,
+which the UI maps with `lockedReasonLabel`.
 
 **Sysctl is not a decision.** `ViewResponse.sysctl` is a
 `SysctlViewDto`, the read-only System Tuning panel built by
@@ -488,6 +508,20 @@ would undercount while the rows still render as advisories, and the HTML
 badge (which counts off the original snapshot) would disagree with it.
 Current code refuses such a toggle, so this is reachable only through an
 old sidecar.
+
+## The fixtures round-trip through the DTOs
+
+Every single-host response type derives `Deserialize` as well as
+`Serialize`, and `crates/web/tests/fixture_round_trip_test.rs` reads each
+recorded `system-tuning/*.view.json` and each e2e fixture
+`manifest.json` types as `ViewResponse` or `ContextSections`, deserializes
+it into the type, serializes it again and compares. A fixture that lacks
+a field the server always sends, or carries one it never sends (a retired
+`include`, say), fails. Two serde details keep the round trip exact: a
+`Vec` or map field skipped when empty takes `#[serde(default)]`, and
+`ContextItem.ownership`, absent or `null`, deserializes through
+`present_or_null`, since a plain `Option<Option<_>>` reads `null` as
+absent.
 
 ## Regression Test Shape
 
