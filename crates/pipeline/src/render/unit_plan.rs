@@ -1193,10 +1193,11 @@ fn vendor_file(unit: &CarriedUnit) -> Option<UnitName> {
         CarriedUnit::PackagedStorage(storage) => Some(storage.name().as_unit_name().clone()),
         CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
             UnitFragment::Vendor { file, .. } => Some(file.clone()),
+            UnitFragment::Unrecorded { owner: Some(owner) } => Some(owner.file.clone()),
             UnitFragment::Shadowed { .. }
             | UnitFragment::Local { .. }
             | UnitFragment::Absent
-            | UnitFragment::Unrecorded => None,
+            | UnitFragment::Unrecorded { owner: None } => None,
         },
     }
 }
@@ -2384,6 +2385,9 @@ pub fn etc_unit_path(file: &UnitName) -> String {
 ///   rule never sees) `Absent`: no unit file is staged at the unit's name,
 ///   nor, for an instance recorded from its vendor template, at the
 ///   template's, else `InstallEvidenceChanged` with that path.
+/// - `Unrecorded` with an owner: as `Vendor`, for the owner's file.
+///   Without one, [`OmissionReason::UnitFileNotStaged`]: nothing shows the
+///   image has the unit.
 ///
 /// "Staged" is [`is_staged`], the stager's own answer by [`Destination`],
 /// so the plan and the stager cannot disagree about a spelling. In a fleet
@@ -2429,10 +2433,18 @@ fn rule_5_file(
             no_file_at(etc_unit_path(file), staged)
         }
         UnitFragment::Absent => no_file_at(etc_unit_path(unit.name()), staged),
-        // No host recorded the file the row's state needs (a fleet row
-        // whose state only hosts at their preset hold), so the export
-        // cannot show the image has it.
-        UnitFragment::Unrecorded => Err(OmissionReason::UnitFileNotStaged),
+        // A fleet row whose state only hosts at their preset hold: with
+        // an owner a host's package data names, its file is that
+        // package's vendor file, held to the vendor rule; with none,
+        // nothing shows the image has the unit.
+        UnitFragment::Unrecorded { owner: Some(owner) } => {
+            no_file_at(etc_unit_path(unit.name()), staged)?;
+            if owner.file == *unit.name() {
+                return Ok(());
+            }
+            no_file_at(etc_unit_path(&owner.file), staged)
+        }
+        UnitFragment::Unrecorded { owner: None } => Err(OmissionReason::UnitFileNotStaged),
     }
 }
 
@@ -2661,7 +2673,7 @@ fn trigger_file(snap: &InspectionSnapshot, trigger: &UnitName) -> UnitName {
                     }
                     UnitFragment::Vendor { .. }
                     | UnitFragment::Absent
-                    | UnitFragment::Unrecorded => false,
+                    | UnitFragment::Unrecorded { .. } => false,
                 },
                 CarriedUnit::PackagedStorage(_) => false,
             });
@@ -2683,11 +2695,11 @@ fn needs_its_package(unit: &CarriedUnit) -> bool {
     match unit {
         CarriedUnit::PackagedStorage(_) => true,
         CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
-            UnitFragment::Vendor { .. } => true,
+            UnitFragment::Vendor { .. } | UnitFragment::Unrecorded { owner: Some(_) } => true,
             UnitFragment::Shadowed { .. }
             | UnitFragment::Local { .. }
             | UnitFragment::Absent
-            | UnitFragment::Unrecorded => false,
+            | UnitFragment::Unrecorded { owner: None } => false,
         },
     }
 }

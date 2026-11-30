@@ -307,8 +307,18 @@ pub enum UnitFragment {
     /// Only the fleet merge writes it: every host holding the winning
     /// state is at its preset, which a scan records as an inventory entry
     /// and no row, and every row recorded is a mask on a name with no
-    /// unit file (spec § 6.4).
-    Unrecorded,
+    /// unit file (spec § 6.4). `owner` is the package a winning host's
+    /// file ownership data names for the unit's vendor file, when one
+    /// does; `None` when no host's package data names one.
+    Unrecorded { owner: Option<VendorOwner> },
+}
+
+/// A package a host's file ownership data names as owning a unit's
+/// vendor file: the unit's own name, or its template's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VendorOwner {
+    pub file: UnitName,
+    pub owning_package: String,
 }
 
 impl UnitFragment {
@@ -318,7 +328,27 @@ impl UnitFragment {
             Self::Vendor { file, .. } | Self::Local { file } | Self::Shadowed { file, .. } => {
                 Some(file)
             }
-            Self::Absent | Self::Unrecorded => None,
+            Self::Absent | Self::Unrecorded { .. } => None,
+        }
+    }
+
+    /// The unit file the fragment names, whether or not it is known to
+    /// load: [`file`](Self::file), or an unrecorded unit's vendor file.
+    fn named_file(&self) -> Option<&UnitName> {
+        match self {
+            Self::Unrecorded { owner } => owner.as_ref().map(|owner| &owner.file),
+            other => other.file(),
+        }
+    }
+
+    /// The owning package the fragment names, if any.
+    fn named_owner(&self) -> Option<&str> {
+        match self {
+            Self::Vendor { owning_package, .. } | Self::Shadowed { owning_package, .. } => {
+                owning_package.as_deref()
+            }
+            Self::Unrecorded { owner } => owner.as_ref().map(|o| o.owning_package.as_str()),
+            Self::Local { .. } | Self::Absent => None,
         }
     }
 }
@@ -413,7 +443,7 @@ impl UnitSubject {
     /// or swap unit's file is not its own name (systemd has no template for
     /// those kinds), or when the owning package is an empty string.
     pub fn new(name: UnitName, fragment: UnitFragment) -> Result<Self, UnitSubjectError> {
-        if let Some(file) = fragment.file()
+        if let Some(file) = fragment.named_file()
             && *file != name
         {
             if let UnitKind::Storage(_) = name.kind() {
@@ -432,16 +462,7 @@ impl UnitSubject {
                 });
             }
         }
-        if let UnitFragment::Vendor {
-            owning_package: Some(owner),
-            ..
-        }
-        | UnitFragment::Shadowed {
-            owning_package: Some(owner),
-            ..
-        } = &fragment
-            && owner.is_empty()
-        {
+        if fragment.named_owner().is_some_and(str::is_empty) {
             return Err(UnitSubjectError::EmptyOwningPackage { name });
         }
         Ok(Self { name, fragment })
@@ -489,7 +510,7 @@ impl UnitSubject {
                 AdminStorageFragment::Shadowed { owning_package }
             }
             UnitFragment::Absent => AdminStorageFragment::MaskOnly,
-            UnitFragment::Unrecorded => AdminStorageFragment::Unrecorded,
+            UnitFragment::Unrecorded { owner } => AdminStorageFragment::Unrecorded { owner },
         };
         Classified::Advisory(AdvisoryUnit { name, fragment })
     }
@@ -533,9 +554,10 @@ impl CarriedUnit {
             Self::Ordinary(unit) => match &unit.fragment {
                 UnitFragment::Vendor { owning_package, .. }
                 | UnitFragment::Shadowed { owning_package, .. } => owning_package.as_deref(),
-                UnitFragment::Local { .. } | UnitFragment::Absent | UnitFragment::Unrecorded => {
-                    None
+                UnitFragment::Unrecorded { owner } => {
+                    owner.as_ref().map(|o| o.owning_package.as_str())
                 }
+                UnitFragment::Local { .. } | UnitFragment::Absent => None,
             },
             Self::PackagedStorage(unit) => Some(&unit.owning_package),
         }
@@ -690,7 +712,7 @@ pub enum AdminStorageFragment {
     /// A mask on a name that has no unit file anywhere.
     MaskOnly,
     /// No host recorded the unit's file ([`UnitFragment::Unrecorded`]).
-    Unrecorded,
+    Unrecorded { owner: Option<VendorOwner> },
 }
 
 impl std::fmt::Display for AdminStorageFragment {
@@ -700,7 +722,7 @@ impl std::fmt::Display for AdminStorageFragment {
             Self::Shadowed { .. } => "shadowed fragment",
             Self::UnownedVendor => "vendor fragment with no known owning package",
             Self::MaskOnly => "absent fragment, a mask only",
-            Self::Unrecorded => "unrecorded fragment",
+            Self::Unrecorded { .. } => "unrecorded fragment",
         };
         f.write_str(s)
     }
@@ -753,7 +775,7 @@ impl From<AdvisoryUnit> for UnitSubject {
                 owning_package: None,
             },
             AdminStorageFragment::MaskOnly => UnitFragment::Absent,
-            AdminStorageFragment::Unrecorded => UnitFragment::Unrecorded,
+            AdminStorageFragment::Unrecorded { owner } => UnitFragment::Unrecorded { owner },
         };
         Self {
             name: unit.name.0,
@@ -1599,7 +1621,9 @@ mod tests {
                 } => {}
                 AdminStorageFragment::UnownedVendor => {}
                 AdminStorageFragment::MaskOnly => {}
-                AdminStorageFragment::Unrecorded => {}
+                AdminStorageFragment::Unrecorded {
+                    owner: _, // classified in `_classify_vendor_owner`
+                } => {}
             }
         }
 
@@ -1631,8 +1655,17 @@ mod tests {
                     owning_package: _, // exempt: an rpm package name
                 } => {}
                 UnitFragment::Absent => {}
-                UnitFragment::Unrecorded => {}
+                UnitFragment::Unrecorded {
+                    owner: _, // classified in `_classify_vendor_owner`
+                } => {}
             }
+        }
+
+        fn _classify_vendor_owner(owner: VendorOwner) {
+            let VendorOwner {
+                file: _,           // exempt: a proved unit name
+                owning_package: _, // exempt: an rpm package name
+            } = owner;
         }
 
         fn _classify_unit_names(

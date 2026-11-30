@@ -16,10 +16,11 @@ use crate::types::completeness::{Completeness, InspectorId};
 use crate::types::redaction::RedactionState;
 
 use self::merge::{
-    merge_config_sections, merge_container_sections, merge_kernelboot_sections,
+    VendorUnitOwners, merge_config_sections, merge_container_sections, merge_kernelboot_sections,
     merge_network_sections, merge_nonrpm_sections, merge_ownership_sections, merge_rpm_sections,
     merge_scheduled_sections, merge_selinux_sections, merge_service_sections,
     merge_storage_sections, merge_unmanaged_file_sections, merge_usersgroups_sections,
+    vendor_unit_owners,
 };
 use self::validate::{
     AggregateValidationError, AggregateWarning, HostIdentity, InputWarning, host_labels,
@@ -261,7 +262,12 @@ pub fn merge_snapshots(
         merged.rpm_repo_conflicts = repo_conflicts;
     }
     merged.config = merge_config_sections(config_sections, total, &hostnames, &class);
-    merged.units = merge_service_sections(service_sections, total, &hostnames, &class);
+    let unit_owners: Vec<VendorUnitOwners> = sorted_snapshots
+        .iter()
+        .map(|s| vendor_unit_owners(s.rpm.as_ref()))
+        .collect();
+    merged.units =
+        merge_service_sections(service_sections, &unit_owners, total, &hostnames, &class);
     merged.network = merge_network_sections(network_sections, total, &hostnames, &class);
     merged.storage = merge_storage_sections(storage_sections, total, &hostnames, &class);
     merged.scheduled_tasks =

@@ -6,6 +6,7 @@ use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::units::{
     AdvisoryUnit, AlsoMember, CarriedUnit, MountUnitFinding, PresetDefault, SystemdDropIn,
     UnitAction, UnitFragment, UnitName, UnitSection, UnitState, UnitStateChange, UnitSubject,
+    VendorOwner,
 };
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_core::types::{Disposition, ReportAdvisory};
@@ -1952,14 +1953,29 @@ fn one_run_per_verb_with_units_in_kind_then_name_order() {
 }
 
 /// A fleet row whose state only hosts at their preset hold, and whose
-/// file no host recorded (`Unrecorded`), is never acted on, even when the
-/// operator includes it: nothing shows the image has the unit, so its
-/// enable is declined as `UnitFileNotStaged`.
+/// file no host recorded (`Unrecorded`): with no owner established, its
+/// command is declined as `UnitFileNotStaged`, since nothing shows the
+/// image has the unit. With an owner a host's package data names, the
+/// unit file comes from that package, so the command is planned like a
+/// vendor unit's.
 #[test]
-fn an_unrecorded_fragment_declines_its_command() {
-    for state in [UnitState::Enabled, UnitState::Disabled] {
+fn an_unrecorded_fragment_is_planned_only_with_an_owner() {
+    let owned = || UnitFragment::Unrecorded {
+        owner: Some(VendorOwner {
+            file: "app.service".to_owned().try_into().unwrap(),
+            owning_package: "rhc".into(),
+        }),
+    };
+    for (state, verb) in [
+        (UnitState::Enabled, "enable"),
+        (UnitState::Disabled, "disable"),
+    ] {
         let snap = units_snapshot(
-            vec![change_with("app.service", UnitFragment::Unrecorded, state)],
+            vec![change_with(
+                "app.service",
+                UnitFragment::Unrecorded { owner: None },
+                state,
+            )],
             Vec::new(),
         );
         let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
@@ -1968,6 +1984,17 @@ fn an_unrecorded_fragment_declines_its_command() {
         assert_eq!(
             plan.declined[0].2,
             OmissionReason::UnitFileNotStaged,
+            "{state:?}"
+        );
+
+        let snap = units_snapshot(vec![change_with("app.service", owned(), state)], Vec::new());
+        let lines = render(&snap).lines;
+        assert_eq!(
+            lines,
+            [
+                format!("RUN systemctl {verb} -- \\"),
+                "    app.service".to_owned()
+            ],
             "{state:?}"
         );
     }

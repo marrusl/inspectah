@@ -3667,7 +3667,7 @@ fn a_preset_winner_is_never_replaced_by_a_losing_state() {
         assert!(
             matches!(
                 row.unit(),
-                CarriedUnit::Ordinary(unit) if *unit.fragment() == UnitFragment::Unrecorded
+                CarriedUnit::Ordinary(unit) if *unit.fragment() == UnitFragment::Unrecorded { owner: None }
             ),
             "{names:?}: {row:?}"
         );
@@ -3870,4 +3870,118 @@ fn the_merged_inventory_breaks_ties_as_the_state_rows_do() {
             );
         }
     }
+}
+
+/// § 6.4 and § 4.6 step 8 for an `Unrecorded` row: the preset hosts'
+/// file ownership data names the package that owns the unit's vendor
+/// file, and the row follows that package like a vendor unit's. One host
+/// masks the name with no unit file; two are at an enabled preset.
+#[test]
+fn an_unrecorded_row_follows_the_package_that_owns_its_file() {
+    use UnitState::{Enabled, Masked};
+    use inspectah_core::types::rpm::FileOwnershipEntry;
+    use inspectah_core::types::units::VendorOwner;
+    use inspectah_pipeline::render::configtree::staged_writes;
+    use inspectah_pipeline::render::unit_plan::{plan_units, unit_state_lines};
+    let mask = || {
+        unit_section(
+            vec![fragment_row("app.service", UnitFragment::Absent, Masked)],
+            &[],
+        )
+    };
+    let at_preset = || unit_section(Vec::new(), &[("app.service", Enabled)]);
+    let owning = |mut rpm: RpmSection| {
+        rpm.file_ownership = vec![FileOwnershipEntry {
+            package_name: "rhc".into(),
+            paths: vec!["/usr/lib/systemd/system/app.service".into()],
+        }];
+        rpm
+    };
+    let fleet_of = |rpm: &dyn Fn() -> RpmSection, owned: bool| {
+        let preset_rpm = || if owned { owning(rpm()) } else { rpm() };
+        rows_fleet(
+            &[
+                ("a", (rpm(), mask())),
+                ("b", (preset_rpm(), at_preset())),
+                ("c", (preset_rpm(), at_preset())),
+            ],
+            |s, (rpm, units)| {
+                s.rpm = Some(rpm);
+                s.units = Some(units);
+            },
+        )
+    };
+    let owner = UnitFragment::Unrecorded {
+        owner: Some(VendorOwner {
+            file: unit_name("app.service"),
+            owning_package: "rhc".into(),
+        }),
+    };
+    let fragment = |row: &UnitStateChange| match row.unit() {
+        CarriedUnit::Ordinary(unit) => unit.fragment().clone(),
+        CarriedUnit::PackagedStorage(_) => panic!("an ordinary unit"),
+    };
+    let unit_lines = |fleet: &InspectionSnapshot| {
+        let plan = plan_units(fleet, &staged_writes(fleet), &Default::default());
+        unit_state_lines(&plan)
+    };
+
+    // The owner is the base image's (no host added it): in the image, so
+    // the row is included in its winning state and the enable is planned.
+    let fleet = fleet_of(&RpmSection::default, true);
+    let row = state_row(&fleet, "app.service");
+    assert_eq!(row.current_state(), Enabled);
+    assert_eq!(fragment(row), owner);
+    assert_eq!(row.disposition, Disposition::included(), "base image owner");
+    // These hosts have no base image list, so dnf may or may not install
+    // the owner: the enable is planned, guarded by the vendor file.
+    let lines = unit_lines(&fleet);
+    assert!(
+        lines.contains(
+            &"RUN if [ -e /usr/lib/systemd/system/app.service ]; then systemctl enable -- app.service; fi"
+                .to_owned()
+        ),
+        "base image owner: {lines:?}"
+    );
+
+    // The owner is named on every host: in the image, included.
+    let named = || leaf_rpm(&["rhc"], &["rhc"], &[("rhc", &[])]);
+    let fleet = fleet_of(&named, true);
+    let row = state_row(&fleet, "app.service");
+    assert_eq!(fragment(row), owner);
+    assert_eq!(row.disposition, Disposition::included(), "named owner");
+    // The owner is certainly installed: a plain enable.
+    assert_eq!(
+        unit_lines(&fleet),
+        ["RUN systemctl enable -- \\", "    app.service"],
+        "named owner"
+    );
+
+    // Every host's operator excluded the owner: not in the image.
+    let out = || {
+        let mut rpm = named();
+        for pkg in &mut rpm.packages_added {
+            pkg.disposition = pkg.disposition.with_edit(false);
+        }
+        rpm
+    };
+    let fleet = fleet_of(&out, true);
+    assert_eq!(
+        state_row(&fleet, "app.service").disposition,
+        excluded_with(DefaultReason::UnitNotInImage {
+            package: Some("rhc".into())
+        }),
+        "owner excluded"
+    );
+
+    // No host's package data names an owner: not in the image, no
+    // package named.
+    let fleet = fleet_of(&RpmSection::default, false);
+    let row = state_row(&fleet, "app.service");
+    assert_eq!(fragment(row), UnitFragment::Unrecorded { owner: None });
+    assert_eq!(
+        row.disposition,
+        excluded_with(DefaultReason::UnitNotInImage { package: None }),
+        "no owner"
+    );
 }

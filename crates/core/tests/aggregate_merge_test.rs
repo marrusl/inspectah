@@ -1232,6 +1232,7 @@ fn test_merge_config_sections_files_with_variants() {
 fn test_merge_service_sections_all_none() {
     let result = merge_service_sections(
         vec![None],
+        &[],
         1,
         &["h1".into()],
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -1281,6 +1282,7 @@ fn test_merge_service_sections_dedup_units() {
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
     let result = merge_service_sections(
         vec![Some(s1), Some(s2)],
+        &[],
         2,
         &hostnames,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -1353,6 +1355,7 @@ fn test_merge_inventory_keeps_most_prevalent_state() {
     ];
     let result = merge_service_sections(
         sections,
+        &[],
         3,
         &hostnames,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -1394,6 +1397,7 @@ fn test_merge_inventory_tie_follows_the_state_rank() {
     ];
     let result = merge_service_sections(
         sections,
+        &[],
         4,
         &hostnames,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -1433,6 +1437,7 @@ fn test_merge_inventory_preset_from_first_host_with_winning_state() {
     ];
     let result = merge_service_sections(
         sections,
+        &[],
         3,
         &hostnames,
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -3840,6 +3845,7 @@ fn mount_findings_merge_to_one_row_per_unit_name() {
                     true,
                 )])),
             ],
+            &[],
             3,
             &hostnames,
             &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -3994,6 +4000,7 @@ fn a_state_change_merges_the_union_of_its_phase_4_lists() {
     );
     let result = merge_service_sections(
         vec![changes_section(vec![h1]), changes_section(vec![h2])],
+        &[],
         2,
         &host_names(2),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4026,6 +4033,7 @@ fn a_state_change_merges_the_union_of_its_phase_4_lists() {
             &[],
             &[],
         )])],
+        &[],
         1,
         &host_names(1),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4078,6 +4086,7 @@ fn an_instance_merges_the_needs_unknown_of_any_host() {
     ] {
         let result = merge_service_sections(
             sections,
+            &[],
             2,
             &host_names(2),
             &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4091,6 +4100,7 @@ fn an_instance_merges_the_needs_unknown_of_any_host() {
             changes_section(vec![known.clone()]),
             changes_section(vec![known]),
         ],
+        &[],
         2,
         &host_names(2),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4124,6 +4134,7 @@ fn an_instance_merges_the_union_of_what_it_needs() {
     ] {
         let result = merge_service_sections(
             sections,
+            &[],
             2,
             &host_names(2),
             &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4140,6 +4151,7 @@ fn an_instance_merges_the_union_of_what_it_needs() {
 
     let alone = merge_service_sections(
         vec![changes_section(vec![h2])],
+        &[],
         1,
         &host_names(1),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4238,6 +4250,7 @@ fn manual_links_merge_by_relation_parent_and_unit() {
                 ),
             ]),
         ],
+        &[],
         2,
         &host_names(2),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4310,6 +4323,7 @@ fn manual_links_merge_by_relation_parent_and_unit() {
                 &[],
             )]),
         ],
+        &[],
         2,
         &host_names(2),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4349,6 +4363,7 @@ fn undetermined_installs_merge_by_unit() {
                 record("v.service", UpheldBy, &[]),
             ]),
         ],
+        &[],
         2,
         &host_names(2),
         &inspectah_core::aggregate::merge::ClassPaths::default(),
@@ -4417,6 +4432,7 @@ fn the_default_target_merges_to_the_most_prevalent_one() {
     let merged = |names: &[Option<&str>]| {
         merge_service_sections(
             names.iter().map(|n| target_section(*n)).collect(),
+            &[],
             names.len(),
             &host_names(names.len()),
             &inspectah_core::aggregate::merge::ClassPaths::default(),

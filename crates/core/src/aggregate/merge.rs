@@ -1640,7 +1640,7 @@ use crate::types::selinux::{
 use crate::types::storage::StorageSection;
 use crate::types::units::{
     AlsoMember, CarriedUnit, DefaultTarget, MemberLinks, UnitFragment, UnitInventoryEntry,
-    UnitName, UnitSection, UnitState, UnitSubject,
+    UnitName, UnitSection, UnitState, UnitSubject, VendorOwner,
 };
 use crate::types::users::{LocalUserDelivery, UserGroupSection};
 
@@ -2242,9 +2242,12 @@ fn class_prevalence(
     }
 }
 
-/// Merge service sections from multiple hosts.
+/// Merge service sections from multiple hosts. `owners` holds each host's
+/// vendor unit owners in host order ([`vendor_unit_owners`]), read for a
+/// row no host recorded a unit file for; empty when not known.
 pub fn merge_service_sections(
     sections: Vec<Option<UnitSection>>,
+    owners: &[VendorUnitOwners],
     total_hosts: usize,
     hostnames: &[String],
     class: &ClassPaths,
@@ -2254,7 +2257,7 @@ pub fn merge_service_sections(
     }
 
     let observed = collect_items(&sections, |s| &s.state_changes);
-    let mut state_changes = merge_unit_states(&sections, &observed, total_hosts, hostnames);
+    let mut state_changes = merge_unit_states(&sections, owners, &observed, total_hosts, hostnames);
     for change in &mut state_changes {
         union_lists(change, &observed);
     }
@@ -2334,25 +2337,73 @@ pub(super) fn preset_votes(section: &UnitSection) -> impl Iterator<Item = &UnitI
     })
 }
 
+/// Where the package-owned unit files live.
+const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
+
+/// A host's vendor unit files by the package its file ownership data
+/// names for each: file name under [`VENDOR_UNIT_DIR`] to package. A
+/// file two packages own keeps the first one listed.
+pub type VendorUnitOwners = BTreeMap<String, String>;
+
+/// A host's [`VendorUnitOwners`], read from its package section's file
+/// ownership data; empty with no package section.
+pub fn vendor_unit_owners(rpm: Option<&RpmSection>) -> VendorUnitOwners {
+    let mut owners = VendorUnitOwners::new();
+    for entry in rpm.iter().flat_map(|rpm| &rpm.file_ownership) {
+        for path in &entry.paths {
+            if let Some(file) = path
+                .strip_prefix(VENDOR_UNIT_DIR)
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                owners
+                    .entry(file.to_owned())
+                    .or_insert_with(|| entry.package_name.clone());
+            }
+        }
+    }
+    owners
+}
+
 /// The merged row for a state only hosts at their preset hold, when no
 /// recorded row's unit can take it (every row is a mask on a name with no
 /// unit file): the unit on an [`UnitFragment::Unrecorded`] fragment, in
 /// the winning state, with the preset of the first such host in host
-/// order. `None` for a name that cannot carry the state (a template, or
-/// a storage unit, which is carried only with a known owner).
+/// order. Its owner is the package the first such host's file ownership
+/// data names (`owners`, per host in host order) for the unit's own
+/// vendor file, or else its template's; none when no such host's data
+/// names one. `None` for a name that cannot carry the state (a template,
+/// or a storage unit, which is carried only with a known owner).
 fn unrecorded_row(
     name: &UnitName,
     winner: UnitState,
     sections: &[Option<UnitSection>],
+    owners: &[VendorUnitOwners],
 ) -> Option<UnitStateChange> {
-    let subject = UnitSubject::new(name.clone(), UnitFragment::Unrecorded).ok()?;
-    let unit = CarriedUnit::try_from(subject).ok()?;
-    let preset = sections
+    let winning: Vec<(usize, &UnitInventoryEntry)> = sections
         .iter()
-        .flatten()
-        .flat_map(preset_votes)
-        .find(|entry| entry.unit == *name && entry.state == winner)
-        .and_then(|entry| entry.preset);
+        .enumerate()
+        .filter_map(|(idx, section)| {
+            preset_votes(section.as_ref()?)
+                .find(|entry| entry.unit == *name && entry.state == winner)
+                .map(|entry| (idx, entry))
+        })
+        .collect();
+    let template = name.instance().map(|parts| parts.template());
+    let owner = winning.iter().find_map(|(idx, _)| {
+        let host = owners.get(*idx)?;
+        [Some(name), template.as_ref()]
+            .into_iter()
+            .flatten()
+            .find_map(|file| {
+                host.get(file.as_str()).map(|package| VendorOwner {
+                    file: file.clone(),
+                    owning_package: package.clone(),
+                })
+            })
+    });
+    let subject = UnitSubject::new(name.clone(), UnitFragment::Unrecorded { owner }).ok()?;
+    let unit = CarriedUnit::try_from(subject).ok()?;
+    let preset = winning.first().and_then(|(_, entry)| entry.preset);
     UnitStateChange::new(unit, winner, preset).ok()
 }
 
@@ -2382,6 +2433,7 @@ fn unrecorded_row(
 /// no merged row.
 fn merge_unit_states(
     sections: &[Option<UnitSection>],
+    owners: &[VendorUnitOwners],
     observed: &[(usize, UnitStateChange)],
     total_hosts: usize,
     hostnames: &[String],
@@ -2437,7 +2489,7 @@ fn merge_unit_states(
             })
             .or_else(|| {
                 let (_, first) = rows.first()?;
-                unrecorded_row(first.unit().name(), winner, sections)
+                unrecorded_row(first.unit().name(), winner, sections, owners)
             });
         let Some(mut row) = representative else {
             continue;

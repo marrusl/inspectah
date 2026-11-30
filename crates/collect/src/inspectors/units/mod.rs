@@ -389,7 +389,7 @@ fn vendor_owner_slot(fragment: &mut UnitFragment) -> Option<(&UnitName, &mut Opt
             file,
             owning_package,
         } => Some((file, owning_package)),
-        UnitFragment::Local { .. } | UnitFragment::Absent | UnitFragment::Unrecorded => None,
+        UnitFragment::Local { .. } | UnitFragment::Absent | UnitFragment::Unrecorded { .. } => None,
     }
 }
 
@@ -995,7 +995,9 @@ fn etc_install_files(fragment: &UnitFragment, evidence: &InstallEvidence) -> Vec
         UnitFragment::Local { file } | UnitFragment::Shadowed { file, .. } => {
             Some(format!("{ETC_UNIT_DIR}/{}", file.as_str()))
         }
-        UnitFragment::Vendor { .. } | UnitFragment::Absent | UnitFragment::Unrecorded => None,
+        UnitFragment::Vendor { .. } | UnitFragment::Absent | UnitFragment::Unrecorded { .. } => {
+            None
+        }
     };
     unit_file
         .into_iter()
@@ -1316,7 +1318,7 @@ fn fragment_file(fragment: &UnitFragment) -> Option<&UnitName> {
         UnitFragment::Local { file }
         | UnitFragment::Shadowed { file, .. }
         | UnitFragment::Vendor { file, .. } => Some(file),
-        UnitFragment::Absent | UnitFragment::Unrecorded => None,
+        UnitFragment::Absent | UnitFragment::Unrecorded { .. } => None,
     }
 }
 
@@ -1480,7 +1482,7 @@ fn install_evidence(
             Some(format!("{ETC_UNIT_DIR}/{}", file.as_str()))
         }
         UnitFragment::Vendor { file, .. } => Some(format!("{VENDOR_UNIT_DIR}/{}", file.as_str())),
-        UnitFragment::Absent | UnitFragment::Unrecorded => None,
+        UnitFragment::Absent | UnitFragment::Unrecorded { .. } => None,
     };
     let fragment_text = match &fragment_path {
         Some(path) => {
@@ -2703,7 +2705,7 @@ fn read_mount_settings(
     let dir = match finding.unit.fragment() {
         AdminStorageFragment::Local | AdminStorageFragment::Shadowed { .. } => ETC_UNIT_DIR,
         AdminStorageFragment::UnownedVendor => VENDOR_UNIT_DIR,
-        AdminStorageFragment::MaskOnly | AdminStorageFragment::Unrecorded => return,
+        AdminStorageFragment::MaskOnly | AdminStorageFragment::Unrecorded { .. } => return,
     };
     let name = finding.unit.name();
     let path = format!("{dir}/{}", name.as_unit_name().as_str());

@@ -612,6 +612,9 @@ fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stag
 ///   `possible`, not `certain`, matches the plan, which omits a unit's
 ///   commands only outside it.
 /// - A mask on a name with no unit file needs no file.
+/// - An `Unrecorded` row follows the package a winning host's file
+///   ownership data names for its vendor file, as a vendor unit does;
+///   with none named, nothing puts it in the image.
 fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, Stage>) {
     let possible = export_installs(
         snapshot,
@@ -636,7 +639,7 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
                     }
                     UnitFragment::Vendor { .. }
                     | UnitFragment::Absent
-                    | UnitFragment::Unrecorded => None,
+                    | UnitFragment::Unrecorded { .. } => None,
                 },
                 CarriedUnit::PackagedStorage(_) => None,
             })
@@ -662,7 +665,12 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
             }
             CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
                 UnitFragment::Absent => UnitFileSource::NoneNeeded,
-                UnitFragment::Unrecorded => UnitFileSource::Unrecorded,
+                // An owner a winning host's package data names: the unit
+                // file comes from that package, as a vendor unit's does.
+                UnitFragment::Unrecorded { owner: Some(owner) } => UnitFileSource::Package(
+                    package_file(Some(owner.owning_package.as_str()), &added),
+                ),
+                UnitFragment::Unrecorded { owner: None } => UnitFileSource::Unrecorded,
                 UnitFragment::Vendor { owning_package, .. } => {
                     UnitFileSource::Package(package_file(owning_package.as_deref(), &added))
                 }

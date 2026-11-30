@@ -297,7 +297,7 @@ fn unit_state_views(
                         (FragmentView::Shadowed, Some(etc_unit_path(file)))
                     }
                     UnitFragment::Absent => (FragmentView::Absent, None),
-                    UnitFragment::Unrecorded => (FragmentView::Unrecorded, None),
+                    UnitFragment::Unrecorded { .. } => (FragmentView::Unrecorded, None),
                 },
                 CarriedUnit::PackagedStorage(_) => (FragmentView::Vendor, None),
             };
@@ -475,7 +475,7 @@ fn mount_finding_views(snap: &InspectionSnapshot, plan: &UnitPlan) -> Vec<MountF
                 AdminStorageFragment::Shadowed { .. } => FragmentView::Shadowed,
                 AdminStorageFragment::UnownedVendor => FragmentView::Vendor,
                 AdminStorageFragment::MaskOnly => FragmentView::Absent,
-                AdminStorageFragment::Unrecorded => FragmentView::Unrecorded,
+                AdminStorageFragment::Unrecorded { .. } => FragmentView::Unrecorded,
             };
             let unit_file_path = match fragment {
                 FragmentView::Local | FragmentView::Shadowed => {
