@@ -1,4 +1,5 @@
 pub mod account_name;
+pub mod advisory;
 pub mod aggregate;
 pub mod completeness;
 pub mod config;

@@ -820,9 +820,12 @@ pub enum PresetDefault {
     Disable,
 }
 
-/// Derived action for the Containerfile renderer.
-/// Not serialized: computed from `current_state` via `implied_action()`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Derived action for the Containerfile renderer, computed from
+/// `current_state` via `implied_action()`. Never stored on a unit row; it
+/// is serialized only as the field of a computed carry advisory
+/// (`CarryAdvisory::TargetNeedsUnit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UnitAction {
     Enable,
     Disable,

@@ -346,6 +346,9 @@ pub enum OverrideLevel {
     Warn,
     /// Offered like any other include.
     Plain,
+    /// Not offered: the row's disposition offers no decision
+    /// ([`crate::types::finding::Disposition::level`]).
+    Locked,
 }
 
 /// What replaces a machine-state file on a machine deployed from the image.

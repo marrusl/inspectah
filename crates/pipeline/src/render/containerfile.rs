@@ -1470,7 +1470,7 @@ fn packages_section_lines(
 /// The `# Not carried:` block: a header with the reason and count, then
 /// one line per [`export_not_carried_packages`] entry, in its order, naming any
 /// units the package had enabled and, for a unit owner not carried by
-/// default, why ([`super::not_carried::OwnerHold`]). Comments only, so
+/// default, why ([`inspectah_core::defaults::reasons::OwnerHold`]). Comments only, so
 /// nothing in it is installed. Empty, with no header, when the list is.
 ///
 /// The name and the units come from the snapshot, which an imported one
@@ -1499,7 +1499,9 @@ fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Ve
             [unit] => Some(format!("{unit} was enabled")),
             units => Some(format!("{} were enabled", units.join(", "))),
         };
-        let hold = pkg.hold.map(|hold| hold.reason().to_string());
+        let hold = pkg
+            .hold
+            .map(|hold| super::not_carried::hold_reason(hold).to_string());
         let notes: Vec<String> = enabled.into_iter().chain(hold).collect();
         lines.push(if notes.is_empty() {
             format!("#   {name}")

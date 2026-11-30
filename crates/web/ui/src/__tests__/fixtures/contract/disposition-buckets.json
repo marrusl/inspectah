@@ -1,0 +1,66 @@
+[
+  {
+    "disposition": {"kind": "decided", "include": true, "edited": false},
+    "bucket": "included"
+  },
+  {
+    "disposition": {"kind": "decided", "include": true, "edited": true},
+    "bucket": "included"
+  },
+  {
+    "disposition": {"kind": "decided", "include": false, "edited": false},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "decided", "include": false, "edited": true},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "decided", "include": false, "reason": {"kind": "machine_state", "member": "iscsi_initiator_name"}, "edited": false},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "decided", "include": true, "reason": {"kind": "machine_state", "member": "hostname"}, "edited": true},
+    "bucket": "included"
+  },
+  {
+    "disposition": {"kind": "decided", "include": false, "reason": {"kind": "installed_with", "parents": ["httpd.x86_64"]}, "edited": false},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "decided", "include": true, "reason": {"kind": "unknown_provenance"}, "edited": true},
+    "bucket": "included"
+  },
+  {
+    "disposition": {"kind": "decided", "include": false, "reason": {"kind": "unit_owner_held", "hold": "repo_excluded"}, "edited": false},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "locked", "reason": {"kind": "incompatible_service"}},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "locked", "reason": {"kind": "inspectah_own_repo"}},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "locked", "reason": {"kind": "installer_platform"}},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "locked", "reason": {"kind": "machine_identity", "member": "nvme_host_id"}},
+    "bucket": "excluded"
+  },
+  {
+    "disposition": {"kind": "informational"},
+    "bucket": "informational"
+  },
+  {
+    "disposition": {"kind": "informational", "advisory": {"advisory_type": "content_not_captured", "rationale": "Over the size cap."}},
+    "bucket": "informational"
+  },
+  {
+    "disposition": {"kind": "informational", "advisory": {"advisory_type": "cross_tree_symlink", "rationale": "Points outside /etc."}},
+    "bucket": "informational"
+  }
+]

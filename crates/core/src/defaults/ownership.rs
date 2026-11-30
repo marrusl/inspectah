@@ -1,10 +1,4 @@
-//! Defaults the scan decides and refine only displays.
-//!
-//! The scan records host facts and, where a fact should not reach the
-//! image as it stands, the default that narrows it. Refine applies only
-//! the operator's edits on top and never recomputes a default here. The
-//! machine-state class's table is in [`crate::machine_state`]; this module
-//! holds the ownership default.
+//! The ownership default: the clamp a recorded path's mode gets.
 
 use crate::types::destination::Destination;
 use crate::types::ownership::{ClampReason, Mode, ModeClamp};

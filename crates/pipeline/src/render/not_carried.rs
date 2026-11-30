@@ -85,6 +85,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
+use inspectah_core::defaults::reasons::OwnerHold;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::FindingKind;
 use inspectah_core::types::group_render::OperatorIncludes;
@@ -303,43 +304,20 @@ impl NotCarriedPackage {
     /// followed by the [`OwnerHold`] reason for a held unit owner.
     pub fn reason(&self) -> String {
         match self.hold {
-            Some(hold) => format!("{NOT_CARRIED_REASON}; {}", hold.reason()),
+            Some(hold) => format!("{NOT_CARRIED_REASON}; {}", hold_reason(hold)),
             None => NOT_CARRIED_REASON.to_string(),
         }
     }
 }
 
-/// Why an auto package that owns a unit enabled on the source host is not
-/// carried by default ([`owner_hold`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnerHold {
-    /// It, or a package installing it may pull in, comes from a repo the
-    /// host has disabled. The plain install line does not enable it.
-    DisabledRepo,
-    /// A package installing it may pull in has no repo the image enables
-    /// to install it from by name: a local RPM, or one from a repo the
-    /// export does not carry.
-    NoRepo,
-    /// It, or a package installing it may pull in, has a requirement that
-    /// may need a package the host did not have
-    /// (`RpmSection::unresolved_requirements`).
-    Unresolved,
-    /// It, or a package installing it may pull in, was installed from a
-    /// repo the host enabled from a captured `.repo` file, and this export
-    /// cannot install from ([`loses_its_repo`]): the
-    /// operator excluded it in refine, or its file is not staged.
-    RepoExcluded,
-}
-
-impl OwnerHold {
-    /// The short reason every surface gives.
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::DisabledRepo => "needs a repo disabled on the host",
-            Self::NoRepo => "needs a package no enabled repo serves",
-            Self::Unresolved => "may need a package the host did not have",
-            Self::RepoExcluded => "needs a package from a repo excluded in this export",
-        }
+/// The short reason every surface gives for a held unit owner
+/// ([`owner_hold`]).
+pub fn hold_reason(hold: OwnerHold) -> &'static str {
+    match hold {
+        OwnerHold::DisabledRepo => "needs a repo disabled on the host",
+        OwnerHold::NoRepo => "needs a package no enabled repo serves",
+        OwnerHold::Unresolved => "may need a package the host did not have",
+        OwnerHold::RepoExcluded => "needs a package from a repo excluded in this export",
     }
 }
 
@@ -903,7 +881,7 @@ fn not_carried_notice_for_owners(owners: &[(String, Option<OwnerHold>)]) -> Opti
         .map(|(name, hold)| {
             let name = sanitize_bounded(name, NOT_CARRIED_NOTICE_NAME_MAX);
             match hold {
-                Some(hold) => format!("{name} ({})", hold.reason()),
+                Some(hold) => format!("{name} ({})", hold_reason(*hold)),
                 None => name,
             }
         })
