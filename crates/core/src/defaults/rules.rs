@@ -195,7 +195,7 @@ pub fn needs_review(f: &PackageFacts) -> Option<Candidate> {
 /// in. Not a package the anaconda rules classed or one matched to the base
 /// image, which keep their own default; not the owner of an enabled unit,
 /// which is carried or held in its own right, whether or not a leaf pulls
-/// it in (Mark Russell, 2026-11-21); and not an auto package nothing pulls
+/// it in (spec § 5.1); and not an auto package nothing pulls
 /// in, which is `not_needed`.
 pub fn installed_with(f: &PackageFacts) -> Option<Candidate> {
     let own_case =

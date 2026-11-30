@@ -47,7 +47,7 @@ also not a leaf, and `installed_with` comes first. So the match sets are
 kept apart instead: `installed_with` does not match a package that owns
 an enabled unit (carried, or held with its own reason) or one nothing
 pulls in. A carried unit owner is included with no reason whether or not
-a leaf pulls it in (Mark Russell, 2026-11-21). Keep new package rules
+a leaf pulls it in (spec § 5.1). Keep new package rules
 disjoint the same way where order would hide one.
 
 ## Writing
