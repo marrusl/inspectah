@@ -194,6 +194,7 @@ test.describe("Group rendering", () => {
           key: { name: "custom-agent", arch: "x86_64" },
         },
         include: false,
+        acknowledged: false,
       },
     });
 

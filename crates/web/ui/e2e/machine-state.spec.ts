@@ -121,6 +121,8 @@ test.describe("Machine state", () => {
         target: {
           item_id: { kind: "Config", key: { path: IQN } },
           include: true,
+          // A `warn` row's include carries the dialog's acknowledgement.
+          acknowledged: true,
         },
       },
     ]);

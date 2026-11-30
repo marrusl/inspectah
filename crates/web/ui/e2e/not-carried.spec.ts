@@ -186,6 +186,7 @@ test.describe("Not carried", () => {
             key: { name: "firewalld", arch: "noarch" },
           },
           include: true,
+          acknowledged: false,
         },
       },
     ]);
