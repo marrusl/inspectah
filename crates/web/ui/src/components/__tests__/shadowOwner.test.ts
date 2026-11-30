@@ -1,4 +1,4 @@
-import { decidedRow, recordedDropIn } from "../../test-utils/recordedRows";
+import { decidedRow, recordedConfig, recordedDropIn } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import { resolveShadowOwner, buildShadowOwners } from "../shadowOwner";
 import type {
@@ -15,17 +15,12 @@ const TRIAGE: TriageTag = {
 
 const DROPIN_PATH = "/etc/systemd/system/sshd.service.d/override.conf";
 
+/** The recorded config row's entry at the drop-in's path; a test that
+ * wants it shadowed sets `shadowed_by`. */
 function configEntry(overrides: Partial<ConfigFileEntry> = {}): ConfigFileEntry {
   return {
+    ...recordedConfig().entry,
     path: DROPIN_PATH,
-    kind: "unowned",
-    category: "other",
-    content: "",
-    rpm_va_flags: null,
-    package: null,
-    diff_against_rpm: null,
-    disposition: { kind: "informational" },
-    aggregate: null,
     ...overrides,
   };
 }
@@ -128,8 +123,8 @@ describe("buildShadowOwners", () => {
   it("keys owners by config path and skips unshadowed entries", () => {
     const owners = buildShadowOwners(
       [
-        { level: "plain", advisories: [], entry: configEntry({ shadowed_by: "units" }), triage: TRIAGE },
-        { level: "plain", advisories: [], entry: configEntry({ path: "/etc/hosts" }), triage: TRIAGE },
+        { ...recordedConfig(), entry: configEntry({ shadowed_by: "units" }), triage: TRIAGE },
+        { ...recordedConfig(), entry: configEntry({ path: "/etc/hosts" }), triage: TRIAGE },
       ],
       [dropin()],
     );

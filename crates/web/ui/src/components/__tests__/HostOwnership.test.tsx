@@ -1,4 +1,4 @@
-import { decidedRow, recordedConfig } from "../../test-utils/recordedRows";
+import { recordedConfig, recordedDropIn, recordedUnmanagedFile } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ConfigDetail } from "../ConfigDetail";
@@ -172,18 +172,12 @@ describe("host ownership on a firewall zone row", () => {
 
 describe("host ownership on a drop-in row", () => {
   const PATH = "/etc/systemd/system/sshd.service.d/override.conf";
-  const DROPIN_TRIAGE: TriageTag = {
-    triage: { mode: "single_host", site: null },
-    primary_reason: "service_drop_in_present",
-    annotations: [],
-  };
   const dropin = (ownership?: PathRecord): DropInDecisionDto => ({
+    ...recordedDropIn(),
     unit: "sshd.service",
     path: PATH,
-    triage: DROPIN_TRIAGE,
-    ...decidedRow(true),
     config_paths: [PATH],
-    ...(ownership ? { ownership } : {}),
+    ownership,
   });
   const props = {
     services: [],
@@ -220,21 +214,9 @@ describe("host ownership on a drop-in row", () => {
 describe("host ownership on an unmanaged file row", () => {
   const PATH = "/opt/app/bin/tool";
   const item = (ownership?: PathRecord): UnmanagedFileItem => ({
+    ...recordedUnmanagedFile(),
     path: PATH,
-    size: 1024,
-    is_var_path: false,
-    ...decidedRow(true),
-    provenance: {
-      file_type: "elf_binary",
-      last_modified: 1700000000,
-      uid: 0,
-      gid: 0,
-      permissions: "0755",
-      mutability: false,
-      writable_mount: false,
-      service_working_dir: false,
-    },
-    ...(ownership ? { ownership } : {}),
+    ownership,
   });
   const renderList = (ownership?: PathRecord) =>
     render(
