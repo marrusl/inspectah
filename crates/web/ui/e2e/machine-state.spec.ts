@@ -100,12 +100,12 @@ test.describe("Machine state", () => {
     await expect(keytab.getByRole("checkbox")).toHaveCount(0);
   });
 
-  test("includes a warn row through the dialog, and focus lands on Exclude", async ({
+  test("includes a warn row through the dialog, and focus returns to its switch", async ({
     page,
   }) => {
     const block = await expandBlock(page);
     const iqn = block.getByTestId(`machine-state-row-${IQN}`);
-    await iqn.getByRole("button", { name: `Include ${IQN}…` }).click();
+    await iqn.getByRole("checkbox", { name: `Include ${IQN}` }).click();
 
     const dialog = page.getByRole("dialog", {
       name: "Include this host's identity in the image?",
@@ -127,9 +127,9 @@ test.describe("Machine state", () => {
       },
     ]);
     await expect(iqn).toContainText("Included by you");
-    await expect(
-      iqn.getByRole("button", { name: `Exclude ${IQN}` }),
-    ).toBeFocused();
+    const toggle = iqn.getByRole("checkbox", { name: `Include ${IQN}` });
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeFocused();
   });
 
   test("shows a not-carried refusal on the row", async ({ page }) => {
@@ -139,13 +139,13 @@ test.describe("Machine state", () => {
     };
     const block = await expandBlock(page);
     const row = block.getByTestId(`machine-state-row-${HOSTNAME}`);
-    await row.getByRole("button", { name: `Include ${HOSTNAME}` }).click();
+    await row.getByRole("checkbox", { name: `Include ${HOSTNAME}` }).click();
 
     await expect(row.getByTestId(`machine-state-failure-${HOSTNAME}`)).toContainText(
       `inspectah does not carry this file: ${HOSTNAME} is withheld. Nothing was changed.`,
     );
     await expect(
-      row.getByRole("button", { name: `Include ${HOSTNAME}` }),
+      row.getByRole("checkbox", { name: `Include ${HOSTNAME}` }),
     ).toBeEnabled();
     await expect(row).not.toContainText("Included by you");
   });

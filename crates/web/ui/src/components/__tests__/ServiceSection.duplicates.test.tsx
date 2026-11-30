@@ -92,7 +92,7 @@ describe("duplicated rows keep their own ids (§ 6.6, § 6.12)", () => {
         "Needs configuration: /etc/wireguard/wg0.conf",
       ],
     ],
-    ["unit row, locked", "service-item-packagekit.service", ["inspectah-decision-row__badge"]],
+    ["unit row, locked", "service-item-packagekit.service", ["inspectah-disposition-control__notes"]],
     ["unit row, declined, with attention", "service-item-tmp.mount", ["inspectah-unit-declined"]],
     ["drop-in row, withheld", `dropin-item-${LIMITS_DROPIN}`, ["inspectah-unit-note--withheld"]],
     [

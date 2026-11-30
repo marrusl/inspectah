@@ -1,3 +1,4 @@
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -30,15 +31,14 @@ function viewWithPackages(names: string[]): ViewResponse {
   const view = emptyView({ package_groups: [containerGroup] });
   view.packages = names.map((nameArch) => {
     const dot = nameArch.lastIndexOf(".");
-    return {
-      entry: {
-        name: nameArch.slice(0, dot),
-        arch: nameArch.slice(dot + 1),
-        disposition: { kind: "decided", include: true, edited: false },
-        source_repo: "baseos",
-      },
-      triage: {},
-    } as unknown as ViewResponse["packages"][number];
+    const row = recordedPackage();
+    row.entry = {
+      ...row.entry,
+      name: nameArch.slice(0, dot),
+      arch: nameArch.slice(dot + 1),
+      source_repo: "baseos",
+    };
+    return row;
   });
   return view;
 }

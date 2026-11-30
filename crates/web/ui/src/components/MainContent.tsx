@@ -61,7 +61,7 @@ import type { MachineStateFailure } from "./MachineStateGroup";
 import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
 import { buildShadowOwners } from "./shadowOwner";
 import { repoFailure, type RepoFailure } from "./repoControl";
-import { catalogSentence } from "../catalog/catalog";
+import { packageWarnConfirmation } from "./packageConfirmation";
 import { Content } from "@patternfly/react-core";
 
 /** Maps section IDs to human-readable heading text (mirrors Sidebar labels). */
@@ -260,7 +260,9 @@ function toPackageListPackages(
   return packages.map((pkg) => ({
     name: `${pkg.entry.name}.${pkg.entry.arch}`,
     source_repo: pkg.entry.source_repo,
-    include: isIncluded(pkg.entry.disposition),
+    disposition: pkg.entry.disposition,
+    level: pkg.level,
+    advisories: pkg.advisories,
     uploaded_version: pkg.entry.uploaded_version,
     installed_version: pkg.entry.uploaded_version ? pkg.entry.version : undefined,
   }));
@@ -645,8 +647,9 @@ export function MainContent({
     [runPackage, onViewUpdate, onMutationError],
   );
 
-  // A package with no repo source is at `warn`: its include waits on the
-  // confirmation dialog, which sends the acknowledgement.
+  // A package with no repo source is at `warn`: an include from the Not
+  // carried list waits on this confirmation dialog, which sends the
+  // acknowledgement. A package row's own control asks for itself.
   const [confirmPackage, setConfirmPackage] =
     useState<PendingPackageConfirm | null>(null);
   const includeOrConfirm = useCallback(
@@ -660,9 +663,10 @@ export function MainContent({
     [sendPackageInclude],
   );
 
-  // Package toggle: build SetInclude op from "name.arch" string
+  // Package toggle from its row's control, which has already asked for
+  // the `warn` confirmation: build SetInclude from the "name.arch" string.
   const handlePackageToggle = useCallback(
-    (nameArch: string) => {
+    (nameArch: string, include: boolean, acknowledged: boolean) => {
       const pkg = viewData?.packages.find(
         (p) => `${p.entry.name}.${p.entry.arch}` === nameArch,
       );
@@ -671,16 +675,9 @@ export function MainContent({
         kind: "Package",
         key: { name: pkg.entry.name, arch: pkg.entry.arch },
       };
-      if (isIncluded(pkg.entry.disposition)) {
-        sendPackageInclude(nameArch, itemId, false, false);
-        return;
-      }
-      includeOrConfirm(
-        { itemId, label: nameArch, guardKey: nameArch },
-        pkg.entry.disposition,
-      );
+      sendPackageInclude(nameArch, itemId, include, acknowledged);
     },
-    [viewData, sendPackageInclude, includeOrConfirm],
+    [viewData, sendPackageInclude],
   );
 
   // Not carried include: the ordinary package op, with the row's item_id
@@ -1029,15 +1026,10 @@ export function MainContent({
             data-testid="package-confirm"
           >
             <ModalHeader
-              title="Include a package with no repo source?"
+              title={packageWarnConfirmation(confirmPackage.label).title}
               labelId="package-confirm-title"
             />
-            <ModalBody>
-              <p>
-                <code>{confirmPackage.label}</code>
-              </p>
-              <p>{catalogSentence({ kind: "unknown_provenance" })}</p>
-            </ModalBody>
+            <ModalBody>{packageWarnConfirmation(confirmPackage.label).body}</ModalBody>
             <ModalFooter>
               <Button
                 variant="primary"

@@ -33,6 +33,7 @@ import { RpmBatchUploadModal } from "./components/RpmBatchUploadModal";
 import { rowKeyForItemId, type RowKey } from "./components/unitOutcome";
 import {
   MACHINE_STATE_ITEM_PREFIX,
+  MACHINE_STATE_ROW_SWITCH_SELECTOR,
   MACHINE_STATE_ROW_TESTID_PREFIX,
 } from "./components/MachineStateGroup";
 import {
@@ -605,15 +606,13 @@ function SingleHostApp({
       // The element that takes focus, when it is not `el` itself.
       let focusTarget: HTMLElement | null = null;
       if (itemId.startsWith(MACHINE_STATE_ITEM_PREFIX)) {
-        // A machine-state row: its button takes focus, or the row itself
-        // when it has none (a `never` row).
+        // A machine-state row: its switch takes focus, or the row itself
+        // when it has none (a withheld or locked row).
         el = elementByTestId(
           `${MACHINE_STATE_ROW_TESTID_PREFIX}${itemId.slice(MACHINE_STATE_ITEM_PREFIX.length)}`,
         );
         focusTarget =
-          el?.querySelector<HTMLElement>(
-            ".inspectah-machine-state__action button",
-          ) ?? null;
+          el?.querySelector<HTMLElement>(MACHINE_STATE_ROW_SWITCH_SELECTOR) ?? null;
       } else if (itemId.startsWith(REPO_ITEM_PREFIX)) {
         // A repo row under Repositories: its switch takes focus, or the
         // row itself when it has none.

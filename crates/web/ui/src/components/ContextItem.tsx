@@ -1,12 +1,15 @@
 import { useState, useCallback } from "react";
 import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
-import { HelperText, HelperTextItem, Label } from "@patternfly/react-core";
+import { HelperText, HelperTextItem } from "@patternfly/react-core";
 import type {
   ContextItem as ContextItemType,
   DeclinedView,
 } from "../api/types";
 import { HostOwnership } from "./HostOwnership";
-import { catalogLabel, isCatalogKey } from "../catalog/catalog";
+import { DispositionControl } from "./DispositionControl";
+
+/** The control is never changed on an advisory row, which offers no decision. */
+const NO_CHANGE = () => {};
 
 /** The include control a row offers, when it is a decision. */
 export interface ContextRowControl {
@@ -131,22 +134,22 @@ export function ContextItem({
           )}
         </HelperText>
       )}
-      {/* A finding the row states and nobody decides: its label from the
-          catalog, and its stored rationale as given. */}
+      {/* A finding the row states and nobody decides, in the shared
+          control's advisory list: an advisory row is informational, and
+          the server sends it no decision (`adapter::context_decision`). */}
       {item.advisory && (
         <div
           data-testid={`context-item-advisory-${item.id}`}
           className="inspectah-decision-row__helper-text inspectah-unit-note"
         >
-          <Label color="blue" isCompact>
-            Advisory:{" "}
-            {isCatalogKey(item.advisory.advisory_type) ? (
-              catalogLabel(item.advisory.advisory_type)
-            ) : (
-              <code>{item.advisory.advisory_type}</code>
-            )}
-          </Label>{" "}
-          {item.advisory.rationale}
+          <DispositionControl
+            disposition={{ kind: "informational", advisory: item.advisory }}
+            level="locked"
+            advisories={[]}
+            label={item.title}
+            pending={false}
+            onChange={NO_CHANGE}
+          />
         </div>
       )}
       {/* A firewall zone row's host ownership; `undefined` on other rows. */}

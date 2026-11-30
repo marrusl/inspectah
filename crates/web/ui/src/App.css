@@ -572,6 +572,7 @@ body,
 .inspectah-package-row__left {
   flex: 1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--pf-t--global--spacer--sm);
   min-width: 0;
@@ -680,12 +681,20 @@ body,
 
 .inspectah-decision-row__main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--pf-t--global--spacer--sm);
 }
 
 .inspectah-decision-row__toggle {
   flex-shrink: 0;
+}
+
+/* The cell that holds the shared disposition control. It and the control
+   are `display: contents`, so the control's decision line sits in the row's
+   main line and its notes wrap onto a line of their own (see below). */
+.inspectah-decision-row__control {
+  display: contents;
 }
 
 .inspectah-decision-row__name {
@@ -1910,4 +1919,49 @@ body,
    zero width so it adds no line. */
 .inspectah-machine-state__failure:empty {
   flex-basis: 0;
+}
+
+/* ─── Shared disposition control (DispositionControl.tsx) ──────────────
+   The root is `display: contents`: its decision line is laid out by the
+   row it sits in, and its notes (the reason's sentence and the advisory
+   list) take the whole width after the row's other cells. The row's line
+   must wrap for that. */
+.inspectah-disposition-control {
+  display: contents;
+}
+
+.inspectah-disposition-control__decision {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--pf-t--global--spacer--xs);
+}
+
+.inspectah-disposition-control__fleet {
+  font-size: var(--pf-t--global--font--size--body--sm);
+  color: var(--pf-t--global--text--color--subtle);
+}
+
+.inspectah-disposition-control__notes {
+  flex-basis: 100%;
+  order: 1;
+  min-width: 0;
+  padding-left: calc(20px + var(--pf-t--global--spacer--sm));
+  font-size: var(--pf-t--global--font--size--xs);
+  color: var(--pf-t--global--text--color--subtle);
+  overflow-wrap: anywhere;
+}
+
+.inspectah-disposition-control__reason {
+  margin: 0;
+}
+
+.inspectah-disposition-control__advisories-heading {
+  font-weight: var(--pf-t--global--font--weight--body--bold);
+}
+
+.inspectah-disposition-control__advisories ul {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
 }

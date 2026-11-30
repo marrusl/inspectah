@@ -382,6 +382,7 @@ describe("DecisionItem", () => {
       target: {
         item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
         include: false,
+        acknowledged: false,
       },
     });
   });
@@ -403,6 +404,7 @@ describe("DecisionItem", () => {
       target: {
         item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
         include: true,
+        acknowledged: false,
       },
     });
   });
@@ -427,6 +429,7 @@ describe("DecisionItem", () => {
           key: { path: "/etc/httpd/conf/httpd.conf" },
         },
         include: false,
+        acknowledged: false,
       },
     });
   });

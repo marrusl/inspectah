@@ -10,10 +10,8 @@ import type {
   VersionChangeEntry,
   ItemId,
   TriageTag,
-  TriageReason,
 } from "../api/types";
-import { advisoryOf, isIncluded, isToggleable, lockLabelOf } from "../api/disposition";
-import { catalogLabel, isCatalogKey } from "../catalog/catalog";
+import { advisoryOf } from "../api/disposition";
 import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
   attentionLabelColor,
@@ -27,6 +25,12 @@ import {
 import { PackageDetail } from "./PackageDetail";
 import { ConfigDetail } from "./ConfigDetail";
 import type { ShadowOwner } from "./shadowOwner";
+import {
+  DispositionControl,
+  hasDispositionNotes,
+  type DispositionControlHandle,
+} from "./DispositionControl";
+import { packageWarnConfirmation } from "./packageConfirmation";
 
 export type DecisionItemKind =
   | { type: "package"; data: RefinedPackage }
@@ -74,30 +78,6 @@ function isLocked(item: DecisionItemKind): boolean {
   return item.data.entry.disposition.kind === "locked";
 }
 
-function lockedReason(item: DecisionItemKind): string | null {
-  return lockLabelOf(disposition(item));
-}
-
-/** User-visible label for auto-excluded (unlocked, include=false) items.
- *  Returns null if the reason does not warrant a visible label. */
-const AUTO_EXCLUDE_LABELS: Record<string, string> = {
-  package_installer_default: "Installer default",
-  package_installer_promoted_service: "Installer default",
-  package_installer_promoted_config: "Installer default",
-  package_installer_ambiguous: "Installer default",
-  package_installer_evidence_unavailable: "Installer default",
-  package_config_captured: "Installer default",
-  package_provenance_unavailable: "Unclear provenance",
-  package_no_repo_source: "No repo source",
-  package_local_install: "No repo source",
-  package_platform_plumbing: "Dependency",
-};
-
-function autoExcludeLabel(reason: TriageReason): string | null {
-  if (typeof reason === "object") return null;
-  return AUTO_EXCLUDE_LABELS[reason] ?? null;
-}
-
 function buildItemId(item: DecisionItemKind): ItemId {
   if (item.type === "package") {
     return {
@@ -108,11 +88,14 @@ function buildItemId(item: DecisionItemKind): ItemId {
   return { kind: "Config", key: { path: item.data.entry.path } };
 }
 
-function buildToggleOp(item: DecisionItemKind): RefinementOp {
-  const itemId = buildItemId(item);
+function buildToggleOp(
+  item: DecisionItemKind,
+  include: boolean,
+  acknowledged: boolean,
+): RefinementOp {
   return {
     op: "SetInclude",
-    target: { item_id: itemId, include: !isIncluded(disposition(item)) },
+    target: { item_id: buildItemId(item), include, acknowledged },
   };
 }
 
@@ -148,16 +131,9 @@ export function DecisionItem({
   const id = itemId(item);
   const name = itemName(item);
   const itemDisposition = disposition(item);
-  const included = isIncluded(itemDisposition);
-  // Advisory and Inventory findings are the tool reporting something, not a
-  // decision the user owns. The session refuses SetInclude on both, so a
-  // toggle here would be a control that silently does nothing.
-  const toggleable = isToggleable(itemDisposition);
   const advisory = advisoryOf(itemDisposition);
-  // Logs an unknown key once; the badge then shows the wire name instead.
-  const advisoryLabel = advisory !== null ? catalogLabel(advisory.advisory_type) : null;
   const locked = isLocked(item);
-  const reasonText = lockedReason(item);
+  const controlRef = useRef<DispositionControlHandle>(null);
   // Why the export does not write this config row's file, as the server
   // wrote it (spec § 11.1).
   const withheld = item.type === "config" ? item.data.withheld : undefined;
@@ -165,9 +141,13 @@ export function DecisionItem({
   // attribute is a list split on whitespace, so the ids are generated and
   // never built from the path; the test ids keep the path.
   const noteId = useId();
-  const advisoryRationaleId = `${noteId}-advisory-rationale`;
+  const controlNotesId = `${noteId}-disposition-notes`;
+  // A row with a switch has the notes on the switch's description; a row
+  // with none (locked, informational) names them itself.
+  const rowNamesControlNotes =
+    itemDisposition.kind !== "decided" &&
+    hasDispositionNotes(itemDisposition, item.data.advisories);
   const shadowOwnerExplanationId = `${noteId}-shadow-owner-explanation`;
-  const lockedReasonId = `${noteId}-locked-reason`;
   const withheldId = `${noteId}-withheld`;
   const hasBeenToggled = useRef(false);
 
@@ -188,13 +168,17 @@ export function DecisionItem({
         ) ?? null)
       : null;
 
-  const handleToggle = useCallback(() => {
-    if (!onToggleInclude || locked || !toggleable) return;
-    const op = buildToggleOp(item);
-    onToggleInclude(op);
-    onMarkViewed(id);
-    hasBeenToggled.current = true;
-  }, [item, onToggleInclude, onMarkViewed, id, locked, toggleable]);
+  // The control decides whether the change needs the `warn` confirmation;
+  // this sends what it settled on.
+  const handleChange = useCallback(
+    (include: boolean, acknowledged: boolean) => {
+      if (!onToggleInclude) return;
+      onToggleInclude(buildToggleOp(item, include, acknowledged));
+      onMarkViewed(id);
+      hasBeenToggled.current = true;
+    },
+    [item, onToggleInclude, onMarkViewed, id],
+  );
 
   const handleExpand = useCallback(() => {
     const willExpand = !isExpanded;
@@ -209,7 +193,7 @@ export function DecisionItem({
       if (e.target !== e.currentTarget) return;
       if (isRowToggleKey(e)) {
         e.preventDefault();
-        handleToggle();
+        controlRef.current?.requestChange();
       } else if (e.key === "Enter") {
         e.preventDefault();
         handleExpand();
@@ -217,7 +201,7 @@ export function DecisionItem({
         onKeyDownProp(e);
       }
     },
-    [handleToggle, handleExpand, onKeyDownProp],
+    [handleExpand, onKeyDownProp],
   );
 
   // Derive border and badge from triage or legacy attention
@@ -246,15 +230,6 @@ export function DecisionItem({
       text: formatTriageBucket(bucket),
       color: triageBucketLabelColor(bucket),
     };
-  })();
-
-  // Auto-exclude reason label for unlocked, excluded items. A non-toggleable
-  // finding is not excluded — it was never a candidate for inclusion — so
-  // labelling it with an exclusion reason would misreport why it is out.
-  const excludeReasonLabel = (() => {
-    if (included || locked || !toggleable) return null;
-    if (!triageTag) return null;
-    return autoExcludeLabel(triageTag.primary_reason);
   })();
 
   // Badge text from triage primary_reason or legacy attention
@@ -296,13 +271,8 @@ export function DecisionItem({
       aria-label={name}
       aria-describedby={
         [
-          advisory !== null
-            ? advisoryRationaleId
-            : shadowOwner
-              ? shadowOwnerExplanationId
-              : locked
-                ? lockedReasonId
-                : null,
+          rowNamesControlNotes ? controlNotesId : null,
+          shadowOwner ? shadowOwnerExplanationId : null,
           withheld ? withheldId : null,
         ]
           .filter((v): v is string => v !== null)
@@ -322,24 +292,23 @@ export function DecisionItem({
         onClick={handleExpand}
         style={{ cursor: "pointer" }}
       >
-        {onToggleInclude && toggleable && (
-          <div role="gridcell" className="inspectah-decision-row__toggle">
-            <input
-              type="checkbox"
-              role="checkbox"
-              id={`switch-${id}`}
-              checked={included}
-              onChange={handleToggle}
-              onClick={(e) => e.stopPropagation()}
-              disabled={isPending || locked}
-              aria-label={
-                locked
-                  ? `${name} (locked: ${reasonText ?? "cannot toggle"})`
-                  : `Toggle ${name}`
-              }
-            />
-          </div>
-        )}
+        <div role="gridcell" className="inspectah-decision-row__control">
+          <DispositionControl
+            ref={controlRef}
+            disposition={itemDisposition}
+            level={item.data.level}
+            advisories={item.data.advisories}
+            itemId={buildItemId(item)}
+            label={`Toggle ${name}`}
+            // A row whose list offers no change (its repo is excluded)
+            // keeps its switch, disabled.
+            pending={isPending || !onToggleInclude}
+            onChange={handleChange}
+            confirmation={item.type === "package" ? packageWarnConfirmation(name) : undefined}
+            switchId={`switch-${id}`}
+            notesId={controlNotesId}
+          />
+        </div>
         <div role="gridcell" className="inspectah-decision-row__name">
           {showUnviewedDot && (
             <span
@@ -353,22 +322,6 @@ export function DecisionItem({
             {name}
           </span>
         </div>
-        {advisory !== null && (
-          <div
-            role="gridcell"
-            className="inspectah-decision-row__badge"
-            data-testid="advisory-badge"
-          >
-            <Label color="blue" isCompact>
-              Advisory:{" "}
-              {isCatalogKey(advisory.advisory_type) ? (
-                advisoryLabel
-              ) : (
-                <code>{advisory.advisory_type}</code>
-              )}
-            </Label>
-          </div>
-        )}
         {itemDisposition.kind === "informational" && advisory === null &&
           (shadowOwner ? (
             <>
@@ -441,29 +394,6 @@ export function DecisionItem({
             <Label color={attentionLabelColor(topAttention)}>{badgeText}</Label>
           </div>
         )}
-        {locked && (
-          <div
-            role="gridcell"
-            className="inspectah-decision-row__badge"
-            id={lockedReasonId}
-            data-testid={`locked-badge-${id}`}
-          >
-            <Label color="grey" isCompact>
-              {reasonText ?? "LOCKED"}
-            </Label>
-          </div>
-        )}
-        {excludeReasonLabel && (
-          <div
-            role="gridcell"
-            className="inspectah-decision-row__badge"
-            data-testid={`exclude-reason-${id}`}
-          >
-            <Label color="grey" isCompact>
-              {excludeReasonLabel}
-            </Label>
-          </div>
-        )}
         <div role="gridcell" className="inspectah-decision-row__expand">
           <button
             onClick={handleExpand}
@@ -476,23 +406,6 @@ export function DecisionItem({
           </button>
         </div>
       </div>
-      {/* Advisory rationale below the row — the whole content of the finding */}
-      {advisory !== null && (
-        <div
-          id={advisoryRationaleId}
-          className="inspectah-decision-row__helper-text"
-          data-testid={`advisory-rationale-${id}`}
-          style={{
-            paddingLeft: "calc(var(--pf-t--global--spacer--md) + 28px)",
-            paddingBottom: "var(--pf-t--global--spacer--xs)",
-            fontSize: "var(--pf-t--global--font--size--xs)",
-            color: "var(--pf-t--global--text--color--subtle)",
-            fontStyle: "italic",
-          }}
-        >
-          {advisory.rationale}
-        </div>
-      )}
       {/* Where the decision went — the row itself offers no control */}
       {shadowOwner && (
         <div

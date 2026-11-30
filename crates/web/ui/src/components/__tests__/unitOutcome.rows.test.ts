@@ -120,40 +120,37 @@ const ALSO_OFF = { key: "also_member_off" };
 const READS_UNKNOWN = { key: "instance_reads_unknown" };
 
 describe("one reason per row (§ 6.6 item 4)", () => {
-  it("shows the declined text and not the advisory on a declined row", () => {
+  it("hands the control no advisory on a declined row, which shows its declined text", () => {
     const p = unitRowPresentation(unit({ declined: DECLINED.advisory, advisories: [ALSO_OFF] }), ctx());
-    expect(p.attentionNote).toBeNull();
+    expect(p.advisories).toEqual([]);
   });
 
-  it("shows an unlocked, undeclined row's advisory sentences", () => {
-    expect(unitRowPresentation(unit({ advisories: [ALSO_OFF, READS_UNKNOWN] }), ctx()).attentionNote).toBe(
-      `${catalogSentence(ALSO_OFF)} ${catalogSentence(READS_UNKNOWN)}`,
-    );
-    expect(unitRowPresentation(unit({ advisories: [] }), ctx()).attentionNote).toBeNull();
+  it("hands the control an unlocked, undeclined row's advisories, in the order sent", () => {
+    expect(unitRowPresentation(unit({ advisories: [ALSO_OFF, READS_UNKNOWN] }), ctx()).advisories).toEqual([
+      ALSO_OFF,
+      READS_UNKNOWN,
+    ]);
+    expect(unitRowPresentation(unit({ advisories: [] }), ctx()).advisories).toEqual([]);
   });
 
-  it("keeps a locked row's reason in its badge, and no advisory under the row", () => {
+  it("hands the control no advisory on a locked row, whose lock shows its reason", () => {
     const p = unitRowPresentation(unit({ ...lockedRow(), advisories: [ALSO_OFF] }), ctx());
-    expect(p.attentionNote).toBeNull();
-    expect(p.lockedLabel).toBe("Incompatible service");
+    expect(p.advisories).toEqual([]);
   });
 });
 
-describe("a locked unit row's label (§ 9.3, string 24)", () => {
-  it("names the lock reason in the catalog's words, in the badge and the checkbox name", () => {
+describe("a locked unit row (§ 9.3, string 24)", () => {
+  it("is locked and not toggleable; its lock is the control's", () => {
     const packagekit = planted.unit_states.find((r) => r.unit === "packagekit.service")!;
     const p = unitRowPresentation(packagekit, ctx());
     expect(p.locked).toBe(true);
     expect(p.toggleable).toBe(false);
-    expect(p.lockedLabel).toBe("Incompatible service");
-    expect(p.toggleLabel).toBe("packagekit.service (locked: Incompatible service)");
   });
 
-  it("names an unlocked row Toggle <unit>, with no locked label", () => {
+  it("names an unlocked row's switch Toggle <unit>", () => {
     const p = unitRowPresentation(unit(decidedRow(true)), ctx());
     expect(p.locked).toBe(false);
     expect(p.toggleable).toBe(true);
-    expect(p.lockedLabel).toBeNull();
     expect(p.toggleLabel).toBe("Toggle httpd.service");
   });
 });

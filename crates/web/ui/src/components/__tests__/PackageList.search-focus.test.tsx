@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/recordedRows";
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList } from "../PackageList";
@@ -109,8 +110,8 @@ describe("PackageList - Task 27c: Search focus and count behavior", () => {
       <PackageList
         mode="single"
         packages={[
-          { name: "bash", source_repo: "baseos", include: true },
-          { name: "nano", source_repo: "baseos", include: true },
+          { name: "bash", source_repo: "baseos", ...decidedRow(true) },
+          { name: "nano", source_repo: "baseos", ...decidedRow(true) },
         ]}
         repoGroups={[distroRepo]}
         packageGroups={[coreGroup, editorsGroup]}
@@ -132,8 +133,8 @@ describe("PackageList - Task 27c: Search focus and count behavior", () => {
       <PackageList
         mode="single"
         packages={[
-          { name: "bash", source_repo: "baseos", include: true },
-          { name: "nano", source_repo: "baseos", include: true },
+          { name: "bash", source_repo: "baseos", ...decidedRow(true) },
+          { name: "nano", source_repo: "baseos", ...decidedRow(true) },
         ]}
         repoGroups={[distroRepo]}
         packageGroups={[coreGroup, editorsGroup]}
@@ -213,7 +214,7 @@ describe("PackageList - Task 27c: Search focus and count behavior", () => {
       <PackageList
         mode="single"
         packages={[
-          { name: "individual-pkg", source_repo: "baseos", include: true },
+          { name: "individual-pkg", source_repo: "baseos", ...decidedRow(true) },
         ]}
         repoGroups={[distroRepo]}
         packageGroups={[overlappingGroup1, overlappingGroup2]}
@@ -277,11 +278,11 @@ describe("PackageList - Task 27c: Search focus and count behavior", () => {
       <PackageList
         mode="single"
         packages={[
-          { name: "bash", source_repo: "baseos", include: true },
-          { name: "nano", source_repo: "baseos", include: true },
-          { name: "vim", source_repo: "baseos", include: true },
-          { name: "grep", source_repo: "baseos", include: true },
-          { name: "nano-utils", source_repo: "baseos", include: true },
+          { name: "bash", source_repo: "baseos", ...decidedRow(true) },
+          { name: "nano", source_repo: "baseos", ...decidedRow(true) },
+          { name: "vim", source_repo: "baseos", ...decidedRow(true) },
+          { name: "grep", source_repo: "baseos", ...decidedRow(true) },
+          { name: "nano-utils", source_repo: "baseos", ...decidedRow(true) },
         ]}
         repoGroups={[distroRepo]}
         packageGroups={[coreGroup, editorsGroup]}

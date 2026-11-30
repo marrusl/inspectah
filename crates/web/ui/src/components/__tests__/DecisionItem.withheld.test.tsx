@@ -2,6 +2,7 @@ import { recordedConfig } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { getDefaultNormalizer, render, screen } from "@testing-library/react";
 import { DecisionItem } from "../DecisionItem";
+import { catalogSentence } from "../../catalog/catalog";
 import type { RefinedConfig, TriageTag, WithheldView } from "../../api/types";
 
 // A config row whose file the export does not write says why, with the
@@ -103,7 +104,7 @@ describe("DecisionItem: a withheld config row", () => {
     cfg.entry.disposition = { kind: "locked", reason: { kind: "inspectah_own_repo" } };
     renderRow(cfg);
     const row = screen.getByTestId(`decision-item-configs:${path}`);
-    expect(describedBy(row)).toEqual(["inspectah's own repo", CONFLICT]);
+    expect(describedBy(row)).toEqual([catalogSentence({ kind: "inspectah_own_repo" }), CONFLICT]);
   });
 
   it("shows markup characters in the reason literally", () => {

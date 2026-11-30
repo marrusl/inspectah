@@ -332,7 +332,7 @@ const CASES: GuardCase[] = [
     request: "applyOp",
     renderWith: renderMachineState,
     control: () =>
-      screen.getByRole("button", { name: "Include /etc/hostname" }),
+      screen.getByRole("checkbox", { name: "Include /etc/hostname" }),
   },
   {
     name: "local user delivery switch",

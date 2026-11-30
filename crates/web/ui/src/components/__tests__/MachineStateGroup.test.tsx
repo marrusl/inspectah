@@ -116,14 +116,14 @@ describe("MachineStateGroup", () => {
 
   it("takes each row's control from its override level", async () => {
     await renderExpanded();
+    // A decided row has a switch; the level decides only whether an
+    // include asks first.
     expect(
-      within(rowEl(HOSTNAME)).getByRole("button", {
-        name: `Include ${HOSTNAME}`,
-      }),
-    ).toHaveTextContent(/^Include$/);
+      within(rowEl(HOSTNAME)).getByRole("checkbox", { name: `Include ${HOSTNAME}` }),
+    ).not.toBeChecked();
     expect(
-      within(rowEl(IQN)).getByRole("button", { name: `Include ${IQN}…` }),
-    ).toHaveTextContent("Include…");
+      within(rowEl(IQN)).getByRole("checkbox", { name: `Include ${IQN}` }),
+    ).not.toBeChecked();
     for (const path of [KEYTAB, SSH_KEY, INSIGHTS]) {
       const li = rowEl(path);
       expect(within(li).queryByRole("button")).toBeNull();
@@ -210,7 +210,7 @@ describe("MachineStateGroup", () => {
   it("sends a plain include at once, with the row", async () => {
     const { user, onSetInclude } = await renderExpanded();
     await user.click(
-      within(rowEl(HOSTNAME)).getByRole("button", { name: `Include ${HOSTNAME}` }),
+      within(rowEl(HOSTNAME)).getByRole("checkbox", { name: `Include ${HOSTNAME}` }),
     );
     expect(onSetInclude).toHaveBeenCalledWith(
       row(VIEW.machine_state, HOSTNAME),
@@ -221,8 +221,8 @@ describe("MachineStateGroup", () => {
 
   it("asks before a warn include, with focus on Cancel", async () => {
     const { user, onSetInclude } = await renderExpanded();
-    const include = within(rowEl(IQN)).getByRole("button", {
-      name: `Include ${IQN}…`,
+    const include = within(rowEl(IQN)).getByRole("checkbox", {
+      name: `Include ${IQN}`,
     });
     await user.click(include);
     const dialog = await screen.findByRole("dialog", {
@@ -256,7 +256,7 @@ describe("MachineStateGroup", () => {
     );
   });
 
-  it("shows an included row's consequence and an Exclude with no dialog", async () => {
+  it("shows an included row's consequence and excludes it with no dialog", async () => {
     const { user, onSetInclude } = await renderExpanded(INCLUDED.machine_state);
     const iqn = rowEl(IQN);
     expect(iqn).toHaveTextContent("Included by you");
@@ -266,9 +266,9 @@ describe("MachineStateGroup", () => {
     expect(rowEl(HOSTNAME)).toHaveTextContent(
       "In the image, copied from this host",
     );
-    await user.click(
-      within(iqn).getByRole("button", { name: `Exclude ${IQN}` }),
-    );
+    const toggle = within(iqn).getByRole("checkbox", { name: `Include ${IQN}` });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onSetInclude).toHaveBeenCalledWith(
       row(INCLUDED.machine_state, IQN),
@@ -277,7 +277,7 @@ describe("MachineStateGroup", () => {
     );
   });
 
-  it("disables a row's button while its request is in flight", async () => {
+  it("disables a row's switch while its request is in flight", async () => {
     render(
       <MachineStateGroup
         rows={VIEW.machine_state}
@@ -288,10 +288,10 @@ describe("MachineStateGroup", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /^Machine state/ }));
     expect(
-      within(rowEl(HOSTNAME)).getByRole("button", { name: `Include ${HOSTNAME}` }),
+      within(rowEl(HOSTNAME)).getByRole("checkbox", { name: `Include ${HOSTNAME}` }),
     ).toBeDisabled();
     expect(
-      within(rowEl(IQN)).getByRole("button", { name: `Include ${IQN}…` }),
+      within(rowEl(IQN)).getByRole("checkbox", { name: `Include ${IQN}` }),
     ).toBeEnabled();
   });
 

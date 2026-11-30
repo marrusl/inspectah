@@ -161,6 +161,7 @@ describe("MainContent: the machine-state block", () => {
         target: {
           item_id: { kind: "Config", key: { path: SYSCTL_CONF } },
           include: false,
+          acknowledged: false,
         },
       },
     ]);
@@ -212,14 +213,14 @@ describe("MainContent: the machine-state block", () => {
     expect(screen.getByTestId("machine-state-group")).toBeInTheDocument();
   });
 
-  it("sends the row's item_id verbatim and the acknowledgement after the warn dialog, and focus lands on Exclude", async () => {
+  it("sends the row's item_id verbatim and the acknowledgement after the warn dialog, and focus returns to its switch", async () => {
     const user = userEvent.setup();
     render(<Harness initial={VIEW} />);
     await expand(user);
     replies.push({ status: 200, view: INCLUDED });
 
     await user.click(
-      within(rowEl(IQN)).getByRole("button", { name: `Include ${IQN}…` }),
+      within(rowEl(IQN)).getByRole("checkbox", { name: `Include ${IQN}` }),
     );
     await user.click(
       await screen.findByRole("button", { name: "Include in image" }),
@@ -236,10 +237,9 @@ describe("MainContent: the machine-state block", () => {
         },
       },
     ]);
-    const exclude = await within(rowEl(IQN)).findByRole("button", {
-      name: `Exclude ${IQN}`,
-    });
-    await waitFor(() => expect(exclude).toHaveFocus());
+    const toggle = within(rowEl(IQN)).getByRole("checkbox", { name: `Include ${IQN}` });
+    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => expect(toggle).toHaveFocus());
     expect(rowEl(IQN)).toHaveTextContent("Included by you");
     expect(screen.getByRole("status")).toHaveTextContent(
       `${IQN} included in the image`,
@@ -255,7 +255,7 @@ describe("MainContent: the machine-state block", () => {
       error: `not carried: ${HOSTNAME} is withheld`,
     });
 
-    const include = within(rowEl(HOSTNAME)).getByRole("button", {
+    const include = within(rowEl(HOSTNAME)).getByRole("checkbox", {
       name: `Include ${HOSTNAME}`,
     });
     await user.click(include);
@@ -269,7 +269,7 @@ describe("MainContent: the machine-state block", () => {
     // Not alarming: an info message, not a danger or warning.
     expect(message.className).toMatch(/pf-m-info/);
     await waitFor(() => expect(include).toBeEnabled());
-    expect(include).toHaveTextContent("Include");
+    expect(include).not.toBeChecked();
     expect(rowEl(HOSTNAME)).not.toHaveTextContent("Included by you");
   });
 
@@ -286,7 +286,7 @@ describe("MainContent: the machine-state block", () => {
     });
 
     await user.click(
-      within(rowEl(HOSTNAME)).getByRole("button", {
+      within(rowEl(HOSTNAME)).getByRole("checkbox", {
         name: `Include ${HOSTNAME}`,
       }),
     );
@@ -302,8 +302,9 @@ describe("MainContent: the machine-state block", () => {
     // The row now shows what the server holds.
     expect(viewFetches).toBe(1);
     expect(
-      await within(rowEl(HOSTNAME)).findByRole("button", {
-        name: `Exclude ${HOSTNAME}`,
+      await within(rowEl(HOSTNAME)).findByRole("checkbox", {
+        name: `Include ${HOSTNAME}`,
+        checked: true,
       }),
     ).toBeEnabled();
     expect(rowEl(HOSTNAME)).toHaveTextContent("Included by you");
@@ -319,7 +320,7 @@ describe("MainContent: the machine-state block", () => {
     replies.push({ status: 500, error: "internal error" });
 
     await user.click(
-      within(rowEl(HOSTNAME)).getByRole("button", {
+      within(rowEl(HOSTNAME)).getByRole("checkbox", {
         name: `Include ${HOSTNAME}`,
       }),
     );

@@ -83,11 +83,11 @@ describe("U28: a locked row's label (§ 9.3)", () => {
     expect(packagekit?.disposition).toEqual({ kind: "locked", reason: { kind: REASON } });
 
     const { container } = renderUnits(planted);
-    expect(screen.getByTestId("locked-badge-service-packagekit.service")).toHaveTextContent(
-      new RegExp(`^${LABEL}$`),
-    );
-    const checkbox = within(screen.getByTestId("service-item-packagekit.service")).getByRole("checkbox");
-    expect(checkbox).toHaveAccessibleName(`packagekit.service (locked: ${LABEL})`);
+    const row = screen.getByTestId("service-item-packagekit.service");
+    expect(within(row).getByTestId("disposition-lock")).toHaveTextContent(new RegExp(`^${LABEL}$`));
+    // A locked row offers no switch; the row is described by the lock's reason.
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(row).toHaveAccessibleDescription(catalogSentence({ kind: REASON }));
     expect(container.innerHTML).not.toContain(REASON);
   });
 
@@ -105,10 +105,12 @@ describe("U28: a locked row's label (§ 9.3)", () => {
       manual_links: view.manual_links,
       undetermined_installs: view.undetermined_installs,
     });
-    expect(screen.getByTestId("locked-badge-service-kdump.service")).toHaveTextContent(
-      new RegExp(`^${LABEL}$`),
-    );
-    expect(screen.queryByTestId("locked-badge-service-httpd.service")).toBeNull();
+    expect(
+      within(screen.getByTestId("service-item-kdump.service")).getByTestId("disposition-lock"),
+    ).toHaveTextContent(new RegExp(`^${LABEL}$`));
+    expect(
+      within(screen.getByTestId("service-item-httpd.service")).queryByTestId("disposition-lock"),
+    ).toBeNull();
     expect(screen.getByTestId(`shadow-rationale-dropin-${shadow.path}`)).toHaveTextContent(
       catalogSentence({ key: "full_shadow" }),
     );
@@ -154,10 +156,23 @@ describe("a dimmed row keeps its outline and badges at full strength", () => {
     expect(row.querySelectorAll(`.${DIMMED}`)).toHaveLength(2);
   }
 
-  it("dims a locked unit row's toggle and name cells, not the row", () => {
+  /**
+   * A locked unit row has no switch to dim: its control shows the lock,
+   * a status badge kept at full strength. Only the name cell is dimmed.
+   */
+  function expectDimmedName(row: HTMLElement) {
+    expect(row.style.opacity).toBe("");
+    expect(row).not.toHaveClass(DIMMED);
+    const main = row.querySelector(":scope > .inspectah-decision-row__main")!;
+    expect(main.querySelector(":scope > .inspectah-decision-row__name")).toHaveClass(DIMMED);
+    expect(main.querySelector(":scope > .inspectah-decision-row__control")).not.toHaveClass(DIMMED);
+    expect(row.querySelectorAll(`.${DIMMED}`)).toHaveLength(1);
+  }
+
+  it("dims a locked unit row's name cell, not the row or its lock", () => {
     const planted = loadUnitFields("planted");
     renderUnits(planted);
-    expectDimmedCells(screen.getByTestId("service-item-packagekit.service"));
+    expectDimmedName(screen.getByTestId("service-item-packagekit.service"));
   });
 
   it("dims the toggle and name cells of a drop-in under an excluded parent, not the row", () => {

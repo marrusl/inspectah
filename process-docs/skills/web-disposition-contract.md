@@ -32,10 +32,44 @@ TypeScript type is a discriminated union (`Disposition` in
 - `isToggleable(d)` — `kind === "decided"`
 - `advisoryOf(d)` — the advisory an informational row carries
 
-`DecisionItem` reads a row's lock from `disposition.kind === "locked"`:
-no single-host row carries a `locked` field. A locked row's words are its
+No single-host row carries a `locked` field: a row's lock is
+`disposition.kind === "locked"`. A locked row's words are its
 `LockReason`'s catalog label (`lockLabelOf` in `api/disposition.ts`),
 never a slug.
+
+**One control draws a row's disposition** (convergence spec § 9.3 item
+2): `DispositionControl` (`components/DispositionControl.tsx`) takes the
+row's `disposition`, `level` and `advisories`, the fleet counts when there
+are any, the row's `ItemId`, the switch's accessible name, the pending
+state and `onChange(include, acknowledged)`. The disposition alone decides
+what it draws: a switch on `decided`, a lock with its reason's catalog
+label on `locked`, neither on `informational`. A decided row's default
+reason shows as its catalog label and sentence, a locked row's lock reason
+as its sentence, and the advisory list, headed "Advisories", holds an
+informational row's stored advisory (label and stored rationale) and then
+each carry advisory (label and catalog sentence). The single-host
+consumers are `DecisionItem`, the single-host `PackageList` rows, the unit
+state rows (`ServiceSection`, from `unitRowPresentation`, which hands the
+control no advisory on a declined or locked row), `MachineStateGroup` and
+`ContextItem`'s advisory list. Drop-in, default-target and the other
+section rows keep their own checkboxes.
+
+- **Layout.** The control's root and the grid cell that holds it
+  (`inspectah-decision-row__control`) are `display: contents`, so the
+  decision line sits in the row's line and the notes take a line of their
+  own after the row's other cells. Put it in a wrapping flex line.
+- **Row shortcuts.** A row's Space or `x` calls the control's
+  `requestChange()` through its ref, never the op directly, so the `warn`
+  confirmation cannot be skipped from the keyboard.
+- **Descriptions.** The switch is described by the control's notes. A row
+  with no switch (locked, informational) names the notes in its own
+  `aria-describedby` through the `notesId` it gives the control; check
+  `hasDispositionNotes` first, since a description must name an id that
+  exists.
+- **Wording.** A `warn` include opens the control's confirmation, with
+  focus on Cancel and back on the switch once it closes. A row passes its
+  own wording as `confirmation`: packages use `packageWarnConfirmation`
+  (`components/packageConfirmation.tsx`), machine-state rows their reason's.
 
 Never read `.include` directly and never fall back to `?? true`. That
 fallback is what shipped advisories to the browser as items the user had
@@ -72,8 +106,10 @@ rows is refused instead of recorded as an empty step:
 `RefineError::WarnRowsLeftUnchanged`, 422 `{"error":
 "warn_rows_left_unchanged", "item_ids": [...]}`, so the client still
 names each row (`leftUnchangedRefusal` in `MainContent`). Only a confirmation dialog in the UI sets
-`acknowledged`: the machine-state dialog in `MachineStateGroup` and the
-package dialog in `MainContent` for `unknown_provenance`.
+`acknowledged`: the shared control's confirmation on a `warn` row, and
+`MainContent`'s dialog for an include from the Not carried list. Every op
+the control sends carries `acknowledged`, `false` outside its
+confirmation.
 
 ## 1a. `ContextItem` — the reference-row decision path
 
@@ -93,9 +129,8 @@ pub struct ContextItem {
 row is the place a `SetInclude` op targets; `advisory` (`advisory_type`,
 `rationale`) is present when the row states something the export reports
 and nobody decides. The TypeScript `ContextItem` carries both, and
-`ContextItem.tsx` renders the advisory as an "Advisory: <catalog label>"
-label with the stored rationale beside it
-(`context-item-advisory-<id>`). Both are
+`ContextItem.tsx` renders the advisory in the shared control's advisory
+list, as an informational row's (`context-item-advisory-<id>`). Both are
 `#[serde(skip_serializing_if = "Option::is_none")]`, so a plain
 reference row carrying neither serializes byte-identically to the
 pre-phase-0 shape — this is the only byte-identity guarantee the
@@ -214,8 +249,8 @@ wrong:
   `required-config-<unit>`, `data-paths-<unit>`) and ties them to the
   row's toggle. A carried instance's § 10.8 data advisory is in the
   row's `advisories` (`unit_row_advisories`), with its other carry
-  advisories; the row shows their catalog sentences under it
-  (`attention-service-<unit>`), never on a declined or locked row. A
+  advisories; the row's disposition control lists them, never on a
+  declined or locked row. A
   drop-in's full-shadow sentence is its `full_shadow` advisory's.
 - **Link rows and undetermined records have no toggle.** They carry no
   `include`; their state follows the unit's install files, and

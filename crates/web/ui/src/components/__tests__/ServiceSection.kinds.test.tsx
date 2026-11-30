@@ -169,7 +169,9 @@ describe("ServiceSection: every unit kind", () => {
     expect(screen.getByTestId("declined-service-kdump.service").textContent).toBe(
       DECLINED_TEXT,
     );
-    expect(screen.queryByTestId("attention-service-kdump.service")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("service-item-kdump.service")).queryByTestId("disposition-advisories"),
+    ).toBeNull();
   });
 
   it("shows only declined when a row carries both declined and an advisory", () => {
@@ -187,7 +189,9 @@ describe("ServiceSection: every unit kind", () => {
         ]}
       />,
     );
-    expect(screen.queryByTestId("attention-service-kdump.service")).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("service-item-kdump.service")).queryByTestId("disposition-advisories"),
+    ).toBeNull();
     expect(screen.queryByText(sentence)).toBeNull();
     expect(screen.getByTestId("declined-service-kdump.service").textContent).toBe(
       DECLINED_TEXT,
@@ -217,8 +221,10 @@ describe("ServiceSection: every unit kind", () => {
       />,
     );
     expect(
-      screen.queryByTestId("attention-service-ostree-remount.service"),
-    ).not.toBeInTheDocument();
+      within(screen.getByTestId("service-item-ostree-remount.service")).queryByTestId(
+        "disposition-advisories",
+      ),
+    ).toBeNull();
     expect(
       screen.getByTestId("declined-service-ostree-remount.service").textContent,
     ).toBe(sentence);
@@ -254,10 +260,13 @@ describe("ServiceSection: every unit kind", () => {
     const box = screen.getByRole("checkbox", { name: "Toggle dnf-automatic.timer" });
     expect(box).not.toBeChecked();
     expect(box).toBeEnabled();
-    // A default's reason is not an advisory: the row shows no note for it.
-    expect(
-      screen.queryByTestId("attention-service-dnf-automatic.timer"),
-    ).not.toBeInTheDocument();
+    // A default's reason is not an advisory: the control shows it as the
+    // reason, and lists no advisory.
+    const row = screen.getByTestId("service-item-dnf-automatic.timer");
+    expect(within(row).getByTestId("disposition-reason")).toHaveTextContent(
+      catalogSentence({ kind: "runtime_updater" }),
+    );
+    expect(within(row).queryByTestId("disposition-advisories")).toBeNull();
     expect(
       screen.queryByTestId("declined-service-dnf-automatic.timer"),
     ).not.toBeInTheDocument();
@@ -343,8 +352,9 @@ describe("ServiceSection: what an instance needs", () => {
       screen.getByRole("checkbox", { name: `Toggle ${INSTANCE}` }),
     );
     expect(screen.getAllByText(ADVISORY)).toHaveLength(1);
-    expect(notes).toEqual([
-      ADVISORY,
+    // The control's notes come first: the advisory list, with its sentence.
+    expect(notes[0]).toContain(ADVISORY);
+    expect(notes.slice(1)).toEqual([
       "Instance of dirsrv@.service",
       `Needs configuration: ${CONFIG.join(" ")}`,
       `Keeps data in: ${DATA[0]}`,
@@ -539,9 +549,11 @@ describe("ServiceSection: server text is text", () => {
     );
     const section = screen.getByTestId("service-section");
     expect(section.querySelector("b")).toBeNull();
-    expect(screen.getByTestId("attention-service-getty@tty3.service").textContent).toBe(
-      hostileAttention,
-    );
+    expect(
+      within(screen.getByTestId("service-item-getty@tty3.service")).getByTestId(
+        "disposition-advisory",
+      ).textContent,
+    ).toContain(hostileAttention);
     for (const id of [
       "declined-service-kdump.service",
       "withheld-dropin-/etc/systemd/system/httpd.service.d/override.conf",

@@ -311,7 +311,11 @@ test.describe("Systemd units section", () => {
     expect(op.postDataJSON()).toEqual({
       kind: "Op",
       op: "SetInclude",
-      target: { item_id: { kind: "Unit", key: { unit: "tmp.mount" } }, include: false },
+      target: {
+        item_id: { kind: "Unit", key: { unit: "tmp.mount" } },
+        include: false,
+        acknowledged: false,
+      },
     });
 
     // Counted by hand from the recorded post-exclude body, not by the
@@ -434,25 +438,35 @@ test.describe("Systemd units section", () => {
       const style = await row.evaluate((el) => {
         const main = el.querySelector(":scope > .inspectah-decision-row__main")!;
         const cell = (name: string) => getComputedStyle(main.querySelector(`:scope > .inspectah-decision-row__${name}`)!);
+        const toggle = main.querySelector(":scope > .inspectah-decision-row__toggle");
+        const lock = el.querySelector('[data-testid="disposition-lock"]');
         return {
           row: getComputedStyle(el).opacity,
           focusVisible: el.matches(":focus-visible"),
           outline: getComputedStyle(el).outlineStyle,
-          toggle: cell("toggle").opacity,
+          // A locked unit row has no switch: its control shows the lock.
+          toggle: toggle === null ? null : getComputedStyle(toggle).opacity,
+          lock: lock === null ? null : getComputedStyle(lock).opacity,
           name: { opacity: cell("name").opacity, color: cell("name").color },
           badges: Array.from(main.querySelectorAll(":scope > .inspectah-decision-row__badge")).map(
             (b) => getComputedStyle(b).opacity,
           ),
         };
       });
-      // The row, its outline and its status badges at full strength; the
-      // toggle cell keeps the dimmed look and the name the subtle text.
+      // The row, its outline and its status badges at full strength; a
+      // toggle cell keeps the dimmed look and the name the subtle text. A
+      // locked unit row's lock is a status badge, at full strength.
       expect(style.row).toBe("1");
       expect(style.focusVisible).toBe(true);
       expect(style.outline).toBe("solid");
-      expect(style.badges.length).toBeGreaterThan(0);
+      if (style.lock !== null) {
+        expect(style.toggle).toBeNull();
+        expect(style.lock).toBe("1");
+      } else {
+        expect(style.badges.length).toBeGreaterThan(0);
+        expect(Number(style.toggle)).toBeLessThan(1);
+      }
       for (const badge of style.badges) expect(badge).toBe("1");
-      expect(Number(style.toggle)).toBeLessThan(1);
       expect(style.name).toEqual({ opacity: "1", color: colours.subtle });
     }
     await expectNoBlockingViolations(page, [SECTION_SELECTOR]);

@@ -5,6 +5,7 @@
  * the filter, search and pins show (§ 6.4, § 6.11, § 6.12).
  */
 import type {
+  CarryAdvisory,
   DeclinedView,
   DefaultTargetView,
   DropInDecisionDto,
@@ -482,18 +483,19 @@ export interface UnitRowContext {
 /** What a unit row shows, decided from its data (§ 6.6, § 9.3). */
 export interface UnitRowPresentation {
   locked: boolean;
-  /** Whether Space, `x` or its checkbox may change it: not while locked. */
+  /** Whether Space, `x` or its switch may change it: not while locked. */
   toggleable: boolean;
-  /** The checkbox's accessible name (§ 6.13 Labels, § 9.3). */
+  /** The switch's accessible name (§ 6.13 Labels); a locked row has no switch. */
   toggleLabel: string;
-  /** The locked badge's words (§ 9.3); `null` on an unlocked row. */
-  lockedLabel: string | null;
   /** The triage badge: none for the non-default state or on a locked row (§ 6.6 item 3). */
   triageBadge: RowLabel | null;
   /** The outcome label, on a declined row (§ 6.6 item 2). */
   outcome: RowLabel | null;
-  /** The row's advisories' sentences under it: never on a declined or locked row (§ 6.6 item 4). */
-  attentionNote: string | null;
+  /**
+   * The advisories the row's disposition control lists: never on a
+   * declined or locked row (§ 6.6 item 4).
+   */
+  advisories: CarryAdvisory[];
   /** The word in parentheses: the package, else the fragment word (§ 6.6 item 9). */
   packageWord: string;
   /** The kind chip: only in Other units (§ 6.6 item 10). */
@@ -511,25 +513,17 @@ export function unitRowKeySet(keyed: KeyedFields): ReadonlySet<RowKey> {
   return new Set(keyed.unitStates.map((k) => k.rowKey));
 }
 
-/** A unit row's checkbox name (§ 9.3): a locked row's reason shows its catalog words. */
-function unitToggleLabel(row: ServiceDecisionDto): string {
-  const reason = lockLabelOf(row.disposition);
-  return reason === null ? `Toggle ${row.unit}` : `${row.unit} (locked: ${reason})`;
-}
-
 /** What a unit row shows (§ 6.6 items 2 to 5, 7, 9 and 10, § 9.3). */
 export function unitRowPresentation(row: ServiceDecisionDto, context: UnitRowContext): UnitRowPresentation {
   const locked = isLocked(row.disposition);
-  const notes = advisorySentences(row.advisories);
   return {
     locked,
     toggleable: !locked,
-    toggleLabel: unitToggleLabel(row),
-    lockedLabel: lockLabelOf(row.disposition),
+    toggleLabel: `Toggle ${row.unit}`,
     triageBadge:
       locked || row.triage.primary_reason === NON_DEFAULT_STATE_REASON ? null : triageBadge(row.triage),
     outcome: row.declined ? outcomeLabel(row.declined) : null,
-    attentionNote: locked || row.declined || notes.length === 0 ? null : notes.join(" "),
+    advisories: locked || row.declined ? [] : row.advisories,
     packageWord: row.owning_package ?? row.fragment,
     kindChip: context.groupId === "other_units" ? row.kind : null,
     alsoMembers: (row.also ?? []).map((m) => {

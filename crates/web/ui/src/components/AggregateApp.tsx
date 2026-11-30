@@ -509,7 +509,12 @@ export function AggregateApp({
     return items.map((item) => ({
       name: itemDisplayName(item.item_id),
       source_repo: item.source_repo,
-      include: item.include,
+      // The aggregate row still sends `include` alone; the fleet list reads
+      // only that until the row sends its disposition (convergence spec
+      // § 9.2), so it is carried here as a decided row with no reason.
+      disposition: { kind: "decided" as const, include: item.include, edited: false },
+      level: "plain" as const,
+      advisories: [],
       prevalence: {
         count: item.prevalence.count,
         total: item.prevalence.total,

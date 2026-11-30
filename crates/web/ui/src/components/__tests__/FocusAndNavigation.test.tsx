@@ -1,3 +1,4 @@
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -10,6 +11,7 @@ const mockFetch = vi.fn();
 const MOCK_VIEW = {
   packages: [
     {
+      ...recordedPackage(),
       entry: {
         name: "httpd",
         epoch: "0",
@@ -30,6 +32,7 @@ const MOCK_VIEW = {
       ],
     },
     {
+      ...recordedPackage(),
       entry: {
         name: "curl",
         epoch: "0",
@@ -509,6 +512,7 @@ describe("RepoBar renders in packages section", () => {
       ...MOCK_VIEW,
       packages: [
         {
+          ...recordedPackage(),
           entry: {
             name: "httpd",
             epoch: "0",
@@ -844,6 +848,7 @@ describe("App-level packages rendering with unified components", () => {
       ...MOCK_VIEW,
       packages: [
         {
+          ...recordedPackage(),
           entry: {
             name: "httpd",
             epoch: "0",
@@ -864,6 +869,7 @@ describe("App-level packages rendering with unified components", () => {
           ],
         },
         {
+          ...recordedPackage(),
           entry: {
             name: "glibc",
             epoch: "0",

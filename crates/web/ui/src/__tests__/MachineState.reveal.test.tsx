@@ -74,14 +74,14 @@ describe("machine-state rows in GlobalSearch", () => {
     await waitFor(() => expect(row).toHaveFocus());
   });
 
-  it("reveals a plain row by focusing its button", async () => {
+  it("reveals a plain row by focusing its switch", async () => {
     render(<App />);
     await searchAndPick("hostname", HOSTNAME);
 
     const row = await screen.findByTestId(`machine-state-row-${HOSTNAME}`);
     await waitFor(() =>
       expect(
-        within(row).getByRole("button", { name: `Include ${HOSTNAME}` }),
+        within(row).getByRole("checkbox", { name: `Include ${HOSTNAME}` }),
       ).toHaveFocus(),
     );
   });

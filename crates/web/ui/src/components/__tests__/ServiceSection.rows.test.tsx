@@ -193,7 +193,7 @@ describe("U14: one reason per row (§ 6.6 item 4)", () => {
     const row = unitRow("cups.service");
     expect(within(row).getByText(cups.declined!.text)).toBeInTheDocument();
     expect(within(row).queryByText(advisory)).toBeNull();
-    expect(screen.queryByTestId("attention-service-cups.service")).toBeNull();
+    expect(within(row).queryByTestId("disposition-advisories")).toBeNull();
   });
 
   it("shows an undeclined row's advisory sentences", () => {
@@ -205,9 +205,12 @@ describe("U14: one reason per row (§ 6.6 item 4)", () => {
       { key: "instance_reads_unknown" },
       { key: "instance_carried_alone" },
     ]);
-    expect(screen.getByTestId("attention-service-getty@tty2.service").textContent).toBe(
-      advisorySentences(getty.advisories).join(" "),
-    );
+    const listed = within(unitRow("getty@tty2.service"))
+      .getAllByTestId("disposition-advisory")
+      .map((li) => li.textContent ?? "");
+    const sentences = advisorySentences(getty.advisories);
+    expect(listed).toHaveLength(sentences.length);
+    sentences.forEach((sentence, i) => expect(listed[i]).toContain(sentence));
   });
 });
 

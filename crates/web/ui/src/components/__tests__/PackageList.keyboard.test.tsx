@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,9 +37,9 @@ const editorsGroup: GroupInfo = {
 };
 
 const PACKAGES = [
-  { name: "aide.aarch64", source_repo: "baseos", include: true },
-  { name: "bat.aarch64", source_repo: "baseos", include: true },
-  { name: "curl.aarch64", source_repo: "baseos", include: false },
+  { name: "aide.aarch64", source_repo: "baseos", ...decidedRow(true) },
+  { name: "bat.aarch64", source_repo: "baseos", ...decidedRow(true) },
+  { name: "curl.aarch64", source_repo: "baseos", ...decidedRow(false) },
 ];
 
 function renderList(
@@ -106,7 +107,7 @@ describe("PackageList row shortcuts", () => {
     await user.click(screen.getByText("bat.aarch64"));
     await user.keyboard("x");
     expect(onToggle).toHaveBeenCalledTimes(1);
-    expect(onToggle).toHaveBeenLastCalledWith("bat.aarch64");
+    expect(onToggle).toHaveBeenLastCalledWith("bat.aarch64", false, false);
 
     await user.keyboard(" ");
     expect(onToggle).toHaveBeenCalledTimes(2);

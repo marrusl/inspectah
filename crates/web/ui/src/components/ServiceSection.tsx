@@ -1,5 +1,5 @@
 import { isIncluded } from "../api/disposition";
-import { useCallback, useId, useMemo } from "react";
+import { useCallback, useId, useMemo, useRef } from "react";
 import { Button, EmptyState, EmptyStateBody, Label } from "@patternfly/react-core";
 import type {
   ServiceDecisionDto,
@@ -34,6 +34,11 @@ import {
   type UnitBranch,
 } from "./unitOutcome";
 import { UnitGroup } from "./UnitGroup";
+import {
+  DispositionControl,
+  hasDispositionNotes,
+  type DispositionControlHandle,
+} from "./DispositionControl";
 import { UnitOutcomeFilter } from "./UnitOutcomeFilter";
 import { HostOwnership } from "./HostOwnership";
 
@@ -837,7 +842,8 @@ interface UnitBranchViewProps {
   tabStop: OccurrenceKey | null;
   pendingKeys: ReadonlySet<string>;
   /** The toggled row's occurrence key comes first: it decides the pin (§ 6.4). */
-  onToggleService: (toggled: OccurrenceKey, unit: string, currentInclude: boolean) => void;
+  /** The row's control settled a change; `acknowledged` only from its `warn` confirmation. */
+  onToggleService: (toggled: OccurrenceKey, unit: string, include: boolean, acknowledged: boolean) => void;
   onToggleDropin: (toggled: OccurrenceKey, path: string, currentInclude: boolean) => void;
   rowRef: (key: OccurrenceKey) => RowRef;
   /** `unitRowKeySet` of the view, which an `Also=` member links to (§ 6.6 item 5). */
@@ -872,11 +878,7 @@ function UnitBranchView({
   // Test ids stay the unit's; DOM ids are the row's own (see ownId).
   const generatedId = useId();
   const rowId = (base: string) => ownId(base, branch.head.ordinal, generatedId);
-  const lockedReasonTestId = `locked-reason-service-${svc.unit}`;
-  // A locked row shows its reason in the badge; an unlocked one, such
-  // as a runtime updater excluded by default, under the row.
-  const attentionTestId = `attention-service-${svc.unit}`;
-  const attention = p.attentionNote;
+  const controlRef = useRef<DispositionControlHandle>(null);
   const declinedTestId = `declined-service-${svc.unit}`;
   // What an instance needs (§ 11.1): its template, the configuration
   // its enable needs and the data the image does not carry. Any
@@ -884,9 +886,11 @@ function UnitBranchView({
   const instanceOfTestId = `instance-of-${svc.unit}`;
   const requiredConfigTestId = `required-config-${svc.unit}`;
   const dataPathsTestId = `data-paths-${svc.unit}`;
-  const lockedReasonId = rowId(lockedReasonTestId);
-  const attentionId = rowId(attentionTestId);
   const declinedId = rowId(declinedTestId);
+  // A locked row has no switch to carry its lock's reason, so the row
+  // names the control's notes itself.
+  const controlNotesId = rowId(`disposition-notes-service-${svc.unit}`);
+  const rowNamesControlNotes = svcLocked && hasDispositionNotes(svc.disposition, p.advisories);
   const instanceOfId = rowId(instanceOfTestId);
   const requiredConfigId = rowId(requiredConfigTestId);
   const dataPathsId = rowId(dataPathsTestId);
@@ -898,6 +902,7 @@ function UnitBranchView({
         ref={rowRef(branch.head.occurrenceKey)}
         role="row"
         aria-label={svc.unit}
+        aria-describedby={rowNamesControlNotes ? controlNotesId : undefined}
         tabIndex={tabIndexFor(branch.head.occurrenceKey, tabStop)}
         data-testid={`service-item-${svc.unit}`}
         data-unit-key={branch.head.rowKey}
@@ -909,29 +914,32 @@ function UnitBranchView({
           if (!p.toggleable) return;
           if (e.key === " " || e.key === "x") {
             e.preventDefault();
-            onToggleService(branch.head.occurrenceKey, svc.unit, isIncluded(svc.disposition));
+            controlRef.current?.requestChange();
           }
         }}
       >
         <div className="inspectah-decision-row__main">
-          <div role="gridcell" className={cellClass("inspectah-decision-row__toggle", svcLocked)}>
-            <input
-              type="checkbox"
-              role="checkbox"
-              id={rowId(`switch-service-${svc.unit}`)}
-              checked={isIncluded(svc.disposition)}
-              onChange={() => onToggleService(branch.head.occurrenceKey, svc.unit, isIncluded(svc.disposition))}
-              disabled={isPending || !p.toggleable}
-              aria-label={p.toggleLabel}
-              aria-describedby={describedBy(
-                svcLocked && lockedReasonId,
-                attention && attentionId,
+          {/* Not dimmed: a locked row's control is its lock, a status badge. */}
+          <div role="gridcell" className="inspectah-decision-row__control">
+            <DispositionControl
+              ref={controlRef}
+              disposition={svc.disposition}
+              level={svc.level}
+              advisories={p.advisories}
+              itemId={{ kind: "Unit", key: { unit: svc.unit } }}
+              label={p.toggleLabel}
+              pending={isPending}
+              onChange={(include, acknowledged) =>
+                onToggleService(branch.head.occurrenceKey, svc.unit, include, acknowledged)
+              }
+              switchId={rowId(`switch-service-${svc.unit}`)}
+              notesId={controlNotesId}
+              describedBy={describedBy(
                 svc.declined && declinedId,
                 svc.instance_of && instanceOfId,
                 p.requiredConfig.length > 0 && requiredConfigId,
                 p.dataPaths.length > 0 && dataPathsId,
               )}
-              style={{ minWidth: 20, minHeight: 20 }}
             />
           </div>
           <div role="gridcell" className={cellClass("inspectah-decision-row__name", svcLocked)}>
@@ -985,24 +993,9 @@ function UnitBranchView({
               <Label color={p.triageBadge.color}>{p.triageBadge.text}</Label>
             </div>
           )}
-          {svcLocked && (
-            <div
-              role="gridcell"
-              className="inspectah-decision-row__badge"
-              id={lockedReasonId}
-              data-testid={`locked-badge-service-${svc.unit}`}
-            >
-              <Label color="grey" isCompact>
-                {p.lockedLabel}
-              </Label>
-            </div>
-          )}
           {/* After the triage badge, as § 6.10's sketch draws it. */}
           {p.outcome && <OutcomeLabel label={p.outcome} />}
         </div>
-        {attention && (
-          <RowNote id={attentionId} testId={attentionTestId} text={attention} />
-        )}
         {svc.declined && (
           <RowNote
             id={declinedId}
@@ -1181,12 +1174,13 @@ export function ServiceSection({
   const unitRowKeys = useMemo(() => unitRowKeySet(keyed), [keyed]);
 
   const handleToggleService = useCallback(
-    (toggled: OccurrenceKey, unit: string, currentInclude: boolean) => {
+    (toggled: OccurrenceKey, unit: string, include: boolean, acknowledged: boolean) => {
       sendInclude(serviceKey(unit), {
         op: "SetInclude",
         target: {
           item_id: { kind: "Unit", key: { unit } },
-          include: !currentInclude,
+          include,
+          acknowledged,
         },
       }, toggled);
     },

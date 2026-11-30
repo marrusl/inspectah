@@ -1,6 +1,6 @@
 import { recordedConfig, recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DecisionItem } from "../DecisionItem";
 import type { DecisionItemKind } from "../DecisionItem";
@@ -106,10 +106,11 @@ describe("DecisionItem renders the disposition it was given", () => {
     renderItem({ type: "config", data: config(ADVISORY) });
     const row = screen.getByTestId(`decision-item-configs:${ADVISORY_PATH}`);
     expect(row.getAttribute("data-disposition")).toBe("informational");
-    expect(screen.getByTestId("advisory-badge")).toHaveTextContent(
-      /modernization/i,
-    );
-    expect(screen.getByText(MODERNIZATION_RATIONALE)).toBeInTheDocument();
+    const advisory = within(
+      screen.getByRole("list", { name: "Advisories" }),
+    ).getByRole("listitem");
+    expect(advisory).toHaveTextContent(/modernization/i);
+    expect(advisory).toHaveTextContent(MODERNIZATION_RATIONALE);
   });
 
   it("offers no toggle for an inventory finding", () => {
@@ -124,7 +125,7 @@ describe("DecisionItem renders the disposition it was given", () => {
     // advisory look like a box the user had ticked.
     renderItem({ type: "config", data: config(ADVISORY) });
     expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.queryByTestId("advisory-badge")).not.toBeNull();
+    expect(screen.queryByRole("list", { name: "Advisories" })).not.toBeNull();
   });
 
   it("ignores the toggle keys on a non-toggleable finding", async () => {
@@ -148,6 +149,7 @@ describe("DecisionItem renders the disposition it was given", () => {
       target: {
         item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
         include: false,
+        acknowledged: false,
       },
     });
   });

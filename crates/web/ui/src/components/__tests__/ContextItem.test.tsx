@@ -1,6 +1,6 @@
 import { recordedContextItem } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextItem } from "../ContextItem";
 import { recordedSections } from "../../__tests__/fixtures/recorded";
@@ -36,7 +36,9 @@ describe("ContextItem", () => {
     expect(varRow.advisory?.advisory_type).toBe("unbacked_var_dir");
     render(<ContextItem item={varRow} />);
     const advisory = screen.getByTestId("context-item-advisory-/var/lib/appone");
-    expect(advisory).toHaveTextContent("Advisory: Unbacked /var directory");
+    expect(within(advisory).getByRole("list", { name: "Advisories" })).toHaveTextContent(
+      "Unbacked /var directory",
+    );
     expect(advisory).toHaveTextContent(varRow.advisory!.rationale);
   });
 

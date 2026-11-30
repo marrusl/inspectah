@@ -1,3 +1,4 @@
+import { decidedRow, type RowDecisionFields } from "../../test-utils/recordedRows";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
@@ -6,10 +7,9 @@ import type { RepoGroupInfo, GroupInfo } from "../../api/types";
 
 // --- Test data factories ---
 
-interface TestPackage {
+interface TestPackage extends RowDecisionFields {
   name: string;
   source_repo: string;
-  include: boolean;
   prevalence?: { count: number; total: number };
   repo_conflict?: { repo: string; host_count: number }[];
 }
@@ -20,7 +20,7 @@ function makePkg(
   include = true,
   extras?: Partial<TestPackage>,
 ): TestPackage {
-  return { name, source_repo, include, ...extras };
+  return { name, source_repo, ...decidedRow(include), ...extras };
 }
 
 function makeAggregatePkg(
@@ -34,7 +34,7 @@ function makeAggregatePkg(
   return {
     name,
     source_repo,
-    include,
+    ...decidedRow(include),
     prevalence: { count, total },
     ...extras,
   };
@@ -241,7 +241,7 @@ describe("PackageList", () => {
     );
     const checkbox = screen.getByRole("checkbox", { name: /bash/i });
     fireEvent.click(checkbox);
-    expect(onToggle).toHaveBeenCalledWith("bash");
+    expect(onToggle).toHaveBeenCalledWith("bash", false, false);
   });
 
   // --- ExcludedZone: packages from disabled repos ---
@@ -291,7 +291,7 @@ describe("PackageList", () => {
     const checkbox = within(excluded).getByRole("checkbox", { name: "nginx" });
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
-    expect(onToggle).toHaveBeenCalledWith("nginx");
+    expect(onToggle).toHaveBeenCalledWith("nginx", true, false);
   });
 
   it("passes the upload gate through to ExcludedZone", () => {

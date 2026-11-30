@@ -3,19 +3,18 @@ import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   AlertActionCloseButton,
-  Button,
   ExpandableSection,
   Label,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
 } from "@patternfly/react-core";
 import { KeyIcon } from "@patternfly/react-icons";
 import type {
   MachineStateReason,
   MachineStateRowDto,
 } from "../api/types";
+import {
+  DispositionControl,
+  type DispositionConfirmation,
+} from "./DispositionControl";
 
 /** DOM id of the block, the target of the Export dialog's review link. */
 export const MACHINE_STATE_GROUP_ID = "machine-state-group";
@@ -206,7 +205,25 @@ function warnWording(row: MachineStateRowDto): { title: string; lead: string } {
   };
 }
 
-const CONFIRM_CANCEL_ID = "machine-state-confirm-cancel";
+/** The `warn` confirmation the row's control opens before an include. */
+function warnConfirmation(row: MachineStateRowDto): DispositionConfirmation {
+  const { title, lead } = warnWording(row);
+  return {
+    title,
+    body: (
+      <>
+        <p>{lead}</p>
+        <p>
+          <code className="inspectah-machine-state__path">{row.path}</code>
+        </p>
+        <p>{warnAlternative(row)}</p>
+      </>
+    ),
+  };
+}
+
+/** A row's switch: the element focus returns to, and a reveal focuses. */
+export const MACHINE_STATE_ROW_SWITCH_SELECTOR = 'input[type="checkbox"]';
 
 const NO_PENDING: ReadonlySet<string> = new Set();
 const NO_FAILURES: ReadonlyMap<string, MachineStateFailure> = new Map();
@@ -262,11 +279,8 @@ export function MachineStateGroup({
 }: MachineStateGroupProps) {
   const [expanded, setExpanded] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
-  const [confirmRow, setConfirmRow] = useState<MachineStateRowDto | null>(
-    null,
-  );
-  // The row whose button takes focus once it can: after the dialog closes,
-  // and after a request settles (a disabled button cannot take focus).
+  // The row whose switch takes focus once it can: after a request settles
+  // (a disabled switch cannot take focus).
   const [focusAfter, setFocusAfter] = useState<string | null>(null);
   // Rows the operator changed here, by item id, with the value asked for;
   // announced once the view shows it.
@@ -311,15 +325,13 @@ export function MachineStateGroup({
   }, [reveal, onRevealed]);
 
   useEffect(() => {
-    if (focusAfter === null || confirmRow !== null) return;
+    if (focusAfter === null) return;
     if (pendingKeys.has(focusAfter)) return;
     const li = rowElement(sectionRef.current, focusAfter);
-    const button = li?.querySelector<HTMLButtonElement>(
-      ".inspectah-machine-state__action button",
-    );
-    if (button && !button.disabled) button.focus();
+    const toggle = li?.querySelector<HTMLInputElement>(MACHINE_STATE_ROW_SWITCH_SELECTOR);
+    if (toggle && !toggle.disabled) toggle.focus();
     setFocusAfter(null);
-  }, [focusAfter, confirmRow, pendingKeys, rows]);
+  }, [focusAfter, pendingKeys, rows]);
 
   useEffect(() => {
     for (const row of rows) {
@@ -355,20 +367,6 @@ export function MachineStateGroup({
     onSetInclude(row, include, acknowledged);
   };
 
-  const handleAction = (row: MachineStateRowDto) => {
-    if (rowIncluded(row)) {
-      send(row, false);
-    } else if (row.override === "warn") {
-      setConfirmRow(row);
-    } else {
-      send(row, true);
-    }
-  };
-
-  const closeDialog = () => {
-    if (confirmRow) setFocusAfter(machineStateItemId(confirmRow.path));
-    setConfirmRow(null);
-  };
 
   return (
     <section
@@ -404,7 +402,7 @@ export function MachineStateGroup({
                     row={row}
                     isPending={pendingKeys.has(machineStateItemId(row.path))}
                     failure={failures.get(machineStateItemId(row.path))}
-                    onAction={handleAction}
+                    onChange={send}
                     onDismissFailure={onDismissFailure}
                   />
                 ))}
@@ -416,63 +414,21 @@ export function MachineStateGroup({
       <div className="pf-v6-screen-reader" aria-live="polite" role="status">
         {announcement}
       </div>
-      {confirmRow && (
-        <Modal
-          isOpen
-          variant="small"
-          onClose={closeDialog}
-          aria-labelledby="machine-state-confirm-title"
-          elementToFocus={`#${CONFIRM_CANCEL_ID}`}
-          data-testid="machine-state-confirm"
-        >
-          <ModalHeader
-            title={warnWording(confirmRow).title}
-            labelId="machine-state-confirm-title"
-          />
-          <ModalBody>
-            <p>{warnWording(confirmRow).lead}</p>
-            <p>
-              <code className="inspectah-machine-state__path">
-                {confirmRow.path}
-              </code>
-            </p>
-            <p>{warnAlternative(confirmRow)}</p>
-          </ModalBody>
-          <ModalFooter>
-            <Button
-              variant="primary"
-              isDanger
-              onClick={() => {
-                const row = confirmRow;
-                setConfirmRow(null);
-                send(row, true, true);
-              }}
-            >
-              Include in image
-            </Button>
-            <Button id={CONFIRM_CANCEL_ID} variant="link" onClick={closeDialog}>
-              Cancel
-            </Button>
-          </ModalFooter>
-        </Modal>
-      )}
     </section>
   );
 }
 
 /**
- * Scrolls the row with `itemId` into view and focuses its button, or the
- * row itself when it has none (a `never` row). False when the row is not
+ * Scrolls the row with `itemId` into view and focuses its switch, or the
+ * row itself when it has none (a withheld or locked row). False when the row is not
  * in the document, so the caller can try again once it renders.
  */
 export function revealMachineStateRow(itemId: string): boolean {
   const li = rowElement(document.body, itemId);
   if (!li) return false;
   li.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  const button = li.querySelector<HTMLElement>(
-    ".inspectah-machine-state__action button",
-  );
-  (button ?? li).focus();
+  const toggle = li.querySelector<HTMLElement>(MACHINE_STATE_ROW_SWITCH_SELECTOR);
+  (toggle ?? li).focus();
   return true;
 }
 
@@ -493,7 +449,7 @@ interface MachineStateRowProps {
   row: MachineStateRowDto;
   isPending: boolean;
   failure: MachineStateFailure | undefined;
-  onAction: (row: MachineStateRowDto) => void;
+  onChange: (row: MachineStateRowDto, include: boolean, acknowledged: boolean) => void;
   onDismissFailure?: (itemId: string) => void;
 }
 
@@ -501,20 +457,13 @@ function MachineStateRow({
   row,
   isPending,
   failure,
-  onAction,
+  onChange,
   onDismissFailure,
 }: MachineStateRowProps) {
   const itemId = machineStateItemId(row.path);
   const labelId = `${itemId}-label`;
   const noticeId = `${itemId}-notice`;
   const meta = metadataLine(row);
-  const canChange = row.override !== "never" && row.item_id !== undefined;
-  // `warn` opens the dialog first, which the ellipsis says.
-  const [verb, ellipsis] = rowIncluded(row)
-    ? ["Exclude", ""]
-    : row.override === "warn"
-      ? ["Include", "…"]
-      : ["Include", ""];
 
   return (
     <li
@@ -536,28 +485,33 @@ function MachineStateRow({
           )}
         </span>
       </div>
+      {/* A row that holds content has a disposition, and the control is
+          drawn from it alone; a withheld row has neither. */}
+      {row.disposition !== undefined && (
+        <DispositionControl
+          disposition={row.disposition}
+          level={row.override}
+          advisories={row.advisories ?? []}
+          itemId={row.item_id}
+          label={`Include ${row.path}`}
+          pending={isPending}
+          onChange={(include, acknowledged) => {
+            // Only a row with an `item_id` is sent (spec § 9.2).
+            if (row.item_id !== undefined) onChange(row, include, acknowledged);
+          }}
+          confirmation={warnConfirmation(row)}
+          describedBy={`${labelId} ${noticeId}`}
+        />
+      )}
       <div className="inspectah-machine-state__action">
-        {!canChange ? (
+        {row.disposition === undefined ? (
           <span className="inspectah-machine-state__outcome">Not carried</span>
         ) : (
-          <>
-            {rowIncluded(row) && (
-              <Label color="green" isCompact>
-                Included by you
-              </Label>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              aria-label={`${verb} ${row.path}${ellipsis}`}
-              aria-describedby={`${labelId} ${noticeId}`}
-              isDisabled={isPending}
-              onClick={() => onAction(row)}
-            >
-              {verb}
-              {ellipsis}
-            </Button>
-          </>
+          rowIncluded(row) && (
+            <Label color="green" isCompact>
+              Included by you
+            </Label>
+          )
         )}
       </div>
       <p

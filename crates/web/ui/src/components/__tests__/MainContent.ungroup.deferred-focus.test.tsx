@@ -1,3 +1,4 @@
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   render,
@@ -31,15 +32,14 @@ function makeViewDataWithPackages(
   const base = makeViewData(groups, generation);
   base.packages = packageNames.map((nameArch) => {
     const dotIdx = nameArch.lastIndexOf(".");
-    return {
-      entry: {
-        name: dotIdx > 0 ? nameArch.slice(0, dotIdx) : nameArch,
-        arch: dotIdx > 0 ? nameArch.slice(dotIdx + 1) : "x86_64",
-        disposition: { kind: "decided", include: true, edited: false },
-        source_repo: "baseos",
-      },
-      triage: {},
-    } as unknown as ViewResponse["packages"][number];
+    const row = recordedPackage();
+    row.entry = {
+      ...row.entry,
+      name: dotIdx > 0 ? nameArch.slice(0, dotIdx) : nameArch,
+      arch: dotIdx > 0 ? nameArch.slice(dotIdx + 1) : "x86_64",
+      source_repo: "baseos",
+    };
+    return row;
   });
   return base;
 }

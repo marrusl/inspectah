@@ -8,12 +8,21 @@ import { RepoConflictPopover } from "./aggregate/RepoConflictPopover";
 import { PrevalenceBadge } from "./PrevalenceBadge";
 import { isRowToggleKey, useRowNavigation } from "../hooks/useRowNavigation";
 import type {
+  CarryAdvisory,
+  Disposition,
   GroupInfo,
+  OverrideLevel,
   PackageProvenance,
   RepoGroupInfo,
   RepoTier,
   RpmUploadRowState,
 } from "../api/types";
+import { isIncluded } from "../api/disposition";
+import {
+  DispositionControl,
+  type DispositionControlHandle,
+} from "./DispositionControl";
+import { packageWarnConfirmation } from "./packageConfirmation";
 
 // --- Types ---
 
@@ -25,9 +34,13 @@ export const PACKAGE_ROW_SELECTOR =
   '[data-testid^="group-row-"], [data-testid^="group-member-"], [data-testid^="package-row-"]';
 
 export interface PackageListPackage {
+  /** `name.arch`. */
   name: string;
   source_repo: string;
-  include: boolean;
+  /** The row's decision fields, as the server sends them (spec § 9.2). */
+  disposition: Disposition;
+  level: OverrideLevel;
+  advisories: CarryAdvisory[];
   prevalence?: { count: number; total: number };
   repo_conflict?: { repo: string; host_count: number }[];
   /** Version of the uploaded RPM when it differs from installed. */
@@ -46,7 +59,11 @@ export interface PackageListProps {
   packageProvenances?: Record<string, PackageProvenance>;
   /** Current section search text. Groups with matching members auto-expand. */
   searchQuery?: string;
-  onToggle: (packageName: string) => void;
+  /**
+   * A package's include changed. `acknowledged` is true only from the
+   * `warn` confirmation.
+   */
+  onToggle: (packageName: string, include: boolean, acknowledged: boolean) => void;
   onRepoToggle: (sectionId: string, include: boolean) => void;
   /** Called when a group's include toggle changes. */
   onGroupToggle?: (groupName: string, include: boolean) => void;
@@ -189,7 +206,7 @@ export function PackageList({
         excluded.push({
           name: pkg.name,
           repo: pkg.source_repo,
-          include: pkg.include,
+          include: isIncluded(pkg.disposition),
         });
       } else {
         included.push(pkg);
@@ -531,7 +548,10 @@ export function PackageList({
       <ExcludedZone
         packages={excludedPackages}
         hasEverToggled={hasEverToggled}
-        onToggle={onToggle}
+        onToggle={(name) => {
+          const pkg = excludedPackages.find((p) => p.name === name);
+          if (pkg) onToggle(name, !pkg.include, false);
+        }}
         pendingKeys={pendingKeys}
         rpmRowStates={rpmRowStates}
         onUploadClick={onUploadClick}
@@ -548,7 +568,7 @@ interface PackageRowProps {
   tier: RepoTier;
   dismissed: boolean;
   packageProvenances?: Record<string, PackageProvenance>;
-  onToggle: (name: string) => void;
+  onToggle: (name: string, include: boolean, acknowledged: boolean) => void;
   isPending?: boolean;
   onDismiss: (key: string) => void;
   rowState?: RpmUploadRowState;
@@ -571,6 +591,8 @@ function PackageRow({
 }: PackageRowProps) {
   const style = repoStyles[tier] ?? repoStyles.distro;
   const checkboxRef = useRef<HTMLInputElement>(null);
+  const controlRef = useRef<DispositionControlHandle>(null);
+  const included = isIncluded(pkg.disposition);
 
   // RPM upload row state derivations
   const isBlocked = rowState === "needs_upload";
@@ -602,14 +624,16 @@ function PackageRow({
         `RPM provided for ${pkg.name}, now available for inclusion`,
       );
       // Focus the new checkbox after the upload trigger is replaced
-      requestAnimationFrame(() => checkboxRef.current?.focus());
+      requestAnimationFrame(() =>
+        mode === "single" ? controlRef.current?.focus() : checkboxRef.current?.focus(),
+      );
     } else if (
       (prev === "uploaded_excluded" || prev === "uploaded_included") &&
       rowState === "needs_upload"
     ) {
       setLiveAnnouncement(`RPM removed for ${pkg.name}, upload required`);
     }
-  }, [rowState, pkg.name]);
+  }, [rowState, pkg.name, mode]);
 
   // Look up provenance for this package.  The map is keyed by "name.arch"
   // but PackageListPackage carries only name, so do a direct lookup with a
@@ -649,7 +673,8 @@ function PackageRow({
         if (e.target !== e.currentTarget) return;
         if (isRowToggleKey(e) && !isBlocked && !isPending) {
           e.preventDefault();
-          onToggle(pkg.name);
+          if (mode === "single") controlRef.current?.requestChange();
+          else onToggle(pkg.name, !included, false);
         }
       }}
     >
@@ -665,15 +690,28 @@ function PackageRow({
             icon={<UploadIcon />}
             className="inspectah-package-row__upload-btn"
           />
+        ) : mode === "single" ? (
+          <DispositionControl
+            ref={controlRef}
+            disposition={pkg.disposition}
+            level={pkg.level}
+            advisories={pkg.advisories}
+            label={pkg.name}
+            pending={isPending}
+            onChange={(include, acknowledged) => onToggle(pkg.name, include, acknowledged)}
+            confirmation={packageWarnConfirmation(pkg.name)}
+          />
         ) : (
+          // The fleet list keeps its plain switch until the aggregate row
+          // sends its own disposition (convergence spec § 9.3 item 2).
           <input
             ref={checkboxRef}
             type="checkbox"
             role="checkbox"
-            checked={pkg.include}
+            checked={included}
             aria-label={pkg.name}
             disabled={isPending}
-            onChange={() => onToggle(pkg.name)}
+            onChange={() => onToggle(pkg.name, !included, false)}
           />
         )}
         <div className="inspectah-package-row__name-container">
