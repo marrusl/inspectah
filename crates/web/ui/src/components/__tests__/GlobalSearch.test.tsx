@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { recordedConfig, recordedContextItem, recordedLanguageEnv, recordedPackage, recordedUnmanagedFile } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,47 +19,23 @@ const DEFAULT_TRIAGE = {
   annotations: [] as TriageAnnotation[],
 };
 
+/** The recorded package row, named `name.arch`, in the baseline bucket. */
 function makePackageItem(name: string, arch = "x86_64"): DecisionItemKind {
+  const row = recordedPackage();
   return {
     type: "package",
-    data: {
-      level: "plain",
-      advisories: [],
-      entry: {
-        name,
-        arch,
-        epoch: "0",
-        version: "1.0.0",
-        release: "1.el9",
-        state: "added",
-        disposition: { kind: "decided", include: true, edited: false },
-        source_repo: "baseos",
-        aggregate: null,
-      },
-      attention: [],
-      triage: DEFAULT_TRIAGE,
-    },
+    data: { ...row, entry: { ...row.entry, name, arch }, triage: DEFAULT_TRIAGE },
   };
 }
 
+/** The recorded config row at `path`, in the baseline bucket. */
 function makeConfigItem(path: string): DecisionItemKind {
+  const row = recordedConfig();
   return {
     type: "config",
     data: {
-      level: "plain",
-      advisories: [],
-      entry: {
-        path,
-        kind: "rpm_owned_modified",
-        category: "other",
-        content: "",
-        rpm_va_flags: null,
-        package: null,
-        diff_against_rpm: null,
-        disposition: { kind: "decided", include: true, edited: false },
-        aggregate: null,
-      },
-      attention: [],
+      ...row,
+      entry: { ...row.entry, path },
       triage: {
         triage: { mode: "single_host" as const, baseline: null },
         primary_reason: "config_baseline_match" as const,
@@ -77,6 +53,7 @@ function makeReferenceSection(
     id,
     display_name: id.charAt(0).toUpperCase() + id.slice(1),
     items: items.map((item) => ({
+      ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
       id: item.id,
       title: item.title,
       subtitle: null,
@@ -108,19 +85,8 @@ describe("GlobalSearch auto-reveal", () => {
     const baselineItem: DecisionItemKind = {
       type: "package",
       data: {
-        level: "plain",
-        advisories: [],
-        entry: {
-          name: "glibc",
-          arch: "x86_64",
-          epoch: "0",
-          version: "2.34",
-          release: "1.el9",
-          state: "added",
-          disposition: { kind: "decided", include: true, edited: false },
-          source_repo: "baseos",
-          aggregate: null,
-        },
+        ...recordedPackage(),
+        entry: { ...recordedPackage().entry, name: "glibc", arch: "x86_64", version: "2.34", release: "1.el9", state: "added", source_repo: "baseos" },
         attention: [
           { level: "routine", reason: "package_baseline_match", detail: null },
         ],
@@ -157,22 +123,12 @@ describe("GlobalSearch auto-reveal", () => {
   });
 
   it("auto-expands collapsed config-managed summary when search selects item inside it", async () => {
+    const recorded = recordedConfig();
     const configManagedItem: DecisionItemKind = {
       type: "config",
       data: {
-        level: "plain",
-        advisories: [],
-        entry: {
-          path: "/etc/yum.conf",
-          kind: "rpm_owned_default",
-          category: "other",
-          content: "",
-          rpm_va_flags: null,
-          package: "yum",
-          diff_against_rpm: null,
-          disposition: { kind: "decided", include: true, edited: false },
-          aggregate: null,
-        },
+        ...recorded,
+        entry: { ...recorded.entry, path: "/etc/yum.conf", kind: "rpm_owned_default", package: "yum" },
         attention: [
           { level: "routine", reason: "config_default", detail: null },
         ],
@@ -318,6 +274,7 @@ describe("GlobalSearch", () => {
 describe("GlobalSearch language packages and unmanaged files", () => {
   const langEnvs: LanguagePackageEnv[] = [
     {
+      ...recordedLanguageEnv(),
       ecosystem: "pip" as const,
       path: "/opt/myapp/venv",
       method: "pip list",
@@ -325,35 +282,13 @@ describe("GlobalSearch language packages and unmanaged files", () => {
         { name: "flask", detected_version: "2.3.3", pinned: false },
         { name: "requests", detected_version: "2.31.0", pinned: false },
       ],
-      confidence: "high" as const,
-      manifest_basis: "requirements.txt",
-      ...decidedRow(true),
-      has_c_extensions: false,
-      system_site_packages: false,
     },
   ];
 
   const unmanagedGroups: UnmanagedFileGroup[] = [
     {
       directory: "/opt/splunk",
-      items: [
-        {
-          path: "/opt/splunk/bin/splunkd",
-          size: 1024,
-          is_var_path: false,
-          ...decidedRow(true),
-          provenance: {
-            file_type: "elf_binary" as const,
-            last_modified: 1700000000,
-            uid: 0,
-            gid: 0,
-            permissions: "0755",
-            mutability: false,
-            writable_mount: false,
-            service_working_dir: false,
-          },
-        },
-      ],
+      items: [{ ...recordedUnmanagedFile(), path: "/opt/splunk/bin/splunkd" }],
     },
   ];
 

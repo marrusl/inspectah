@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedTuned } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,8 +40,8 @@ function makeTuned(
   overrides: Partial<TunedDecisionDto> = {},
 ): TunedDecisionDto {
   return {
+    ...recordedTuned(),
     active_profile: "throughput-performance",
-    custom_profiles: [],
     triage: makeTriage("site"),
     ...decidedRow(true),
     ...overrides,
@@ -141,7 +141,7 @@ describe("TunedSection", () => {
     });
 
     const tuned = [
-      makeTuned({ active_profile: "throughput-performance", ...decidedRow(true) }),
+      makeTuned({ ...recordedTuned(), active_profile: "throughput-performance", ...decidedRow(true) }),
     ];
     render(
       <TunedSection

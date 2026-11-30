@@ -1,3 +1,4 @@
+import { recordedConfig, recordedContextItem, recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type {
   ViewResponse,
@@ -45,19 +46,8 @@ const mockHealth: HealthResponse = {
 const mockView: ViewResponse = {
   packages: [
     {
-      level: "plain",
-      advisories: [],
-      entry: {
-        name: "httpd",
-        epoch: "0",
-        version: "2.4.57",
-        release: "11.el9",
-        arch: "x86_64",
-        state: "added",
-        disposition: { kind: "decided", include: true, edited: false },
-        source_repo: "appstream",
-        aggregate: null,
-      },
+      ...recordedPackage(),
+      entry: { ...recordedPackage().entry, name: "httpd", version: "2.4.57", release: "11.el9", arch: "x86_64", state: "added", source_repo: "appstream" },
       attention: [
         {
           level: "needs_review",
@@ -74,19 +64,8 @@ const mockView: ViewResponse = {
   ],
   config_files: [
     {
-      level: "plain",
-      advisories: [],
-      entry: {
-        path: "/etc/httpd/conf/httpd.conf",
-        kind: "rpm_owned_modified",
-        category: "other",
-        content: "ServerRoot /etc/httpd",
-        rpm_va_flags: "5",
-        package: "httpd",
-        diff_against_rpm: "--- a\n+++ b",
-        disposition: { kind: "decided", include: true, edited: false },
-        aggregate: null,
-      },
+      ...recordedConfig(),
+      entry: { ...recordedConfig().entry, path: "/etc/httpd/conf/httpd.conf", kind: "rpm_owned_modified", category: "other", content: "ServerRoot /etc/httpd", rpm_va_flags: "5", package: "httpd", diff_against_rpm: "--- a\n+++ b" },
       attention: [
         {
           level: "needs_review",
@@ -163,6 +142,7 @@ const mockSections: ReferenceSection[] = [
     display_name: "Systemd Services",
     items: [
       {
+        ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
         id: "httpd.service",
         title: "httpd.service",
         subtitle: "enabled",

@@ -1,3 +1,4 @@
+import { recordedConfig } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ConfigDetail } from "../ConfigDetail";
@@ -6,19 +7,8 @@ import type { RefinedConfig } from "../../api/types";
 describe("ConfigDetail", () => {
   const createMockConfig = (content: string): RefinedConfig => {
     return {
-      level: "plain",
-      advisories: [],
-      entry: {
-        path: "/etc/test.conf",
-        kind: "rpm_owned_modified",
-        category: "other",
-        content,
-        rpm_va_flags: null,
-        package: "test-package",
-        diff_against_rpm: null,
-        disposition: { kind: "decided", include: true, edited: false },
-        aggregate: null,
-      },
+      ...recordedConfig(),
+      entry: { ...recordedConfig().entry, path: "/etc/test.conf", kind: "rpm_owned_modified", category: "other", content, package: "test-package" },
       triage: {
         triage: { mode: "single_host", baseline: null },
         primary_reason: "config_modified",
@@ -52,19 +42,8 @@ describe("ConfigDetail", () => {
 
   it("renders config without content field", () => {
     const config: RefinedConfig = {
-      level: "plain",
-      advisories: [],
-      entry: {
-        path: "/etc/empty.conf",
-        kind: "rpm_owned_modified",
-        category: "other",
-        content: "",
-        rpm_va_flags: null,
-        package: "test-package",
-        diff_against_rpm: null,
-        disposition: { kind: "decided", include: true, edited: false },
-        aggregate: null,
-      },
+      ...recordedConfig(),
+      entry: { ...recordedConfig().entry, path: "/etc/empty.conf", kind: "rpm_owned_modified", category: "other", content: "", package: "test-package" },
       triage: {
         triage: { mode: "single_host", baseline: null },
         primary_reason: "config_modified",

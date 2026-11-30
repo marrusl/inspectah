@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedUnmanagedFile } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -27,6 +27,7 @@ function makeFile(
   overrides?: Partial<UnmanagedFileItem>,
 ): UnmanagedFileItem {
   return {
+    ...recordedUnmanagedFile(),
     path,
     size: 1024 * 100,
     is_var_path: path.startsWith("/var/"),

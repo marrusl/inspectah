@@ -1,3 +1,4 @@
+import { recordedConfig, recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -22,38 +23,16 @@ const ADVISORY_PATH = "/etc/init.d/legacy-app";
 
 function config(disposition: Disposition, path = ADVISORY_PATH): RefinedConfig {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path,
-      kind: "unowned",
-      category: "other",
-      content: "",
-      rpm_va_flags: null,
-      package: null,
-      diff_against_rpm: null,
-      disposition,
-      aggregate: null,
-    },
+    ...recordedConfig(),
+    entry: { ...recordedConfig().entry, path, kind: "unowned", category: "other", content: "", package: null, disposition },
     triage: TRIAGE,
   };
 }
 
 function pkg(disposition: Disposition): RefinedPackage {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      name: "httpd",
-      epoch: "0",
-      version: "2.4.57",
-      release: "1.el9",
-      arch: "x86_64",
-      state: "added",
-      disposition,
-      source_repo: "appstream",
-      aggregate: null,
-    },
+    ...recordedPackage(),
+    entry: { ...recordedPackage().entry, name: "httpd", version: "2.4.57", release: "1.el9", arch: "x86_64", state: "added", disposition, source_repo: "appstream" },
     triage: TRIAGE,
   };
 }

@@ -75,10 +75,14 @@ test.describe("Repo surfaces on Packages page", () => {
 // Position 29 (§ 3.2, § 6.3), as § 5.5 of the repo ownership spec amends
 // it: the repo Switch reads the decision (`kept`) and the effective counts,
 // and activation posts the direction the server accepts. The
-// `repo-disagree` sequence fixtures start each case already in a state
+// `repo-disagree-single-host` sequences, recorded from the router, start each case already in a state
 // where the decision and members disagree -- reachable through ordinary
 // per-package decisions -- and walk the Switch through an include, undo,
 // and redo.
+/** The vendor row's count text while refine excludes the repo. */
+const EXCLUDED_IN_REFINE =
+  "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine";
+
 test.describe("Repo disagreement (position 29)", () => {
   test.beforeEach(async ({ page }) => {
     await applyMockApi(page, "single-host");
@@ -114,10 +118,10 @@ test.describe("Repo disagreement (position 29)", () => {
       page,
       "/api/view",
       [
-        "sequences/repo-disagree/00-enabled-all-excluded.json",
-        "sequences/repo-disagree/01-after-include-all.json",
-        "sequences/repo-disagree/02-after-undo.json",
-        "sequences/repo-disagree/03-after-redo.json",
+        "sequences/repo-disagree-single-host/00-enabled-all-excluded.json",
+        "sequences/repo-disagree-single-host/01-after-include-all.json",
+        "sequences/repo-disagree-single-host/02-after-undo.json",
+        "sequences/repo-disagree-single-host/03-after-redo.json",
       ],
       { triggerOn: ["/api/op", "/api/undo", "/api/redo"] },
     );
@@ -163,10 +167,10 @@ test.describe("Repo disagreement (position 29)", () => {
       page,
       "/api/view",
       [
-        "sequences/repo-disagree/10-disabled-all-included.json",
-        "sequences/repo-disagree/11-after-include.json",
-        "sequences/repo-disagree/12-after-undo.json",
-        "sequences/repo-disagree/13-after-redo.json",
+        "sequences/repo-disagree-single-host/10-disabled-all-included.json",
+        "sequences/repo-disagree-single-host/11-after-include.json",
+        "sequences/repo-disagree-single-host/12-after-undo.json",
+        "sequences/repo-disagree-single-host/13-after-redo.json",
       ],
       { triggerOn: ["/api/op", "/api/undo", "/api/redo"] },
     );
@@ -183,11 +187,12 @@ test.describe("Repo disagreement (position 29)", () => {
 
     // The decision is excluded, so the switch reads off and says so, and
     // the include it posts moves the decision (repo ownership spec § 5.5).
+    // While the repo is excluded its .repo file is not carried either.
     const vendorSwitch = page.locator("#repo-toggle-vendor");
     await expect(vendorSwitch).toBeVisible();
     await expect(vendorSwitch).not.toBeChecked();
     await expect(
-      page.getByText("2 of 2 packages included, excluded in refine"),
+      page.getByText(EXCLUDED_IN_REFINE),
     ).toBeVisible();
 
     await vendorSwitch.click({ force: true });
@@ -203,7 +208,7 @@ test.describe("Repo disagreement (position 29)", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(vendorSwitch).not.toBeChecked();
     await expect(
-      page.getByText("2 of 2 packages included, excluded in refine"),
+      page.getByText(EXCLUDED_IN_REFINE),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Redo" }).click();

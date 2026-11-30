@@ -1,3 +1,4 @@
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { PackageDetail } from "../PackageDetail";
@@ -7,20 +8,8 @@ function makePkg(
   overrides: Partial<RefinedPackage["entry"]> = {},
 ): RefinedPackage {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      name: "test-pkg",
-      epoch: "0",
-      version: "1.0",
-      release: "1.el9",
-      arch: "x86_64",
-      state: "added",
-      disposition: { kind: "decided", include: true, edited: false },
-      source_repo: "baseos",
-      aggregate: null,
-      ...overrides,
-    },
+    ...recordedPackage(),
+    entry: { ...recordedPackage().entry, name: "test-pkg", version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos", ...overrides },
     attention: [],
     triage: {
       triage: { mode: "single_host" as const, baseline: null },

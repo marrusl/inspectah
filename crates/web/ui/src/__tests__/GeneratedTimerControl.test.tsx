@@ -6,9 +6,9 @@
  * `GeneratedTimer` changes it and returns the new view, whose preview
  * carries the timer's enable only while the row is included.
  */
+import { decidedRow, recordedContextItem, recordedGeneratedTimer } from "../test-utils/recordedRows";
 import { isIncluded } from "../api/disposition";
 import { recordedOp } from "./fixtures/recorded";
-import { decidedRow } from "../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +28,7 @@ const SECTIONS: ReferenceSection[] = [
     display_name: "Scheduled Tasks",
     items: [
       {
+        ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
         id: `cron:${CRON_PATH}`,
         title: "backup",
         subtitle: "file",
@@ -35,6 +36,7 @@ const SECTIONS: ReferenceSection[] = [
         searchable_text: "backup file cron",
       },
       {
+        ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
         id: ROW_ID,
         title: NAME,
         subtitle: "0 2 * * *",
@@ -95,7 +97,7 @@ function view() {
 let steps: string[];
 
 beforeEach(() => {
-  row = { name: NAME, ...decidedRow(true) };
+  row = { ...recordedGeneratedTimer(), name: NAME, ...decidedRow(true) };
   ops = [];
   failNextOp = null;
   steps = [];
@@ -243,6 +245,7 @@ describe("generated timer row control", () => {
 
   it("offers exclude while another source of the name is still included", async () => {
     row = {
+      ...recordedGeneratedTimer(),
       name: NAME,
       ...decidedRow(true),
       cron_job_excluded: CRON_PATH,

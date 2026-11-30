@@ -16,9 +16,8 @@ test.describe("Keyboard navigation", () => {
 
   test("j/k navigate decision items", async ({ page }) => {
     await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Configuration Files").click();
-    // Expand the summary group to reveal individual items
-    await page.getByText("Routine").click();
-    // Click the first visible decision item to give the DecisionList focus
+    // The preset's modified configuration files are site rows, listed
+    // without a collapsed group. Click the first visible decision item to give the DecisionList focus
     const firstItem = page.locator('[data-testid^="decision-item-"]').first();
     await expect(firstItem).toBeVisible();
     await firstItem.click();

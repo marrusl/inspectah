@@ -1,4 +1,4 @@
-import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
+import { decidedRow, lockedRow, recordedDropIn, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -43,14 +43,10 @@ function makeService(
   overrides: Partial<ServiceDecisionDto> = {},
 ): ServiceDecisionDto {
   return {
+    ...recordedUnit(),
     unit: "httpd.service",
-    kind: "service",
-    fragment: "vendor",
     triage: makeTriage("site"),
     ...decidedRow(true),
-    current_state: "enabled",
-    required_config: [],
-    data_paths: [],
     ...overrides,
   };
 }
@@ -59,6 +55,7 @@ function makeDropin(
   overrides: Partial<DropInDecisionDto> = {},
 ): DropInDecisionDto {
   return {
+    ...recordedDropIn(),
     unit: "httpd.service",
     path: "/etc/systemd/system/httpd.service.d/override.conf",
     triage: makeTriage("site"),
@@ -216,7 +213,7 @@ describe("ServiceSection", () => {
       makeService({
         unit: "example.service",
         current_state: "enabled",
-        // no default_state
+        default_state: undefined,
       }),
     ];
     render(<ServiceSection {...defaultProps} services={services} />);
@@ -231,6 +228,7 @@ describe("ServiceSection parent-child cascade", () => {
     const services = [makeService({ unit: "httpd.service", ...decidedRow(false) })];
     const dropins = [
       makeDropin({
+        ...recordedDropIn(),
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
         ...decidedRow(true),
@@ -279,6 +277,7 @@ describe("ServiceSection parent-child cascade", () => {
     const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     const dropins = [
       makeDropin({
+        ...recordedDropIn(),
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
         ...decidedRow(true),
@@ -309,6 +308,7 @@ describe("ServiceSection parent-child cascade", () => {
     const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     const dropins = [
       makeDropin({
+        ...recordedDropIn(),
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
         ...decidedRow(true),
@@ -430,6 +430,7 @@ describe("ServiceSection toggle operations", () => {
     const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     const dropins = [
       makeDropin({
+        ...recordedDropIn(),
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
         ...decidedRow(true),

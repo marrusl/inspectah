@@ -7,6 +7,7 @@
  * Mounts `App` with `fetch` as the only thing replaced, types into the
  * real global search box and selects a real result, as an operator does.
  */
+import { recordedContextItem } from "../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -60,7 +61,7 @@ function referenceSection(id: string, display_name: string, title: string): Refe
   return {
     id,
     display_name,
-    items: [{ id: `ref:${title}`, title, subtitle: null, detail: null, searchable_text: title }],
+    items: [{ ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"), id: `ref:${title}`, title, subtitle: null, detail: null, searchable_text: title }],
   };
 }
 

@@ -9,6 +9,7 @@
  * component's props, so the call is the one an `Also=` link or a units
  * search result makes, into a section that stays mounted.
  */
+import { recordedConfig } from "../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -71,28 +72,10 @@ const GROUPS = [
 
 const SECTIONS: ReferenceSection[] = [];
 
+/** The recorded config row a Systemd units drop-in decides, at `path`. */
 function shadowedConfig(path: string): RefinedConfig {
-  return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path,
-      kind: "unowned",
-      category: "other",
-      content: "",
-      rpm_va_flags: null,
-      package: null,
-      diff_against_rpm: null,
-      disposition: { kind: "informational" },
-      aggregate: null,
-      shadowed_by: "units",
-    },
-    triage: {
-      triage: { mode: "single_host", site: null },
-      primary_reason: "config_modified",
-      annotations: [],
-    },
-  };
+  const row = recordedConfig("shadowed");
+  return { ...row, entry: { ...row.entry, path } };
 }
 
 /** Requests the app sent that would change the session. */

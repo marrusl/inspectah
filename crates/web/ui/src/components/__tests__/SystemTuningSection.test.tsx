@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedTuned } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 // Rendered with a real pending guard, as its owner supplies one in the app.
@@ -34,8 +34,8 @@ function makeTuned(
   overrides: Partial<TunedDecisionDto> = {},
 ): TunedDecisionDto {
   return {
+    ...recordedTuned(),
     active_profile: "throughput-performance",
-    custom_profiles: [],
     triage: makeTunedTriage(),
     ...decidedRow(true),
     ...overrides,

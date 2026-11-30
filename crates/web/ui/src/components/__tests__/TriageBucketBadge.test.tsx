@@ -1,3 +1,4 @@
+import { recordedConfig, recordedPackage } from "../../test-utils/recordedRows";
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { DecisionItem } from "../DecisionItem";
@@ -19,19 +20,8 @@ function makeTriageTag(
 
 function makePkgItem(name: string, triage: TriageTag): DecisionItemKind {
   const pkg: RefinedPackage = {
-    level: "plain",
-    advisories: [],
-    entry: {
-      name,
-      epoch: "0",
-      version: "1.0",
-      release: "1.el9",
-      arch: "x86_64",
-      state: "added",
-      disposition: { kind: "decided", include: true, edited: false },
-      source_repo: "baseos",
-      aggregate: null,
-    },
+    ...recordedPackage(),
+    entry: { ...recordedPackage().entry, name, version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos" },
     triage,
   };
   return { type: "package", data: pkg };
@@ -39,19 +29,8 @@ function makePkgItem(name: string, triage: TriageTag): DecisionItemKind {
 
 function makeConfigItem(path: string, triage: TriageTag): DecisionItemKind {
   const config: RefinedConfig = {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path,
-      kind: "rpm_owned_modified",
-      category: "other",
-      content: "",
-      rpm_va_flags: null,
-      package: "httpd",
-      diff_against_rpm: null,
-      disposition: { kind: "decided", include: true, edited: false },
-      aggregate: null,
-    },
+    ...recordedConfig(),
+    entry: { ...recordedConfig().entry, path, kind: "rpm_owned_modified", category: "other", content: "", package: "httpd" },
     triage,
   };
   return { type: "config", data: config };

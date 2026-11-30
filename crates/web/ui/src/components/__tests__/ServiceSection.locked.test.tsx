@@ -2,7 +2,7 @@
  * A locked units row names its lock reason in the catalog's words, never
  * by its wire key (spec § 9.3, § 6.6 item 13; convergence spec § 3.5). U28.
  */
-import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
+import { decidedRow, lockedRow, recordedDefaultTarget, recordedDropIn, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/withPendingGuard";
@@ -31,25 +31,21 @@ const TRIAGE: TriageTag = {
 
 function makeUnit(overrides: Partial<ServiceDecisionDto> = {}): ServiceDecisionDto {
   return {
+    ...recordedUnit(),
     unit: "held.service",
-    kind: "service",
-    fragment: "vendor",
     triage: TRIAGE,
     ...lockedRow(),
-    current_state: "enabled",
-    required_config: [],
-    data_paths: [],
     ...overrides,
   };
 }
 
 function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionDto {
   return {
+    ...recordedDropIn(),
     unit: "httpd.service",
     path: "/etc/systemd/system/httpd.service.d/held.conf",
     triage: TRIAGE,
     ...lockedRow(),
-    kind: "service",
     config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/held.conf"],
     ...overrides,
   };
@@ -178,7 +174,7 @@ describe("a dimmed row keeps its outline and badges at full strength", () => {
     renderUnits({
       ...EMPTY,
       unit_dropins: [dropin],
-      default_target: { target: "graphical.target", ...lockedRow(), declined: null },
+      default_target: { ...recordedDefaultTarget(), target: "graphical.target", ...lockedRow(), declined: null },
     });
     expectDimmedCells(screen.getByTestId(`dropin-item-${dropin.path}`));
     expectDimmedCells(screen.getByTestId("default-target"));

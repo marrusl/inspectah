@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedConfig, recordedDropIn } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,20 +23,8 @@ const DROPIN_PATH = "/etc/systemd/system/sshd.service.d/override.conf";
 
 function shadowedConfig(path: string, shadow: ConfigShadow): RefinedConfig {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path,
-      kind: "unowned",
-      category: "other",
-      content: "",
-      rpm_va_flags: null,
-      package: null,
-      diff_against_rpm: null,
-      disposition: { kind: "informational" },
-      aggregate: null,
-      shadowed_by: shadow,
-    },
+    ...recordedConfig(),
+    entry: { ...recordedConfig().entry, path, kind: "unowned", category: "other", content: "", package: null, disposition: { kind: "informational" }, shadowed_by: shadow },
     triage: TRIAGE,
   };
 }
@@ -77,6 +65,7 @@ function view(overrides: Partial<ViewResponse> = {}): ViewResponse {
 }
 
 const DROPIN: DropInDecisionDto = {
+  ...recordedDropIn(),
   unit: "sshd.service",
   path: DROPIN_PATH,
   config_paths: [DROPIN_PATH],

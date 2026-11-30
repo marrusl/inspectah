@@ -1,3 +1,4 @@
+import { recordedContextItem } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +8,7 @@ import type { ContextItem as ContextItemType } from "../../api/types";
 
 describe("ContextItem", () => {
   const mockItem: ContextItemType = {
+    ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
     id: "svc-1",
     title: "httpd.service",
     subtitle: "Apache HTTP Server",
@@ -16,6 +18,7 @@ describe("ContextItem", () => {
   };
 
   const mockItemNoDetail: ContextItemType = {
+    ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
     id: "svc-2",
     title: "sshd.service",
     subtitle: "OpenSSH Server",
@@ -121,6 +124,7 @@ describe("ContextItem", () => {
   });
   describe("scheduled timer row", () => {
     const timerRow: ContextItemType = {
+      ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
       id: "backup",
       title: "backup",
       subtitle: "daily",

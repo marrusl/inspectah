@@ -5,7 +5,7 @@
  * record, and a user that leaves the view and comes back is a new record.
  * A failure from before either of those is no longer true of the card.
  */
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedAccount } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   act,
@@ -33,6 +33,7 @@ vi.mock("../../utils/crypt", () => ({
 }));
 
 const ALICE: UserDecision = {
+  ...recordedAccount(),
   name: "alice",
   uid: 1000,
   gid: 1000,

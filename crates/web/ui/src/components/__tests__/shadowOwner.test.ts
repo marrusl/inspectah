@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDropIn } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import { resolveShadowOwner, buildShadowOwners } from "../shadowOwner";
 import type {
@@ -32,6 +32,7 @@ function configEntry(overrides: Partial<ConfigFileEntry> = {}): ConfigFileEntry 
 
 function dropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionDto {
   return {
+    ...recordedDropIn(),
     unit: "sshd.service",
     path: DROPIN_PATH,
     triage: TRIAGE,

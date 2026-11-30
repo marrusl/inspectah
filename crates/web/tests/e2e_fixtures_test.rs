@@ -1,0 +1,336 @@
+//! The single-host Playwright presets, recorded from the real router
+//! (convergence spec § 9.4: "Where a fixture can be recorded from the real
+//! handler on a small snapshot, it is").
+//!
+//! Each scenario's session is built from a small snapshot in
+//! `e2e_presets.rs`, driven through the router with the requests the UI
+//! sends, and each body compared with its file under `ui/e2e/fixtures/`.
+//! A POST answer is written as the mock serves it, with its `_status`. A
+//! backend change that alters a body fails here until the presets are
+//! re-recorded:
+//!
+//! ```text
+//! UPDATE_E2E_FIXTURES=1 cargo test -p inspectah-web --test integration e2e_fixtures_test::
+//! ```
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::users::LocalUserDelivery;
+use inspectah_refine::session::RefineSession;
+use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry, ViewDirective};
+use inspectah_web::handlers::AppState;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::e2e_presets;
+
+/// Set to write the presets instead of comparing against them.
+const UPDATE_VAR: &str = "UPDATE_E2E_FIXTURES";
+/// The Playwright fixtures, under this crate.
+const FIXTURE_DIR: &str = "ui/e2e/fixtures";
+/// The status a mocked POST answer is served with.
+const STATUS_KEY: &str = "_status";
+
+fn app(snap: InspectionSnapshot) -> axum::Router {
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    });
+    inspectah_web::router(state, "http://localhost:8642")
+        .layer(axum::middleware::map_request(with_loopback_host))
+}
+
+/// A `oneshot` request carries no `Host`, which the router refuses; a
+/// real client always sends one.
+async fn with_loopback_host(mut req: Request<Body>) -> Request<Body> {
+    req.headers_mut()
+        .entry(axum::http::header::HOST)
+        .or_insert(axum::http::HeaderValue::from_static("localhost:8642"));
+    req
+}
+
+async fn send(app: &axum::Router, method: &str, path: &str, body: Option<Value>) -> Value {
+    let mut request = Request::builder().method(method).uri(path);
+    let body = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            Body::from(serde_json::to_vec(&body).expect("the body serializes"))
+        }
+        None => Body::empty(),
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).expect("a request"))
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{method} {path}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{path} returns JSON: {e}"))
+}
+
+async fn view(app: &axum::Router) -> Value {
+    send(app, "GET", "/api/view", None).await
+}
+
+/// POST `entry` (an op or a directive) to `/api/op`.
+async fn op(app: &axum::Router, entry: TimelineEntry) -> Value {
+    let body = serde_json::to_value(entry).expect("the entry serializes");
+    send(app, "POST", "/api/op", Some(body)).await
+}
+
+/// POST an empty JSON body to a history endpoint, as the client does.
+async fn step(app: &axum::Router, path: &str) -> Value {
+    send(app, "POST", path, Some(json!({}))).await
+}
+
+fn set_include(item_id: ItemId, include: bool) -> TimelineEntry {
+    TimelineEntry::Op(RefinementOp::SetInclude {
+        item_id,
+        include,
+        acknowledged: false,
+    })
+}
+
+fn package(name: &str) -> ItemId {
+    ItemId::Package {
+        name: name.into(),
+        arch: "x86_64".into(),
+    }
+}
+
+fn repo(id: &str) -> ItemId {
+    ItemId::Repo { path: id.into() }
+}
+
+/// Compare (or, with [`UPDATE_VAR`] set, write) `body` as the fixture
+/// `name`; `status` makes it a mocked POST answer.
+fn record(name: &str, mut body: Value, status: Option<u16>) {
+    if let (Some(status), Some(object)) = (status, body.as_object_mut()) {
+        object.insert(STATUS_KEY.to_string(), json!(status));
+    }
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(FIXTURE_DIR)
+        .join(name);
+    let actual = serde_json::to_string_pretty(&body).expect("the body serializes") + "\n";
+    if std::env::var_os(UPDATE_VAR).is_some() {
+        std::fs::create_dir_all(file.parent().expect("a directory"))
+            .expect("the fixture directory is created");
+        std::fs::write(&file, &actual)
+            .unwrap_or_else(|e| panic!("{} is written: {e}", file.display()));
+        return;
+    }
+    let expected = std::fs::read_to_string(&file).unwrap_or_else(|e| {
+        panic!(
+            "fixture {} is missing ({e}); record it with {UPDATE_VAR}=1",
+            file.display()
+        )
+    });
+    assert!(
+        expected == actual,
+        "{} differs from what the router returns; re-record with {UPDATE_VAR}=1 and \
+         review the diff\n--- returned ---\n{actual}",
+        file.display()
+    );
+}
+
+/// The single-host preset, and the exclude, undo and redo of `httpd`:
+/// each answer and the view after it.
+#[tokio::test]
+async fn single_host_preset_and_its_package_exclude() {
+    let app = app(e2e_presets::single_host());
+    record("single-host/view.json", view(&app).await, None);
+
+    let answer = op(&app, set_include(package("httpd"), false)).await;
+    record("post-responses/op/success.json", answer, Some(200));
+    record(
+        "sequences/exclude-undo-redo/01-after-exclude.json",
+        view(&app).await,
+        None,
+    );
+
+    let answer = step(&app, "/api/undo").await;
+    record("post-responses/undo/success.json", answer, Some(200));
+    record(
+        "sequences/exclude-undo-redo/02-after-undo.json",
+        view(&app).await,
+        None,
+    );
+
+    let answer = step(&app, "/api/redo").await;
+    record("post-responses/redo/success.json", answer, Some(200));
+    record(
+        "sequences/exclude-undo-redo/03-after-redo.json",
+        view(&app).await,
+        None,
+    );
+}
+
+/// The answer to setting `testuser`'s password choice to none.
+#[tokio::test]
+async fn single_host_user_password() {
+    let app = app(e2e_presets::single_host());
+    let answer = send(
+        &app,
+        "POST",
+        "/api/user-password",
+        Some(json!({"username": "testuser", "choice": "none"})),
+    )
+    .await;
+    record(
+        "post-responses/user-password/success.json",
+        answer,
+        Some(200),
+    );
+}
+
+/// The single host after the users switch moves to the image.
+#[tokio::test]
+async fn single_host_local_user_delivery_image() {
+    let app = app(e2e_presets::single_host());
+    op(
+        &app,
+        TimelineEntry::Op(RefinementOp::SetLocalUserDelivery {
+            delivery: LocalUserDelivery::Image,
+        }),
+    )
+    .await;
+    record(
+        "sequences/local-user-delivery/01-after-image.json",
+        view(&app).await,
+        None,
+    );
+}
+
+/// The groups preset, the group excluded and then its optional member,
+/// and the group ungrouped.
+#[tokio::test]
+async fn groups_preset_and_its_ops() {
+    let app = app(e2e_presets::with_groups());
+    record("single-host/view-with-groups.json", view(&app).await, None);
+    let group = ItemId::Group {
+        name: "Web Server".into(),
+    };
+    op(&app, set_include(group, false)).await;
+    record(
+        "sequences/group-exclude/01-after-group-exclude.json",
+        view(&app).await,
+        None,
+    );
+    op(&app, set_include(package("custom-agent"), false)).await;
+    record(
+        "sequences/group-exclude/02-after-optional-exclude.json",
+        view(&app).await,
+        None,
+    );
+
+    let app = self::app(e2e_presets::with_groups());
+    op(
+        &app,
+        TimelineEntry::View(ViewDirective::UngroupGroup {
+            group_name: "Web Server".into(),
+        }),
+    )
+    .await;
+    record(
+        "sequences/group-ungroup/01-after-ungroup.json",
+        view(&app).await,
+        None,
+    );
+}
+
+/// The vendor repo kept while its two packages are excluded; the repo
+/// switch includes them; undo; redo.
+#[tokio::test]
+async fn vendor_repo_kept_with_members_excluded() {
+    const DIR: &str = "sequences/repo-disagree-single-host";
+    let app = app(e2e_presets::vendor_repo(false));
+    record(
+        &format!("{DIR}/00-enabled-all-excluded.json"),
+        view(&app).await,
+        None,
+    );
+    op(&app, set_include(repo("vendor"), true)).await;
+    record(
+        &format!("{DIR}/01-after-include-all.json"),
+        view(&app).await,
+        None,
+    );
+    step(&app, "/api/undo").await;
+    record(&format!("{DIR}/02-after-undo.json"), view(&app).await, None);
+    step(&app, "/api/redo").await;
+    record(&format!("{DIR}/03-after-redo.json"), view(&app).await, None);
+}
+
+/// The vendor repo excluded in refine while its two packages were included
+/// by hand; the repo switch keeps it again; undo; redo.
+#[tokio::test]
+async fn vendor_repo_excluded_with_members_included() {
+    const DIR: &str = "sequences/repo-disagree-single-host";
+    let app = app(e2e_presets::vendor_repo(true));
+    op(&app, set_include(repo("vendor"), false)).await;
+    for name in ["vendor-agent", "vendor-tools"] {
+        op(&app, set_include(package(name), true)).await;
+    }
+    record(
+        &format!("{DIR}/10-disabled-all-included.json"),
+        view(&app).await,
+        None,
+    );
+    op(&app, set_include(repo("vendor"), true)).await;
+    record(
+        &format!("{DIR}/11-after-include.json"),
+        view(&app).await,
+        None,
+    );
+    step(&app, "/api/undo").await;
+    record(&format!("{DIR}/12-after-undo.json"), view(&app).await, None);
+    step(&app, "/api/redo").await;
+    record(&format!("{DIR}/13-after-redo.json"), view(&app).await, None);
+}
+
+/// The six fields of a view the units section reads, as the Vitest units
+/// fixtures hold them.
+const UNIT_FIELDS: [&str; 6] = [
+    "unit_states",
+    "unit_dropins",
+    "default_target",
+    "mount_findings",
+    "manual_links",
+    "undetermined_installs",
+];
+
+/// Compare (or write) the units fields of `view` as
+/// `ui/src/__tests__/fixtures/systemd-units/<name>.units.json`.
+fn record_units(name: &str, view: &Value) {
+    let fields: serde_json::Map<String, Value> = UNIT_FIELDS
+        .iter()
+        .filter_map(|key| view.get(*key).map(|v| (key.to_string(), v.clone())))
+        .collect();
+    record(
+        &format!("../../src/__tests__/fixtures/systemd-units/{name}.units.json"),
+        Value::Object(fields),
+        None,
+    );
+}
+
+/// Stock RHEL 10 and RHEL 9 hosts: a target-only units section, and one
+/// carried service besides.
+#[tokio::test]
+async fn stock_unit_hosts() {
+    let app = app(e2e_presets::stock_units(false));
+    let stock10 = view(&app).await;
+    record("single-host/view-units-stock10.json", stock10.clone(), None);
+    record_units("stock10", &stock10);
+    let app = self::app(e2e_presets::stock_units(true));
+    record_units("stock9", &view(&app).await);
+}

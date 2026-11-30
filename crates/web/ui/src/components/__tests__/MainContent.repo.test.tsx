@@ -15,6 +15,7 @@
  * count, leaves `kept` alone), so the test can tell which direction the UI
  * actually posted and whether the server accepted it.
  */
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import {
@@ -69,19 +70,8 @@ function makeMemberPackage(
   include: boolean,
 ): RefinedPackage {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      name,
-      epoch: "0",
-      version: "1.0",
-      release: "1",
-      arch: "x86_64",
-      state: "added",
-      disposition: { kind: "decided", include, edited: false },
-      source_repo: "vendor",
-      aggregate: null,
-    },
+    ...recordedPackage(),
+    entry: { ...recordedPackage().entry, name, version: "1.0", release: "1", arch: "x86_64", state: "added", disposition: { kind: "decided", include, edited: false }, source_repo: "vendor" },
     triage: {
       triage: { mode: "single_host", baseline: null },
       primary_reason: "package_baseline_match",

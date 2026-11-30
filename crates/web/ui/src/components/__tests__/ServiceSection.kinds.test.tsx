@@ -1,4 +1,4 @@
-import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
+import { decidedRow, lockedRow, recordedDropIn, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDefaultNormalizer, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -32,25 +32,21 @@ const TRIAGE: TriageTag = {
 
 function makeUnit(overrides: Partial<ServiceDecisionDto> = {}): ServiceDecisionDto {
   return {
+    ...recordedUnit(),
     unit: "httpd.service",
-    kind: "service",
-    fragment: "vendor",
     triage: TRIAGE,
     ...decidedRow(true),
-    current_state: "enabled",
-    required_config: [],
-    data_paths: [],
     ...overrides,
   };
 }
 
 function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionDto {
   return {
+    ...recordedDropIn(),
     unit: "httpd.service",
     path: "/etc/systemd/system/httpd.service.d/override.conf",
     triage: TRIAGE,
     ...decidedRow(true),
-    kind: "service",
     config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/override.conf"],
     ...overrides,
   };

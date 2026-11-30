@@ -1,3 +1,4 @@
+import { recordedConfig, recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   fireEvent,
@@ -133,23 +134,20 @@ const MOCK_VIEW: ViewResponse = {
   machine_state_notices: [],
 };
 
+/** The recorded package row, with the fields these tests read. */
 function makePkg(
   overrides: Partial<RefinedPackage["entry"]> = {},
   attention: AttentionTag[] = [],
 ): RefinedPackage {
+  const row = recordedPackage();
   return {
-    level: "plain",
-    advisories: [],
+    ...row,
     entry: {
+      ...row.entry,
       name: "httpd",
-      epoch: "0",
       version: "2.4.57",
       release: "1.el9",
-      arch: "x86_64",
-      state: "added",
-      disposition: { kind: "decided", include: true, edited: false },
       source_repo: "appstream",
-      aggregate: null,
       ...overrides,
     },
     attention,
@@ -157,23 +155,21 @@ function makePkg(
   };
 }
 
+/** The recorded config row, with the fields these tests read. */
 function makeConfig(
   overrides: Partial<RefinedConfig["entry"]> = {},
   attention: AttentionTag[] = [],
 ): RefinedConfig {
+  const row = recordedConfig();
   return {
-    level: "plain",
-    advisories: [],
+    ...row,
     entry: {
+      ...row.entry,
       path: "/etc/httpd/conf/httpd.conf",
       kind: "rpm_owned_modified",
       category: "other",
       content: "ServerRoot /etc/httpd",
-      rpm_va_flags: null,
       package: "httpd",
-      diff_against_rpm: null,
-      disposition: { kind: "decided", include: true, edited: false },
-      aggregate: null,
       ...overrides,
     },
     attention,

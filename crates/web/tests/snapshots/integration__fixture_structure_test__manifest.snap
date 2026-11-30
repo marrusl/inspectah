@@ -70,9 +70,85 @@ expression: value
       "category": "body",
       "schema": "ViewResponse"
     },
+    "sequences/group-exclude/01-after-group-exclude.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/group-exclude/02-after-optional-exclude.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/group-ungroup/01-after-ungroup.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
     "sequences/local-user-delivery/01-after-image.json": {
       "category": "body",
       "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/00-enabled-all-excluded.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/01-after-include-all.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/02-after-undo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/03-after-redo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/10-disabled-all-included.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/11-after-include.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/12-after-undo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree-single-host/13-after-redo.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "sequences/repo-disagree/00-enabled-all-excluded.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/01-after-include-all.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/02-after-undo.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/03-after-redo.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/10-disabled-all-included.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/11-after-include.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/12-after-undo.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/repo-disagree/13-after-redo.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
     },
     "sequences/units-exclude-tmp-mount/01-after-exclude.json": {
       "category": "body",
@@ -111,6 +187,10 @@ expression: value
       "schema": "ViewResponse"
     },
     "single-host/view-units-stock10.json": {
+      "category": "body",
+      "schema": "ViewResponse"
+    },
+    "single-host/view-with-groups.json": {
       "category": "body",
       "schema": "ViewResponse"
     },

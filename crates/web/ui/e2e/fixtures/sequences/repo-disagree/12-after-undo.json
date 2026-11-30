@@ -1,89 +1,7 @@
 {
-  "packages": [
-    {
-      "entry": {
-        "name": "a",
-        "epoch": "0",
-        "version": "1.0",
-        "release": "1",
-        "arch": "x86_64",
-        "state": "added",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "source_repo": "vendor",
-        "aggregate": null
-      },
-      "triage": {
-        "triage": {
-          "mode": "single_host",
-          "baseline": null
-        },
-        "primary_reason": "package_baseline_match",
-        "annotations": []
-      },
-      "level": "plain",
-      "advisories": []
-    },
-    {
-      "entry": {
-        "name": "b",
-        "epoch": "0",
-        "version": "1.0",
-        "release": "1",
-        "arch": "x86_64",
-        "state": "added",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "source_repo": "vendor",
-        "aggregate": null
-      },
-      "triage": {
-        "triage": {
-          "mode": "single_host",
-          "baseline": null
-        },
-        "primary_reason": "package_baseline_match",
-        "annotations": []
-      },
-      "level": "plain",
-      "advisories": []
-    }
-  ],
-  "config_files": [],
-  "stats": {
-    "sections": [
-      {
-        "kind": "package",
-        "total": 2,
-        "included": 2,
-        "excluded": 0
-      }
-    ],
-    "needs_review_count": 0,
-    "ops_applied": 0,
-    "can_undo": false,
-    "can_redo": true,
-    "baseline_available": false
-  },
-  "version_changes": [],
-  "unit_states": [],
-  "unit_dropins": [],
-  "mount_findings": [],
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],
-  "manual_links": [],
-  "undetermined_installs": [],
-  "quadlets": [],
-  "declined_generated": [],
-  "generated_timers": [],
-  "flatpaks": [],
   "sysctl": {
     "as_written": [],
     "explanation": {
@@ -159,10 +77,6 @@
     "tuned_active": null,
     "vendor_replacements": []
   },
-  "tuned": [],
-  "local_user_delivery": "provisioning",
-  "preserved_hash_in_image": false,
-  "users_groups_decisions": [],
   "can_undo": false,
   "can_redo": true,
   "summary": {
@@ -243,9 +157,5 @@
       "carriage_included": 0,
       "owns": []
     }
-  ],
-  "has_unmanaged_scan": false,
-  "not_carried_notice": null,
-  "not_carried_packages": [],
-  "package_groups": []
+  ]
 }

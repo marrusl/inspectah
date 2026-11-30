@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
+import { recordedPackage } from "./helpers/recorded-rows";
 
 // Server recordings (crates/web/tests/system_tuning_fixtures_test.rs), not
 // the hand-kept preset, whose package rows predate the disposition field.
@@ -52,16 +53,14 @@ const PYTHON3_FIREWALL = {
 
 /** firewalld as the package list shows it once included. */
 const FIREWALLD_INCLUDED = {
+  ...recordedPackage(),
   entry: {
-    aggregate: null,
+    ...recordedPackage().entry,
     arch: "noarch",
-    disposition: { include: true, kind: "decided", edited: false },
     epoch: "0",
     name: "firewalld",
     release: "1.el9",
-    repo_attribution: { kind: "unrecorded" },
     source_repo: "baseos",
-    state: "added",
     version: "1.3.4",
   },
   triage: {

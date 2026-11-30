@@ -5,14 +5,14 @@
 
 use inspectah_core::accounts::account_ref;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{
-    ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
+    ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection, ConfigShadow,
 };
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::ownership::{Mode, Ownership};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::storage::{StorageSection, VarDirectory};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use serde_json::json;
 
 /// The kernel-module config whose Kernel & Boot pointer row carries a
@@ -20,6 +20,10 @@ use serde_json::json;
 pub const DRIFTIFY_CONF: &str = "/etc/modprobe.d/driftify.conf";
 /// The active tuned profile.
 pub const TUNED_PROFILE: &str = "throughput-performance";
+/// The full-shadow unit file, a config row its drop-in row decides.
+pub const SHADOWED_CONF: &str = "/etc/systemd/system/sshd.service";
+/// A config file with a report advisory.
+pub const ADVISORY_CONF: &str = "/etc/init.d/legacy-app";
 /// A `/var` directory nothing on the host declares.
 pub const UNBACKED_VAR_DIR: &str = "/var/lib/appone";
 
@@ -61,7 +65,9 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
     use inspectah_core::types::nonrpm::{
         NonRpmItem, NonRpmSoftwareSection, PipPackage, UnmanagedFile, UnmanagedFileSection,
     };
-    use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
+    use inspectah_core::types::scheduled::{
+        CronJob, GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
+    };
     use inspectah_core::types::units::{
         DefaultTarget, PresetDefault, SystemdDropIn, TargetUnit, UnitFragment, UnitSection,
         UnitState, UnitStateChange, UnitSubject,
@@ -81,14 +87,39 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
     });
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
-        files: vec![ConfigFileEntry {
-            path: DRIFTIFY_CONF.into(),
-            kind: ConfigFileKind::Unowned,
-            category: ConfigCategory::KernelModule,
-            content: "options driftify debug=1\n".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
+        files: vec![
+            ConfigFileEntry {
+                path: DRIFTIFY_CONF.into(),
+                kind: ConfigFileKind::Unowned,
+                category: ConfigCategory::KernelModule,
+                content: "options driftify debug=1\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+            // The full-shadow drop-in's file, which its Systemd units row
+            // decides: informational here.
+            ConfigFileEntry {
+                path: SHADOWED_CONF.into(),
+                kind: ConfigFileKind::Unowned,
+                content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
+                disposition: Disposition::informational(),
+                shadowed_by: Some(ConfigShadow::Units),
+                ..Default::default()
+            },
+            // A file the export reports and nobody decides.
+            ConfigFileEntry {
+                path: ADVISORY_CONF.into(),
+                kind: ConfigFileKind::Unowned,
+                content: "#!/bin/sh\n".into(),
+                disposition: Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(
+                        AdvisoryType::Modernization,
+                        "SysV init scripts are not run on an image-based host; write a unit instead.",
+                    )),
+                },
+                ..Default::default()
+            },
+        ],
     });
     let state = |unit: &str, disposition: Disposition| {
         let mut change = UnitStateChange::new(
@@ -112,14 +143,23 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
                 },
             ),
         ],
-        drop_ins: vec![SystemdDropIn {
-            unit: "sshd.service".into(),
-            path: "/etc/systemd/system/sshd.service".into(),
-            content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
-            disposition: Disposition::included(),
-            shadow_type: Some(ShadowType::FullShadow),
-            ..Default::default()
-        }],
+        drop_ins: vec![
+            SystemdDropIn {
+                unit: "httpd.service".into(),
+                path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
+                content: "[Service]\nLimitNOFILE=65535\n".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+            SystemdDropIn {
+                unit: "sshd.service".into(),
+                path: "/etc/systemd/system/sshd.service".into(),
+                content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
+                disposition: Disposition::included(),
+                shadow_type: Some(ShadowType::FullShadow),
+                ..Default::default()
+            },
+        ],
         default_target: Some(DefaultTarget {
             target: TargetUnit::try_from(
                 UnitSubject::new(
@@ -190,6 +230,14 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
             path: CRON_PATH.into(),
             source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
             disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        // A collected timer: its Scheduled Tasks row names its unit.
+        systemd_timers: vec![SystemdTimer {
+            name: "logrotate".into(),
+            on_calendar: "daily".into(),
+            exec_start: "/usr/sbin/logrotate /etc/logrotate.conf".into(),
+            description: "Daily rotation of log files".into(),
             ..Default::default()
         }],
         generated_timer_units: vec![GeneratedTimerUnit {

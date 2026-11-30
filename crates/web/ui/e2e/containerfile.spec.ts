@@ -6,6 +6,10 @@ import {
   mockPostResponse,
 } from "./helpers/mock-api";
 
+
+/** httpd's line in the recorded preset's `dnf install` list. */
+const HTTPD_INSTALL_LINE = /^\s+httpd \\$/m;
+
 test.describe("Containerfile panel", () => {
   test.beforeEach(async ({ page }) => {
     await applyMockApi(page, "single-host");
@@ -75,9 +79,10 @@ test.describe("Containerfile panel", () => {
     await ensureOpen(page);
 
     const code = page.locator(".inspectah-cf-panel__code");
-    await expect(code).toContainText("httpd");
+    await expect(code).toContainText(HTTPD_INSTALL_LINE);
 
-    // Wire sequence: next GET /api/view returns after-exclude (no httpd)
+    // Wire sequence: next GET /api/view returns after-exclude: httpd leaves
+    // the install list, and its unit's enable is omitted with the reason.
     await mockSequence(
       page,
       "/api/view",
@@ -94,8 +99,9 @@ test.describe("Containerfile panel", () => {
     );
     await toggle.click({ force: true });
 
-    // After refetch, httpd should no longer appear in the containerfile
-    await expect(code).not.toContainText("httpd", { timeout: 5000 });
+    // After refetch, httpd is no longer installed, and its unit says why
+    await expect(code).not.toContainText(HTTPD_INSTALL_LINE, { timeout: 5000 });
+    await expect(code).toContainText("# Omitted: httpd.service (package 'httpd' was excluded)");
   });
 
   // ── 5. Change highlight classes ───────────────────────────────────
@@ -149,7 +155,7 @@ test.describe("Containerfile panel", () => {
 
     // Panel should still show updated content without errors
     const code = page.locator(".inspectah-cf-panel__code");
-    await expect(code).not.toContainText("httpd", { timeout: 5000 });
+    await expect(code).not.toContainText(HTTPD_INSTALL_LINE, { timeout: 5000 });
     await expect(code).toContainText("FROM");
 
     // No console errors should have fired (panel rendered successfully)

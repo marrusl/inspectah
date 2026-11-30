@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedLanguageEnv, recordedUnmanagedFile } from "../../test-utils/recordedRows";
 import { describe, it, expect, afterEach } from "vitest";
 import type {
   LanguagePackageEnv,
@@ -30,6 +30,11 @@ function makePkgs(names: string[]): LanguagePackageDto[] {
   }));
 }
 
+/**
+ * The recorded language environment, with the fields these tests vary:
+ * its ecosystem, path, packages and how they were found, at high
+ * confidence and included.
+ */
 function makeLangEnv(
   ecosystem: LanguagePackageEnv["ecosystem"],
   path: string,
@@ -37,6 +42,7 @@ function makeLangEnv(
   overrides?: Partial<LanguagePackageEnv>,
 ): LanguagePackageEnv {
   return {
+    ...recordedLanguageEnv(),
     ecosystem,
     path,
     method:
@@ -54,21 +60,19 @@ function makeLangEnv(
           ? "package-lock.json"
           : "Gemfile.lock",
     ...decidedRow(true),
-    has_c_extensions: false,
-    system_site_packages: false,
     ...overrides,
   };
 }
 
+/** The recorded unmanaged file row, at `path`, with the provenance these tests read. */
 function makeUnmanagedFile(
   path: string,
   overrides?: Partial<UnmanagedFileItem>,
 ): UnmanagedFileItem {
   return {
+    ...recordedUnmanagedFile(),
     path,
-    size: 1024,
     is_var_path: path.startsWith("/var/"),
-    ...decidedRow(true),
     provenance: { ...DEFAULT_PROVENANCE },
     ...overrides,
   };
@@ -84,6 +88,8 @@ describe("Type contracts", () => {
     expect(env.packages[0].detected_version).toBe("1.0.0");
     expect(env.packages[0].pinned).toBe(false);
     expect(env.confidence).toBe("high");
+    // The fields it does not set are the recorded row's, as the server sends them.
+    expect(env.level).toBe("plain");
     expect(env.has_c_extensions).toBe(false);
     expect(env.system_site_packages).toBe(false);
   });

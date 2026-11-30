@@ -1,18 +1,18 @@
 {
-  "unit_states": [],
-  "unit_dropins": [],
   "default_target": {
+    "advisories": [],
     "declined": null,
-    "target": "multi-user.target",
     "disposition": {
-      "kind": "decided",
+      "edited": false,
       "include": true,
-      "edited": false
+      "kind": "decided"
     },
     "level": "plain",
-    "advisories": []
+    "target": "multi-user.target"
   },
-  "mount_findings": [],
   "manual_links": [],
-  "undetermined_installs": []
+  "mount_findings": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": []
 }

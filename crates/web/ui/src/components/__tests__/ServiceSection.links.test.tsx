@@ -1,4 +1,4 @@
-import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
+import { decidedRow, lockedRow, recordedDefaultTarget, recordedDropIn, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,25 +36,21 @@ const TRIAGE: TriageTag = {
 
 function makeUnit(overrides: Partial<ServiceDecisionDto> = {}): ServiceDecisionDto {
   return {
+    ...recordedUnit(),
     unit: "httpd.service",
-    kind: "service",
-    fragment: "vendor",
     triage: TRIAGE,
     ...decidedRow(true),
-    current_state: "enabled",
-    required_config: [],
-    data_paths: [],
     ...overrides,
   };
 }
 
 function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionDto {
   return {
+    ...recordedDropIn(),
     unit: "app.service",
     path: "/etc/systemd/system/app.service.d/10-install.conf",
     triage: TRIAGE,
     ...decidedRow(true),
-    kind: "service",
     config_paths: [overrides.path ?? "/etc/systemd/system/app.service.d/10-install.conf"],
     ...overrides,
   };
@@ -104,6 +100,7 @@ function makeUndetermined(
 
 function makeTarget(overrides: Partial<DefaultTargetView> = {}): DefaultTargetView {
   return {
+    ...recordedDefaultTarget(),
     target: "graphical.target",
     ...decidedRow(true),
     declined: null,

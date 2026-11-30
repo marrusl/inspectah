@@ -4,7 +4,7 @@
  * row, the flatpak provisioning service on the flatpak list. The text is
  * the server's, shown as given.
  */
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedContextItem, recordedFlatpak } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MainContent } from "../MainContent";
@@ -61,6 +61,7 @@ const SCHEDULED: ReferenceSection = {
   display_name: "Scheduled Tasks",
   items: [
     {
+      ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
       id: "timer:cron-backup",
       title: "cron-backup",
       subtitle: "daily",
@@ -70,6 +71,7 @@ const SCHEDULED: ReferenceSection = {
       unit_row: true,
     },
     {
+      ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
       id: "generated:0:cron-backup",
       title: "cron-backup",
       subtitle: "0 2 * * *",
@@ -78,6 +80,7 @@ const SCHEDULED: ReferenceSection = {
       generated_timer: "cron-backup",
     },
     {
+      ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
       id: "generated:1:cron-cleanup",
       title: "cron-cleanup",
       subtitle: "0 3 * * *",
@@ -89,6 +92,7 @@ const SCHEDULED: ReferenceSection = {
 };
 
 const FLATPAK: FlatpakDecisionDto = {
+  ...recordedFlatpak(),
   app_id: "org.gimp.GIMP",
   remote: "flathub",
   branch: "stable",
@@ -98,7 +102,6 @@ const FLATPAK: FlatpakDecisionDto = {
     annotations: [],
   },
   ...decidedRow(true),
-  lifecycle: "first_boot",
 };
 
 function renderSection(

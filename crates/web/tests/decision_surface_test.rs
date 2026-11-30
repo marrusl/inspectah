@@ -1191,7 +1191,12 @@ async fn every_row_family_sends_disposition_level_advisories() {
         "an unknown provenance is `warn`"
     );
 
-    let config = only(&view, "config_files");
+    let config = view["config_files"]
+        .as_array()
+        .expect("config_files")
+        .iter()
+        .find(|c| c["entry"]["path"] == DRIFTIFY_CONF)
+        .expect("the decided config row");
     assert_eq!(config["entry"]["disposition"], included);
     assert_eq!(config["level"], "plain");
     assert_eq!(config["advisories"], json!([]));
@@ -1219,13 +1224,23 @@ async fn every_row_family_sends_disposition_level_advisories() {
         "locked",
     );
 
-    let dropin = only(&view, "unit_dropins");
-    assert_decision("drop-in", dropin, included.clone(), "plain");
+    let dropins = view["unit_dropins"].as_array().expect("unit_dropins");
+    let dropin = |path: &str| {
+        dropins
+            .iter()
+            .find(|d| d["path"] == path)
+            .unwrap_or_else(|| panic!("{path}: {dropins:?}"))
+    };
+    let shadow = dropin("/etc/systemd/system/sshd.service");
+    assert_decision("drop-in", shadow, included.clone(), "plain");
     assert_eq!(
-        dropin["advisories"],
+        shadow["advisories"],
         json!([{"key": "full_shadow"}]),
         "a full shadow carries its advisory"
     );
+    let plain = dropin("/etc/systemd/system/httpd.service.d/override.conf");
+    assert_decision("drop-in", plain, included.clone(), "plain");
+    assert_eq!(plain["advisories"], json!([]), "a drop-in carries none");
 
     assert_decision(
         "default target",

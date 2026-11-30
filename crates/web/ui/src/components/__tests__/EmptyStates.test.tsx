@@ -1,3 +1,4 @@
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import { DecisionList } from "../DecisionList";
@@ -113,20 +114,8 @@ function makePkg(
   attention: AttentionTag[] = [],
 ): RefinedPackage {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      name: "test-pkg",
-      epoch: "0",
-      version: "1.0",
-      release: "1.el9",
-      arch: "x86_64",
-      state: "added",
-      disposition: { kind: "decided", include: true, edited: false },
-      source_repo: "baseos",
-      aggregate: null,
-      ...overrides,
-    },
+    ...recordedPackage(),
+    entry: { ...recordedPackage().entry, name: "test-pkg", version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos", ...overrides },
     attention,
     triage: attentionToTriage(attention),
   };

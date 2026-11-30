@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedFlatpak, recordedQuadlet } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,6 +19,7 @@ function makeQuadlet(
   overrides: Partial<QuadletDecisionDto> = {},
 ): QuadletDecisionDto {
   return {
+    ...recordedQuadlet(),
     path: "/etc/containers/systemd/myapp.container",
     name: "myapp.container",
     image: "quay.io/org/myapp:latest",
@@ -36,6 +37,7 @@ function makeFlatpak(
   overrides: Partial<FlatpakDecisionDto> = {},
 ): FlatpakDecisionDto {
   return {
+    ...recordedFlatpak(),
     app_id: "org.mozilla.firefox",
     remote: "flathub",
     branch: "stable",
@@ -45,7 +47,6 @@ function makeFlatpak(
       annotations: [],
     },
     ...decidedRow(true),
-    lifecycle: "first_boot",
     ...overrides,
   };
 }
@@ -244,7 +245,7 @@ describe("ContainerSection", () => {
   it("does not show expand indicator when quadlet has no content", () => {
     render(
       <ContainerSection
-        quadlets={[makeQuadlet()]}
+        quadlets={[makeQuadlet({ content: null })]}
         flatpaks={[]}
         onViewUpdate={onViewUpdate}
         onMutationError={onMutationError}

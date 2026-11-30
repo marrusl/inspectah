@@ -7,6 +7,7 @@
  * contract): an include removes the row and adds the package to `packages`
  * as an included decision; a re-exclude puts the row back.
  */
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -44,19 +45,8 @@ const PYTHON3_FIREWALL: NotCarriedRow = {
 
 function packageFor(row: NotCarriedRow, include: boolean): RefinedPackage {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      name: row.item_id.key.name,
-      epoch: "0",
-      version: "1.3.4",
-      release: "1.el10",
-      arch: row.item_id.key.arch,
-      state: "added",
-      disposition: { kind: "decided", include, edited: false },
-      source_repo: row.source_repo,
-      aggregate: null,
-    },
+    ...recordedPackage(),
+    entry: { ...recordedPackage().entry, name: row.item_id.key.name, version: "1.3.4", release: "1.el10", arch: row.item_id.key.arch, state: "added", disposition: { kind: "decided", include, edited: false }, source_repo: row.source_repo },
     triage: {
       triage: { mode: "single_host", baseline: null },
       primary_reason: "package_baseline_match",

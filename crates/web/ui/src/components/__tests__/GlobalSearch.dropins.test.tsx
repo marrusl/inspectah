@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDropIn } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,6 +15,7 @@ const TRIAGE: TriageTag = {
 const DROPIN_PATH = "/etc/systemd/system/sshd.service.d/override.conf";
 
 const DROPIN: DropInDecisionDto = {
+  ...recordedDropIn(),
   unit: "sshd.service",
   path: DROPIN_PATH,
   config_paths: [DROPIN_PATH],

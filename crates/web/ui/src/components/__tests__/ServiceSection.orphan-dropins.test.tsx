@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDropIn, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 // Rendered with a real pending guard, as its owner supplies one in the app.
@@ -31,14 +31,10 @@ function makeService(
   overrides: Partial<ServiceDecisionDto> = {},
 ): ServiceDecisionDto {
   return {
+    ...recordedUnit(),
     unit: "httpd.service",
-    kind: "service",
-    fragment: "vendor",
     triage: TRIAGE,
     ...decidedRow(true),
-    current_state: "enabled",
-    required_config: [],
-    data_paths: [],
     ...overrides,
   };
 }
@@ -47,6 +43,7 @@ function makeDropin(
   overrides: Partial<DropInDecisionDto> = {},
 ): DropInDecisionDto {
   return {
+    ...recordedDropIn(),
     unit: "sshd.service",
     path: ORPHAN_PATH,
     triage: TRIAGE,

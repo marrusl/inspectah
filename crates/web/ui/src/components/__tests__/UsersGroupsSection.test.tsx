@@ -7,7 +7,7 @@
  * password choices alone. The user cards have no per-user include or strategy.
  * Rendered through MainContent, the owner of the section's guards.
  */
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedAccount } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MainContent } from "../MainContent";
@@ -28,6 +28,7 @@ vi.mock("../../api/client", () => ({
 }));
 
 const ALICE: UserDecision = {
+  ...recordedAccount(),
   name: "alice",
   uid: 1000,
   gid: 1000,

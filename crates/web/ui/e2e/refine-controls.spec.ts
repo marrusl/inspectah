@@ -3,17 +3,12 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
+import { recordedQuadlet, recordedUnmanagedFile } from "./helpers/recorded-rows";
 
 const FIXTURES_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "fixtures",
 );
-
-const QUADLET_TRIAGE = {
-  triage: { mode: "single_host", baseline: null },
-  primary_reason: "quadlet_user_deployed",
-  annotations: [],
-};
 
 /**
  * The groups fixture with what this spec needs to render: the lists this
@@ -34,23 +29,13 @@ function viewFixture() {
     local_user_delivery: "provisioning",
     preserved_hash_in_image: false,
     quadlets: [
+      { ...recordedQuadlet(), path: "/etc/containers/systemd/myapp.container" },
       {
-        path: "/etc/containers/systemd/myapp.container",
-        name: "myapp.container",
-        image: "quay.io/org/myapp:latest",
-        triage: QUADLET_TRIAGE,
-        disposition: { kind: "decided", include: true, edited: false },
-        level: "plain",
-        advisories: [],
-      },
-      {
+        ...recordedQuadlet(),
         path: "/etc/containers/systemd/myapp.network",
         name: "myapp.network",
         image: "",
-        triage: QUADLET_TRIAGE,
-        disposition: { kind: "decided", include: true, edited: false },
-        level: "plain",
-        advisories: [],
+        content: null,
       },
     ],
     not_carried_packages: [],
@@ -257,22 +242,9 @@ test.describe("Refine controls", () => {
         {
           directory: DIR,
           items: FILES.map((p) => ({
+            ...recordedUnmanagedFile(),
             path: p,
-            size: 1024,
-            is_var_path: false,
             disposition: { kind: "decided", include: false, edited: false },
-            level: "plain",
-            advisories: [],
-            provenance: {
-              file_type: "elf_binary",
-              last_modified: 1700000000,
-              uid: 0,
-              gid: 0,
-              permissions: "0755",
-              mutability: false,
-              writable_mount: false,
-              service_working_dir: false,
-            },
           })),
         },
       ],

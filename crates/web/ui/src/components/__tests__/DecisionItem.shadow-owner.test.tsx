@@ -1,3 +1,4 @@
+import { recordedConfig } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -22,20 +23,8 @@ const OWNER: ShadowOwner = {
 
 function shadowedConfig(): RefinedConfig {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path: PATH,
-      kind: "unowned",
-      category: "other",
-      content: "",
-      rpm_va_flags: null,
-      package: null,
-      diff_against_rpm: null,
-      disposition: { kind: "informational" },
-      aggregate: null,
-      shadowed_by: "units",
-    },
+    ...recordedConfig(),
+    entry: { ...recordedConfig().entry, path: PATH, kind: "unowned", category: "other", content: "", package: null, disposition: { kind: "informational" }, shadowed_by: "units" },
     triage: TRIAGE,
   };
 }

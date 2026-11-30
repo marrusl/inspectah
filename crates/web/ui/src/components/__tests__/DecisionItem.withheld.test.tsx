@@ -1,3 +1,4 @@
+import { recordedConfig } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { getDefaultNormalizer, render, screen } from "@testing-library/react";
 import { DecisionItem } from "../DecisionItem";
@@ -14,19 +15,8 @@ const TRIAGE: TriageTag = {
 
 function config(path: string, withheld?: WithheldView): RefinedConfig {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path,
-      kind: "unowned",
-      category: "other",
-      content: "a=1\n",
-      rpm_va_flags: null,
-      package: null,
-      diff_against_rpm: null,
-      disposition: { kind: "decided", include: true, edited: false },
-      aggregate: null,
-    },
+    ...recordedConfig(),
+    entry: { ...recordedConfig().entry, path, kind: "unowned", category: "other", content: "a=1\n", package: null },
     triage: TRIAGE,
     withheld,
   };

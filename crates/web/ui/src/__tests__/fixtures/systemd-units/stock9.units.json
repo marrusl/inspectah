@@ -1,11 +1,33 @@
 {
+  "default_target": {
+    "advisories": [],
+    "declined": null,
+    "disposition": {
+      "edited": false,
+      "include": true,
+      "kind": "decided"
+    },
+    "level": "plain",
+    "target": "multi-user.target"
+  },
+  "manual_links": [],
+  "mount_findings": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
   "unit_states": [
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "NetworkManager",
       "required_config": [],
       "triage": {
@@ -15,29 +37,7 @@
           "site": null
         }
       },
-      "unit": "NetworkManager-wait-online.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "NetworkManager-wait-online.service"
     }
-  ],
-  "unit_dropins": [],
-  "default_target": {
-    "declined": null,
-    "target": "multi-user.target",
-    "disposition": {
-      "kind": "decided",
-      "include": true,
-      "edited": false
-    },
-    "level": "plain",
-    "advisories": []
-  },
-  "mount_findings": [],
-  "manual_links": [],
-  "undetermined_installs": []
+  ]
 }

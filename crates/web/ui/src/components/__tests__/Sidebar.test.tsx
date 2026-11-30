@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedContextItem, recordedDefaultTarget, recordedDropIn, recordedGeneratedTimer, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   act,
@@ -121,18 +121,14 @@ const MOCK_VIEW_DATA: ViewResponse = {
   version_changes: [],
   unit_states: [
     {
+      ...recordedUnit(),
       unit: "sshd.service",
-      kind: "service",
-      fragment: "vendor",
       triage: {
         triage: { mode: "single_host", baseline: null },
         primary_reason: "service_baseline_match",
         annotations: [],
       },
       ...decidedRow(true),
-      current_state: "enabled",
-      required_config: [],
-      data_paths: [],
     },
   ],
   unit_dropins: [],
@@ -281,8 +277,8 @@ describe("Sidebar", () => {
         : g,
     );
     const tuned = {
+      ...recordedTuned(),
       active_profile: "throughput-performance",
-      custom_profiles: [],
       triage: {
         triage: { mode: "single_host" as const, baseline: null },
         primary_reason: "tuned_non_default_profile" as const,
@@ -401,6 +397,7 @@ describe("Sidebar", () => {
         unit_states: [],
         unit_dropins: [],
         default_target: {
+          ...recordedDefaultTarget(),
           target: "graphical.target",
           ...decidedRow(true),
           declined: null,
@@ -429,6 +426,7 @@ describe("Sidebar", () => {
         unit_states: [],
         unit_dropins: [
           {
+            ...recordedDropIn(),
             unit: "sshd.service",
             path: "/etc/systemd/system/sshd.service",
             config_paths: ["/etc/systemd/system/sshd.service"],
@@ -450,18 +448,15 @@ describe("Sidebar", () => {
         ...MOCK_VIEW_DATA,
         unit_states: [
           {
+            ...recordedUnit(),
             unit: "httpd.service",
-            kind: "service",
-            fragment: "vendor",
             triage: TRIAGE,
             ...decidedRow(true),
-            current_state: "enabled",
-            required_config: [],
-            data_paths: [],
           },
         ],
         unit_dropins: [
           {
+            ...recordedDropIn(),
             unit: "httpd.service",
             path: "/etc/systemd/system/httpd.service.d/override.conf",
             config_paths: ["/etc/systemd/system/httpd.service.d/override.conf"],
@@ -549,6 +544,7 @@ describe("Sidebar", () => {
     const SECTIONS = MOCK_SECTIONS.map((s) => (s.id === "scheduled_tasks" ? SCHEDULED : s));
 
     const TIMERS = ["cron-a", "cron-b", "cron-c"].map((name) => ({
+      ...recordedGeneratedTimer(),
       name,
       ...decidedRow(true),
     }));
@@ -872,6 +868,7 @@ describe("Sidebar", () => {
             display_name: "Network Interfaces",
             items: [
               {
+                ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
                 id: "eth0",
                 title: "eth0",
                 subtitle: null,
@@ -879,6 +876,7 @@ describe("Sidebar", () => {
                 searchable_text: "eth0",
               },
               {
+                ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
                 id: "eth1",
                 title: "eth1",
                 subtitle: null,
@@ -892,6 +890,7 @@ describe("Sidebar", () => {
             display_name: "Firewall",
             items: [
               {
+                ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
                 id: "rule1",
                 title: "rule1",
                 subtitle: null,
@@ -1536,6 +1535,7 @@ describe("Sidebar", () => {
       const withTarget: ViewResponse = {
         ...MOCK_VIEW_DATA,
         default_target: {
+          ...recordedDefaultTarget(),
           target: "graphical.target",
           ...decidedRow(true),
           declined: null,

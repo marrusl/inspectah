@@ -7,7 +7,7 @@
  * Scheduled Tasks, follows the timer's link, and checks the unit row it
  * lands on.
  */
-import { decidedRow } from "../test-utils/recordedRows";
+import { recordedContextItem, recordedUnit } from "../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,19 +23,12 @@ const UNROWED_UNIT = "cleanup.timer";
  */
 const ESCAPED_UNIT = "backup\\x2djob.timer";
 
+/** The recorded unit row, as the timer unit the scheduled row names. */
 const UNIT_ROW: ServiceDecisionDto = {
+  ...recordedUnit(),
   unit: TIMER_UNIT,
   kind: "timer",
   fragment: "local",
-  triage: {
-    triage: { mode: "single_host", site: null },
-    primary_reason: "service_non_default_state",
-    annotations: [],
-  },
-  ...decidedRow(true),
-  current_state: "enabled",
-  required_config: [],
-  data_paths: [],
 };
 
 const ESCAPED_UNIT_ROW: ServiceDecisionDto = {
@@ -49,6 +42,7 @@ const SECTIONS: ReferenceSection[] = [
     display_name: "Scheduled Tasks",
     items: [
       {
+        ...recordedContextItem("scheduled_tasks", "cron:etc/cron.d/backup"),
         id: "/etc/cron.d/nightly",
         title: "nightly",
         subtitle: "file",
@@ -56,6 +50,7 @@ const SECTIONS: ReferenceSection[] = [
         searchable_text: "nightly file cron",
       },
       {
+        ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
         id: "backup",
         title: "backup",
         subtitle: "daily",
@@ -65,6 +60,7 @@ const SECTIONS: ReferenceSection[] = [
         unit_row: true,
       },
       {
+        ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
         id: "backup\\x2djob",
         title: "backup\\x2djob",
         subtitle: "hourly",
@@ -74,6 +70,7 @@ const SECTIONS: ReferenceSection[] = [
         unit_row: true,
       },
       {
+        ...recordedContextItem("scheduled_tasks", "timer:logrotate"),
         id: "cleanup",
         title: "cleanup",
         subtitle: "weekly",

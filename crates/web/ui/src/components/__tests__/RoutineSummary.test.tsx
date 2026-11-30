@@ -1,3 +1,4 @@
+import { recordedPackage } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,19 +29,8 @@ function makePkg(name: string): DecisionItemKind {
   return {
     type: "package",
     data: {
-      level: "plain",
-      advisories: [],
-      entry: {
-        name,
-        epoch: "0",
-        version: "1.0",
-        release: "1.el9",
-        arch: "x86_64",
-        state: "added",
-        disposition: { kind: "decided", include: true, edited: false },
-        source_repo: "baseos",
-        aggregate: null,
-      },
+      ...recordedPackage(),
+      entry: { ...recordedPackage().entry, name, version: "1.0", release: "1.el9", arch: "x86_64", state: "added", source_repo: "baseos" },
       attention: [ROUTINE_TAG],
       triage: {
         triage: { mode: "single_host" as const, baseline: null },

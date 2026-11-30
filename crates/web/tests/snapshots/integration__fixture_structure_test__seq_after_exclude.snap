@@ -4,12 +4,12 @@ expression: value
 ---
 {
   "baseline_summary": {
-    "baseline_count": 342,
+    "baseline_count": 0,
     "image_digest": "sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
     "image_ref": "registry.redhat.io/rhel9/rhel-bootc:9.4",
-    "review_count": 2,
-    "strategy": "auto",
-    "user_added_count": 3
+    "review_count": 1,
+    "strategy": "os-release",
+    "user_added_count": 2
   },
   "config_files": [
     {
@@ -34,8 +34,8 @@ expression: value
       "triage": {
         "primary_reason": "config_modified",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       }
     },
@@ -82,8 +82,8 @@ expression: value
       "triage": {
         "primary_reason": "config_modified",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       }
     },
@@ -109,17 +109,17 @@ expression: value
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       }
     }
   ],
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Packages\nRUN dnf install -y \\\n    openssl-1:3.0.7-28.el9_4.x86_64 \\\n    custom-agent-1.0.0-1.el9.x86_64 \\\n    && dnf clean all\n\n# Config files\nCOPY etc/sysconfig/network /etc/sysconfig/network\nCOPY etc/chrony.conf /etc/chrony.conf\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Packages (2) ===\nRUN dnf install -y \\\n    bash \\\n    openssl \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n\n# === Manual Follow-up Required ===\n# TODO: 'custom-agent.x86_64' was installed locally (state: local_install). Provide a .rpm or custom repo.\n\n# === Configuration Files ===\n# 2 config file(s) captured\n# Config diffs (--config-diffs): see audit-report.md and audit-report.html for per-file diffs.\n\nRUN for p in /etc/sysconfig; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# === Systemd Unit State ===\n# Omitted: httpd.service (package 'httpd' was excluded)\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; 1 world-writable path narrowed under /etc; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
-  "generation": 2,
+  "generation": 1,
   "has_unmanaged_scan": false,
   "local_user_delivery": "provisioning",
   "machine_state": [],
@@ -153,10 +153,10 @@ expression: value
       },
       "level": "plain",
       "triage": {
-        "primary_reason": "package_baseline_match",
+        "primary_reason": "package_user_added",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       }
     },
@@ -166,7 +166,7 @@ expression: value
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
-          "edited": false,
+          "edited": true,
           "include": false,
           "kind": "decided"
         },
@@ -184,8 +184,8 @@ expression: value
       "triage": {
         "primary_reason": "package_user_added",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       }
     },
@@ -213,37 +213,8 @@ expression: value
       "triage": {
         "primary_reason": "package_version_changed",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
-        }
-      }
-    },
-    {
-      "advisories": [],
-      "entry": {
-        "aggregate": null,
-        "arch": "x86_64",
-        "disposition": {
-          "edited": false,
-          "include": false,
-          "kind": "decided"
-        },
-        "epoch": "2",
-        "name": "vim-enhanced",
-        "release": "1.el9",
-        "repo_attribution": {
-          "kind": "unrecorded"
-        },
-        "source_repo": "rhel-9-for-x86_64-appstream-rpms",
-        "state": "added",
-        "version": "9.0.2153"
-      },
-      "level": "plain",
-      "triage": {
-        "primary_reason": "package_user_added",
-        "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       }
     },
@@ -271,7 +242,7 @@ expression: value
       "triage": {
         "primary_reason": "package_local_install",
         "triage": {
-          "baseline": null,
+          "investigate": null,
           "mode": "single_host"
         }
       }
@@ -284,6 +255,21 @@ expression: value
       "carriage_count": 0,
       "carriage_included": 0,
       "control": "none",
+      "effective_included": 0,
+      "effective_member_count": 1,
+      "effective_unlisted": 0,
+      "is_distro": true,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-appstream-rpms",
+      "tier": "distro"
+    },
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
       "effective_included": 2,
       "effective_member_count": 2,
       "effective_unlisted": 0,
@@ -291,7 +277,7 @@ expression: value
       "kept": true,
       "owns": [],
       "package_count": 2,
-      "provenance": "verified",
+      "provenance": "stale",
       "section_id": "rhel-9-for-x86_64-baseos-rpms",
       "tier": "distro"
     },
@@ -300,32 +286,32 @@ expression: value
       "carriage_included": 0,
       "control": "none",
       "effective_included": 0,
-      "effective_member_count": 2,
+      "effective_member_count": 0,
       "effective_unlisted": 0,
-      "is_distro": true,
+      "is_distro": false,
       "kept": true,
       "owns": [],
-      "package_count": 2,
-      "provenance": "verified",
-      "section_id": "rhel-9-for-x86_64-appstream-rpms",
-      "tier": "distro"
+      "package_count": 1,
+      "provenance": "unknown",
+      "section_id": "",
+      "tier": "none"
     }
   ],
   "repo_owned": [],
   "session_is_sensitive": false,
   "stats": {
-    "baseline_available": true,
+    "baseline_available": false,
     "can_redo": false,
     "can_undo": true,
-    "needs_review_count": 2,
+    "needs_review_count": 1,
     "ops_applied": 1,
     "sections": [
       {
         "advisory": 0,
-        "excluded": 2,
+        "excluded": 1,
         "included": 3,
         "kind": "package",
-        "total": 5
+        "total": 4
       },
       {
         "advisory": 0,
@@ -333,98 +319,12 @@ expression: value
         "included": 2,
         "kind": "config",
         "total": 3
-      },
-      {
-        "advisory": 0,
-        "excluded": 1,
-        "included": 1,
-        "kind": "service",
-        "total": 2
-      },
-      {
-        "advisory": 0,
-        "excluded": 0,
-        "included": 1,
-        "kind": "user",
-        "total": 1
       }
     ]
   },
   "sysctl": {
-    "as_written": [],
-    "explanation": {
-      "drift": [
-        {
-          "file_value": "10",
-          "from": {
-            "line": 3,
-            "link_target": null,
-            "path": "/etc/sysctl.d/99-custom.conf"
-          },
-          "key": "vm.swappiness",
-          "runtime": "60"
-        }
-      ],
-      "settings": [
-        {
-          "key": "net.core.somaxconn",
-          "outcome": {
-            "from": {
-              "line": 2,
-              "link_target": null,
-              "path": "/etc/sysctl.d/99-custom.conf"
-            },
-            "kind": "writes",
-            "runtime": {
-              "kind": "matches"
-            },
-            "value": "4096"
-          },
-          "overwritten": []
-        },
-        {
-          "key": "vm.swappiness",
-          "outcome": {
-            "from": {
-              "line": 3,
-              "link_target": null,
-              "path": "/etc/sysctl.d/99-custom.conf"
-            },
-            "kind": "writes",
-            "runtime": {
-              "kind": "differs",
-              "runtime": "60"
-            },
-            "value": "10"
-          },
-          "overwritten": []
-        }
-      ],
-      "state": "resolved"
-    },
-    "files": [
-      {
-        "body": {
-          "kind": "read",
-          "link_target": null
-        },
-        "config_path": "/etc/sysctl.d/99-custom.conf",
-        "dir": "etc",
-        "path": "/etc/sysctl.d/99-custom.conf"
-      }
-    ],
-    "not_carried": [
-      {
-        "path": "/etc/sysctl.d/99-custom.conf",
-        "reason": {
-          "config_path": "/etc/sysctl.d/99-custom.conf",
-          "kind": "excluded"
-        }
-      }
-    ],
-    "state": "host",
-    "tuned_active": null,
-    "vendor_replacements": []
+    "reason": "",
+    "state": "unavailable"
   },
   "tuned": [],
   "undetermined_installs": [],
@@ -434,6 +334,12 @@ expression: value
       "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
+      "declined": {
+        "reason": "PackageExcluded",
+        "renders": "omitted",
+        "text": "httpd.service (package 'httpd' was excluded)"
+      },
+      "default_state": "disable",
       "disposition": {
         "edited": false,
         "include": true,
@@ -447,8 +353,8 @@ expression: value
       "triage": {
         "primary_reason": "service_non_default_state",
         "triage": {
-          "baseline": null,
-          "mode": "single_host"
+          "mode": "single_host",
+          "site": null
         }
       },
       "unit": "httpd.service"
@@ -457,6 +363,7 @@ expression: value
       "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
+      "default_state": "disable",
       "disposition": {
         "edited": false,
         "include": false,
@@ -467,9 +374,9 @@ expression: value
       "level": "plain",
       "required_config": [],
       "triage": {
-        "primary_reason": "service_non_default_state",
+        "primary_reason": "service_unknown_origin",
         "triage": {
-          "baseline": null,
+          "investigate": null,
           "mode": "single_host"
         }
       },

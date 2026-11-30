@@ -4,7 +4,7 @@
     "id": "units",
     "items": [
       {
-        "detail": null,
+        "detail": "[Service]\nLimitNOFILE=65535\n",
         "id": "httpd.service",
         "searchable_text": "httpd.service enabled disable enable",
         "subtitle": "enabled (diverges from preset: disable)",
@@ -101,6 +101,15 @@
         "searchable_text": "backup 0 2 * * * root /usr/local/bin/backup.sh cron etc/cron.d/backup",
         "subtitle": "0 2 * * * root /usr/local/bin/backup.sh",
         "title": "backup"
+      },
+      {
+        "detail": "Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf",
+        "id": "timer:logrotate",
+        "searchable_text": "logrotate daily Daily rotation of log files\n/usr/sbin/logrotate /etc/logrotate.conf timer",
+        "subtitle": "daily",
+        "title": "logrotate",
+        "unit": "logrotate.timer",
+        "unit_row": false
       },
       {
         "detail": "etc/cron.d/backup\n/usr/local/bin/backup.sh",

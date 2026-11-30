@@ -1,0 +1,322 @@
+//! The small hosts the Playwright presets under `ui/e2e/fixtures/` are
+//! recorded from (`e2e_fixtures_test`): each scenario's snapshot, built so
+//! the real router serves the rows the specs act on.
+
+use std::collections::{BTreeMap, HashMap};
+
+use inspectah_core::accounts::account_ref;
+use inspectah_core::baseline::{
+    BaselineData, BaselinePackageEntry, ResolutionStrategy, TargetImageIdentity,
+};
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
+use inspectah_core::types::config::{
+    ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
+};
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::ownership::{
+    ClampReason, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord,
+};
+use inspectah_core::types::rpm::{
+    InstalledGroup, PackageEntry, PackageState, RepoFile, RpmSection, VersionChange,
+    VersionChangeDirection,
+};
+use inspectah_core::types::units::{
+    CarriedUnit, DefaultTarget, PresetDefault, TargetUnit, UnitFragment, UnitName, UnitSection,
+    UnitState, UnitStateChange, UnitSubject,
+};
+use inspectah_core::types::users::UserGroupSection;
+use serde_json::json;
+
+/// The distro repos every preset package comes from.
+pub const BASEOS: &str = "rhel-9-for-x86_64-baseos-rpms";
+pub const APPSTREAM: &str = "rhel-9-for-x86_64-appstream-rpms";
+
+fn package(name: &str, version: &str, release: &str, repo: &str) -> PackageEntry {
+    PackageEntry {
+        name: name.into(),
+        epoch: "0".into(),
+        version: version.into(),
+        release: release.into(),
+        arch: "x86_64".into(),
+        state: PackageState::Added,
+        source_repo: repo.into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }
+}
+
+fn baseline_package(name: &str, version: &str, release: &str) -> (String, BaselinePackageEntry) {
+    (
+        name.into(),
+        BaselinePackageEntry {
+            name: name.into(),
+            epoch: None,
+            version: version.into(),
+            release: release.into(),
+            arch: "x86_64".into(),
+        },
+    )
+}
+
+fn unit(name: &str, fragment: UnitFragment, disposition: Disposition) -> UnitStateChange {
+    let name: UnitName = name.to_owned().try_into().expect("a unit name");
+    let unit = CarriedUnit::try_from(UnitSubject::new(name, fragment).expect("a subject"))
+        .expect("a carried unit");
+    let mut change = UnitStateChange::new(unit, UnitState::Enabled, Some(PresetDefault::Disable))
+        .expect("a state change");
+    change.disposition = disposition;
+    change
+}
+
+fn named(name: &str) -> UnitName {
+    name.to_owned().try_into().expect("a unit name")
+}
+
+/// The `single-host` preset: a RHEL 9.4 host with a base image to compare
+/// against, four leaf packages (one a version change, one a local
+/// install), three configuration files (two modified package files,
+/// one with a recorded owner and a narrowed mode, and one excluded site
+/// file), two enabled services (one excluded) and one
+/// interactive user.
+pub fn single_host() -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.meta
+        .insert("hostname".into(), json!("test-host-01.example.com"));
+    snap.os_release = Some(OsRelease {
+        name: "Red Hat Enterprise Linux".into(),
+        version: "9.4 (Plow)".into(),
+        version_id: "9.4".into(),
+        id: "rhel".into(),
+        pretty_name: "Red Hat Enterprise Linux 9.4 (Plow)".into(),
+        ..Default::default()
+    });
+    snap.target_image = Some(TargetImageIdentity {
+        image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
+        strategy: ResolutionStrategy::OsRelease,
+    });
+    snap.baseline = Some(BaselineData {
+        image_digest: "sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+            .into(),
+        packages: HashMap::from([
+            baseline_package("bash", "5.2.26", "3.el9"),
+            baseline_package("openssl", "3.0.6", "1.el9"),
+        ]),
+        extracted_at: "2026-05-17T00:00:00Z".into(),
+    });
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![
+            PackageEntry {
+                state: PackageState::BaseImageOnly,
+                ..package("bash", "5.2.26", "3.el9", BASEOS)
+            },
+            package("httpd", "2.4.57", "11.el9_4.1", APPSTREAM),
+            PackageEntry {
+                epoch: "1".into(),
+                state: PackageState::Modified,
+                ..package("openssl", "3.0.7", "28.el9_4", BASEOS)
+            },
+            PackageEntry {
+                state: PackageState::LocalInstall,
+                ..package("custom-agent", "1.0.0", "1.el9", "")
+            },
+        ],
+        // Every added package is a leaf, so the view lists each of them.
+        leaf_packages: Some(
+            ["bash", "httpd", "openssl", "custom-agent", "mod_ssl"]
+                .map(|name| format!("{name}.x86_64"))
+                .to_vec(),
+        ),
+        version_changes: vec![VersionChange {
+            name: "openssl".into(),
+            arch: "x86_64".into(),
+            host_version: "3.0.7".into(),
+            base_version: "3.0.6".into(),
+            host_epoch: "1".into(),
+            base_epoch: "1".into(),
+            direction: VersionChangeDirection::Upgrade,
+        }],
+        ..Default::default()
+    });
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![
+            ConfigFileEntry {
+                path: "/etc/sysconfig/network".into(),
+                kind: ConfigFileKind::RpmOwnedModified,
+                category: ConfigCategory::Other,
+                content: "NETWORKING=yes\nHOSTNAME=test-host-01.example.com\n".into(),
+                rpm_va_flags: Some("S.5....T.".into()),
+                package: Some("initscripts".into()),
+                diff_against_rpm: Some(
+                    "--- /etc/sysconfig/network.rpmorig\n+++ /etc/sysconfig/network\n\
+                     @@ -1 +1,2 @@\n NETWORKING=yes\n+HOSTNAME=test-host-01.example.com\n"
+                        .into(),
+                ),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+            ConfigFileEntry {
+                path: "/etc/chrony.conf".into(),
+                kind: ConfigFileKind::RpmOwnedModified,
+                category: ConfigCategory::Other,
+                content: "# Use internal NTP servers\nserver ntp1.example.com iburst\n\
+                          server ntp2.example.com iburst\ndriftfile /var/lib/chrony/drift\n\
+                          makestep 1.0 3\nrtcsync\n"
+                    .into(),
+                rpm_va_flags: Some("S.5....T.".into()),
+                package: Some("chrony".into()),
+                disposition: Disposition::included(),
+                ..Default::default()
+            },
+            ConfigFileEntry {
+                path: "/etc/sysctl.d/99-custom.conf".into(),
+                kind: ConfigFileKind::Unowned,
+                category: ConfigCategory::Sysctl,
+                content:
+                    "# Custom sysctl overrides\nnet.core.somaxconn = 4096\nvm.swappiness = 10\n"
+                        .into(),
+                disposition: Disposition::excluded(),
+                ..Default::default()
+            },
+        ],
+    });
+    // /etc/chrony.conf was world-writable on the host: the scan recorded
+    // its owner and narrowed its mode. /etc/sysconfig/network has no
+    // record.
+    snap.ownership = Some(OwnershipSection {
+        paths: BTreeMap::from([(
+            Destination::new("/etc/chrony.conf").expect("a destination"),
+            PathRecord::File {
+                host: Ownership::Recorded {
+                    owner: account_ref(0, Some("root".into())),
+                    group: account_ref(992, Some("chrony".into())),
+                    mode: Mode::try_from("0666".to_string()).expect("a mode"),
+                },
+                clamp: Some(ModeClamp {
+                    mode: Mode::try_from("0664".to_string()).expect("a mode"),
+                    reason: ClampReason::WorldWritableUnderEtc,
+                }),
+            },
+        )]),
+        ..Default::default()
+    });
+    snap.units = Some(UnitSection {
+        state_changes: vec![
+            unit(
+                "httpd.service",
+                UnitFragment::Vendor {
+                    file: named("httpd.service"),
+                    owning_package: Some("httpd".into()),
+                },
+                Disposition::included(),
+            ),
+            unit(
+                "custom-agent.service",
+                UnitFragment::Local {
+                    file: named("custom-agent.service"),
+                },
+                Disposition::excluded(),
+            ),
+        ],
+        ..Default::default()
+    });
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![json!({
+            "name": "testuser", "uid": 1000, "gid": 1000, "shell": "/bin/bash",
+            "home": "/home/testuser", "classification": "interactive",
+            "password_choice": "none", "has_sudo": true, "has_subuid": false,
+            "ssh_key_count": 1,
+            "classification_rationale": "Interactive shell /bin/bash with home directory",
+            "supplementary_groups": ["wheel", "testuser"],
+            "password_status": "password_set",
+            "disposition": {"kind": "decided", "include": true, "edited": false}
+        })],
+        ..Default::default()
+    });
+    snap
+}
+
+/// The `view-with-groups` preset: the single host with a renderable
+/// "Web Server" group whose members are httpd and mod_ssl, an optional
+/// member installed, and one ungrouped package.
+pub fn with_groups() -> InspectionSnapshot {
+    let mut snap = single_host();
+    let rpm = snap.rpm.as_mut().expect("rpm");
+    rpm.packages_added
+        .push(package("mod_ssl", "2.4.57", "11.el9_4.1", APPSTREAM));
+    rpm.installed_groups = Some(vec![InstalledGroup {
+        name: "Web Server".into(),
+        members: vec!["httpd".into(), "mod_ssl".into()],
+        optional_installed: vec!["custom-agent".into()],
+    }]);
+    snap
+}
+
+/// The repo-disagreement presets: a verified third-party `vendor` repo
+/// with two packages, included at scan when `included`, else excluded.
+pub fn vendor_repo(included: bool) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.baseline = Some(BaselineData {
+        image_digest: "sha256:test".into(),
+        packages: HashMap::new(),
+        extracted_at: "2026-05-17T00:00:00Z".into(),
+    });
+    let member = |name: &str| PackageEntry {
+        disposition: Disposition::from_bool(included),
+        ..package(name, "1.0", "1", "vendor")
+    };
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![member("vendor-agent"), member("vendor-tools")],
+        repo_files: vec![RepoFile {
+            path: "/etc/yum.repos.d/vendor.repo".into(),
+            content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap
+}
+
+/// A stock RHEL host's units (run R4 in
+/// `process-docs/skills/real-host-validation-runs.md`): the default target
+/// `multi-user.target` and, on RHEL 9, `NetworkManager-wait-online.service`
+/// enabled against a disable preset, carried.
+pub fn stock_units(rhel9: bool) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    let target = named("multi-user.target");
+    let state_changes = if rhel9 {
+        vec![unit(
+            "NetworkManager-wait-online.service",
+            UnitFragment::Vendor {
+                file: named("NetworkManager-wait-online.service"),
+                owning_package: Some("NetworkManager".into()),
+            },
+            Disposition::included(),
+        )]
+    } else {
+        Vec::new()
+    };
+    snap.units = Some(UnitSection {
+        state_changes,
+        default_target: Some(DefaultTarget {
+            target: TargetUnit::try_from(
+                UnitSubject::new(
+                    target.clone(),
+                    UnitFragment::Vendor {
+                        file: target,
+                        owning_package: Some("systemd".into()),
+                    },
+                )
+                .expect("a subject"),
+            )
+            .expect("a target"),
+            disposition: Disposition::included(),
+            aggregate: None,
+        }),
+        ..Default::default()
+    });
+    snap
+}

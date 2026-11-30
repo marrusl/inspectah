@@ -48,7 +48,7 @@ test.describe("Triage workflow", () => {
     await expect(statsBar.getByText(/Packages:\s*3 included/)).toBeVisible({
       timeout: 5000,
     });
-    await expect(statsBar.getByText(/2 excluded/)).toBeVisible();
+    await expect(statsBar.getByText(/Packages:\s*3 included \/ 1 excluded/)).toBeVisible();
   });
 
   // ── 2. Config toggle ──────────────────────────────────────────────
@@ -59,12 +59,8 @@ test.describe("Triage workflow", () => {
     const statsBar = page.locator(".inspectah-statsbar");
     await expect(statsBar.getByText(/Configs:\s*2 included/)).toBeVisible();
 
-    // Config items are grouped under a collapsed "Routine" bucket.
-    // Expand it to reveal the individual config item checkboxes.
-    const routineGroup = page.getByText(/Routine\s*\(\d+\)/);
-    await routineGroup.click();
-
-    // Wait for the config item checkboxes to become visible
+    // The preset's modified configuration files are site rows, listed
+    // with their checkboxes.
     const toggle = page.locator(
       "input[type=checkbox][aria-label='Toggle /etc/sysconfig/network']",
     );
@@ -106,7 +102,7 @@ test.describe("Triage workflow", () => {
 
     const statsBar = page.locator(".inspectah-statsbar");
 
-    // Step 1: exclude a package → state advances to 01 (3 included / 2 excluded)
+    // Step 1: exclude a package → state advances to 01 (3 included / 1 excluded)
     const toggle = page.locator(
       "input[type=checkbox][aria-label='httpd.x86_64']",
     );
@@ -115,7 +111,7 @@ test.describe("Triage workflow", () => {
       timeout: 5000,
     });
 
-    // Step 2: undo → state 02 (4 included / 1 excluded, can_redo: true)
+    // Step 2: undo → state 02 (4 included / 0 excluded, can_redo: true)
     const undoBtn = page.getByRole("button", { name: "Undo" });
     await undoBtn.click();
     await expect(statsBar.getByText(/Packages:\s*4 included/)).toBeVisible({
@@ -124,7 +120,7 @@ test.describe("Triage workflow", () => {
     const redoBtn = page.getByRole("button", { name: "Redo" });
     await expect(redoBtn).toBeEnabled({ timeout: 3000 });
 
-    // Step 3: redo → state 03 (3 included / 2 excluded again)
+    // Step 3: redo → state 03 (3 included / 1 excluded again)
     await redoBtn.click();
     await expect(statsBar.getByText(/Packages:\s*3 included/)).toBeVisible({
       timeout: 5000,
@@ -159,7 +155,7 @@ test.describe("Triage workflow", () => {
     );
     await toggle.click({ force: true });
 
-    // The after-exclude fixture has a shorter containerfile_preview (356 vs 393 chars)
+    // The after-exclude preview drops httpd from the install list
     await expect(async () => {
       const updatedPreview = await cfPanel
         .locator(".inspectah-cf-panel__code")

@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedDropIn, recordedLanguageEnv, recordedUnit, recordedUnmanagedFile } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,6 +19,7 @@ function makeViewData(overrides: Partial<ViewResponse> = {}): ViewResponse {
 
 const langPkgFixture: ViewResponse["language_packages"] = [
   {
+    ...recordedLanguageEnv(),
     ecosystem: "pip",
     path: "/opt/myapp/venv",
     method: "pip list",
@@ -30,10 +31,9 @@ const langPkgFixture: ViewResponse["language_packages"] = [
     confidence: "high",
     manifest_basis: "requirements.txt",
     ...decidedRow(true),
-    has_c_extensions: false,
-    system_site_packages: false,
   },
   {
+    ...recordedLanguageEnv(),
     ecosystem: "npm",
     path: "/opt/other/app",
     method: "npm lockfile",
@@ -43,8 +43,6 @@ const langPkgFixture: ViewResponse["language_packages"] = [
     confidence: "high",
     manifest_basis: "package-lock.json",
     ...decidedRow(true),
-    has_c_extensions: false,
-    system_site_packages: false,
   },
 ];
 
@@ -53,6 +51,7 @@ const unmanagedFixture: ViewResponse["unmanaged_files"] = [
     directory: "/opt/splunk",
     items: [
       {
+        ...recordedUnmanagedFile(),
         path: "/opt/splunk/bin/splunkd",
         size: 24000000,
         is_var_path: false,
@@ -370,15 +369,12 @@ describe("MainContent: unit section", () => {
 
   const unitStates: ViewResponse["unit_states"] = [
     {
+      ...recordedUnit(),
       unit: "kdump.service",
-      kind: "service",
-      fragment: "vendor",
       triage,
       ...decidedRow(true),
       current_state: "disabled",
       default_state: "enable",
-      required_config: [],
-      data_paths: [],
     },
   ];
 
@@ -386,6 +382,7 @@ describe("MainContent: unit section", () => {
   // a drop-in row. The plain drop-in is the control the count must skip.
   const unitDropins: ViewResponse["unit_dropins"] = [
     {
+      ...recordedDropIn(),
       unit: "sshd.service",
       path: "/etc/systemd/system/sshd.service",
       config_paths: ["/etc/systemd/system/sshd.service"],
@@ -394,6 +391,7 @@ describe("MainContent: unit section", () => {
       shadow_type: "full_shadow",
     },
     {
+      ...recordedDropIn(),
       unit: "kdump.service",
       path: "/etc/systemd/system/kdump.service.d/override.conf",
       config_paths: ["/etc/systemd/system/kdump.service.d/override.conf"],

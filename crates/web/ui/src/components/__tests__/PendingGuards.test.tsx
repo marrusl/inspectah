@@ -12,7 +12,7 @@
  * Set password hashes in the browser before it sends anything, so its
  * guard has to hold from the click, not from the request.
  */
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedAccount, recordedContextItem, recordedDropIn, recordedFlatpak, recordedGeneratedTimer, recordedLanguageEnv, recordedPackage, recordedQuadlet, recordedTuned, recordedUnit } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   act,
@@ -84,26 +84,10 @@ const GROUP: GroupInfo = {
   ],
 };
 
-const PACKAGE = {
-  level: "plain",
-  advisories: [],
-  entry: {
-    name: "vendor-agent",
-    epoch: "0",
-    version: "1.0",
-    release: "1",
-    arch: "x86_64",
-    state: "added",
-    disposition: { kind: "decided", include: true, edited: false },
-    source_repo: "vendor",
-    aggregate: null,
-  },
-  triage: {
-    triage: { mode: "single_host", baseline: null },
-    primary_reason: "package_baseline_match",
-    annotations: [],
-  },
-} as RefinedPackage;
+const PACKAGE: RefinedPackage = (() => {
+  const row = recordedPackage();
+  return { ...row, entry: { ...row.entry, name: "vendor-agent", source_repo: "vendor" } };
+})();
 
 const VIEW: ViewResponse = emptyView({
   packages: [PACKAGE],
@@ -111,73 +95,27 @@ const VIEW: ViewResponse = emptyView({
   package_groups: [GROUP],
 });
 
-const QUADLET: QuadletDecisionDto = {
-  path: "/etc/containers/systemd/myapp.container",
-  name: "myapp.container",
-  image: "quay.io/org/myapp:latest",
-  triage: {
-    triage: { mode: "single_host", baseline: null },
-    primary_reason: "quadlet_user_deployed",
-    annotations: [],
-  },
-  ...decidedRow(true),
-};
+const QUADLET: QuadletDecisionDto = recordedQuadlet();
 
 const FLATPAK: FlatpakDecisionDto = {
+  ...recordedFlatpak(),
   app_id: "org.mozilla.firefox",
   remote: "flathub",
-  branch: "stable",
-  triage: {
-    triage: { mode: "single_host", baseline: null },
-    primary_reason: "flatpak_provisioned_on_first_boot",
-    annotations: [],
-  },
-  ...decidedRow(true),
-  lifecycle: "first_boot",
-};
-
-const TUNED: TunedDecisionDto = {
-  active_profile: "throughput-performance",
-  custom_profiles: [],
-  triage: {
-    triage: { mode: "single_host", site: null },
-    primary_reason: "tuned_non_default_profile",
-    annotations: [],
-  } as TunedDecisionDto["triage"],
   ...decidedRow(true),
 };
 
-const SERVICE: ServiceDecisionDto = {
-  unit: "httpd.service",
-  kind: "service",
-  fragment: "vendor",
-  triage: {
-    triage: { mode: "single_host", site: null },
-    primary_reason: "service_non_default_state",
-    annotations: [],
-  } as ServiceDecisionDto["triage"],
-  ...decidedRow(true),
-  current_state: "enabled",
-  required_config: [],
-  data_paths: [],
-};
+const TUNED: TunedDecisionDto = recordedTuned();
 
-const DROPIN: DropInDecisionDto = {
-  unit: "httpd.service",
-  path: "/etc/systemd/system/httpd.service.d/override.conf",
-  config_paths: ["/etc/systemd/system/httpd.service.d/override.conf"],
-  triage: SERVICE.triage,
-  ...decidedRow(true),
-};
+const SERVICE: ServiceDecisionDto = recordedUnit("httpd.service");
+
+const DROPIN: DropInDecisionDto = recordedDropIn();
 
 const USER: UserDecision = {
+  ...recordedAccount(),
   name: "alice",
   uid: 1000,
   gid: 1000,
-  shell: "/bin/bash",
   home: "/home/alice",
-  ...decidedRow(true),
-  classification: "interactive",
   password_choice: "new",
 };
 
@@ -216,7 +154,7 @@ function renderScheduled(onMutationError: (err: Error) => void) {
       viewData={{
         ...VIEW,
         generated_timers: [
-          { name: "cron-backup", ...decidedRow(true) },
+          { ...recordedGeneratedTimer(), name: "cron-backup", ...decidedRow(true) },
         ],
       }}
       sections={[
@@ -225,6 +163,7 @@ function renderScheduled(onMutationError: (err: Error) => void) {
           display_name: "Scheduled Tasks",
           items: [
             {
+              ...recordedContextItem("scheduled_tasks", "generated:0:cron-backup"),
               id: "generated:0:cron-backup",
               title: "cron-backup",
               subtitle: "0 2 * * *",
@@ -539,15 +478,12 @@ describe("pending guard: user set password", () => {
 });
 
 const NPM_GLOBALS: LanguagePackageEnv = {
-  ecosystem: "npm",
+  ...recordedLanguageEnv(),
   path: "/usr/lib/node_modules",
   method: "npm global",
   packages: [{ name: "typescript", detected_version: "5.4.0", pinned: false }],
   confidence: "high",
-  manifest_basis: "package-lock.json",
   ...decidedRow(true),
-  has_c_extensions: false,
-  system_site_packages: false,
 };
 
 /** A request the test holds open, and how to settle it. */

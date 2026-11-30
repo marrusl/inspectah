@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { applyMockApi, clearMocks } from "./helpers/mock-api";
+import { recordedDropIn, recordedUnmanagedFile } from "./helpers/recorded-rows";
 import { sidebarLink } from "./helpers/assertions";
 
 // The sidebar draws one link per section `/api/groups` returns. Triage
@@ -88,14 +89,13 @@ test.describe("Context sections", () => {
 
   // § 7 of the carried-file ownership spec: a carried row shows the scan's
   // host record read-only. The preset view records /etc/chrony.conf with a
-  // clamp and has no record for /etc/sysconfig/network.
+  // clamp and has no record for /etc/sysconfig/network; both are modified
+  // package files, listed as site rows.
   async function expandConfigRow(page: Page, path: string) {
     await sidebarLink(
       page.locator(".inspectah-layout__sidebar"),
       "Configuration Files",
     ).click();
-    // The preset's config rows sit in the collapsed Routine group.
-    await page.getByText(/Routine\s*\(\d+\)/).click();
     const row = page.getByTestId(`decision-item-configs:${path}`);
     await row.getByRole("button", { name: `Expand ${path}` }).click();
     return row;
@@ -158,16 +158,9 @@ test.describe("Host ownership on drop-in, firewall zone and unmanaged rows", () 
     );
     view.unit_dropins = [
       {
+        ...recordedDropIn(),
         unit: "sshd.service",
         path: DROPIN,
-        triage: {
-          triage: { mode: "single_host", site: null },
-          primary_reason: "service_drop_in_present",
-          annotations: [],
-        },
-        disposition: { kind: "decided", include: true, edited: false },
-        level: "plain",
-        advisories: [],
         config_paths: [DROPIN],
         ownership: RECORD,
       },
@@ -178,22 +171,8 @@ test.describe("Host ownership on drop-in, firewall zone and unmanaged rows", () 
         directory: "/opt/app/bin",
         items: [
           {
+            ...recordedUnmanagedFile(),
             path: UNMANAGED,
-            size: 1024,
-            is_var_path: false,
-            disposition: { kind: "decided", include: true, edited: false },
-            level: "plain",
-            advisories: [],
-            provenance: {
-              file_type: "elf_binary",
-              last_modified: 1700000000,
-              uid: 0,
-              gid: 10,
-              permissions: "0640",
-              mutability: false,
-              writable_mount: false,
-              service_working_dir: false,
-            },
             ownership: RECORD,
           },
         ],

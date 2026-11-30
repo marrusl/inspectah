@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/recordedRows";
+import { decidedRow, recordedConfig } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ConfigDetail } from "../ConfigDetail";
@@ -60,19 +60,8 @@ const TRIAGE: TriageTag = {
 
 function config(ownership?: PathRecord): RefinedConfig {
   return {
-    level: "plain",
-    advisories: [],
-    entry: {
-      path: "/etc/app.conf",
-      kind: "unowned",
-      category: "other",
-      content: "x=1\n",
-      rpm_va_flags: null,
-      package: null,
-      diff_against_rpm: null,
-      disposition: { kind: "decided", include: true, edited: false },
-      aggregate: null,
-    },
+    ...recordedConfig(),
+    entry: { ...recordedConfig().entry, path: "/etc/app.conf", kind: "unowned", category: "other", content: "x=1\n", package: null },
     triage: TRIAGE,
     ...(ownership ? { ownership } : {}),
   };

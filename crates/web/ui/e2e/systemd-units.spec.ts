@@ -380,8 +380,7 @@ test.describe("Systemd units section", () => {
   });
 
   test("P6: no critical or serious axe violations on a target-only host", async ({ page }) => {
-    // This body keeps the kitchen-sink Containerfile preview and stats, so
-    // only the units section is read.
+    // A recorded stock RHEL 10 host: the default target and no unit rows.
     await setupUnits(page, "stock10");
     const section = await openUnits(page);
     await expect(page.getByTestId("default-target")).toBeVisible();

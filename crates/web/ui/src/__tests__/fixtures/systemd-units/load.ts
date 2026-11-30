@@ -20,13 +20,13 @@
  * markers before they were committed; the "redacted" text in them is the
  * scan's own.
  *
- * stock10.units.json and stock9.units.json: hand-built from the stock host
+ * stock10.units.json and stock9.units.json: recorded from the real router
+ * by `crates/web/tests/e2e_fixtures_test.rs` (`stock_unit_hosts`), the six
+ * unit fields of the view of a small snapshot built from the stock host
  * records of run R4 in process-docs/skills/real-host-validation-runs.md
  * (multi-user.target on both; RHEL 9 adds
  * NetworkManager-wait-online.service, enabled against a disable preset,
- * carried). The record does not carry fragment or triage, so stock9's row
- * takes them from a served kitchen-sink row of the same kind (a vendor
- * service at a non-default state).
+ * carried).
  *
  * planted.units.json: every kitchen-sink record unchanged, plus the
  * hand-made records planted.test.ts names, and in place of the recorded
