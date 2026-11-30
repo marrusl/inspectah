@@ -175,6 +175,28 @@ async fn single_host_preset_and_its_package_exclude() {
     );
 }
 
+/// The single-host preset after excluding the modified
+/// `/etc/sysconfig/network`: the view the config toggle flow reads.
+#[tokio::test]
+async fn single_host_config_exclude() {
+    let app = app(e2e_presets::single_host());
+    op(
+        &app,
+        set_include(
+            ItemId::Config {
+                path: "/etc/sysconfig/network".into(),
+            },
+            false,
+        ),
+    )
+    .await;
+    record(
+        "sequences/config-exclude/01-after-exclude.json",
+        view(&app).await,
+        None,
+    );
+}
+
 /// The answer to setting `testuser`'s password choice to none.
 #[tokio::test]
 async fn single_host_user_password() {

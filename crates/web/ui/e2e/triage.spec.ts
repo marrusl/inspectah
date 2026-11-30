@@ -57,7 +57,9 @@ test.describe("Triage workflow", () => {
     await sidebarLink(page.locator(".inspectah-layout__sidebar"), "Configuration Files").click();
 
     const statsBar = page.locator(".inspectah-statsbar");
-    await expect(statsBar.getByText(/Configs:\s*2 included/)).toBeVisible();
+    await expect(
+      statsBar.getByText(/Configs:\s*2 included \/ 1 excluded/),
+    ).toBeVisible();
 
     // The preset's modified configuration files are site rows, listed
     // with their checkboxes.
@@ -71,19 +73,19 @@ test.describe("Triage workflow", () => {
       "/api/view",
       [
         "single-host/view.json",
-        "sequences/exclude-undo-redo/01-after-exclude.json",
+        "sequences/config-exclude/01-after-exclude.json",
       ],
       { triggerOn: "/api/op" },
     );
 
     await toggle.click({ force: true });
 
-    // After-exclude fixture keeps configs at 2/1, but the toggle itself
-    // should fire POST /api/op which triggers the sequence advance.
-    // The stats bar should reflect the refetched view state.
-    await expect(statsBar.getByText(/Configs:\s*2 included/)).toBeVisible({
-      timeout: 5000,
-    });
+    // The recording is the view after excluding this file, so the count
+    // moves only when the refetched view carries the config change.
+    await expect(
+      statsBar.getByText(/Configs:\s*1 included \/ 2 excluded/),
+    ).toBeVisible({ timeout: 5000 });
+    await expect(toggle).not.toBeChecked();
   });
 
   // ── 3. Undo/redo sequence ─────────────────────────────────────────

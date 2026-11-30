@@ -1,0 +1,416 @@
+{
+  "baseline_summary": {
+    "baseline_count": 0,
+    "image_digest": "sha256:a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "image_ref": "registry.redhat.io/rhel9/rhel-bootc:9.4",
+    "review_count": 1,
+    "strategy": "os-release",
+    "user_added_count": 2
+  },
+  "config_files": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "NETWORKING=yes\nHOSTNAME=test-host-01.example.com\n",
+        "diff_against_rpm": "--- /etc/sysconfig/network.rpmorig\n+++ /etc/sysconfig/network\n@@ -1 +1,2 @@\n NETWORKING=yes\n+HOSTNAME=test-host-01.example.com\n",
+        "disposition": {
+          "edited": true,
+          "include": false,
+          "kind": "decided"
+        },
+        "kind": "rpm_owned_modified",
+        "package": "initscripts",
+        "path": "/etc/sysconfig/network",
+        "rpm_va_flags": "S.5....T.",
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "config_modified",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "other",
+        "content": "# Use internal NTP servers\nserver ntp1.example.com iburst\nserver ntp2.example.com iburst\ndriftfile /var/lib/chrony/drift\nmakestep 1.0 3\nrtcsync\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "rpm_owned_modified",
+        "package": "chrony",
+        "path": "/etc/chrony.conf",
+        "rpm_va_flags": "S.5....T.",
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "ownership": {
+        "clamp": {
+          "mode": "0664",
+          "reason": "world_writable_under_etc"
+        },
+        "host": {
+          "group": {
+            "id": 992,
+            "kind": "named",
+            "name": "chrony"
+          },
+          "mode": "0666",
+          "owner": {
+            "id": 0,
+            "kind": "named",
+            "name": "root"
+          },
+          "state": "recorded"
+        },
+        "kind": "file"
+      },
+      "triage": {
+        "primary_reason": "config_modified",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "sysctl",
+        "content": "# Custom sysctl overrides\nnet.core.somaxconn = 4096\nvm.swappiness = 10\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/sysctl.d/99-custom.conf",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Packages (3) ===\nRUN dnf install -y \\\n    bash \\\n    httpd \\\n    openssl \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n\n# === Manual Follow-up Required ===\n# TODO: 'custom-agent.x86_64' was installed locally (state: local_install). Provide a .rpm or custom repo.\n\n# === Configuration Files ===\n# 1 config file(s) captured\n# Config diffs (--config-diffs): see audit-report.md and audit-report.html for per-file diffs.\n\nCOPY config/etc/ /etc/\n\n# === Systemd Unit State ===\nRUN systemctl enable -- \\\n    httpd.service\n\n# Carried file ownership: 1 path falling back to root for an owner or group; 1 world-writable path narrowed under /etc; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 1,
+  "has_unmanaged_scan": false,
+  "local_user_delivery": "provisioning",
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "bash",
+        "release": "3.el9",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "rhel-9-for-x86_64-baseos-rpms",
+        "state": "base_image_only",
+        "version": "5.2.26"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "httpd",
+        "release": "11.el9_4.1",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "rhel-9-for-x86_64-appstream-rpms",
+        "state": "added",
+        "version": "2.4.57"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_user_added",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "1",
+        "name": "openssl",
+        "release": "28.el9_4",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "rhel-9-for-x86_64-baseos-rpms",
+        "state": "modified",
+        "version": "3.0.7"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_version_changed",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "0",
+        "name": "custom-agent",
+        "release": "1.el9",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "",
+        "state": "local_install",
+        "version": "1.0.0"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_local_install",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    }
+  ],
+  "preserved_hash_in_image": false,
+  "quadlets": [],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 1,
+      "effective_member_count": 1,
+      "effective_unlisted": 0,
+      "is_distro": true,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-appstream-rpms",
+      "tier": "distro"
+    },
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 2,
+      "effective_member_count": 2,
+      "effective_unlisted": 0,
+      "is_distro": true,
+      "kept": true,
+      "owns": [],
+      "package_count": 2,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-baseos-rpms",
+      "tier": "distro"
+    },
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "unknown",
+      "section_id": "",
+      "tier": "none"
+    }
+  ],
+  "repo_owned": [],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 1,
+    "ops_applied": 1,
+    "sections": [
+      {
+        "excluded": 0,
+        "included": 4,
+        "informational": 0,
+        "kind": "package",
+        "total": 4
+      },
+      {
+        "excluded": 2,
+        "included": 1,
+        "informational": 0,
+        "kind": "config",
+        "total": 3
+      }
+    ]
+  },
+  "sysctl": {
+    "reason": "",
+    "state": "unavailable"
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "httpd",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "httpd.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided"
+      },
+      "fragment": "local",
+      "kind": "service",
+      "level": "plain",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_unknown_origin",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      },
+      "unit": "custom-agent.service",
+      "unit_file_path": "/etc/systemd/system/custom-agent.service"
+    }
+  ],
+  "users_groups_decisions": [
+    {
+      "advisories": [],
+      "classification": "interactive",
+      "classification_rationale": "Interactive shell /bin/bash with home directory",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "gid": 1000,
+      "has_subuid": false,
+      "has_sudo": true,
+      "home": "/home/testuser",
+      "level": "plain",
+      "name": "testuser",
+      "password_choice": "none",
+      "password_status": "password_set",
+      "shell": "/bin/bash",
+      "ssh_key_count": 1,
+      "supplementary_groups": [
+        "wheel",
+        "testuser"
+      ],
+      "uid": 1000
+    }
+  ],
+  "version_changes": [
+    {
+      "arch": "x86_64",
+      "base_epoch": "1",
+      "base_version": "3.0.6",
+      "direction": "upgrade",
+      "host_epoch": "1",
+      "host_version": "3.0.7",
+      "name": "openssl"
+    }
+  ]
+}

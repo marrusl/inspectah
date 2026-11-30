@@ -1,4 +1,11 @@
-import { recordedConfig, recordedPackage } from "../../test-utils/recordedRows";
+import {
+  decidedRow,
+  lockedRow,
+  recordedConfig,
+  recordedPackage,
+  type RowDecisionFields,
+} from "../../test-utils/recordedRows";
+import { recordedView } from "../../__tests__/fixtures/recorded";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   fireEvent,
@@ -686,6 +693,58 @@ describe("ConfigDetail", () => {
 // ---- DecisionList tests ----
 
 describe("DecisionList", () => {
+  // A repo excluded in refine counts, in its header, the rows the client
+  // lists in the excluded bucket: excluded and locked, never included or
+  // informational. Seeded from the router's view after refine excluded
+  // repo `custom` (`repos-excluded`); each added row copies its recorded
+  // `tool-a` row and changes only the name and the decision fields, taken
+  // from recorded rows of their kind.
+  it("an excluded repo's header counts only its excluded and locked rows", async () => {
+    const view = recordedView("repos-excluded");
+    const custom = view.repo_groups.find((r) => r.section_id === "custom");
+    const seed = view.packages.find((p) => p.entry.name === "tool-a");
+    if (!custom || !seed) throw new Error("the recording has repo custom and tool-a");
+    expect(custom.kept).toBe(false);
+    expect(seed.entry.disposition).toMatchObject({ kind: "decided", include: false });
+    const shadowed = recordedConfig("shadowed");
+    const informational: RowDecisionFields = {
+      disposition: shadowed.entry.disposition,
+      level: shadowed.level,
+      advisories: shadowed.advisories,
+    };
+    const row = (name: string, fields: RowDecisionFields): DecisionItemKind => ({
+      type: "package",
+      data: {
+        ...structuredClone(seed),
+        entry: { ...structuredClone(seed.entry), name, disposition: fields.disposition },
+        level: fields.level,
+        advisories: fields.advisories,
+      },
+    });
+    const items: DecisionItemKind[] = [
+      row("tool-included", decidedRow(true)),
+      { type: "package", data: seed },
+      row("tool-locked", lockedRow()),
+      row("tool-informational", informational),
+    ];
+
+    render(
+      <DecisionList
+        items={items}
+        repoGroups={[custom]}
+        sectionLabel="Packages"
+        onViewUpdate={vi.fn()}
+        onMutationError={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(mockFetch).toHaveBeenCalled();
+    });
+
+    const header = screen.getByTestId("repo-group-custom");
+    expect(within(header).getByText("2 packages")).toBeInTheDocument();
+  });
+
   it("groups items by attention level in correct order", async () => {
     const items: DecisionItemKind[] = [
       {

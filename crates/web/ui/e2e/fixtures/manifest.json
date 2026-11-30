@@ -27,6 +27,7 @@
     "sequences/exclude-undo-redo/01-after-exclude.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/exclude-undo-redo/02-after-undo.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/exclude-undo-redo/03-after-redo.json": { "category": "body", "schema": "ViewResponse" },
+    "sequences/config-exclude/01-after-exclude.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/units-exclude-tmp-mount/01-after-exclude.json": { "category": "body", "schema": "ViewResponse" },
     "sequences/local-user-delivery/01-after-image.json": { "category": "body", "schema": "ViewResponse" },
     "errors/server-500.json": { "category": "error-envelope" },
