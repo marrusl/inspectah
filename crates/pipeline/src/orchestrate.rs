@@ -97,14 +97,6 @@ pub fn run_pipeline(
         eprintln!("Warning: {line}");
     }
 
-    // Write schema placeholder
-    let schema_dir = output_dir.join("schema");
-    std::fs::create_dir_all(&schema_dir)?;
-    std::fs::write(
-        schema_dir.join("snapshot.schema.json"),
-        r#"{"$schema":"http://json-schema.org/draft-07/schema#","title":"InspectionSnapshot","description":"Phase 7 placeholder","type":"object"}"#,
-    )?;
-
     // Create tarball
     let stamp = get_output_stamp(hostname);
     let tarball_path = output_dir

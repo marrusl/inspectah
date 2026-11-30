@@ -1,5 +1,6 @@
 ---
 source: crates/pipeline/tests/landing2_render_unchanged.rs
+assertion_line: 344
 expression: text
 ---
 0755 export/
@@ -16,6 +17,8 @@ expression: text
 0644 export/inspectah-users.toml
 0644 export/inspection-snapshot.json
 0644 export/kickstart-suggestion.ks
+0755 export/schema/
+0644 export/schema/snapshot.schema.json
 0644 export/secrets-review.md
 0755 export/unmanaged/
 0755 export/unmanaged/opt/

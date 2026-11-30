@@ -94,6 +94,24 @@ pub fn write_tmpfiles_conf(
     Ok(())
 }
 
+/// The `schema/` member's path under an export root.
+pub const SCHEMA_PLACEHOLDER: &str = "schema/snapshot.schema.json";
+
+/// Write `schema/snapshot.schema.json`, the placeholder every export
+/// carries: the scan's, the aggregate's and refine's. One writer, so the
+/// scan tarball and an untouched refine export hold the same bytes there
+/// (convergence spec § 12.2).
+pub fn write_schema_placeholder(output_dir: &Path) -> std::io::Result<()> {
+    let file = output_dir.join(SCHEMA_PLACEHOLDER);
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(
+        file,
+        r#"{"$schema":"http://json-schema.org/draft-07/schema#","title":"InspectionSnapshot","description":"Phase 7 placeholder","type":"object"}"#,
+    )
+}
+
 pub fn render_all(
     snap: &InspectionSnapshot,
     context: &RenderContext,
@@ -165,6 +183,9 @@ pub fn render_all(
 
     // 7. inspection-snapshot.json, validated at step 0
     std::fs::write(output_dir.join("inspection-snapshot.json"), snapshot_json)?;
+
+    // 7b. schema/snapshot.schema.json
+    write_schema_placeholder(output_dir)?;
 
     Ok(())
 }

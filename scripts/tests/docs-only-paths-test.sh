@@ -57,6 +57,8 @@ crates/pipeline/src/render/mod.rs README.md
 crates/pipeline/src/render/tarball.rs README.md
 # expected member list of the rendered output
 crates/pipeline/tests/e2e.rs README.md
+# expected member of a scan tarball, compared with a refine export
+crates/refine/tests/export_parity_test.rs README.md
 '
 
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)

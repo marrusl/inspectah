@@ -228,9 +228,9 @@ fn staged_files(root: &Path) -> Vec<String> {
 
 /// The cached RPMs the scan bundles for repo-less packages its defaults
 /// exclude (`unknown_provenance`), by staged path. Each is refine's input,
-/// not this export's image content: refine extracts it from the scan
-/// tarball when the operator includes the package, and only then does a
-/// `COPY` name it.
+/// not this export's image content: every export carries it as the scan
+/// staged it, and a `COPY` names it only once the operator includes the
+/// package.
 fn refine_input_rpms(root: &Path) -> BTreeSet<String> {
     let Ok(json) = std::fs::read_to_string(root.join("inspection-snapshot.json")) else {
         return BTreeSet::new();

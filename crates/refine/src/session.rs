@@ -4737,7 +4737,11 @@ fn extract_payload_dirs_with_budget(
         })
         .unwrap_or_default();
 
-    // Build set of included repo-less RPM filenames.
+    // Build set of carried repo-less RPM filenames: every cached RPM the
+    // scan staged, included or not, as the scan's `write_cached_rpms`
+    // stages it. An excluded one has no `COPY`; it is carried so the
+    // export can be refined again and include it, and so an untouched
+    // export equals the scan tarball (convergence spec § 12.2).
     //
     // `uploaded` is excluded, and that is the ownership rule (position 31):
     // an uploaded package's `repoless-packages/` entry is written by step
@@ -4754,13 +4758,13 @@ fn extract_payload_dirs_with_budget(
     // from its host-disabled repo has no `COPY` naming the file, so it is
     // not extracted, whatever the source tarball holds.
     let repos = InstallRepos::of(snap, verified);
-    let included_repoless: HashSet<String> = snap
+    let carried_repoless: HashSet<String> = snap
         .rpm
         .as_ref()
         .map(|r| {
             r.packages_added
                 .iter()
-                .filter(|p| p.disposition.is_included() && p.repoless_cached && !p.uploaded)
+                .filter(|p| p.repoless_cached && !p.uploaded)
                 .filter(|p| route_for(r, &repos, p) == PackageRoute::Repoless)
                 .map(|p| format!("{}-{}-{}.{}.rpm", p.name, p.version, p.release, p.arch))
                 .filter(|n| inspectah_core::rpm_filename::validate_staged_name(n).is_ok())
@@ -4837,7 +4841,7 @@ fn extract_payload_dirs_with_budget(
             if !is_single_normal_component(filename) {
                 return Err(escapes());
             }
-            if !included_repoless.contains(filename) {
+            if !carried_repoless.contains(filename) {
                 continue;
             }
             // A cached RPM is a regular file. A link at an allowlisted name
@@ -5550,13 +5554,8 @@ pub fn render_refine_export(
     //    none rather than one with a comment on it. Validated at the top.
     std::fs::write(out.join("inspection-snapshot.json"), snap_json)?;
 
-    // 6. schema/snapshot.schema.json (placeholder -- same as scan.rs)
-    let schema_dir = out.join("schema");
-    std::fs::create_dir_all(&schema_dir)?;
-    std::fs::write(
-        schema_dir.join("snapshot.schema.json"),
-        r#"{"$schema":"http://json-schema.org/draft-07/schema#","title":"InspectionSnapshot","description":"Phase 7 placeholder","type":"object"}"#,
-    )?;
+    // 6. schema/snapshot.schema.json, the scan's own writer
+    inspectah_pipeline::render::write_schema_placeholder(out)?;
 
     // 7. Create tarball with a top-level directory matching the output stem.
     //    e.g. "foo-refined.tar.gz" → prefix "foo-refined", so extraction

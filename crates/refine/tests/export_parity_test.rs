@@ -8,6 +8,554 @@ use inspectah_refine::session::RefineSession;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
+// ── § 12.2 single-host parity over the named manifest ────────────────
+//
+// The scan tarball equals an untouched refine export of it. "Equals" is
+// over § 12.2's manifest: the files and directories below compared byte
+// for byte (with their modes, and a link by its target), the snapshot
+// compared as a value, exactly the three scan-only files present in the
+// scan and absent from the export, and no other member on either side.
+
+#[path = "../../cli/tests/support/unit_hosts.rs"]
+mod unit_hosts;
+
+// The ownership matrix's hosts, loaded once by `ownership_parity_test`.
+use crate::ownership_parity_test::ownership_support;
+
+mod manifest_parity {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::{Path, PathBuf};
+
+    use inspectah_core::machine_state::ScreenedExecutor;
+    use inspectah_core::snapshot::InspectionSnapshot;
+    use inspectah_core::traits::renderer::RenderContext;
+    use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
+    use inspectah_pipeline::redaction::{RedactOptions, redact};
+    use inspectah_pipeline::render;
+    use inspectah_refine::session::RefineSession;
+
+    use super::{ownership_support, unit_hosts};
+    use unit_hosts::UnitHost;
+
+    /// Written by the scan and left out of every refine export.
+    const SCAN_ONLY: [&str; 3] = ["audit-report.html", "README.md", "kickstart-suggestion.ks"];
+    /// Required in both, compared byte for byte.
+    const REQUIRED_FILES: [&str; 3] = ["Containerfile", "audit-report.md", "secrets-review.md"];
+    /// Compared byte for byte when either side writes them.
+    const OPTIONAL_FILES: [&str; 2] = ["inspectah-users.ks", "inspectah-users.toml"];
+    /// Every member under each is compared byte for byte.
+    const COMPARED_DIRS: [&str; 12] = [
+        "config",
+        "drop-ins",
+        "quadlet",
+        "flatpak",
+        "tuned",
+        "env-files",
+        "compose",
+        "language-packages",
+        "unmanaged",
+        "repoless-packages",
+        "aggregate",
+        "schema",
+    ];
+    /// Compared as a value.
+    const SNAPSHOT: &str = "inspection-snapshot.json";
+
+    /// A tarball member: a regular file's mode and bytes, or a link's
+    /// target.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) enum Member {
+        File { mode: u32, bytes: Vec<u8> },
+        Link { target: String },
+    }
+
+    /// Every file and link of `tarball`, by its path under the single
+    /// top-level directory. Directories are not members.
+    pub(super) fn members(tarball: &Path) -> BTreeMap<String, Member> {
+        let file = std::fs::File::open(tarball).expect("the tarball opens");
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        let mut out = BTreeMap::new();
+        for entry in archive.entries().expect("entries") {
+            let mut entry = entry.expect("entry");
+            let raw = entry.path().expect("path").to_string_lossy().to_string();
+            let Some((_, path)) = raw.split_once('/') else {
+                continue;
+            };
+            let path = path.trim_end_matches('/').to_owned();
+            let member = match entry.header().entry_type() {
+                tar::EntryType::Regular => {
+                    let mode = entry.header().mode().expect("mode") & 0o7777;
+                    let mut bytes = Vec::new();
+                    std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
+                    Member::File { mode, bytes }
+                }
+                tar::EntryType::Symlink => Member::Link {
+                    target: entry
+                        .link_name()
+                        .expect("link name")
+                        .expect("a link has a target")
+                        .to_string_lossy()
+                        .into_owned(),
+                },
+                tar::EntryType::Directory => continue,
+                other => panic!("{path}: unexpected member type {other:?}"),
+            };
+            assert!(
+                out.insert(path.clone(), member).is_none(),
+                "{path} is in the tarball twice"
+            );
+        }
+        out
+    }
+
+    fn in_dir(path: &str) -> Option<&'static str> {
+        COMPARED_DIRS
+            .iter()
+            .copied()
+            .find(|dir| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/')))
+    }
+
+    fn describe(member: Option<&Member>) -> String {
+        match member {
+            None => "absent".into(),
+            Some(Member::Link { target }) => format!("a link to {target}"),
+            Some(Member::File { mode, bytes }) => format!(
+                "mode {mode:o}, {} bytes:\n{}",
+                bytes.len(),
+                String::from_utf8_lossy(bytes)
+            ),
+        }
+    }
+
+    /// Every way `export` differs from `scan` over § 12.2's manifest,
+    /// one line each. Empty when single-host parity holds.
+    pub(super) fn manifest_differences(
+        scan: &BTreeMap<String, Member>,
+        export: &BTreeMap<String, Member>,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        for name in SCAN_ONLY {
+            if !scan.contains_key(name) {
+                out.push(format!("{name}: missing from the scan tarball"));
+            }
+            if export.contains_key(name) {
+                out.push(format!("{name}: in the refine export"));
+            }
+        }
+        for name in REQUIRED_FILES {
+            if !scan.contains_key(name) || !export.contains_key(name) {
+                out.push(format!(
+                    "{name}: required in both (scan {}, export {})",
+                    scan.contains_key(name),
+                    export.contains_key(name)
+                ));
+            }
+        }
+        match (scan.get(SNAPSHOT), export.get(SNAPSHOT)) {
+            (Some(Member::File { bytes: s, .. }), Some(Member::File { bytes: e, .. })) => {
+                let s: serde_json::Value = serde_json::from_slice(s).expect("the scan's snapshot");
+                let e: serde_json::Value =
+                    serde_json::from_slice(e).expect("the export's snapshot");
+                if s != e {
+                    out.push(format!(
+                        "{SNAPSHOT}: the values differ:\n{}",
+                        json_differences(&s, &e, String::new()).join("\n")
+                    ));
+                }
+            }
+            (s, e) => out.push(format!(
+                "{SNAPSHOT}: required in both as a file (scan {}, export {})",
+                s.is_some(),
+                e.is_some()
+            )),
+        }
+        let paths: BTreeSet<&String> = scan.keys().chain(export.keys()).collect();
+        for path in paths {
+            let compared = REQUIRED_FILES.contains(&path.as_str())
+                || OPTIONAL_FILES.contains(&path.as_str())
+                || in_dir(path).is_some();
+            if compared {
+                let (s, e) = (scan.get(path), export.get(path));
+                if s != e {
+                    out.push(format!(
+                        "{path}: scan {}\n  export {}",
+                        describe(s),
+                        describe(e)
+                    ));
+                }
+            } else if path != SNAPSHOT && !SCAN_ONLY.contains(&path.as_str()) {
+                out.push(format!(
+                    "{path}: not in the manifest (scan {}, export {})",
+                    scan.contains_key(path),
+                    export.contains_key(path)
+                ));
+            }
+        }
+        out
+    }
+
+    /// Each JSON pointer at which `a` and `b` differ, with both values.
+    pub(super) fn json_differences(
+        a: &serde_json::Value,
+        b: &serde_json::Value,
+        at: String,
+    ) -> Vec<String> {
+        use serde_json::Value;
+        match (a, b) {
+            (Value::Object(x), Value::Object(y)) => {
+                let keys: BTreeSet<&String> = x.keys().chain(y.keys()).collect();
+                keys.into_iter()
+                    .flat_map(|k| {
+                        json_differences(
+                            x.get(k).unwrap_or(&Value::Null),
+                            y.get(k).unwrap_or(&Value::Null),
+                            format!("{at}/{k}"),
+                        )
+                    })
+                    .collect()
+            }
+            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+                .iter()
+                .zip(y)
+                .enumerate()
+                .flat_map(|(i, (p, q))| json_differences(p, q, format!("{at}/{i}")))
+                .collect(),
+            _ if a == b => Vec::new(),
+            _ => vec![format!("  {at}: scan {a} | export {b}")],
+        }
+    }
+
+    /// The scan's output tree for `snap`, as `inspectah scan` writes it
+    /// after `finish_scan`: the unmanaged payloads bundled from
+    /// `host_root`, every artifact rendered, the cached repo-less RPMs
+    /// staged, then packed.
+    pub(super) fn scan_tarball(
+        snap: &mut InspectionSnapshot,
+        host_root: &Path,
+        exec: &inspectah_collect::executor::mock::MockExecutor,
+        dir: &Path,
+    ) -> PathBuf {
+        let tree = dir.join("scan-tree");
+        std::fs::create_dir_all(&tree).expect("the scan tree");
+        render::unmanaged::bundle_unmanaged_files(
+            snap,
+            &tree,
+            host_root,
+            &ScreenedExecutor::new(exec),
+        )
+        .expect("the unmanaged payloads bundle");
+        render::render_all(snap, &RenderContext { target: None }, &tree).expect("render");
+        let refused = render::repoless::write_cached_rpms(snap, &tree).expect("the RPMs stage");
+        assert!(refused.is_empty(), "{refused:?}");
+        let tarball = dir.join("host-inspectah.tar.gz");
+        render::tarball::create_tarball(&tree, &tarball, "host-inspectah").expect("pack");
+        tarball
+    }
+
+    /// `tarball` opened the way `inspectah refine <tarball>` opens it.
+    pub(super) fn open(tarball: &Path) -> RefineSession {
+        let mut session =
+            inspectah_refine::tarball::from_tarball(tarball).expect("refine opens it");
+        session.set_tarball_path(tarball.to_path_buf());
+        session
+    }
+
+    /// `session` exported at its current generation.
+    pub(super) fn export_untouched(session: &RefineSession, dir: &Path) -> PathBuf {
+        let tarball = dir.join("host-refined.tar.gz");
+        session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball)
+            .expect("the export writes");
+        tarball
+    }
+
+    fn assert_parity(name: &str, scan: &Path, export: &Path) {
+        let differences = manifest_differences(&members(scan), &members(export));
+        assert!(
+            differences.is_empty(),
+            "{name}: the scan tarball and its untouched export differ:\n{}",
+            differences.join("\n")
+        );
+    }
+
+    /// The repo-less package whose RPM the host's dnf cache holds.
+    pub(super) const CACHED_REPOLESS: &str = "vendor-agent";
+    /// Its RPM's file name, as the dnf cache holds it.
+    pub(super) const CACHED_RPM: &str = "vendor-agent-1.0-1.el9.x86_64.rpm";
+
+    /// A repo-less package the dnf cache does not hold, which the upload
+    /// case resolves.
+    pub(super) const UPLOADED_REPOLESS: &str = "local-tool";
+    /// The upload's file name.
+    pub(super) const UPLOADED_RPM: &str = "local-tool-1.0-1.el9.x86_64.rpm";
+
+    const SERVICE: &str =
+        "[Service]\nExecStart=/usr/bin/true\n[Install]\nWantedBy=multi-user.target\n";
+    const TIMER: &str = "[Timer]\nOnCalendar=daily\n[Install]\nWantedBy=timers.target\n";
+    const OWN_REPO: &str =
+        "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
+
+    /// A host with one row for each default of § 5.1 a scan writes: a
+    /// leaf and the package it pulls in, a carried unit owner, a package
+    /// nothing needs, a repo-less package whose RPM the dnf cache holds
+    /// and one it does not,
+    /// anaconda's three classes, a machine-state member, inspectah's own
+    /// repo, an incompatible service enabled with a drop-in, a runtime
+    /// updater, an orphaned config, a local unit and a cron job. The dnf
+    /// cache lists `cache`'s RPM.
+    pub(super) fn defaults_host(cache: &Path) -> UnitHost {
+        UnitHost::new()
+            .base_package("glibc")
+            .preset("enable dnf-makecache.timer")
+            .preset("disable *")
+            .enabled_repos(&["appstream", "baseos"])
+            .package("httpd")
+            .package("httpd-core")
+            .userinstalled(&["httpd"])
+            .requires("httpd", &["httpd-core"])
+            .package("firewalld")
+            .unit("firewalld.service", "enabled")
+            .vendor_unit("firewalld.service", SERVICE, Some("firewalld"))
+            .package("rhc")
+            .package_from(CACHED_REPOLESS, "@commandline")
+            .package_from(UPLOADED_REPOLESS, "@commandline")
+            .command(
+                "find /var/cache/dnf -name *.rpm -type f",
+                &format!("{}\n", cache.display()),
+            )
+            .package_from("grub2-tools", "anaconda")
+            .package_from("lshw", "anaconda")
+            .package_from("tmux", "anaconda")
+            .available("grub2-tools", "baseos")
+            .available("lshw", "baseos")
+            .available("tmux", "baseos")
+            .file("/etc/hostname", "web01\n")
+            .file(
+                OWN_REPO,
+                "[copr:copr.fedorainfracloud.org:example:inspectah]\nname=inspectah\n\
+                 baseurl=https://example.invalid/inspectah\nenabled=1\n",
+            )
+            .package("PackageKit")
+            .unit("packagekit.service", "enabled")
+            .vendor_unit("packagekit.service", SERVICE, Some("PackageKit"))
+            .dir("/etc/systemd/system/packagekit.service.d")
+            .file(
+                "/etc/systemd/system/packagekit.service.d/override.conf",
+                "[Service]\nNice=10\n",
+            )
+            .package("dnf-automatic")
+            .unit("dnf-automatic.timer", "enabled")
+            .vendor_unit("dnf-automatic.timer", TIMER, Some("dnf-automatic"))
+            .command("dnf history list --reverse", "oldapp Erase 2026-01-01\n")
+            .dir("/etc/oldapp")
+            .file("/etc/oldapp/oldapp.conf.rpmsave", "setting=1\n")
+            .unit("site-report.service", "enabled")
+            .etc_unit("site-report.service", SERVICE)
+            .dir("/etc/cron.d")
+            .file(
+                "/etc/cron.d/backup",
+                "0 2 * * * root /usr/local/bin/backup\n",
+            )
+    }
+
+    /// Language environments the mock host has no collector for: one at
+    /// high confidence with a manifest, two below it (§ 5.1
+    /// `low_confidence`), one with a manifest.
+    fn language_environments() -> NonRpmSoftwareSection {
+        let venv = |path: &str, confidence: &str| NonRpmItem {
+            path: path.into(),
+            name: path.into(),
+            method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
+            confidence: confidence.into(),
+            lang: "python".into(),
+            manifest_files: [(
+                "requirements.txt".to_owned(),
+                "requests==2.31.0\n".to_owned(),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        NonRpmSoftwareSection {
+            items: vec![
+                venv("/opt/app/venv", "high"),
+                venv("/opt/tool/venv", "medium"),
+                venv("/opt/odd/venv", ""),
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// The defaults host scanned as `inspectah scan` scans it, with the
+    /// language environments recorded before the scan's last changes, so
+    /// `decide_host` decides them too. Returns the snapshot and the cache
+    /// directory, which must outlive the scan tarball's staging.
+    pub(super) fn defaults_scan() -> (InspectionSnapshot, tempfile::TempDir) {
+        let cache = tempfile::tempdir().expect("the dnf cache");
+        let rpm = cache.path().join(CACHED_RPM);
+        std::fs::write(&rpm, b"cached RPM bytes\n").expect("the cached RPM");
+        let mut snap = unit_hosts::scan_unredacted(defaults_host(&rpm));
+        snap.non_rpm_software = Some(language_environments());
+        redact(&mut snap, &RedactOptions::default());
+        inspectah_pipeline::orchestrate::finish_scan(&mut snap, &defaults_host(&rpm).build());
+        (snap, cache)
+    }
+
+    /// § 12.2, single host: the scan tarball equals an untouched refine
+    /// export of it, over the defaults host and the ownership matrix's
+    /// scanned hosts (unmanaged payloads, links, users, quadlets).
+    #[test]
+    fn scan_tarball_equals_untouched_export() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let (mut snap, _cache) = defaults_scan();
+        let case = dir.path().join("defaults");
+        std::fs::create_dir_all(&case).expect("case dir");
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, &case);
+        let export = export_untouched(&open(&scan), &case);
+        let scan_members = members(&scan);
+        assert!(
+            scan_members.contains_key(&format!("repoless-packages/{CACHED_RPM}")),
+            "the fixture's cached RPM is the case under test"
+        );
+        assert!(
+            scan_members
+                .keys()
+                .any(|p| p.starts_with("language-packages/")),
+            "the fixture's language manifest is the case under test"
+        );
+        assert_parity("defaults host", &scan, &export);
+
+        for built in ownership_support::matrix_snapshots() {
+            let Some(host) = built.host.as_ref() else {
+                continue;
+            };
+            if !matches!(built.name, "main" | "acl-host") {
+                // The rest are the scanned snapshot edited by hand, not
+                // a scan.
+                continue;
+            }
+            let case = dir.path().join(built.name);
+            std::fs::create_dir_all(&case).expect("case dir");
+            let mut snap = built.snapshot.clone();
+            let root = host.payload_root();
+            let exec = host.executor();
+            let scan = scan_tarball(&mut snap, root.path(), &exec, &case);
+            let export = export_untouched(&open(&scan), &case);
+            if built.name == "main" {
+                assert!(
+                    members(&scan).keys().any(|p| p.starts_with("unmanaged/")),
+                    "the matrix host's unmanaged payloads are the case under test"
+                );
+            }
+            assert_parity(built.name, &scan, &export);
+        }
+    }
+
+    /// § 12.2 and § 5.2: recording one upload in refine changes the
+    /// export only by § 5.2's list: the package's `uploaded`,
+    /// `repoless_cached`, `cache_path` and `uploaded_version`, its staged
+    /// RPM under `repoless-packages/`, and the Containerfile lines that
+    /// route that package. No disposition moves, so the package stays
+    /// excluded and nothing else in the export changes.
+    #[test]
+    fn upload_differs_only_by_section_5_2_list() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut snap, _cache) = defaults_scan();
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
+
+        let mut session = open(&scan);
+        session.set_upload_dir(dir.path().join("uploads"));
+        session.ensure_upload_dir().expect("the upload directory");
+        let staged = session
+            .upload_dir_canon()
+            .expect("prepared")
+            .join(UPLOADED_RPM);
+        std::fs::write(&staged, b"uploaded RPM bytes\n").expect("the upload");
+        let matched = session
+            .match_uploaded_rpm(UPLOADED_RPM)
+            .expect("the upload matches the repo-less package");
+        assert_eq!(matched.canonical, format!("{UPLOADED_REPOLESS}.x86_64"));
+        session.set_uploaded(&matched.canonical, staged, matched.uploaded_version.clone());
+        let export = export_untouched(&session, dir.path());
+
+        let (scan, export) = (members(&scan), members(&export));
+        let package = |snapshot: &Member| -> (usize, serde_json::Value) {
+            let Member::File { bytes, .. } = snapshot else {
+                panic!("the snapshot is a file")
+            };
+            let value: serde_json::Value = serde_json::from_slice(bytes).expect("the snapshot");
+            let added = value["rpm"]["packages_added"].as_array().expect("packages");
+            let at = added
+                .iter()
+                .position(|p| p["name"] == UPLOADED_REPOLESS)
+                .expect("the uploaded package");
+            (at, value)
+        };
+        let (at, scan_snap) = package(&scan[SNAPSHOT]);
+        let (_, export_snap) = package(&export[SNAPSHOT]);
+        let allowed: BTreeSet<String> = [
+            "uploaded",
+            "repoless_cached",
+            "cache_path",
+            "uploaded_version",
+        ]
+        .iter()
+        .map(|f| format!("/rpm/packages_added/{at}/{f}"))
+        .collect();
+        let snapshot_paths: BTreeSet<String> =
+            json_differences(&scan_snap, &export_snap, String::new())
+                .iter()
+                .map(|line| line.trim().split_once(':').expect("a pointer").0.to_owned())
+                .collect();
+        assert!(
+            snapshot_paths.contains(&format!("/rpm/packages_added/{at}/uploaded")),
+            "the upload is recorded: {snapshot_paths:?}"
+        );
+        let outside: Vec<&String> = snapshot_paths.difference(&allowed).collect();
+        assert!(
+            outside.is_empty(),
+            "the snapshots differ outside § 5.2's four fields: {outside:?}"
+        );
+
+        // The package stays excluded, so the export stages no RPM for it
+        // and no other: an upload alone routes nothing into the image.
+        let rpm = format!("repoless-packages/{UPLOADED_RPM}");
+        assert_eq!(scan.get(&rpm), None);
+
+        // Any Containerfile line that changed names the package.
+        let text = |m: &BTreeMap<String, Member>| match &m["Containerfile"] {
+            Member::File { bytes, .. } => String::from_utf8(bytes.clone()).expect("utf-8"),
+            Member::Link { .. } => panic!("the Containerfile is a file"),
+        };
+        let lines = |t: String| t.lines().map(str::to_owned).collect::<BTreeSet<String>>();
+        let (scan_lines, export_lines) = (lines(text(&scan)), lines(text(&export)));
+        let changed: Vec<&String> = scan_lines
+            .symmetric_difference(&export_lines)
+            .filter(|l| !l.contains(UPLOADED_REPOLESS))
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "Containerfile lines that do not route {UPLOADED_REPOLESS} changed: {changed:?}"
+        );
+
+        let differing: Vec<String> = manifest_differences(&scan, &export)
+            .into_iter()
+            .map(|d| d.split_once(':').expect("a member").0.to_owned())
+            .filter(|m| m != SNAPSHOT && m != "Containerfile" && *m != rpm)
+            .collect();
+        assert!(
+            differing.is_empty(),
+            "members outside § 5.2's list differ: {differing:?}"
+        );
+    }
+}
+
 /// Helper: Create a source tarball with the given directory structure.
 /// Each entry is a (path, content) tuple. Paths should NOT have leading slashes.
 /// The tarball includes a top-level directory prefix (like "hostname-inspectah/")
@@ -321,8 +869,12 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
     );
 }
 
+/// An excluded unmanaged file is in neither the Containerfile nor the
+/// export. An excluded cached repo-less RPM has no active `COPY`, and is
+/// carried as the scan staged it (§ 12.2), so the export can be refined
+/// again and include it.
 #[test]
-fn excluded_items_absent_from_both_containerfile_and_export() {
+fn excluded_items_have_no_copy_and_only_the_cached_rpm_is_carried() {
     // Build a snapshot with an unmanaged file (include: false) and
     // a repoless RPM (include: false).
     let mut snap = InspectionSnapshot::new();
@@ -411,24 +963,20 @@ fn excluded_items_absent_from_both_containerfile_and_export() {
         "excluded unmanaged file must not be in export tarball"
     );
     assert!(
-        !export_files.contains("repoless-packages/excluded-tool-2.0-1.el9.x86_64.rpm"),
-        "excluded repoless RPM must not be in export tarball"
+        !containerfile
+            .lines()
+            .any(|l| l.starts_with("COPY") && l.contains("excluded-tool")),
+        "an excluded repo-less RPM has no active COPY line"
+    );
+    assert!(
+        export_files.contains("repoless-packages/excluded-tool-2.0-1.el9.x86_64.rpm"),
+        "the scan's cached RPM is carried, as the scan tarball holds it"
     );
 
-    // Verify that unmanaged/ and repoless-packages/ directories are either
-    // absent or empty (no files under those prefixes).
-    let has_unmanaged = export_files.iter().any(|f| f.starts_with("unmanaged/"));
-    let has_repoless = export_files
-        .iter()
-        .any(|f| f.starts_with("repoless-packages/"));
-
+    // No unmanaged file is in the export when every one is excluded.
     assert!(
-        !has_unmanaged,
+        !export_files.iter().any(|f| f.starts_with("unmanaged/")),
         "export must not contain any unmanaged/ files when all are excluded"
-    );
-    assert!(
-        !has_repoless,
-        "export must not contain any repoless-packages/ files when all are excluded"
     );
 }
 

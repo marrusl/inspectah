@@ -131,9 +131,9 @@ pull nothing in, and can move their dependencies from `installed_with` to
   entries, so it never makes its owner a carried unit owner.
 - **A repo-less package with a cached RPM** is excluded as
   `unknown_provenance`, but the scan tarball still stages the RPM under
-  `repoless-packages/`: refine extracts it from the scan tarball when the
-  operator includes the package. The scan's own Containerfile does not
-  copy it.
+  `repoless-packages/`, and every refine export carries it the same way,
+  included or not (spec § 12.2's parity). A `COPY` names it only once the
+  operator includes the package; the scan's own Containerfile does not.
 - **Scan test helpers must run `decide_host`** before a snapshot is
   written or reloaded: machine-state validation refuses a member path
   whose row does not name its member.

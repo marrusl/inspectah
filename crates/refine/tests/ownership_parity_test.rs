@@ -26,7 +26,7 @@ use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
 
 #[path = "../../pipeline/tests/ownership_support/mod.rs"]
-mod ownership_support;
+pub(crate) mod ownership_support;
 
 use ownership_support::{AFTER_DEPLOYMENT_ITEMS, Built, Members, matrix_snapshots, members};
 

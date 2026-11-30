@@ -63,6 +63,37 @@ to date, all found by hand on a real host rather than by the suite:
    `render::repoless::write_cached_rpms` for the reason in the next
    section, and the guard calls it.
 
+## Parity over the manifest
+
+The convergence spec's § 12.2 makes the two trees one value: the scan
+tarball equals an untouched refine export of it.
+`crates/refine/tests/export_parity_test.rs` (`manifest_parity`) holds it
+over the named manifest, on a host with a row for every scan default and
+the ownership matrix's scanned hosts:
+
+- `Containerfile`, `audit-report.md` and `secrets-review.md` in both,
+  byte for byte; every member under `config/`, `drop-ins/`, `quadlet/`,
+  `flatpak/`, `tuned/`, `env-files/`, `compose/`, `language-packages/`,
+  `unmanaged/`, `repoless-packages/`, `aggregate/` and `schema/`, and
+  `inspectah-users.ks` and `.toml`, byte for byte with its mode (a link
+  by its target) when either side writes it;
+- `inspection-snapshot.json` as a value;
+- `audit-report.html`, `README.md` and `kickstart-suggestion.ks` in the
+  scan and never in the export;
+- no other member on either side.
+
+A second case records one upload and allows only § 5.2's difference: the
+package's `uploaded`, `repoless_cached`, `cache_path` and
+`uploaded_version`, its staged RPM, and Containerfile lines naming it.
+
+Two writers follow from it. `render::write_schema_placeholder` writes
+`schema/` for `render_all` (so the scan, `run_pipeline` and the
+aggregate) and for refine; the scan wrote none before. Refine's payload
+extraction carries every cached repo-less RPM the scan staged, included
+or not, as `write_cached_rpms` stages it; a `COPY` names one only when
+it is included. A new member either side writes goes into the manifest
+lists in that test, or the test fails it as unlisted.
+
 ## What to do when adding a staged directory
 
 Put the writer in `crates/pipeline/src/render/` beside the function
