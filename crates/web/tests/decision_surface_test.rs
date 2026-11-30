@@ -1436,3 +1436,218 @@ fn machine_state_rows_send_disposition_and_advisories() {
         assert!(r.get("include").is_none(), "{r}");
     }
 }
+
+// ── § 3.4: each unit advisory, from its typed fact, on the view's row ──
+
+mod unit_advisories {
+    use super::*;
+    use inspectah_core::types::advisory::CarryAdvisory;
+    use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::scheduled::{ScheduledTaskSection, SystemdTimer, TimerTrigger};
+    use inspectah_core::types::units::{
+        AlsoMember, CarriedUnit, MemberLinks, PresetDefault, UnitAction, UnitFragment, UnitName,
+        UnitSection, UnitState, UnitStateChange, UnitSubject,
+    };
+
+    /// A configuration file an instance reads.
+    const CONF: &str = "/etc/w/a.conf";
+    /// The instance the instance cases enable.
+    const INSTANCE: &str = "w@a.service";
+    /// Its data directory under `/var`.
+    const DATA: &str = "/var/lib/w/a";
+
+    fn name(unit: &str) -> UnitName {
+        unit.to_owned().try_into().expect("a unit name")
+    }
+
+    fn change(unit: &str, fragment: UnitFragment, state: UnitState) -> UnitStateChange {
+        let carried =
+            CarriedUnit::try_from(UnitSubject::new(name(unit), fragment).expect("a subject"))
+                .expect("a carried unit");
+        UnitStateChange::new(carried, state, None).expect("a state change")
+    }
+
+    fn vendor(unit: &str, owner: Option<&str>) -> UnitFragment {
+        UnitFragment::Vendor {
+            file: name(unit),
+            owning_package: owner.map(str::to_owned),
+        }
+    }
+
+    /// An enabled instance of a vendor template reading `required` and
+    /// holding `data` under `/var`.
+    fn instance(required: &[&str], data: &[&str]) -> UnitStateChange {
+        let mut c = change(INSTANCE, vendor("w@.service", None), UnitState::Enabled);
+        c.required_config = required.iter().map(|p| (*p).to_owned()).collect();
+        c.data_paths = data.iter().map(|p| (*p).to_owned()).collect();
+        c
+    }
+
+    /// A snapshot holding `changes` and the config `files`, with a
+    /// description of each timer, as the scan records one beside it.
+    fn snapshot(changes: Vec<UnitStateChange>, files: &[&str]) -> InspectionSnapshot {
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: files
+                .iter()
+                .map(|path| ConfigFileEntry {
+                    path: (*path).into(),
+                    category: ConfigCategory::Other,
+                    content: "x".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        snap.scheduled_tasks = Some(ScheduledTaskSection {
+            systemd_timers: changes
+                .iter()
+                .filter_map(|c| c.unit().name().as_str().strip_suffix(".timer"))
+                .map(|stem| SystemdTimer {
+                    name: stem.to_owned(),
+                    source: "local".into(),
+                    trigger: TimerTrigger::Unit(name(&format!("{stem}.service"))),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        snap.units = Some(UnitSection {
+            state_changes: changes,
+            ..Default::default()
+        });
+        snap
+    }
+
+    /// One case per advisory of § 3.4's unit table, each from the fact it is
+    /// computed from, plus a row with no fact: the snapshot, the row, and the
+    /// complete `advisories` list the view's row carries, payloads included.
+    fn cases() -> Vec<(
+        &'static str,
+        InspectionSnapshot,
+        &'static str,
+        Vec<CarryAdvisory>,
+    )> {
+        let mut adds = change("a.service", vendor("a.service", None), UnitState::Enabled);
+        adds.adds_links = true;
+
+        let mut unknown = instance(&[], &[]);
+        unknown.reads_unknown = true;
+
+        let mut member_off = change("o.service", vendor("o.service", None), UnitState::Enabled);
+        member_off.also = vec![AlsoMember {
+            unit: name("m.service"),
+            links: MemberLinks::Unlinked,
+            vendor_drop_ins: Vec::new(),
+        }];
+        member_off.default_state = Some(PresetDefault::Enable);
+
+        let mut raw = snapshot(vec![instance(&[CONF], &[])], &[CONF]);
+        raw.redaction_state = Some(RedactionState::Raw);
+
+        vec![
+            (
+                "no fact",
+                snapshot(
+                    vec![change(
+                        "a.service",
+                        vendor("a.service", None),
+                        UnitState::Enabled,
+                    )],
+                    &[],
+                ),
+                "a.service",
+                vec![],
+            ),
+            (
+                "adds_links",
+                snapshot(vec![adds], &[]),
+                "a.service",
+                vec![CarryAdvisory::AddsLinks],
+            ),
+            (
+                "instance_reads_unknown, then instance_carried_alone",
+                snapshot(vec![unknown], &[]),
+                INSTANCE,
+                vec![
+                    CarryAdvisory::InstanceReadsUnknown,
+                    CarryAdvisory::InstanceCarriedAlone,
+                ],
+            ),
+            (
+                "also_member_off",
+                snapshot(vec![member_off], &[]),
+                "o.service",
+                vec![CarryAdvisory::AlsoMemberOff],
+            ),
+            (
+                "target_needs_unit mask",
+                snapshot(
+                    vec![change(
+                        "tmp.mount",
+                        vendor("tmp.mount", Some("systemd")),
+                        UnitState::Masked,
+                    )],
+                    &[],
+                ),
+                "tmp.mount",
+                vec![CarryAdvisory::TargetNeedsUnit {
+                    action: UnitAction::Mask,
+                }],
+            ),
+            (
+                "target_needs_unit disable",
+                snapshot(
+                    vec![change(
+                        "bootc-fetch-apply-updates.timer",
+                        vendor("bootc-fetch-apply-updates.timer", Some("systemd")),
+                        UnitState::Disabled,
+                    )],
+                    &[],
+                ),
+                "bootc-fetch-apply-updates.timer",
+                vec![CarryAdvisory::TargetNeedsUnit {
+                    action: UnitAction::Disable,
+                }],
+            ),
+            (
+                "instance_config_unchecked",
+                raw,
+                INSTANCE,
+                vec![CarryAdvisory::InstanceConfigUnchecked { path: CONF.into() }],
+            ),
+            (
+                "instance_data_under_var",
+                snapshot(vec![instance(&[CONF], &[DATA])], &[CONF]),
+                INSTANCE,
+                vec![CarryAdvisory::InstanceDataUnderVar {
+                    unit: name(INSTANCE),
+                    paths: vec![DATA.into()],
+                }],
+            ),
+        ]
+    }
+
+    /// § 3.4 rule 4 and § 9.2: the single-host projection puts each unit
+    /// advisory, computed from its typed fact, in the row's `advisories`
+    /// that `/api/view` serves, with its payload.
+    #[tokio::test]
+    async fn each_unit_advisory_reaches_the_view_from_its_fact() {
+        for (case, snap, unit, want) in cases() {
+            let app = app(state(snap));
+            let view = get_json(&app, "/api/view").await;
+            let row = view["unit_states"]
+                .as_array()
+                .expect("unit_states")
+                .iter()
+                .find(|u| u["unit"] == unit)
+                .unwrap_or_else(|| panic!("{case}: no row for {unit}: {}", view["unit_states"]));
+            assert_eq!(
+                row["advisories"],
+                serde_json::to_value(&want).expect("advisories serialize"),
+                "{case}"
+            );
+        }
+    }
+}
