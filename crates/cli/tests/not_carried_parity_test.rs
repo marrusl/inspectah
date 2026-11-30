@@ -23,9 +23,11 @@
 //! notice, which names the unit owners an operator excludes and no
 //! pulled-in one. Three more check refine's not-carried rows against the
 //! export's block and notice, and that excluding a unit owner lists it on
-//! every surface and including it again restores the default. One runs a
-//! fleet of two such hosts, whose export drops the unit owners and says
-//! so as a single host's export would.
+//! every surface and including it again restores the default. Two run a
+//! fleet of two such hosts: one carries the unit owners as a single host
+//! does, and one, where only one host has a unit owner, gives the same
+//! not-carried notice from `inspectah aggregate`, refine's view of the
+//! aggregate and refine's export of it.
 //!
 //! The last tests reuse the fixture for safety checks rather than parity
 //! claims: a config whose content the collector could not capture is
@@ -1419,33 +1421,31 @@ fn the_scan_prints_nothing_without_not_carried_unit_owners() {
     assert_eq!(scan_stderr_lines(&snapshot), Vec::<String>::new());
 }
 
-// ── The fleet export's not-carried notice ────────────────────────────
+// ── A fleet's unit owners ────────────────────────────────────────────
 
 /// The image every fleet host's scan resolved.
 const FLEET_TARGET_IMAGE: &str = "registry.redhat.io/rhel9/rhel-bootc:9.4";
 
-/// A fleet of two hosts like [`host_mock`]. The merge keeps only packages
-/// that are a leaf on every host, so it drops both unit owners, and the
-/// fleet export cannot carry them. Both fleet exports list them in the
-/// `# Not carried` block and the audit table, `inspectah aggregate` prints
-/// the notice the scan would, and the refine export of the aggregate sends
-/// it in its warnings: the same notice a single host's export gives.
+/// A fleet of two hosts like [`host_mock`] carries both unit owners, as
+/// a single host's scan does: neither is explicit on any host, but each
+/// owns a unit enabled there (spec § 6.3). `inspectah aggregate` prints no
+/// not-carried notice, refine's export of the aggregate sends none, and
+/// both enable `rhcd.service`.
 ///
-/// Neither export enables `rhcd.service`, which both hosts enabled against
-/// its preset: its package is not in the image, so `systemctl enable`
-/// would fail the build. Each says why in an `# Omitted:` line instead.
-/// `httpd.service` is enabled: the merge dropped `httpd-core` too, but the
-/// leaf `httpd` pulls it in.
+/// The aggregate lists `dracut-config-rescue`, the auto package nothing
+/// needs, as not carried, as a single host's scan does. Refine's export
+/// lists nothing: refine still runs its fleet default passes on an
+/// aggregate, and `normalize_package_defaults` includes it (see
+/// [`fleet_not_carried_notice_parity`]).
 #[test]
-fn the_fleet_export_notices_the_unit_owners_its_merge_drops() {
+fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut tarballs = Vec::new();
     for hostname in ["host-a", "host-b"] {
         let out = dir.path().join(hostname);
         let mock = host_mock().with_file("/etc/hostname", &format!("{hostname}\n"));
         // The scan records the image it resolved, and the merge takes the
-        // fleet's baseline from the host whose target matches; without one
-        // a fleet cannot tell a base-image package from a dropped one.
+        // fleet's baseline from the host whose target matches.
         let mut snapshot = collected(&mock);
         snapshot.target_image = Some(TargetImageIdentity {
             image_ref: FLEET_TARGET_IMAGE.into(),
@@ -1468,82 +1468,235 @@ fn the_fleet_export_notices_the_unit_owners_its_merge_drops() {
         .expect("inspectah aggregate runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
-    assert_eq!(
-        stderr.lines().last(),
-        Some(format!("Notice: {OWNERS_NOTICE}").as_str()),
-        "{stderr}"
+    assert!(
+        !stderr.contains("not carried"),
+        "no not-carried notice:\n{stderr}"
     );
 
     let aggregate_root = unpack(&aggregate, &dir.path().join("aggregate"));
     let session =
         inspectah_refine::tarball::from_tarball(&aggregate).expect("refine opens the aggregate");
-    // An aggregate records no ownership yet (the convergence spec merges
-    // it), so its carried files fall back, and the export says so after
-    // the owners notice: the counts, then the after-deployment text.
-    let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(
-        &inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(
-            &session.snapshot_projected(),
-            &Default::default(),
-        ),
-    );
-    assert_eq!(ownership.len(), 2, "the aggregate carries a fallback");
-    assert_eq!(
-        all_export_warnings(&session),
-        std::iter::once(ExportWarning::notice(OWNERS_NOTICE))
-            .chain(ownership)
-            .collect::<Vec<_>>(),
-        "the refine export of the aggregate"
+    assert_eq!(session.decisions().not_carried_notice, None);
+    assert!(
+        !all_export_warnings(&session)
+            .iter()
+            .any(|w| w.text().contains("not carried")),
+        "the refine export of the aggregate sends no not-carried notice"
     );
     let refine_dir = dir.path().join("refine");
     std::fs::create_dir_all(&refine_dir).expect("mkdir");
     let refine_root = export_session(session, &refine_dir);
 
-    for (label, root) in [
-        ("inspectah aggregate", aggregate_root),
-        ("refine export of the aggregate", refine_root),
+    for (label, root, listed) in [
+        ("inspectah aggregate", aggregate_root, EXPECTED_NOT_CARRIED),
+        ("refine export of the aggregate", refine_root, &[][..]),
     ] {
         let fleet = Surfaces::read(&root);
         assert_eq!(
             fleet.not_carried_block_names(),
-            ["firewalld", "rhc"],
+            listed,
+            "{label}:\n{}",
+            fleet.containerfile
+        );
+        for (name, _) in UNIT_OWNERS {
+            assert!(
+                fleet.install_names().iter().any(|n| n == name),
+                "{label}: the fleet installs {name}:\n{}",
+                fleet.containerfile
+            );
+        }
+        for unit in ["rhcd.service", "httpd.service"] {
+            assert!(
+                fleet.systemctl_lines().iter().any(|l| l.contains(unit)),
+                "{label}: {unit} is enabled:\n{}",
+                fleet.containerfile
+            );
+        }
+    }
+}
+
+// ── Fleet not-carried parity ─────────────────────────────────────────
+
+/// The unit owner only one fleet host has.
+const PARTIAL_OWNER: &str = "rhc";
+
+/// The notice a fleet gives when [`PARTIAL_OWNER`] is on one host of two:
+/// not on every host, so not carried, and it owns a unit enabled there.
+const PARTIAL_OWNER_NOTICE: &str = "1 package that owns a unit enabled on the source host is \
+     not carried: rhc. See the Not carried table in audit-report.md and the \
+     # Not carried block in the Containerfile.";
+
+/// The host from [`host_mock`] without [`PARTIAL_OWNER`] and its
+/// `rhcd.service`.
+fn host_mock_without_partial_owner() -> MockExecutor {
+    let packages: Vec<&(&str, &str, &str)> = HOST_PACKAGES
+        .iter()
+        .filter(|(name, _, _)| *name != PARTIAL_OWNER)
+        .collect();
+    let rpm_qa: String = packages
+        .iter()
+        .map(|(name, arch, _)| format!("0:{name}-1.0-1.el9.{arch}\n"))
+        .collect();
+    let from_repo: String = packages
+        .iter()
+        .map(|(name, arch, repo)| format!("{name} {arch} {repo}\n"))
+        .collect();
+    let provides: String = packages
+        .iter()
+        .map(|(name, arch, _)| format!("{name}.{arch}\t0\t\t{name}\n"))
+        .collect();
+    let systemctl: String = SYSTEMCTL
+        .lines()
+        .filter(|l| !l.starts_with("rhcd.service"))
+        .map(|l| {
+            if l.ends_with("unit files listed.") {
+                "2 unit files listed.\n".to_string()
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    host_mock()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ok(&rpm_qa),
+        )
+        .with_command_prefix(
+            "dnf repoquery --installed --queryformat %{name} %{arch} %{from_repo}\n",
+            ok(&from_repo),
+        )
+        .with_command(
+            "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]",
+            ok(&FILE_OWNERSHIP.replace("@@rhc\n/usr/lib/systemd/system/rhcd.service\n", "")),
+        )
+        .with_command(
+            "rpm -qa --queryformat \
+             [%{=NAME}.%{=ARCH}\\t%{PROVIDEFLAGS}\\t%{PROVIDEVERSION}\\t%{PROVIDENAME}\\n]",
+            ok(&provides),
+        )
+        .with_command("systemctl list-unit-files --no-pager", ok(&systemctl))
+        .with_command(
+            "rpm -qf --queryformat %{NAME}\n /usr/lib/systemd/system/httpd.service",
+            ok("httpd-core\n"),
+        )
+}
+
+/// Spec § 10: the fleet refine view shows the same not-carried notice as
+/// the fleet export, on a fleet whose notice is known and not empty.
+/// `host-b` lacks [`PARTIAL_OWNER`], so the fleet excludes it as not on
+/// every host and names it, as the owner of a unit enabled on a source
+/// host, in the notice `inspectah aggregate` prints, in refine's view of
+/// the aggregate, and first in refine's export warnings.
+///
+/// The lists behind the notice are not yet equal. Refine still runs its
+/// fleet default passes on an aggregate (`RefineSession::new` clears
+/// `leaf_packages` and runs `normalize_package_defaults`, which the fleet
+/// parity task removes), and that pass includes every auto package the
+/// fleet pass excludes, `dracut-config-rescue` among them. So the refine
+/// side lists the unit owner alone, and the aggregate also lists the auto
+/// package nothing needs. Both are asserted as they stand, so the
+/// difference shows when the pass goes.
+#[test]
+fn fleet_not_carried_notice_parity() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut tarballs = Vec::new();
+    for (hostname, mock) in [
+        ("host-a", host_mock()),
+        ("host-b", host_mock_without_partial_owner()),
+    ] {
+        let out = dir.path().join(hostname);
+        let mock = mock.with_file("/etc/hostname", &format!("{hostname}\n"));
+        let mut snapshot = collected(&mock);
+        snapshot.target_image = Some(TargetImageIdentity {
+            image_ref: FLEET_TARGET_IMAGE.into(),
+            strategy: ResolutionStrategy::OsRelease,
+        });
+        let scanned = scan_export(snapshot, &out);
+        let has_owner = scanned
+            .rpm
+            .as_ref()
+            .expect("rpm section")
+            .packages_added
+            .iter()
+            .any(|p| p.name == PARTIAL_OWNER);
+        assert_eq!(has_owner, hostname == "host-a", "{hostname}");
+        let tarball = dir.path().join(format!("{hostname}.tar.gz"));
+        create_tarball(&out, &tarball, hostname).expect("the scan tarball packs");
+        tarballs.push(tarball);
+    }
+
+    let aggregate = dir.path().join("aggregate.tar.gz");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_inspectah"))
+        .arg("aggregate")
+        .args(&tarballs)
+        .arg("--output-file")
+        .arg(&aggregate)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("inspectah aggregate runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let notice = ExportWarning::notice(PARTIAL_OWNER_NOTICE);
+    assert!(
+        stderr
+            .lines()
+            .any(|l| l == format!("Notice: {PARTIAL_OWNER_NOTICE}")),
+        "inspectah aggregate prints the notice:\n{stderr}"
+    );
+
+    let aggregate_root = unpack(&aggregate, &dir.path().join("aggregate"));
+    let session =
+        inspectah_refine::tarball::from_tarball(&aggregate).expect("refine opens the aggregate");
+    assert_eq!(
+        session.decisions().not_carried_notice,
+        Some(notice.clone()),
+        "refine's view of the aggregate"
+    );
+    assert_eq!(
+        all_export_warnings(&session).first(),
+        Some(&notice),
+        "refine's export of the aggregate"
+    );
+    let refine_dir = dir.path().join("refine");
+    std::fs::create_dir_all(&refine_dir).expect("mkdir");
+    let refine_root = export_session(session, &refine_dir);
+
+    for (label, root, listed) in [
+        (
+            "inspectah aggregate",
+            &aggregate_root,
+            &[PARTIAL_OWNER, "dracut-config-rescue"][..],
+        ),
+        (
+            "refine export of the aggregate",
+            &refine_root,
+            &[PARTIAL_OWNER][..],
+        ),
+    ] {
+        let fleet = Surfaces::read(root);
+        assert_eq!(
+            fleet.not_carried_block_names(),
+            listed,
             "{label}:\n{}",
             fleet.containerfile
         );
         assert_eq!(
             fleet.not_carried_table_names(),
-            ["firewalld", "rhc"],
+            listed,
             "{label}:\n{}",
             fleet.audit
         );
-        for (name, _) in UNIT_OWNERS {
-            assert!(
-                !fleet.install_names().iter().any(|n| n == name),
-                "{label}: the fleet does not install {name}:\n{}",
-                fleet.containerfile
-            );
-        }
+        assert!(
+            !fleet.install_names().iter().any(|n| n == PARTIAL_OWNER),
+            "{label}: the fleet does not install {PARTIAL_OWNER}:\n{}",
+            fleet.containerfile
+        );
         assert!(
             !fleet
                 .systemctl_lines()
                 .iter()
                 .any(|l| l.contains("rhcd.service")),
-            "{label}: the unit of a dropped owner is not enabled:\n{}",
-            fleet.containerfile
-        );
-        assert!(
-            fleet
-                .omitted_lines()
-                .iter()
-                .any(|l| l.contains("rhcd.service") && l.contains("rhc")),
-            "{label}: the omission is explained:\n{}",
-            fleet.containerfile
-        );
-        assert!(
-            fleet
-                .systemctl_lines()
-                .iter()
-                .any(|l| l.contains("httpd.service")),
-            "{label}: the unit of a pulled-in package is enabled:\n{}",
+            "{label}: its unit, not on every host either, is not enabled:\n{}",
             fleet.containerfile
         );
     }

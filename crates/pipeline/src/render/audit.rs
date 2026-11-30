@@ -16,7 +16,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use super::advisory::{FileCarriage, catalog_label, reason_sentence, unit_advisories};
 use super::baseline_fmt;
 use super::md_literal::{md_code, md_code_cell};
-use super::not_carried::{NotCarriedPackage, export_not_carried_packages};
+use super::not_carried::{NotCarriedPackage, not_carried_packages};
 use super::selinux;
 use super::sysctl_report::{
     AGGREGATE_LINE, AS_WRITTEN_GLOB_ASSIGN_LINE, AS_WRITTEN_GLOB_EXCLUDE_LINE, AS_WRITTEN_LABEL,
@@ -346,7 +346,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
                     render_packages_section(
                         rpm,
                         &super::repoless::InstallRepos::of(snap, uploads),
-                        &export_not_carried_packages(snap, uploads),
+                        &not_carried_packages(snap, uploads),
                         &mut group_lines,
                     );
                 }
@@ -437,7 +437,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
 }
 
 /// Render the Packages section content (not including the section heading).
-/// `not_carried` is the [`export_not_carried_packages`] list for the same
+/// `not_carried` is the [`not_carried_packages`] list for the same
 /// snapshot.
 fn render_packages_section(
     rpm: &inspectah_core::types::rpm::RpmSection,
@@ -507,7 +507,7 @@ fn render_packages_section(
 
     // Packages the image leaves out because nothing it installs needs them,
     // in the list's order. Enabled Units is the bare unit list, or `-`;
-    // Source Repo is `-` for a fleet entry, whose repo the merge drops.
+    // Source Repo is `-` when none is recorded.
     if !not_carried.is_empty() {
         lines.push(format!("### Not carried ({})", not_carried.len()));
         lines.push(String::new());

@@ -2149,9 +2149,8 @@ fn the_decisions_view_and_the_export_agree_about_an_unproved_upload() {
 }
 
 /// [`repoless_leaf_with_a_dependency`] as a fleet merge leaves it: the
-/// dependency is not a leaf on any host, so the merge dropped it from
-/// `packages_added`, and only `epel-release`'s recorded closure, the
-/// baseline and the leaf authority say what the export installs.
+/// dependency keeps its row as an auto package, and `epel-release`'s
+/// recorded closure says what installing it installs.
 fn aggregate_repoless_leaf_with_a_dependency() -> InspectionSnapshot {
     use inspectah_core::types::aggregate::AggregateSnapshotMeta;
     let mut snap = repoless_leaf_with_a_dependency();
@@ -2164,8 +2163,6 @@ fn aggregate_repoless_leaf_with_a_dependency() -> InspectionSnapshot {
         section_host_counts: Default::default(),
     });
     let rpm = snap.rpm.as_mut().unwrap();
-    rpm.packages_added.retain(|p| p.name != DEP);
-    rpm.auto_packages = None;
     rpm.dep_closures = Some(
         [(CANONICAL.to_string(), vec![format!("{DEP}.noarch")])]
             .into_iter()
@@ -2180,10 +2177,10 @@ fn aggregate_repoless_leaf_with_a_dependency() -> InspectionSnapshot {
 
 /// An aggregate refine session reads the uploads it proved as a single
 /// host does. Proved, the upload installs `epel-release`, whose closure
-/// brings the dependency the merge dropped: the unit keeps its command in
-/// the export and the view, and the dependency is not listed as not
-/// carried. Unproved, the upload installs nothing, so both omit the unit
-/// and the export lists the dependency.
+/// brings the excluded dependency: the unit keeps its command in the
+/// export and the view, and the dependency is not listed as not carried.
+/// Unproved, the upload installs nothing, so both omit the unit and the
+/// export lists the dependency.
 #[test]
 fn an_aggregate_counts_a_proved_upload_among_what_it_installs() {
     // `(case, the upload is proved)`.
@@ -2198,6 +2195,7 @@ fn an_aggregate_counts_a_proved_upload_among_what_it_installs() {
             h.claim_upload(&outside.join(EXACT_RPM), None);
         }
         h.include_all();
+        h.set_include(DEP, "noarch", false);
         assert!(h.entry("epel-release").uploaded, "{what}: the flag is set");
 
         let decisions = h.session.decisions();

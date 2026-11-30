@@ -35,11 +35,14 @@ on aggregate snapshots. See `crates/core/src/aggregate/mod.rs` line ~125.
 
 ### 3. Containerfile rendering diverges
 
-Single-host: `RUN dnf install -y` uses leaf-only filtered packages.
-Aggregate: Uses the full package set (no leaf filtering) and preserves
-non-leaf manual follow-up comments.
-
-The renderer checks `pkg.aggregate.is_some()` to decide which path to take.
+Single-host: `RUN dnf install -y` names the leaves in `leaf_packages`,
+the carried unit owners, and locked and anaconda packages.
+Aggregate: the merge keeps every package's row and writes the fleet's
+leaves to `leaf_packages` (explicit on every host with leaf data that has
+them), so the aggregate's install line takes the same path. Refine clears
+an aggregate's `leaf_packages` when it opens one, until its fleet default
+passes go, so a refine export of an aggregate names every included
+package.
 
 ### 4. Cross-inspector invariants established at collection do not survive the merge
 

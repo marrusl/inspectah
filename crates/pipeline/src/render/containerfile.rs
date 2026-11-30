@@ -38,7 +38,7 @@ use super::configtree::{
     staged_count, staged_unit_file, staged_writes, unstaged_files, validate_path,
 };
 use super::language_packages;
-use super::not_carried::{NOT_CARRIED_REASON, export_not_carried_packages, named_unit_owners};
+use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_packages};
 use super::ownership::{
     BlockEntry, Namespace, NoticeRow, NumericGuard, NumericVia, OwnershipPlan, PlannedKind,
     Subject, SystemAccount, SysusersOverride, VarLine, VarLineKind,
@@ -1468,7 +1468,7 @@ fn packages_section_lines(
 }
 
 /// The `# Not carried:` block: a header with the reason and count, then
-/// one line per [`export_not_carried_packages`] entry, in its order, naming any
+/// one line per [`not_carried_packages`] entry, in its order, naming any
 /// units the package had enabled and, for a unit owner not carried by
 /// default, why ([`inspectah_core::defaults::reasons::OwnerHold`]). Comments only, so
 /// nothing in it is installed. Empty, with no header, when the list is.
@@ -1479,7 +1479,7 @@ fn packages_section_lines(
 /// Exclusion keeps these packages away from the install-token checks, so
 /// nothing upstream has screened them.
 fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Vec<String> {
-    let list = export_not_carried_packages(snap, uploads);
+    let list = not_carried_packages(snap, uploads);
     if list.is_empty() {
         return Vec::new();
     }
@@ -7217,9 +7217,8 @@ RUN dnf install -y \
 
     #[test]
     fn test_aggregate_containerfile_leaf_only_packages() {
-        // Aggregate snapshot with pre-filtered leaf-only packages_added.
-        // Simulates what merge_rpm_sections produces: only leaf packages
-        // survive into packages_added, transitive deps are stripped.
+        // A hand-built aggregate whose packages_added holds only leaf
+        // packages, with no transitive deps.
         let mut snap = InspectionSnapshot::new();
         snap.aggregate_meta = Some(inspectah_core::types::aggregate::AggregateSnapshotMeta {
             label: "web-tier".into(),

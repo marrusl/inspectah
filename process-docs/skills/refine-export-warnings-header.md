@@ -35,10 +35,11 @@ back). `render_refine_export` in `crates/refine/src/session.rs` returns:
 - `not_carried_notice` (`crates/pipeline/src/render/not_carried.rs`):
   one notice, first in the list, when the export
   leaves out not-carried packages that own a unit enabled on the source
-  host. It reads `export_not_carried_packages`, the list the `# Not
-  carried` block renders (the fleet list for an aggregate), and filters
-  to entries with enabled units. Unit owners are carried by default, so
-  on a single host it appears only once an operator excludes one. See
+  host. It reads `not_carried_packages`, the list the `# Not carried`
+  block renders for a host and a fleet alike, and filters to entries with
+  enabled units. Unit owners are carried by default, so it appears only
+  for a held owner, an owner a fleet's hosts do not all have, or once an
+  operator excludes one. See
   `not-carried-auto-packages.md`.
 - `rpm_va_failed_notice` (`crates/pipeline/src/render/rpm_verify.rs`):
   one failure, right after the not-carried notice, when the scan's
@@ -216,8 +217,9 @@ Truncating the list loses a convenience, not a fact.
 
 Since 2026-11-21 the scan and refine carry packages that own an enabled
 unit, so a stock single-host export is back to `x-export-warnings: []`
-and the scan prints no `Notice:` line; a fleet export carries the notice
-for the unit owners the merge drops. Before that, from 2026-11-12:
+and the scan prints no `Notice:` line. A fleet export carried the notice
+for the unit owners its leaf-only merge dropped until that merge went;
+it now carries them as a host does. Before that, from 2026-11-12:
 
 Real-host notes from before 2026-11-12 record `x-export-warnings: []` on
 stock exports. On a host with not-carried unit owners (`cronie`,

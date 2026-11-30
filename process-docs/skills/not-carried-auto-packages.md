@@ -30,8 +30,7 @@ predicate reads the route, never the flag: a `Repoless` route installs
 only `repoless_cached && !uploaded` (what `plan_repoless` installs). The
 scan, the fleet merge and anything outside an export build `InstallRepos`
 with an empty map. An aggregate opened in refine takes uploads as a single
-host does, so `FleetDrops::of` and `fleet_not_carried_packages` take the
-proved set too. Each entry point that asks what the image installs
+host does, so `FleetDrops::of` takes the proved set too. Each entry point that asks what the image installs
 (`plan_units`, `effective_var_backing`, `not_carried_packages`,
 `not_carried_notice`, `OwnershipPlan::from_snapshot`, `render_audit`,
 the refine projections) takes the uploads; refine's view and export pass
@@ -295,7 +294,7 @@ deciding it:
 
 | Where | What it does |
 |---|---|
-| `decide_host` (`crates/pipeline/src/defaults/host.rs`) | reads `unit_owner_holds` as the package's `UnitOwnerFact`: a carried owner gets no reason and stays included, pulled in or not, and is never `installed_with`; a held one is `unit_owner_held { hold }`. Refine opens a single host with these and computes none; its `normalize_package_defaults` runs on a fleet only. |
+| `decide_host` (`crates/pipeline/src/defaults/host.rs`) | reads `unit_owner_holds` as the package's `UnitOwnerFact`: a carried owner gets no reason and stays included, pulled in or not, and is never `installed_with`; a held one is `unit_owner_held { hold }`. Refine opens a single host with these and computes none; its `normalize_package_defaults` runs on a fleet only. `decide_fleet`'s step 7 reads the same fact on the merged data (`rules::fleet_package_rules`), so a fleet carries an owner any host enabled. |
 | Containerfile leaf filter (`packages_section_lines`) | names an included unit owner in `dnf install` although it is no leaf, unless an installed leaf pulls it in (`pulled_in_by_installed_leaves`) |
 
 The Containerfile asks the leaves only, not every root: two owners that
@@ -357,81 +356,96 @@ installs (`the_graph_fallback_still_carries_a_unit_owner`). The cases:
 - `leaf_dep_tree` is not a JSON object;
 - `leaf_dep_tree` is `{}` while `auto_packages` is not empty, since
   reading that as "no leaf needs anything" would put every auto package in
-  the class;
-- `aggregate_meta` is set, because an aggregate's `packages_added` is
-  leaf-only.
+  the class.
+
+An aggregate is classed like a host. Refine clears an aggregate's
+`leaf_packages` when it opens one, until its fleet default passes go, so
+`classify_auto_carriage` reads an aggregate's class from `auto_packages`
+alone, which the merge writes as the complement of the fleet's leaves.
+`unit_owner_holds` still needs the leaf list, so in refine an aggregate
+has no carried owners and an excluded owner is classed `Unneeded`: it is
+still listed, and still named in the notice, since that reads the
+enabled units, not the class.
 
 ## The fleet list
 
-The merge keeps in `packages_added` only packages that are a leaf on
-every host (or, for one not on every host, a leaf where it is), so a
-fleet export cannot carry an auto package at all. It does not get the
-single-host default; it gets the notice. `FleetDrops` says which
-packages the merge provably dropped: in neither `baseline_package_names`
-nor `packages_added`, by name, and pulled in by nothing the fleet export
-installs, not even as one of several providers
-(`possibly_pulled_in_by_included`), a partial package the operator
-includes in refine as much as a universal leaf. It needs a baseline
-(else a base-image owner such as `openssh-server` would be named),
-`leaf_authority_hosts > 0`, not `leaf_packages`, which refine clears
-when it opens an aggregate, and a `dep_closures` entry for every package
-the export installs (`every_installed_package_has_a_closure`). Without
-one, what that package pulls in is unknown, so `FleetDrops::of` is
-`None` and every unit emits. A package refine installs from a proved
-upload is one of those, its closure included: building `FleetDrops` with
-no uploads read an aggregate session's upload as installing nothing, so
-its dependency was listed as not carried and its unit omitted
-(`an_aggregate_counts_a_proved_upload_among_what_it_installs`). A
-`leaf_dep_tree` entry does not count: it leaves out a dependency the host also user-installed.
-`fleet_not_carried_packages` names the dropped owners of enabled units.
-On a fleet, as on one host, only a named package is certain; see
-`service-omission-model.md`.
-The merge keeps only names, so a fleet entry's `arch` and `source_repo`
-are empty and the audit table prints `-`.
+A fleet is classed and listed as a host is (spec § 6.3, "explicit on every
+host"). The merge keeps a row for every package any host added; none is
+dropped. A host with leaf data records, per package it has, whether it is
+explicit there (`defaults::leaves::leaf_facts`, the one definition
+`decide_host` reads too), and each merged row records `explicit_on`, on
+how many of those hosts it is. A package explicit on every host with leaf
+data that has it is a fleet leaf; any other is in the merged
+`auto_packages`. A package only hosts without leaf data have is a fleet
+leaf: nothing shows it is a dependency.
 
-Two pieces of per-host evidence survive the merge for this, and nothing
-else in it changed:
+The fleet pass decides the defaults (`decide_fleet`, § 4.6):
 
-- **`dep_closures` and `dep_alternatives` map every package the merge
-  kept, the partial ones included, from every authoritative host that
-  has it.** A partial package (one some hosts lack) is kept as excluded,
-  and once the operator includes it, it installs what it needs; without
-  its closure a dependency the merge drops would read as absent and lose
-  its `systemctl` command. One host's closure cannot prove a package
-  absent either, and neither can an auto-only one: a host whose operator
-  also installed the dependency records it as a leaf, and the merge
-  drops it for not being a leaf on the hosts where it is a dependency.
-  The closures keep it. The merged `dep_closures` entry is the
-  **intersection** of the hosts' entries: a host where something else
-  provides the capability shows the image need not install it. The
-  merged `dep_alternatives` entry is everything either map records on
-  any host, less that intersection, so the absence claim still rests on
-  the union. `leaf_dep_tree` is joined across hosts for the universal
-  leaves.
+- **Step 6, host agreement.** A host with leaf data on which the package is
+  not explicit contributes "excluded, `installed_with`", read from that
+  fact, not from the host's own `installed_with` or `not_needed`
+  exclusion. Every such contribution names the leaves that pull the
+  package in on any host, so the hosts give one reason and the row reads
+  "on 20/20, explicit on 5, installed with P". A host without leaf data
+  records no fact and contributes as the contributions table says. An
+  edit, a lock, an informational row and a host-fact exclusion come
+  first.
+- **Step 7, the package rules** (`rules::fleet_package_rules`), on rows
+  host agreement included or excluded with `installed_with` and that no
+  host edited: an owner of a unit enabled on any host
+  (`units.enabled_on_any_host`) is carried, or `unit_owner_held` with its
+  hold; an auto package nothing included pulls in is `not_needed`. The
+  facts are read on the snapshot with every decided package included, as
+  the scan reads them, so an operator's edit to a parent in a host's
+  tarball does not change its dependency's row (no intent cascade).
+
+A unit owner not on every host is excluded `not_on_every_host` by step
+5, which is final, and listed. `not_carried_packages` is the one list
+for a host and a fleet; the export's block, table and notice, refine's
+view rows and the unit plan all read it.
+`fleet_not_carried_notice_parity` runs the `inspectah aggregate` binary
+over two collector-built hosts, one without the owner `rhc`, and checks
+that it, refine's view of the aggregate and refine's export of it give
+the same notice.
+
+Until refine's fleet default passes go, the lists behind that notice
+differ: `RefineSession::new` clears an aggregate's `leaf_packages` and
+runs `normalize_package_defaults`, which includes every auto package the
+fleet pass excluded, `not_needed` ones among them. The tests that include
+or exclude a package in refine's session of an aggregate exclude the
+dependency again by hand where they need the fleet's default.
+
+Two pieces of per-host evidence survive the merge for this:
+
+- **`dep_closures` and `dep_alternatives` map every package from every
+  host with leaf data that has it.** Once the operator includes a package
+  only some hosts have, it installs what it needs; without its closure a
+  dependency the fleet excludes would read as absent and lose its
+  `systemctl` command. One host's closure cannot prove a package absent
+  either: a host whose operator also installed the dependency records it
+  as a leaf, and leaves it out of the leaf tree. The closures keep it.
+  The merged `dep_closures` entry is the **intersection** of the hosts'
+  entries: a host where something else provides the capability shows the
+  image need not install it. The merged `dep_alternatives` entry is
+  everything either map records on any host, less that intersection, so
+  the absence claim still rests on the union. With no host recording
+  closures the fleet records none, so readers fall back to the leaf tree.
+  `leaf_dep_tree` is joined across hosts for the fleet leaves.
 - **`units.enabled_on_any_host`** lists every unit any host enabled. The
   merged inventory keeps the state most hosts have and breaks a tie by
   hostname order, so with the inventory alone an owner one host enabled
-  appeared in the notice or not depending on the names of the hosts.
+  would be carried or not depending on the names of the hosts.
 
-The fleet unit plan reads `FleetDrops` too: a unit whose owner the merge
-dropped is omitted (`NotCarried` when the fleet list names the owner,
-`NotInTargetImage` otherwise), where it used to fall through to
-`aggregate_presence`'s conservative `Emit` and `systemctl enable` a unit
-the image does not have, which fails the build. An owner neither certain
-nor dropped, an unknown one included, is guarded.
-
-`export_not_carried_packages` is what the export's block, table and
-notice read: the fleet list for an aggregate, `not_carried_packages`
-otherwise. Refine's view rows and the unit plan read
-`not_carried_packages` only, so a fleet has no rows (a row's Include
-would name a package the merged snapshot does not hold) and no
-pre-download notice; the dialog shows the header entry after download.
-`the_fleet_export_notices_the_unit_owners_its_merge_drops` runs the
-`inspectah aggregate` binary and a refine export of its tarball over two
-collector-built hosts.
-`including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command`
-includes a partial leaf in refine, with its dependency auto on both
-hosts and user-installed where the leaf is.
+The fleet unit plan reads `FleetDrops`: a unit whose owner no host added
+and the baseline does not name, and that nothing the export installs may
+pull in, is omitted as `NotInTargetImage`. It needs a baseline (else a
+base-image owner such as `openssh-server` would read as absent) and a
+`dep_closures` entry for every package the export installs
+(`every_installed_package_has_a_closure`). A package refine installs from
+a proved upload is one of those, its closure included
+(`an_aggregate_counts_a_proved_upload_among_what_it_installs`). An owner
+with rows follows the excluded-and-impossible rule, `NotCarried` when the
+list names it; one neither certain nor absent is guarded.
 
 ## Surfaces
 
@@ -446,13 +460,13 @@ hosts and user-installed where the leaf is.
 - Services: a unit is omitted only when the existing presence rules prove
   its owner absent; the reason is `NotCarried` when every entry of the
   owner's name is in the list, else `PackageExcluded`. On a fleet, an
-  owner the merge dropped is proved absent as above.
+  owner no host added is proved absent as above (`FleetDrops`).
 - `/var`: the evidence counts pulled-in packages as carried, so their
   directories are not provisioned.
 - Refine export warnings: one `notice` entry in `x-export-warnings` when
   the export list holds packages that own an enabled unit (by default
-  only on a fleet, for a held owner, or once an operator excludes a unit
-  owner), naming the count and the first three by display name, a held
+  only for a held owner, an owner a fleet's hosts do not all have, or once
+  an operator excludes a unit owner), naming the count and the first three by display name, a held
   one followed by its reason in parentheses
   (`agent (needs a repo disabled on the host)`), then `and N more`, and
   pointing at the

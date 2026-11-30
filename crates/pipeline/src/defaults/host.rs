@@ -1,7 +1,6 @@
 //! `decide_host`: a scan's defaults.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-
+use inspectah_core::defaults::leaves::leaf_facts;
 use inspectah_core::defaults::rules::{
     AutoCarriageFact, ConfigFacts, LanguageEnvFacts, PackageFacts, RepoFileFacts, UnitFacts,
     UnitOwnerFact, decide_config, decide_language_env, decide_package, decide_repo_file,
@@ -10,7 +9,6 @@ use inspectah_core::defaults::rules::{
 use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
-use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -152,7 +150,7 @@ pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> 
     let repos = InstallRepos::of(snapshot, &uploads);
     let classes = classify_auto_carriage(snapshot, &uploads);
     let owners = unit_owner_holds(snapshot, &uploads);
-    let leaves = leaf_parents(rpm);
+    let leaves = leaf_facts(rpm);
     classify_packages(snapshot)
         .into_iter()
         .zip(&rpm.packages_added)
@@ -161,11 +159,10 @@ pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> 
             let tag = classified.tag;
             let anaconda = tag.primary_reason.anaconda_class();
             PackageFacts {
-                explicit: leaves.as_ref().map(|l| l.explicit.contains(id.as_str())),
+                explicit: leaves.as_ref().map(|l| l.is_explicit(id.as_str())),
                 parents: leaves
                     .as_ref()
-                    .and_then(|l| l.parents.get(id.as_str()))
-                    .map(|p| p.iter().cloned().collect())
+                    .map(|l| l.parents_of(id.as_str()))
                     .unwrap_or_default(),
                 in_base_image: anaconda.is_none() && tag.bucket() == TriageBucket::Baseline,
                 repo_less: !matches!(
@@ -200,41 +197,4 @@ fn carriage_fact(class: Option<&AutoCarriage>) -> AutoCarriageFact {
         Some(AutoCarriage::HeldOwner(hold)) => AutoCarriageFact::HeldOwner(*hold),
         Some(AutoCarriage::Unneeded) => AutoCarriageFact::Unneeded,
     }
-}
-
-/// The scan's leaves and, for every package a leaf's recorded
-/// dependencies name, those leaves.
-struct Leaves<'a> {
-    /// `leaf_packages`, less any package another leaf's tree names and
-    /// that is not a tree key itself: it was pulled in, so not a leaf.
-    explicit: HashSet<&'a str>,
-    /// Each dependency's leaves, by `name.arch`, sorted.
-    parents: HashMap<&'a str, BTreeSet<String>>,
-}
-
-/// `None` when the scan has no leaf data.
-fn leaf_parents(rpm: &RpmSection) -> Option<Leaves<'_>> {
-    let listed = rpm.leaf_packages.as_ref()?;
-    let mut parents: HashMap<&str, BTreeSet<String>> = HashMap::new();
-    if let Some(tree) = rpm.leaf_dep_tree.as_object() {
-        for (leaf, deps) in tree {
-            for dep in deps
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d.as_str())
-            {
-                parents.entry(dep).or_default().insert(leaf.clone());
-            }
-        }
-    }
-    let tree_keys = rpm.leaf_dep_tree.as_object();
-    let explicit = listed
-        .iter()
-        .map(String::as_str)
-        .filter(|id| {
-            !parents.contains_key(id) || tree_keys.is_some_and(|keys| keys.contains_key(*id))
-        })
-        .collect();
-    Some(Leaves { explicit, parents })
 }

@@ -2090,34 +2090,38 @@ fn daemon_host(state: &str) -> UnitHost {
 }
 
 /// One host enabled `daemon.service` as its preset says, with no state
-/// change, and the other disabled it. The merged inventory keeps one state
-/// for the tie, the first host's by name, but the merge drops `daemon`
-/// either way, so the fleet notice names it in both hostname orders: in
-/// the `inspectah aggregate` output, the refine export's warnings after
-/// reopening the aggregate, and both exports' block.
+/// change, and the other disabled it. `daemon` is explicit on neither
+/// host, but it owns a unit enabled on one, so the fleet carries it (spec
+/// § 6.3, "enabled on at least one host"), in both hostname orders: no
+/// notice, the `inspectah aggregate` export installs it, and neither
+/// export lists it as not carried.
 #[test]
-fn a_fleet_names_an_owner_any_host_enabled() {
+fn a_fleet_carries_an_owner_any_host_enabled() {
     for (first, second) in [("disabled", "enabled"), ("enabled", "disabled")] {
         let ctx = format!("host-a {first}, host-b {second}");
         let fleet = fleet(vec![
             ("host-a", daemon_host(first)),
             ("host-b", daemon_host(second)),
         ]);
-        let notice_line = fleet
-            .stderr
-            .lines()
-            .find(|l| l.starts_with("Notice:"))
-            .unwrap_or_else(|| panic!("{ctx}: a notice:\n{}", fleet.stderr));
-        assert!(notice_line.contains("daemon"), "{ctx}: {notice_line}");
         assert!(
-            fleet.refine_warnings.iter().any(|w| w.contains("daemon")),
+            !fleet.stderr.lines().any(|l| l.starts_with("Notice:")),
+            "{ctx}:\n{}",
+            fleet.stderr
+        );
+        assert!(
+            !fleet.refine_warnings.iter().any(|w| w.contains("daemon")),
             "{ctx}: {:?}",
             fleet.refine_warnings
         );
+        let (label, aggregate) = &fleet.paths[0];
+        assert!(
+            aggregate.install_names().iter().any(|n| n == "daemon"),
+            "{ctx}, {label}:\n{}",
+            aggregate.containerfile
+        );
         for (label, surfaces) in &fleet.paths {
-            assert_eq!(
-                surfaces.not_carried_block_names(),
-                ["daemon"],
+            assert!(
+                surfaces.not_carried_block().is_empty(),
                 "{ctx}, {label}:\n{}",
                 surfaces.containerfile
             );
@@ -2128,10 +2132,10 @@ fn a_fleet_names_an_owner_any_host_enabled() {
 /// Both hosts have the leaf `app`, which needs `daemon`, an owner of the
 /// enabled `daemon.service`. Host `host-a`'s operator installed `daemon`
 /// too, so it is a leaf there and the collector leaves it out of `app`'s
-/// recorded dependencies; on `host-b` it is a dependency. The merge drops
-/// `daemon`, not being a leaf everywhere, but installing `app` installs
-/// it, so neither export lists it and nothing is noticed, whichever host
-/// sorts first.
+/// recorded dependencies; on `host-b` it is a dependency. `daemon` is not
+/// explicit everywhere, but the fleet carries it as the owner of an
+/// enabled unit, and installing `app` installs it anyway, so neither
+/// export lists it and nothing is noticed, whichever host sorts first.
 #[test]
 fn a_fleet_does_not_list_an_owner_a_kept_leaf_pulls_in() {
     let host = |daemon_leaf: bool| {
@@ -2185,7 +2189,7 @@ fn a_fleet_does_not_list_an_owner_a_kept_leaf_pulls_in() {
 
 /// The fixture is not vacuous: a single host built like the fleet's lists
 /// nothing by default, and gives the notice once its owner is excluded,
-/// so an empty fleet notice above is the merge's doing.
+/// so an empty fleet notice above is the fleet's own default.
 #[test]
 fn the_fleet_hosts_notice_their_owner_once_excluded() {
     let snapshot = collected(daemon_host("enabled"));
@@ -2221,28 +2225,41 @@ fn helper_host(app: bool, helper_leaf: bool, state: &str, preset: &str) -> UnitH
 }
 
 /// Only `host-a` has the leaf `app`, which needs `helper`; `helper` is on
-/// both hosts. The merge keeps `app` as a package not every host has, left
-/// out by default, and drops `helper`, which is no leaf everywhere. Left
-/// out, `app` installs nothing, so `helper.service`'s recorded command is
+/// both hosts, and `helper.service` is disabled on both against a preset
+/// that enables it. The fleet excludes `app`, not on every host, and
+/// `helper`, which is not explicit everywhere (`installed_with`). Left
+/// out, `app` installs nothing, so `helper.service`'s recorded disable is
 /// omitted. Once the operator includes `app` in refine, dnf installs
 /// `helper` with it, so the command survives and `helper` is not listed.
 /// A package only some hosts have cannot show that another host's
 /// package will not take its dependency's place, so the command runs
 /// only if the unit file is in the image.
 ///
-/// Both ways `helper` can be dropped: auto on both hosts, and
+/// Refine still runs its fleet default passes on an aggregate, and
+/// `normalize_package_defaults` includes `helper`; the edit excludes it
+/// again, as the fleet pass decided, until that pass goes.
+///
+/// Both ways `helper` can be explicit on only some hosts: on none, and
 /// user-installed on `host-a`, where `app` needs it, but auto on `host-b`.
+/// With `helper.service` enabled instead, `helper` owns an enabled unit
+/// and the fleet carries it ([`a_fleet_carries_an_owner_any_host_enabled`]).
 #[test]
 fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
     for helper_leaf_on_a in [false, true] {
-        for (state, preset, verb) in HELPER_STATES {
+        for (state, preset, verb) in HELPER_STATES
+            .into_iter()
+            .filter(|(state, _, _)| *state == "disabled")
+        {
             let ctx = format!("helper a leaf on host-a: {helper_leaf_on_a}; {state}");
             let fleet = fleet_with(
                 vec![
                     ("host-a", helper_host(true, helper_leaf_on_a, state, preset)),
                     ("host-b", helper_host(false, false, state, preset)),
                 ],
-                |session| set_package(session, "app", "x86_64", true),
+                |session| {
+                    set_package(session, "helper", "x86_64", false);
+                    set_package(session, "app", "x86_64", true);
+                },
             );
             let (_, unchanged) = &fleet.paths[0];
             assert!(
@@ -2334,9 +2351,11 @@ fn transport_fleet_host(app: bool, other: bool) -> UnitHost {
 
 /// `app` is only on `host-a`, where `helper` is the one provider of the
 /// `transport` it requires; `other`, only on `host-b`, provides
-/// `transport` itself. Once the operator includes both, dnf installing
-/// `app` beside `other` need not install `helper`, which no host's
-/// closure can show, so `helper.service`'s enable is guarded, not plain.
+/// `transport` itself. The fleet carries `helper`, the owner of an enabled
+/// unit; once the operator excludes it and includes `app` and `other`,
+/// dnf installing `app` beside `other` need not install `helper`, which no
+/// host's closure can show, so `helper.service`'s enable is guarded, not
+/// plain.
 #[test]
 fn a_fleet_guards_a_dependency_another_hosts_package_may_replace() {
     let fleet = fleet_with(
@@ -2345,6 +2364,7 @@ fn a_fleet_guards_a_dependency_another_hosts_package_may_replace() {
             ("host-b", transport_fleet_host(false, true)),
         ],
         |session| {
+            set_package(session, "helper", "x86_64", false);
             set_package(session, "app", "x86_64", true);
             set_package(session, "other", "x86_64", true);
         },

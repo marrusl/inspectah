@@ -7448,9 +7448,9 @@ mod tests {
 
     #[test]
     fn aggregate_pre_filtered_packages_drive_refine_view() {
-        // Aggregate snapshot where merge already filtered packages_added to
-        // leaf-only. The refine view must show only those pre-filtered
-        // packages, not re-expand to include transitive deps.
+        // A hand-built aggregate whose packages_added holds only leaf
+        // packages. The refine view must show only those packages, not
+        // re-expand to include transitive deps.
         let mut snap = test_snapshot();
         snap.aggregate_meta = Some(inspectah_core::types::aggregate::AggregateSnapshotMeta {
             label: "web-tier".into(),

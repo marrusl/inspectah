@@ -468,6 +468,47 @@ pub fn host_agreement(contributions: &[HostContribution]) -> Disposition {
     Disposition::decided(false, Some(reason))
 }
 
+/// § 4.6 step 7's package rules (§ 6.3) on one fleet package row that host
+/// agreement decided and no host edited: the new disposition, or `None`
+/// to keep `decided`.
+///
+/// Only a row host agreement included, or excluded with `installed_with`
+/// (not explicit on some host), is judged again; a host-fact exclusion
+/// stands. On it, as on a single host:
+///
+/// - the owner of a unit enabled on the source hosts is carried (included
+///   with no reason) when the image can install it, whatever pulls it in;
+/// - one the image cannot install as it stands is `unit_owner_held`;
+/// - an auto package nothing included pulls in is `not_needed`.
+///
+/// Anything else keeps what host agreement gave it, `installed_with` and
+/// its parents included.
+pub fn fleet_package_rules(f: &PackageFacts, decided: &Disposition) -> Option<Disposition> {
+    let judged = match decided {
+        Disposition::Decided { include: true, .. } => true,
+        Disposition::Decided {
+            include: false,
+            reason: Some(DefaultReason::InstalledWith { .. }),
+            ..
+        } => true,
+        Disposition::Decided { .. }
+        | Disposition::Locked { .. }
+        | Disposition::Informational { .. } => false,
+    };
+    if !judged {
+        return None;
+    }
+    let candidate = match f.unit_owner {
+        UnitOwnerFact::Carried => return Some(Disposition::included()),
+        UnitOwnerFact::Held(_) => unit_owner_held(f),
+        UnitOwnerFact::NotOwner => not_needed(f),
+    };
+    match candidate {
+        Some(Candidate::Reason(reason)) => Some(Disposition::decided(false, Some(reason))),
+        Some(Candidate::Lock(_)) | None => None,
+    }
+}
+
 /// The fleet-only default of § 6.13: a fleet's winning tuned profile that
 /// is a stock one is excluded. A single host keeps including its active
 /// profile.

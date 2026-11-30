@@ -21,8 +21,8 @@ use inspectah_core::aggregate::{MergedFacts, MergedRows};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
     Candidate, ConfigFacts, ContentFacts, PackageFacts, RepoFileFacts, UnitFacts,
-    content_and_presence, fleet_installer_platform, host_agreement, incompatible_service,
-    inspectah_own_repo_config, inspectah_own_repo_file, not_needed, stock_tuned_profile,
+    content_and_presence, fleet_installer_platform, fleet_package_rules, host_agreement,
+    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, stock_tuned_profile,
     unknown_provenance,
 };
 use inspectah_core::defaults::tables::is_incompatible_service;
@@ -528,13 +528,17 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
 ///   repo-less, whatever step 5 or 6 gave it and whether or not a host
 ///   edited it: it is the row's reason in place of any other, and it
 ///   excludes only a row host agreement included untouched (§ 4.6 step 7).
-/// - `not_needed` on an auto package nothing included pulls in.
+/// - The package rules of § 6.3 ([`fleet_package_rules`]): an owner of an
+///   enabled unit is carried, or held with `unit_owner_held`, and an auto
+///   package nothing included pulls in is `not_needed`.
 /// - `stock_tuned_profile` when the winning tuned profile is a stock one.
 ///
-/// The package facts are read once, before any package is written, as in
-/// `decide_host`, so one package's default never depends on another's.
+/// The package facts are read once, before any package is written, and
+/// as `decide_host` reads them: with every package as the hosts collected
+/// it ([`as_collected`]), so one package's default never depends on
+/// another's, nor on an operator's edit to another row.
 fn context_rules(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, Stage>) {
-    let facts = package_facts(snapshot);
+    let facts = package_facts(&as_collected(snapshot));
     if let Some(rpm) = snapshot.rpm.as_mut() {
         for (pkg, f) in rpm.packages_added.iter_mut().zip(&facts) {
             let item = ItemKey {
@@ -555,6 +559,23 @@ fn context_rules(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, S
     }
 }
 
+/// `snapshot` with every decided package row included: the packages as
+/// the hosts collected them, which is how the scan judges the
+/// auto-carriage class and the unit owners. Locked and informational rows
+/// keep theirs.
+fn as_collected(snapshot: &InspectionSnapshot) -> InspectionSnapshot {
+    let mut view = snapshot.clone();
+    for pkg in view
+        .rpm
+        .iter_mut()
+        .flat_map(|rpm| rpm.packages_added.iter_mut())
+        .filter(|pkg| pkg.disposition.is_decided())
+    {
+        pkg.disposition = Disposition::included();
+    }
+    view
+}
+
 /// Step 7 on one package row.
 fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stage>) {
     let Disposition::Decided { include, .. } = *slot else {
@@ -565,11 +586,8 @@ fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stag
         *slot = Disposition::decided(include && !untouched, Some(reason));
         return;
     }
-    if untouched
-        && include
-        && let Some(Candidate::Reason(reason)) = not_needed(f)
-    {
-        *slot = Disposition::decided(false, Some(reason));
+    if untouched && let Some(decided) = fleet_package_rules(f, slot) {
+        *slot = decided;
     }
 }
 

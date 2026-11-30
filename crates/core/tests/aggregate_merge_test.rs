@@ -1141,6 +1141,11 @@ fn test_merge_rpm_sections_version_changes_dedup() {
 fn test_merge_rpm_sections_passthrough_scalars() {
     let s1 = RpmSection {
         base_image: Some("registry.example.com/image:latest".into()),
+        packages_added: vec![PackageEntry {
+            name: "httpd".into(),
+            arch: "x86_64".into(),
+            ..Default::default()
+        }],
         leaf_packages: Some(vec!["httpd.x86_64".into()]),
         ..Default::default()
     };
@@ -2818,11 +2823,14 @@ fn test_merge_items_representative_tie_break_by_payload_hash() {
 }
 
 // ---------------------------------------------------------------------------
-// Leaf intersection in merge_rpm_sections
+// Explicit facts in merge_rpm_sections (spec § 4.4, § 6.3)
 // ---------------------------------------------------------------------------
 
+/// Every package keeps its row. A package explicit on every host with leaf
+/// data is a fleet leaf, any other an auto package, and each row records
+/// on how many hosts it is explicit.
 #[test]
-fn test_aggregate_leaf_intersection_filters_packages_added() {
+fn test_aggregate_explicit_facts_keep_every_package() {
     let host_a = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -2874,17 +2882,17 @@ fn test_aggregate_leaf_intersection_filters_packages_added() {
     )
     .unwrap();
 
-    // packages_added should contain ONLY the leaf package
-    assert_eq!(merged.packages_added.len(), 1);
-    assert_eq!(merged.packages_added[0].name, "git");
+    let explicit_on: Vec<(&str, Option<u32>)> = merged
+        .packages_added
+        .iter()
+        .map(|p| (p.name.as_str(), p.aggregate.as_ref().unwrap().explicit_on))
+        .collect();
+    assert_eq!(explicit_on, [("git", Some(2)), ("perl-libs", Some(0))]);
 
-    // leaf_packages should be the intersection
     assert_eq!(merged.leaf_packages, Some(vec!["git.x86_64".into()]));
+    assert_eq!(merged.auto_packages, Some(vec!["perl-libs.x86_64".into()]));
 
-    // auto_packages should be None for aggregate
-    assert_eq!(merged.auto_packages, None);
-
-    // leaf_dep_tree should only contain entries for intersection packages
+    // leaf_dep_tree holds the fleet leaves only
     let tree = merged.leaf_dep_tree.as_object().unwrap();
     assert_eq!(tree.len(), 1);
     assert!(tree.contains_key("git.x86_64"));
@@ -2894,11 +2902,10 @@ fn test_aggregate_leaf_intersection_filters_packages_added() {
     assert_eq!(merged.leaf_total_hosts, Some(2));
 }
 
-/// Every package the merge keeps gets its closures from every host with
-/// leaf data that has it: `git`, a leaf on both, and `app`, which only
-/// `host-a` has and the merge keeps left out. `app`'s closure keeps
-/// `helper`, user-installed on `host-a`, which the merge drops for being a
-/// dependency on `host-b`. A dropped package gets no entry.
+/// Every package gets its closures from every host with leaf data that
+/// has it: `git`, a leaf on both, `app`, which only `host-a` has, and the
+/// auto packages. `app`'s closure keeps `helper`, user-installed on
+/// `host-a` and a dependency on `host-b`.
 ///
 /// What a package certainly installs is what it certainly installs on
 /// every such host: `git` requires `helper` on `host-b` only, so the fleet
@@ -2907,7 +2914,7 @@ fn test_aggregate_leaf_intersection_filters_packages_added() {
 /// `host-a`'s `git` may also install `ruby`, one of several providers
 /// there.
 #[test]
-fn test_aggregate_dep_closures_cover_every_kept_package() {
+fn test_aggregate_dep_closures_cover_every_package() {
     let pkg = |name: &str| PackageEntry {
         name: name.into(),
         arch: "x86_64".into(),
@@ -2976,12 +2983,14 @@ fn test_aggregate_dep_closures_cover_every_kept_package() {
         .iter()
         .map(|p| p.name.as_str())
         .collect();
-    assert_eq!(kept, ["app", "git"]);
+    assert_eq!(kept, ["app", "git", "helper", "perl-libs"]);
     assert_eq!(
         merged.dep_closures,
         Some(closures(&[
             ("app.x86_64", &["helper.x86_64"]),
             ("git.x86_64", &["perl-libs.x86_64"]),
+            ("helper.x86_64", &[]),
+            ("perl-libs.x86_64", &[]),
         ]))
     );
     assert_eq!(
@@ -2989,19 +2998,22 @@ fn test_aggregate_dep_closures_cover_every_kept_package() {
         Some(closures(&[
             ("app.x86_64", &[]),
             ("git.x86_64", &["helper.x86_64", "ruby.x86_64"]),
+            ("helper.x86_64", &[]),
+            ("perl-libs.x86_64", &[]),
         ]))
     );
 }
 
 // ---------------------------------------------------------------------------
-// Leaf intersection edge cases
+// Explicit-fact edge cases
 // ---------------------------------------------------------------------------
 
 #[test]
-fn test_aggregate_leaf_intersection_excludes_partial_leaf() {
+fn test_aggregate_leaf_on_some_hosts_is_auto() {
     // host_a: git + htop both leaf
     // host_b: git leaf, htop auto (not in leaf_packages)
-    // Result: only git survives intersection, htop filtered from packages_added
+    // Result: git is a fleet leaf; htop keeps its row as an auto package,
+    // explicit on one host
     let host_a = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -3053,19 +3065,22 @@ fn test_aggregate_leaf_intersection_excludes_partial_leaf() {
     )
     .unwrap();
 
-    // Only git is leaf on ALL authoritative hosts
     assert_eq!(merged.leaf_packages, Some(vec!["git.x86_64".into()]));
-
-    // packages_added filtered to leaf intersection
-    assert_eq!(merged.packages_added.len(), 1);
-    assert_eq!(merged.packages_added[0].name, "git");
+    assert_eq!(merged.auto_packages, Some(vec!["htop.x86_64".into()]));
+    assert_eq!(merged.packages_added.len(), 2);
+    let htop = merged
+        .packages_added
+        .iter()
+        .find(|p| p.name == "htop")
+        .unwrap();
+    assert_eq!(htop.aggregate.as_ref().unwrap().explicit_on, Some(1));
 }
 
 #[test]
 fn test_aggregate_leaf_intersection_skips_degraded_hosts() {
     // host_a: vim leaf (authoritative)
     // host_b: vim present but leaf_packages: None (degraded)
-    // Result: vim in intersection, leaf_authority_hosts=1, leaf_total_hosts=2
+    // Result: vim is a fleet leaf, leaf_authority_hosts=1, leaf_total_hosts=2
     let host_a = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
@@ -3101,7 +3116,7 @@ fn test_aggregate_leaf_intersection_skips_degraded_hosts() {
     )
     .unwrap();
 
-    // vim passes — only 1 authoritative host, so intersection = that host's set
+    // Only one host has leaf data, so its facts decide
     assert_eq!(merged.leaf_packages, Some(vec!["vim.x86_64".into()]));
     assert_eq!(merged.packages_added.len(), 1);
     assert_eq!(merged.packages_added[0].name, "vim");
@@ -3169,7 +3184,7 @@ fn test_aggregate_leaf_intersection_all_degraded() {
 fn test_aggregate_leaf_intersection_authoritative_empty() {
     // host_a: git leaf
     // host_b: leaf_packages = Some(vec![]) — authoritative but empty
-    // Result: intersection = Some(vec![]) NOT None, packages_added = 0
+    // Result: git is explicit on one host of two, so auto; it keeps its row
     let host_a = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "git".into(),
@@ -3205,11 +3220,17 @@ fn test_aggregate_leaf_intersection_authoritative_empty() {
     )
     .unwrap();
 
-    // Intersection of {git.x86_64} and {} = empty, but Some (not None)
     assert_eq!(merged.leaf_packages, Some(vec![]));
-
-    // packages_added filtered to empty
-    assert_eq!(merged.packages_added.len(), 0);
+    assert_eq!(merged.auto_packages, Some(vec!["git.x86_64".into()]));
+    assert_eq!(merged.packages_added.len(), 1);
+    assert_eq!(
+        merged.packages_added[0]
+            .aggregate
+            .as_ref()
+            .unwrap()
+            .explicit_on,
+        Some(1)
+    );
 
     // Both hosts are authoritative
     assert_eq!(merged.leaf_authority_hosts, Some(2));
@@ -3362,7 +3383,7 @@ fn test_aggregate_leaf_intersection_order_independent() {
 #[test]
 fn test_aggregate_leaf_intersection_multiarch_identity() {
     // glibc.x86_64 is leaf, glibc.i686 is auto (on both hosts)
-    // Result: only glibc.x86_64 in packages_added, glibc.i686 filtered
+    // Result: each arch is its own row and its own fact
     let make_host = || RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -3394,19 +3415,33 @@ fn test_aggregate_leaf_intersection_multiarch_identity() {
     )
     .unwrap();
 
-    // Only x86_64 variant survives — i686 is auto
-    assert_eq!(merged.packages_added.len(), 1);
-    assert_eq!(merged.packages_added[0].name, "glibc");
-    assert_eq!(merged.packages_added[0].arch, "x86_64");
-
+    let rows: Vec<(String, Option<u32>)> = merged
+        .packages_added
+        .iter()
+        .map(|p| {
+            (
+                format!("{}.{}", p.name, p.arch),
+                p.aggregate.as_ref().unwrap().explicit_on,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("glibc.i686".to_string(), Some(0)),
+            ("glibc.x86_64".to_string(), Some(2))
+        ]
+    );
     assert_eq!(merged.leaf_packages, Some(vec!["glibc.x86_64".into()]));
+    assert_eq!(merged.auto_packages, Some(vec!["glibc.i686".into()]));
 }
 
 #[test]
 fn test_aggregate_leaf_intersection_host_absent_package() {
     // host_a: git + vim both leaf
     // host_b: only vim leaf (git not present at all)
-    // Result: git falls out of intersection (not leaf on host_b)
+    // Result: both are fleet leaves: explicit on every host with leaf data
+    // that has them
     let host_a = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -3450,19 +3485,19 @@ fn test_aggregate_leaf_intersection_host_absent_package() {
     )
     .unwrap();
 
-    // Intersection is vim only (git not leaf on host_b because host_b
-    // doesn't have it at all).
-    assert_eq!(merged.leaf_packages, Some(vec!["vim.x86_64".into()]));
-    // Both packages survive: vim (intersection leaf) + git (union leaf, partial)
+    assert_eq!(
+        merged.leaf_packages,
+        Some(vec!["git.x86_64".into(), "vim.x86_64".into()])
+    );
     assert_eq!(merged.packages_added.len(), 2);
     // Their includes are the fleet pass's (`decide_fleet`).
 }
 
 #[test]
-fn test_aggregate_leaf_filtered_packages_absent_from_repo_conflicts() {
+fn test_aggregate_repo_conflicts_cover_auto_packages() {
     // git: baseos on both hosts (no conflict, leaf)
-    // perl-libs: epel on host_a, appstream on host_b (conflict, but auto)
-    // Result: perl-libs NOT in repo_conflicts, NOT in packages_added
+    // perl-libs: epel on host_a, appstream on host_b (conflict, auto)
+    // Result: perl-libs keeps its row, so its conflict is recorded
     let host_a = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -3518,19 +3553,12 @@ fn test_aggregate_leaf_filtered_packages_absent_from_repo_conflicts() {
     )
     .unwrap();
 
-    // perl-libs is auto — must be filtered before repo-conflict detection
     assert!(
-        !repo_conflicts.contains_key("perl-libs.x86_64"),
-        "auto package perl-libs must not appear in repo_conflicts"
+        repo_conflicts.contains_key("perl-libs.x86_64"),
+        "{repo_conflicts:?}"
     );
-    assert!(
-        merged.packages_added.iter().all(|p| p.name != "perl-libs"),
-        "auto package perl-libs must not appear in packages_added"
-    );
-
-    // git should remain
-    assert_eq!(merged.packages_added.len(), 1);
-    assert_eq!(merged.packages_added[0].name, "git");
+    assert!(!repo_conflicts.contains_key("git.x86_64"));
+    assert_eq!(merged.packages_added.len(), 2);
 }
 
 #[test]
@@ -3538,10 +3566,10 @@ fn test_aggregate_leaf_triplet_coherence() {
     // 3 packages, 2 hosts with different leaf sets
     // host_a: git + vim leaf, curl auto
     // host_b: git + curl leaf, vim auto
-    // Intersection: only git (leaf on both)
-    // Result: intersection consistent across leaf_packages, auto_packages (None),
-    //         leaf_dep_tree, and packages_added. Every package in packages_added
-    //         is in leaf_packages.
+    // Only git is a leaf on both
+    // Result: leaf_packages, auto_packages, leaf_dep_tree and packages_added
+    //         agree. Every package in packages_added is in exactly one of
+    //         leaf_packages and auto_packages.
     let host_a = Some(RpmSection {
         packages_added: vec![
             PackageEntry {
@@ -3611,40 +3639,33 @@ fn test_aggregate_leaf_triplet_coherence() {
     )
     .unwrap();
 
-    // leaf_packages: intersection = {git.x86_64}
     assert_eq!(merged.leaf_packages, Some(vec!["git.x86_64".into()]));
+    assert_eq!(
+        merged.auto_packages,
+        Some(vec!["curl.x86_64".into(), "vim.x86_64".into()])
+    );
 
-    // auto_packages: None for aggregate
-    assert_eq!(merged.auto_packages, None);
-
-    // leaf_dep_tree: only contains entries for intersection packages
+    // leaf_dep_tree: only contains entries for fleet leaves
     let tree = merged.leaf_dep_tree.as_object().unwrap();
     assert_eq!(tree.len(), 1);
     assert!(tree.contains_key("git.x86_64"));
-    assert!(!tree.contains_key("vim.x86_64"), "vim not in intersection");
-    assert!(
-        !tree.contains_key("curl.x86_64"),
-        "curl not in intersection"
-    );
+    assert!(!tree.contains_key("vim.x86_64"), "vim is auto on host_b");
+    assert!(!tree.contains_key("curl.x86_64"), "curl is auto on host_a");
 
-    // packages_added: only git survives
-    assert_eq!(merged.packages_added.len(), 1);
-    assert_eq!(merged.packages_added[0].name, "git");
+    assert_eq!(merged.packages_added.len(), 3);
 
-    // Coherence: every package in packages_added is in leaf_packages
+    // Coherence: every package in packages_added is in exactly one list
     let leaf_set: std::collections::HashSet<String> = merged
         .leaf_packages
-        .as_ref()
-        .unwrap()
         .iter()
+        .chain(merged.auto_packages.iter())
+        .flatten()
         .cloned()
         .collect();
+    assert_eq!(leaf_set.len(), 3);
     for pkg in &merged.packages_added {
         let id = format!("{}.{}", pkg.name, pkg.arch);
-        assert!(
-            leaf_set.contains(&id),
-            "packages_added entry {id} must be in leaf_packages"
-        );
+        assert!(leaf_set.contains(&id), "{id} is in one list");
     }
 
     // Coverage metadata
@@ -3656,7 +3677,7 @@ fn test_aggregate_leaf_triplet_coherence() {
 fn test_aggregate_leaf_survivor_kept_beside_a_degraded_host() {
     // host_a (authoritative): vim is leaf, present
     // host_b (degraded): vim absent, leaf_packages: None
-    // vim survives the leaf filter; its include is the fleet pass's.
+    // vim keeps its row; its include is the fleet pass's.
     let host_a = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "vim".into(),

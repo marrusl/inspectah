@@ -30,7 +30,7 @@ use super::configtree::{
 };
 use super::not_carried::{
     FleetDrops, NOT_CARRIED_REASON, VENDOR_UNIT_DIR, default_carried_unit_owners,
-    fleet_not_carried_packages, not_carried_packages,
+    not_carried_packages,
 };
 use super::repo_enabling::{RepoEnablingExport, repo_enabling_export};
 use super::repoless::{InstallRepos, PackageRoute, route_for};
@@ -3147,15 +3147,13 @@ fn excluded_reason(
 
 /// The presence decision for an aggregate snapshot.
 ///
-/// An aggregate's `packages_added` is leaf-only, so absence is never read
-/// from a name missing there. A certain owner is plain, as on one host.
-/// An owner with entries, every one excluded and none possibly installed,
-/// is omitted, since an explicit exclusion on an entry that is present
-/// cannot be faked by leaf filtering. So is one the merge provably dropped
-/// ([`FleetDrops`]): `NotCarried` when the fleet's not-carried list names
-/// it, `NotInTargetImage` otherwise. Every other owner is possible, and
-/// its command is guarded: a package only some hosts have cannot show
-/// that another host's package will not take its dependency's place.
+/// A certain owner is plain, as on one host. An owner with entries, every
+/// one excluded and none possibly installed, is omitted, `NotCarried` when
+/// the not-carried list names every entry. So is one no host added and
+/// the baseline does not name ([`FleetDrops`]), as `NotInTargetImage`.
+/// Every other owner is possible, and its command is guarded: a package
+/// only some hosts have cannot show that another host's package will not
+/// take its dependency's place.
 fn aggregate_presence(
     unit: &CarriedUnit,
     presence: &Presence<'_>,
@@ -3177,22 +3175,17 @@ fn aggregate_presence(
         return PresenceDecision::Omit(excluded_reason(owner, &entries, &presence.not_carried));
     }
     if fleet.drops.as_ref().is_some_and(|d| d.dropped(owner)) {
-        let package = owner.to_owned();
-        return PresenceDecision::Omit(if fleet.not_carried.contains(owner) {
-            OmissionReason::NotCarried { package }
-        } else {
-            OmissionReason::NotInTargetImage { package }
+        return PresenceDecision::Omit(OmissionReason::NotInTargetImage {
+            package: owner.to_owned(),
         });
     }
     PresenceDecision::uncertain(unit, None)
 }
 
 /// What an aggregate's presence decision reads beyond the single-host
-/// tiers: which packages the merge provably dropped, and the names the
-/// fleet's not-carried list gives.
+/// tiers: which packages no host added and the baseline does not name.
 struct FleetPresence<'a> {
     drops: Option<FleetDrops<'a>>,
-    not_carried: std::collections::HashSet<String>,
 }
 
 /// What the presence tiers read, computed once per plan.
@@ -3206,8 +3199,7 @@ struct Presence<'a> {
     possible: std::collections::HashSet<String>,
     not_carried: std::collections::HashSet<String>,
     baseline_unavailable: bool,
-    /// `Some` for an aggregate snapshot, whose `packages_added` is
-    /// leaf-only; see `aggregate_presence`.
+    /// `Some` for an aggregate snapshot; see `aggregate_presence`.
     fleet: Option<FleetPresence<'a>>,
 }
 
@@ -3230,17 +3222,12 @@ impl<'a> Presence<'a> {
             certain,
             possible,
             baseline_unavailable: rpm.baseline_package_names.is_none(),
-            // Empty for an aggregate, which `not_carried` never classifies.
             not_carried: not_carried_packages(snap, uploads)
                 .into_iter()
                 .map(|pkg| format!("{}.{}", pkg.name, pkg.arch))
                 .collect(),
             fleet: snap.aggregate_meta.is_some().then(|| FleetPresence {
                 drops: FleetDrops::of(snap, uploads),
-                not_carried: fleet_not_carried_packages(snap, uploads)
-                    .into_iter()
-                    .map(|pkg| pkg.name)
-                    .collect(),
             }),
         }
     }

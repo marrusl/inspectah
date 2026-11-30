@@ -422,11 +422,11 @@ fn test_service_render_plan_duplicate_package_uses_best_entry() {
     assert!(plan.lines.iter().any(|l| l.contains("httpd.service")));
 }
 
-/// Aggregate mode: `packages_added` is leaf-only, so `classify_service_presence`
-/// would incorrectly omit services owned by auto (non-leaf) packages via
-/// Tier 7. In aggregate mode only Tier 2 applies, which this owner (absent
-/// from `packages_added`) does not reach, so the unit emits with no
-/// omission and no package-derived advisory. The tier table pins Tier 2.
+/// Aggregate mode: a package only some hosts have cannot show that another
+/// host's package will not take its dependency's place, so an owner absent
+/// from `packages_added` with no baseline to prove it absent is not
+/// omitted: the unit emits with no omission and no package-derived
+/// advisory. The tier table pins Tier 2.
 #[test]
 fn test_aggregate_snapshot_skips_service_omission_and_advisories() {
     let mut snap = InspectionSnapshot::new();

@@ -587,20 +587,20 @@ yet.
 
 ## Aggregate snapshots
 
-An aggregate's `packages_added` is leaf-only, so absence is never read
-from a name missing there. `aggregate_presence`: an owner certain is
-plain; an owner with entries, every one excluded and none possibly
-installed, is omitted, since an explicit exclusion on an entry that is
-present cannot be faked by leaf filtering; then a package the merge
-provably dropped (`not_carried::FleetDrops`: in neither the baseline nor
-`packages_added`, and pulled in by nothing the export installs, not even
-as one of several providers, from the kept packages' closures and
-alternatives joined across hosts) is omitted, `NotCarried` when the
-fleet's not-carried list names it, `NotInTargetImage` otherwise. Every
-other owner, an unknown one included, is guarded. Before 2026-11-10, a
-fleet whose hosts enabled `rhcd.service` against its preset carried
-`systemctl enable rhcd.service` although the merge had dropped `rhc`,
-and the build failed.
+An aggregate's `packages_added` holds every package any host added.
+`aggregate_presence`: an owner certain is plain; an owner with entries,
+every one excluded and none possibly installed, is omitted, `NotCarried`
+when the not-carried list names every entry; then an owner no host added
+(`not_carried::FleetDrops`: in neither the baseline nor `packages_added`,
+and pulled in by nothing the export installs, not even as one of several
+providers, from the packages' closures and alternatives joined across
+hosts) is omitted as `NotInTargetImage`. Every other owner, an unknown
+one included, is guarded: a package only some hosts have cannot show
+that another host's package will not take its dependency's place.
+Before 2026-11-10, a fleet whose hosts enabled `rhcd.service` against its
+preset carried `systemctl enable rhcd.service` although the merge had
+dropped `rhc`, and the build failed; since the leaf-only merge went, the
+fleet carries `rhc` as the owner of an enabled unit.
 
 ## What does not show omissions
 

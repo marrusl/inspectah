@@ -450,11 +450,12 @@ fn leaf_section(pkgs: &[&str], leaves: Option<&[&str]>) -> Option<RpmSection> {
     })
 }
 
-/// Three authoritative hosts: a universal leaf is included, a leaf on two
-/// of three is kept and excluded, a package that is a leaf nowhere is
-/// filtered out.
+/// Three hosts with leaf data: a universal leaf is included, a leaf on two
+/// of three is excluded as not on every host, and a package that is a
+/// leaf nowhere keeps its row, excluded with `installed_with` (spec
+/// § 6.3).
 #[test]
-fn leaf_filter_preserves_partial_packages_with_include_false() {
+fn every_package_keeps_its_row() {
     let merged = fleet_of(
         &["host-a", "host-b", "host-c"],
         vec![
@@ -466,19 +467,29 @@ fn leaf_filter_preserves_partial_packages_with_include_false() {
     );
     let rpm = merged.rpm.unwrap();
     let find = |name: &str| rpm.packages_added.iter().find(|p| p.name == name);
-    let vim = find("vim").expect("vim should survive leaf filter");
+    let vim = find("vim").expect("vim keeps its row");
     assert!(vim.disposition.is_included(), "universal leaf vim");
     assert_eq!(vim.aggregate.as_ref().unwrap().count, 3);
-    let htop = find("htop").expect("partial leaf htop survives the leaf filter");
-    assert!(!htop.disposition.is_included(), "partial leaf htop");
+    let htop = find("htop").expect("partial leaf htop keeps its row");
+    assert_eq!(
+        htop.disposition,
+        excluded_with(DefaultReason::NotOnEveryHost),
+        "partial leaf htop"
+    );
     assert_eq!(htop.aggregate.as_ref().unwrap().count, 2);
-    assert!(find("glibc").is_none(), "glibc is a leaf nowhere");
+    let glibc = find("glibc").expect("glibc, a leaf nowhere, keeps its row");
+    assert_eq!(
+        glibc.disposition,
+        excluded_with(DefaultReason::InstalledWith { parents: vec![] })
+    );
+    assert_eq!(glibc.aggregate.as_ref().unwrap().explicit_on, Some(0));
 }
 
-/// A package absent from one host is not in the leaf intersection, and
-/// stays excluded; the intersection leaf is included.
+/// A package absent from one host is excluded as not on every host; it is
+/// still a fleet leaf, explicit on every host with leaf data that has it.
+/// The leaf on every host is included.
 #[test]
-fn leaf_intersection_host_absent_package() {
+fn leaf_on_the_hosts_that_have_it() {
     let merged = fleet_of(
         &["host-a", "host-b"],
         vec![
@@ -488,10 +499,18 @@ fn leaf_intersection_host_absent_package() {
         put_rpm,
     );
     let rpm = merged.rpm.unwrap();
-    assert_eq!(rpm.leaf_packages, Some(vec!["vim.x86_64".into()]));
+    assert_eq!(
+        rpm.leaf_packages,
+        Some(vec!["git.x86_64".into(), "vim.x86_64".into()])
+    );
+    assert_eq!(rpm.auto_packages, Some(vec![]));
     let find = |name: &str| rpm.packages_added.iter().find(|p| p.name == name).unwrap();
-    assert!(find("vim").disposition.is_included(), "intersection leaf");
-    assert!(!find("git").disposition.is_included(), "partial leaf");
+    assert!(find("vim").disposition.is_included(), "leaf on every host");
+    assert_eq!(
+        find("git").disposition,
+        excluded_with(DefaultReason::NotOnEveryHost),
+        "partial leaf"
+    );
 }
 
 /// A host with no leaf data reads nothing for the leaf rule, but a package
@@ -2406,5 +2425,371 @@ fn the_lock_check_reads_fleet_package_locks() {
         check_locks(&wrong),
         Err(LockViolation::LockedWithoutRule { item: grub() }),
         "wrong lock"
+    );
+}
+
+// ── Packages: explicit on every host (§ 4.4, § 6.3) ─────────────────
+
+/// An added `x86_64` package from `baseos`, included as the collector
+/// records it.
+fn added(name: &str) -> PackageEntry {
+    PackageEntry {
+        source_repo: "baseos".into(),
+        ..package(name, Disposition::included())
+    }
+}
+
+/// A host's package section with leaf data: `pkgs` added, `leaves` the
+/// explicit ones, `tree` each leaf's recorded auto dependencies (bare
+/// names, `x86_64`). Every other package is auto.
+fn leaf_rpm(pkgs: &[&str], leaves: &[&str], tree: &[(&str, &[&str])]) -> RpmSection {
+    let id = |name: &str| format!("{name}.x86_64");
+    RpmSection {
+        packages_added: pkgs.iter().map(|p| added(p)).collect(),
+        leaf_packages: Some(leaves.iter().map(|p| id(p)).collect()),
+        auto_packages: Some(
+            pkgs.iter()
+                .filter(|p| !leaves.contains(p))
+                .map(|p| id(p))
+                .collect(),
+        ),
+        leaf_dep_tree: serde_json::Value::Object(
+            tree.iter()
+                .map(|(leaf, deps)| {
+                    (
+                        id(leaf),
+                        serde_json::json!(deps.iter().map(|d| id(d)).collect::<Vec<_>>()),
+                    )
+                })
+                .collect(),
+        ),
+        ..Default::default()
+    }
+}
+
+/// The fleet of one package section per host, each host written and read
+/// back.
+fn rpm_fleet(named: &[(&str, RpmSection)]) -> InspectionSnapshot {
+    rows_fleet(named, |s, rpm| s.rpm = Some(rpm))
+}
+
+/// The merged row of `name`, by `name.arch`.
+fn package_row<'a>(fleet: &'a InspectionSnapshot, name: &str) -> &'a PackageEntry {
+    let id = format!("{name}.x86_64");
+    fleet
+        .rpm
+        .as_ref()
+        .expect("the fleet has a package section")
+        .packages_added
+        .iter()
+        .find(|p| format!("{}.{}", p.name, p.arch) == id)
+        .unwrap_or_else(|| panic!("no row for {id}"))
+}
+
+fn installed_with(parents: &[&str]) -> Disposition {
+    excluded_with(DefaultReason::InstalledWith {
+        parents: parents.iter().map(|p| format!("{p}.x86_64")).collect(),
+    })
+}
+
+/// A package explicit on every host is included, and the row says on how
+/// many hosts it is explicit (spec § 6.3).
+#[test]
+fn explicit_on_every_host_included() {
+    let host = || leaf_rpm(&["httpd", "apr"], &["httpd"], &[("httpd", &["apr"])]);
+    let fleet = rpm_fleet(&[("a", host()), ("b", host())]);
+    let httpd = package_row(&fleet, "httpd");
+    assert_eq!(httpd.disposition, Disposition::included());
+    let prevalence = httpd.aggregate.as_ref().expect("a fleet row");
+    assert_eq!((prevalence.count, prevalence.total), (2, 2));
+    assert_eq!(prevalence.explicit_on, Some(2));
+}
+
+/// The leaf-only merge is gone (acceptance case "The leaf-only merge"): a
+/// package on every host that is explicit on some keeps its row, by
+/// `name.arch`, excluded with `installed_with` and the leaves that pull it
+/// in, and shows both counts. The hosts that did not install it
+/// explicitly are named for the reason.
+#[test]
+fn explicit_on_some_row_exists() {
+    let fleet = rpm_fleet(&[
+        (
+            "a",
+            leaf_rpm(
+                &["httpd", "apr", "git"],
+                &["httpd", "git"],
+                &[("httpd", &["apr"]), ("git", &[])],
+            ),
+        ),
+        (
+            "b",
+            leaf_rpm(
+                &["httpd", "apr", "git"],
+                &["httpd"],
+                &[("httpd", &["apr", "git"])],
+            ),
+        ),
+    ]);
+    let git = package_row(&fleet, "git");
+    assert_eq!(git.disposition, installed_with(&["httpd"]));
+    let prevalence = git.aggregate.as_ref().expect("a fleet row");
+    assert_eq!((prevalence.count, prevalence.total), (2, 2), "on 2/2");
+    assert_eq!(prevalence.explicit_on, Some(1), "explicit on 1");
+    assert_eq!(
+        prevalence.reasons,
+        vec![reason_hosts(
+            DefaultReason::InstalledWith {
+                parents: vec!["httpd.x86_64".into()]
+            },
+            &["b"]
+        )]
+    );
+
+    let apr = package_row(&fleet, "apr");
+    assert_eq!(apr.disposition, installed_with(&["httpd"]));
+    assert_eq!(apr.aggregate.as_ref().unwrap().explicit_on, Some(0));
+    assert_eq!(
+        package_row(&fleet, "httpd").disposition,
+        Disposition::included()
+    );
+}
+
+/// A host whose scan has no leaf data records no explicit fact: the rule
+/// reads nothing from it, and its row contributes as the contributions
+/// table says (spec § 4.4).
+#[test]
+fn host_without_leaf_data_contributes_no_explicit_fact() {
+    let no_leaf_data = || RpmSection {
+        packages_added: vec![added("httpd"), added("apr")],
+        ..Default::default()
+    };
+    let fleet = rpm_fleet(&[
+        (
+            "a",
+            leaf_rpm(&["httpd", "apr"], &["httpd"], &[("httpd", &["apr"])]),
+        ),
+        ("b", no_leaf_data()),
+    ]);
+    let apr = package_row(&fleet, "apr");
+    assert_eq!(apr.disposition, installed_with(&["httpd"]));
+    let prevalence = apr.aggregate.as_ref().unwrap();
+    assert_eq!(prevalence.explicit_on, Some(0));
+    assert_eq!(prevalence.included_on, 1, "b contributes its include");
+    assert_eq!(
+        prevalence.reasons,
+        vec![reason_hosts(
+            DefaultReason::InstalledWith {
+                parents: vec!["httpd.x86_64".into()]
+            },
+            &["a"]
+        )],
+        "only the host with leaf data gave the reason"
+    );
+    assert_eq!(
+        package_row(&fleet, "httpd").disposition,
+        Disposition::included()
+    );
+
+    let fleet = rpm_fleet(&[("a", no_leaf_data()), ("b", no_leaf_data())]);
+    let apr = package_row(&fleet, "apr");
+    assert_eq!(apr.disposition, Disposition::included());
+    assert_eq!(
+        apr.aggregate.as_ref().unwrap().explicit_on,
+        None,
+        "no host recorded the fact"
+    );
+}
+
+/// What makes `rhcd.service` enabled on a host and `rhc` its owner.
+fn with_enabled_rhcd(mut rpm: RpmSection) -> (RpmSection, UnitSection) {
+    rpm.file_ownership
+        .push(inspectah_core::types::rpm::FileOwnershipEntry {
+            package_name: "rhc".into(),
+            paths: vec!["/usr/lib/systemd/system/rhcd.service".into()],
+        });
+    let units = UnitSection {
+        inventory: vec![inspectah_core::types::units::UnitInventoryEntry {
+            unit: unit_name("rhcd.service"),
+            state: UnitState::Enabled,
+            preset: Some(PresetDefault::Disable),
+        }],
+        ..Default::default()
+    };
+    (rpm, units)
+}
+
+fn rpm_and_units_fleet(named: &[(&str, (RpmSection, UnitSection))]) -> InspectionSnapshot {
+    rows_fleet(named, |s, (rpm, units)| {
+        s.rpm = Some(rpm);
+        s.units = Some(units);
+    })
+}
+
+/// A package that owns a unit enabled on the source hosts is carried by
+/// default although it is explicit on no host (spec § 6.3, § 4.6 step 7);
+/// without the unit it is an auto package nothing pulls in.
+#[test]
+fn unit_owner_carried() {
+    let host = || with_enabled_rhcd(leaf_rpm(&["httpd", "rhc"], &["httpd"], &[("httpd", &[])]));
+    let fleet = rpm_and_units_fleet(&[("a", host()), ("b", host())]);
+    assert_eq!(
+        package_row(&fleet, "rhc").disposition,
+        Disposition::included()
+    );
+
+    let no_unit = || leaf_rpm(&["httpd", "rhc"], &["httpd"], &[("httpd", &[])]);
+    let fleet = rpm_fleet(&[("a", no_unit()), ("b", no_unit())]);
+    assert_eq!(
+        package_row(&fleet, "rhc").disposition,
+        excluded_with(DefaultReason::NotNeeded)
+    );
+}
+
+/// A unit owner the image cannot install as it stands, here one whose
+/// recorded closure needs a package no repo serves, is excluded with
+/// `unit_owner_held` and its hold (spec § 4.5, § 6.3).
+#[test]
+fn held_owner_unit_owner_held() {
+    use inspectah_core::defaults::reasons::OwnerHold;
+    let host = || {
+        let mut rpm = leaf_rpm(
+            &["httpd", "rhc", "vendor-lib"],
+            &["httpd"],
+            &[("httpd", &[])],
+        );
+        for pkg in &mut rpm.packages_added {
+            if pkg.name == "vendor-lib" {
+                pkg.source_repo = String::new();
+            }
+        }
+        rpm.dep_closures = Some(
+            [
+                ("httpd.x86_64".to_string(), Vec::new()),
+                ("rhc.x86_64".to_string(), vec!["vendor-lib.x86_64".into()]),
+                ("vendor-lib.x86_64".to_string(), Vec::new()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        with_enabled_rhcd(rpm)
+    };
+    let fleet = rpm_and_units_fleet(&[("a", host()), ("b", host())]);
+    assert_eq!(
+        package_row(&fleet, "rhc").disposition,
+        excluded_with(DefaultReason::UnitOwnerHeld {
+            hold: OwnerHold::NoRepo
+        })
+    );
+}
+
+/// Excluding a parent leaves its dependency's row as it was: the intent
+/// cascade is not taken (spec § 6.3, § 13). Here every host's operator
+/// excluded `httpd` in refine.
+#[test]
+fn excluding_parent_leaves_row_unchanged() {
+    let host = |httpd: Disposition| {
+        let mut rpm = leaf_rpm(&["httpd", "apr"], &["httpd"], &[("httpd", &["apr"])]);
+        rpm.packages_added[0].disposition = httpd;
+        rpm
+    };
+    let untouched = rpm_fleet(&[
+        ("a", host(Disposition::included())),
+        ("b", host(Disposition::included())),
+    ]);
+    let edited = Disposition::Decided {
+        include: false,
+        reason: None,
+        edited: true,
+    };
+    let parent_excluded = rpm_fleet(&[("a", host(edited.clone())), ("b", host(edited))]);
+    assert!(
+        !package_row(&parent_excluded, "httpd")
+            .disposition
+            .is_included()
+    );
+    assert_eq!(
+        package_row(&parent_excluded, "apr").disposition,
+        package_row(&untouched, "apr").disposition,
+    );
+    assert_eq!(
+        package_row(&parent_excluded, "apr").disposition,
+        installed_with(&["httpd"])
+    );
+}
+
+/// Review focus 2: `redhat.repo` whose content differs on every host, as
+/// its per-host certificate paths can make it, loses the per-host content
+/// vote. The packages it serves keep their install route: they install by
+/// name, are not demoted, and do not fall to `unknown_provenance`.
+#[test]
+fn per_host_repo_file_keeps_its_packages_routes() {
+    use inspectah_core::defaults::reasons::RepoOwnershipCause;
+    use inspectah_core::types::repo::{RepoAttribution, RepoId};
+    use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
+    const REDHAT_REPO: &str = "/etc/yum.repos.d/redhat.repo";
+    const SECTION: &str = "rhel-9-for-x86_64-baseos-rpms";
+    let host = |name: &str| RpmSection {
+        packages_added: vec![PackageEntry {
+            source_repo: SECTION.into(),
+            repo_attribution: RepoAttribution::Exact {
+                id: RepoId::new(SECTION),
+            },
+            ..package("tmux", Disposition::included())
+        }],
+        repo_files: vec![RepoFile {
+            path: REDHAT_REPO.into(),
+            content: format!(
+                "[{SECTION}]\nname=BaseOS\nenabled=1\n\
+                 baseurl=https://cdn.redhat.com/content/dist/rhel9/9/x86_64/baseos/os\n\
+                 sslclientcert=/etc/pki/entitlement/{name}.pem\n"
+            ),
+            is_default_repo: true,
+            // As the scan leaves a default repo file: the base image's to
+            // provide, never copied.
+            disposition: excluded_with(DefaultReason::RepoOwnership {
+                cause: RepoOwnershipCause::DefaultRepo,
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let fleet = rpm_fleet(&[("a", host("a")), ("b", host("b")), ("c", host("c"))]);
+    let rpm = fleet.rpm.as_ref().unwrap();
+    assert_eq!(
+        rpm.repo_files.len(),
+        3,
+        "one variant per host: {:?}",
+        rpm.repo_files
+    );
+    assert_eq!(rpm.selected_repo_files().count(), 1);
+
+    let tmux = package_row(&fleet, "tmux");
+    assert_eq!(tmux.disposition, Disposition::included());
+    let repos = InstallRepos::of(&fleet, &Default::default());
+    assert!(
+        matches!(route_for(rpm, &repos, tmux), PackageRoute::ByName),
+        "tmux keeps its route"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    inspectah_pipeline::render::render_all(
+        &fleet,
+        &inspectah_core::traits::renderer::RenderContext { target: None },
+        dir.path(),
+    )
+    .expect("the fleet renders");
+    let containerfile =
+        std::fs::read_to_string(dir.path().join("Containerfile")).expect("a Containerfile");
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l.trim().trim_end_matches('\\').trim() == "tmux"),
+        "tmux is on the install line:\n{containerfile}"
+    );
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| l.starts_with('#') && l.contains("tmux")),
+        "no FIXME, TODO or manual step names tmux:\n{containerfile}"
     );
 }

@@ -25,8 +25,7 @@
 //! (the collector's unavailable or degraded state), `leaf_dep_tree` is
 //! not a JSON object, the tree is an empty object while `auto_packages`
 //! is not empty (reading that as "no leaf needs anything" would put every
-//! auto package in the class), or the snapshot is an aggregate, whose
-//! `packages_added` is leaf-only.
+//! auto package in the class).
 //!
 //! **Unit owners are carried by default.** An auto package that owns a
 //! unit enabled on the source host is in [`default_carried_unit_owners`],
@@ -54,11 +53,16 @@
 //! Each of the four kinds, once excluded (by the default or by an
 //! operator), is listed as not carried.
 //!
-//! **A fleet keeps only leaves.** The aggregate merge drops every package
-//! that is not a leaf on every host, so the fleet export cannot carry an
-//! auto package at all. [`fleet_not_carried_packages`] names the ones it
-//! drops that own a unit enabled on any host, so the fleet export gives
-//! the same notice, block and table as a single host.
+//! **A fleet is classed the same way.** The aggregate merge keeps every
+//! package's row and records the fleet's own leaves and auto packages: a
+//! package is a fleet leaf when it is explicit on every host with leaf
+//! data that has it, and auto otherwise. A unit counts as enabled when any
+//! host had it enabled (`units.enabled_on_any_host`). The fleet export
+//! and refine's view of a fleet list and notice what a single host's do.
+//! Refine clears an aggregate's `leaf_packages` when it opens one, until
+//! its fleet default passes go, so an aggregate's class is read from
+//! `auto_packages` alone, which the merge writes as the complement of the
+//! leaves.
 //!
 //! **Defaults and presence count different roots.** The class, and so
 //! the scan's default exclusion, counts the closures of the installed
@@ -137,8 +141,8 @@ pub enum AutoCarriage {
 /// Classify every `packages_added` entry, keyed by `name.arch`.
 ///
 /// `None` when the snapshot cannot support the judgement (see the module
-/// documentation's fallback). Takes the whole snapshot so the aggregate
-/// guard lives here and nowhere else.
+/// documentation's fallback). An aggregate needs no `leaf_packages`: its
+/// `auto_packages` already leaves its leaves out.
 ///
 /// An upload counts only when `uploads`, the uploads this export proved,
 /// holds it ([`PackageRoute::Upload`]); the scan and the fleet merge pass
@@ -149,16 +153,15 @@ pub fn classify_auto_carriage(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> Option<HashMap<String, AutoCarriage>> {
-    if snap.aggregate_meta.is_some() {
-        return None;
-    }
     let rpm = snap.rpm.as_ref()?;
-    let leaves: HashSet<&str> = rpm
-        .leaf_packages
-        .as_ref()?
-        .iter()
-        .map(String::as_str)
-        .collect();
+    // Refine clears an aggregate's leaf list when it opens one, until its
+    // fleet default passes are removed; the merge's `auto_packages` holds
+    // no fleet leaf, so the class needs no list of them.
+    let leaves: HashSet<&str> = match rpm.leaf_packages.as_ref() {
+        Some(leaves) => leaves.iter().map(String::as_str).collect(),
+        None if snap.aggregate_meta.is_some() => HashSet::new(),
+        None => return None,
+    };
     let auto: HashSet<&str> = rpm
         .auto_packages
         .as_ref()?
@@ -233,17 +236,14 @@ impl<'a> ExistingHandling<'a> {
 }
 
 /// An excluded [`AutoCarriage::Unneeded`], [`AutoCarriage::UnitOwner`] or
-/// [`AutoCarriage::HeldOwner`] package, or a package a fleet drops
-/// ([`fleet_not_carried_packages`]), as every surface shows it.
+/// [`AutoCarriage::HeldOwner`] package, as every surface shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotCarriedPackage {
     /// Package name.
     pub name: String,
-    /// Package architecture. Empty for a fleet entry: the merge that
-    /// drops the package keeps no record of it but its name.
+    /// Package architecture.
     pub arch: String,
-    /// Repository the package was installed from. Empty for a fleet entry,
-    /// as `arch` is.
+    /// Repository the package was installed from.
     pub source_repo: String,
     /// Enabled units this package owns (`enabled_units_by_owner`).
     pub enabled_units: Vec<String>,
@@ -296,14 +296,14 @@ pub fn hold_reason(hold: OwnerHold) -> &'static str {
 /// Directory holding the vendor unit files packages ship.
 pub(crate) const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 
-/// The single-host list: the excluded [`AutoCarriage::Unneeded`] and
+/// The not-carried list, for a single host and a fleet alike: the excluded [`AutoCarriage::Unneeded`] and
 /// [`AutoCarriage::UnitOwner`] packages that nothing the export installs
 /// may pull in ([`possibly_pulled_in_by_included`]), in display order: a
 /// package is listed only when it is certainly not carried. An auto
 /// package an operator included by hand brings its dependencies, so they
 /// are not listed although the class still holds them. Refine's view
-/// rows and the unit plan read this list; the export's block, table and
-/// notice read [`export_not_carried_packages`], which adds the fleet case.
+/// rows, the unit plan and the export's block, table and notice all read
+/// this list.
 ///
 /// Packages owning an enabled unit come first, then the rest; each part
 /// is sorted by name, then arch. Empty under the [`classify_auto_carriage`]
@@ -393,8 +393,9 @@ fn sort_for_display(list: &mut [NotCarriedPackage]) {
 /// whether something the export installs pulls the package in, so
 /// excluding the leaf that does never takes the owner out with it, and it
 /// does not depend on the tree fallback, which decides only whether other
-/// auto packages can safely be left out. Empty for an aggregate, or when
-/// the collector had no leaf data.
+/// auto packages can safely be left out. Empty when the snapshot has no
+/// leaf list: the collector had no leaf data, or refine opened an
+/// aggregate and cleared it.
 ///
 /// Refine includes one by default and shows it in its package list; the
 /// Containerfile names an included one that no installed leaf pulls in on
@@ -445,15 +446,13 @@ pub fn named_unit_owners(
 /// Every auto package that owns a unit enabled on the source host, by
 /// `name.arch` id, with the [`owner_hold`] that keeps it from being
 /// carried by default, if any: an auto package, not a leaf, outside the
-/// existing handling, that owns an enabled unit. Empty for an aggregate,
-/// or when the collector had no leaf data.
+/// existing handling, that owns an enabled unit: on any host, for an
+/// aggregate. Empty when the snapshot has no leaf list
+/// ([`default_carried_unit_owners`]).
 pub(crate) fn unit_owner_holds(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> HashMap<String, Option<OwnerHold>> {
-    if snap.aggregate_meta.is_some() {
-        return HashMap::new();
-    }
     let Some(rpm) = snap.rpm.as_ref() else {
         return HashMap::new();
     };
@@ -653,20 +652,18 @@ pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &Opera
     }
 }
 
-/// Which packages a fleet merge provably left out of the image, by name.
+/// Which packages no fleet host added and the baseline does not name, by
+/// name, and that nothing the fleet export installs may pull in.
 ///
-/// The aggregate merge keeps in `packages_added` only packages that are a
-/// leaf on every host (or, for one not on every host, a leaf where it is),
-/// and drops the rest. A package is dropped when it is in neither
-/// `baseline_package_names` nor `packages_added`, by name, and nothing the
-/// fleet export installs may pull it in, as the kept packages' closures
-/// and alternatives joined across every host with leaf data say
-/// ([`possibly_pulled_in_by_included`]): a partial package the operator
-/// includes counts as a universal leaf does, and a provider dnf may pick
-/// among several is not called dropped. Without a baseline a base-image package cannot be told from a
-/// dropped one, with no host of leaf authority the merge drops nothing,
-/// and with a package the export installs that has no recorded closure
-/// what it pulls in is unknown, so none of them proves anything.
+/// The aggregate merge keeps a row for every package any host added, so
+/// a package is absent when it is in neither `baseline_package_names` nor
+/// `packages_added`, by name, and nothing the fleet export installs may
+/// pull it in, as the packages' closures and alternatives joined across
+/// every host with leaf data say ([`possibly_pulled_in_by_included`]): a
+/// provider dnf may pick among several is not called absent. Without a
+/// baseline a base-image package cannot be told from an absent one, and
+/// with a package the export installs that has no recorded closure what
+/// it pulls in is unknown, so neither proves anything.
 pub(crate) struct FleetDrops<'a> {
     kept: HashSet<&'a str>,
     pulled_in: HashSet<String>,
@@ -683,14 +680,7 @@ impl<'a> FleetDrops<'a> {
     pub(crate) fn of(snap: &'a InspectionSnapshot, uploads: &VerifiedUploads) -> Option<Self> {
         snap.aggregate_meta.as_ref()?;
         let rpm = snap.rpm.as_ref()?;
-        // `leaf_authority_hosts`, not `leaf_packages`: refine clears an
-        // aggregate's leaf list when it opens one, and the count says the
-        // same thing, that the merge had leaf data and filtered by it.
-        let merge_filtered = rpm.leaf_authority_hosts.is_some_and(|hosts| hosts > 0);
-        let baseline = rpm
-            .baseline_package_names
-            .as_ref()
-            .filter(|_| merge_filtered)?;
+        let baseline = rpm.baseline_package_names.as_ref()?;
         let repos = InstallRepos::of(snap, uploads);
         if !every_installed_package_has_a_closure(rpm, &repos) {
             return None;
@@ -707,56 +697,9 @@ impl<'a> FleetDrops<'a> {
         Some(Self { kept, pulled_in })
     }
 
-    /// Whether the merge left the package named `name` out of the image.
+    /// Whether the package named `name` is absent from the fleet image.
     pub(crate) fn dropped(&self, name: &str) -> bool {
         !self.kept.contains(name) && !self.pulled_in.contains(name)
-    }
-}
-
-/// The packages a fleet export drops ([`FleetDrops`]) that own a unit
-/// enabled on any of its hosts, in display order; empty for a single host
-/// and for an aggregate that cannot prove a package absent.
-///
-/// A unit counts when the merged inventory has it enabled or any host did
-/// (`units.enabled_on_any_host`): the inventory keeps the state most hosts
-/// have, which a hostname order can tip. The merge keeps only the name, so
-/// `arch` and `source_repo` are empty.
-///
-/// `uploads` are the uploads this export proved ([`FleetDrops::of`]).
-pub fn fleet_not_carried_packages(
-    snap: &InspectionSnapshot,
-    uploads: &VerifiedUploads,
-) -> Vec<NotCarriedPackage> {
-    let Some(drops) = FleetDrops::of(snap, uploads) else {
-        return Vec::new();
-    };
-    let mut list: Vec<NotCarriedPackage> = enabled_units_by_owner(snap)
-        .into_iter()
-        .filter(|(owner, _)| drops.dropped(owner))
-        .map(|(owner, units)| NotCarriedPackage {
-            name: owner.to_string(),
-            arch: String::new(),
-            source_repo: String::new(),
-            enabled_units: units.into_iter().map(str::to_string).collect(),
-            hold: None,
-            arch_qualified: false,
-        })
-        .collect();
-    sort_for_display(&mut list);
-    list
-}
-
-/// What the export lists as not carried: the `# Not carried` block, the
-/// audit table and the notice. [`fleet_not_carried_packages`] for an
-/// aggregate, [`not_carried_packages`] otherwise.
-pub fn export_not_carried_packages(
-    snap: &InspectionSnapshot,
-    uploads: &VerifiedUploads,
-) -> Vec<NotCarriedPackage> {
-    if snap.aggregate_meta.is_some() {
-        fleet_not_carried_packages(snap, uploads)
-    } else {
-        not_carried_packages(snap, uploads)
     }
 }
 
@@ -894,15 +837,15 @@ fn not_carried_notice_for_owners(owners: &[(String, Option<OwnerHold>)]) -> Opti
 /// packages that own a unit enabled on the source host, or `None` when
 /// it leaves out none.
 ///
-/// The owners are the [`export_not_carried_packages`] entries with
-/// enabled units, so the notice names the same packages, in the same
+/// The owners are the [`not_carried_packages`] entries with enabled
+/// units, so the notice names the same packages, in the same
 /// order, as the `# Not carried` block and the audit table rendered from
 /// `snap`, for a single host and a fleet alike.
 pub fn not_carried_notice(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> Option<ExportWarning> {
-    not_carried_notice_for(&export_not_carried_packages(snap, uploads))
+    not_carried_notice_for(&not_carried_packages(snap, uploads))
 }
 
 /// [`not_carried_notice`] for a list [`not_carried_packages`] already
@@ -1100,16 +1043,6 @@ mod tests {
             }),
             ("leaf_dep_tree is empty with auto packages", |snap| {
                 snap.rpm.as_mut().expect("rpm section").leaf_dep_tree = serde_json::json!({});
-            }),
-            ("an aggregate snapshot", |snap| {
-                snap.aggregate_meta = Some(AggregateSnapshotMeta {
-                    label: "fleet".into(),
-                    host_count: 2,
-                    hostnames: vec!["a".into(), "b".into()],
-                    merged_at: "2026-11-09T00:00:00Z".into(),
-                    baseline_provisional: false,
-                    section_host_counts: Default::default(),
-                });
             }),
         ]
     }
@@ -1617,13 +1550,13 @@ mod tests {
         );
     }
 
-    /// A merged fleet: `httpd` is the one leaf every host has, and it
-    /// pulls in `apr`; `app`, which needs `firewalld`, is kept from the
-    /// hosts that have it and left out. Every other package the hosts had
-    /// is gone from `packages_added`, as the merge leaves it. Enabled units
-    /// are owned by a base-image package (`openssh-server`), a kept leaf
-    /// (`httpd`), the pulled-in `apr`, and two dropped packages
-    /// (`firewalld`, `cronie`).
+    /// A merged fleet: every package any host added keeps its row. `httpd`
+    /// is a leaf on every host and pulls in `apr`; `app`, a leaf on the
+    /// hosts that have it, needs `firewalld` and is excluded as not on
+    /// every host. `apr`, `firewalld` and `cronie` are auto packages the
+    /// fleet excludes. Enabled units are owned by a base-image package
+    /// (`openssh-server`), the leaf `httpd`, the pulled-in `apr`, and the
+    /// two excluded owners (`firewalld`, `cronie`).
     fn fleet() -> InspectionSnapshot {
         let enabled = |unit: &str| UnitInventoryEntry {
             unit: unit.to_owned().try_into().expect("valid unit name"),
@@ -1634,6 +1567,7 @@ mod tests {
             package_name: package.into(),
             paths: vec![vendor_unit(unit)],
         };
+        let ids = |names: &[&str]| names.iter().map(|n| format!("{n}.x86_64")).collect();
         InspectionSnapshot {
             aggregate_meta: Some(AggregateSnapshotMeta {
                 label: "fleet".into(),
@@ -1644,13 +1578,26 @@ mod tests {
                 section_host_counts: Default::default(),
             }),
             rpm: Some(RpmSection {
-                packages_added: vec![pkg("httpd", "x86_64", true), pkg("app", "x86_64", false)],
-                leaf_packages: Some(vec!["httpd.x86_64".into()]),
-                leaf_dep_tree: serde_json::json!({ "httpd.x86_64": ["apr.x86_64"] }),
+                packages_added: vec![
+                    pkg("httpd", "x86_64", true),
+                    pkg("app", "x86_64", false),
+                    pkg("apr", "x86_64", false),
+                    pkg("firewalld", "x86_64", false),
+                    pkg("cronie", "x86_64", false),
+                ],
+                leaf_packages: Some(ids(&["app", "httpd"])),
+                auto_packages: Some(ids(&["apr", "cronie", "firewalld"])),
+                leaf_dep_tree: serde_json::json!({
+                    "httpd.x86_64": ["apr.x86_64"],
+                    "app.x86_64": ["firewalld.x86_64"],
+                }),
                 dep_closures: Some(
                     [
                         ("httpd.x86_64", vec!["apr.x86_64".to_string()]),
                         ("app.x86_64", vec!["firewalld.x86_64".to_string()]),
+                        ("apr.x86_64", vec![]),
+                        ("firewalld.x86_64", vec![]),
+                        ("cronie.x86_64", vec![]),
                     ]
                     .into_iter()
                     .map(|(id, deps)| (id.to_string(), deps))
@@ -1691,17 +1638,20 @@ mod tests {
         }
     }
 
-    /// The fleet export names exactly the dropped unit owners, in the
-    /// notice as in the export list; a single host and a fleet that cannot
-    /// tell base packages from dropped ones name none.
+    /// A fleet lists the excluded unit owners nothing it installs may pull
+    /// in, as a single host does, in the list and in the notice. `apr` is
+    /// excluded too, but the included `httpd` installs it. Refine opens an
+    /// aggregate with its leaf list cleared, and the list is the same.
     #[test]
-    fn a_fleet_names_the_unit_owners_its_merge_drops() {
+    fn a_fleet_lists_its_excluded_unit_owners() {
+        let names = |snap: &InspectionSnapshot| -> Vec<String> {
+            not_carried_packages(snap, &Default::default())
+                .iter()
+                .map(NotCarriedPackage::display_name)
+                .collect()
+        };
         let snap = fleet();
-        let listed: Vec<String> = export_not_carried_packages(&snap, &Default::default())
-            .iter()
-            .map(NotCarriedPackage::display_name)
-            .collect();
-        assert_eq!(listed, ["cronie", "firewalld"]);
+        assert_eq!(names(&snap), ["cronie", "firewalld"]);
         assert_eq!(
             not_carried_notice(&snap, &Default::default())
                 .expect("a fleet notice")
@@ -1710,41 +1660,31 @@ mod tests {
              cronie, firewalld. See the Not carried table in audit-report.md \
              and the # Not carried block in the Containerfile."
         );
-        assert!(
-            not_carried_packages(&snap, &Default::default()).is_empty(),
-            "refine's view rows stay single-host: a fleet row has no entry to include"
+
+        let mut cleared = fleet();
+        cleared.rpm.as_mut().expect("rpm section").leaf_packages = None;
+        assert_eq!(
+            names(&cleared),
+            ["cronie", "firewalld"],
+            "leaf list cleared"
         );
-
-        let mut no_baseline = fleet();
-        no_baseline
-            .rpm
-            .as_mut()
-            .expect("rpm section")
-            .baseline_package_names = None;
-        assert!(fleet_not_carried_packages(&no_baseline, &Default::default()).is_empty());
-
-        let mut no_authority = fleet();
-        no_authority
-            .rpm
-            .as_mut()
-            .expect("rpm section")
-            .leaf_authority_hosts = Some(0);
-        assert!(fleet_not_carried_packages(&no_authority, &Default::default()).is_empty());
 
         let mut single = fleet();
         single.aggregate_meta = None;
-        assert!(fleet_not_carried_packages(&single, &Default::default()).is_empty());
+        single.rpm.as_mut().expect("rpm section").leaf_packages = None;
+        assert!(
+            names(&single).is_empty(),
+            "a single host with no leaf list cannot be classed"
+        );
     }
 
-    /// `app`, a package only some hosts have, is kept but left out, so
-    /// what it needs is not installed. Included, it installs `firewalld`,
-    /// which then is not named, nor when it is only one provider `app` may
-    /// install. An installed package with no recorded closure could
-    /// install anything, so the fleet names nothing.
+    /// `app`, a package only some hosts have, is excluded, so what it needs
+    /// is not installed. Included, it installs `firewalld`, which then is
+    /// not listed, nor when it is only one provider `app` may install.
     #[test]
     fn a_fleet_counts_every_package_its_export_installs() {
         let names = |snap: &InspectionSnapshot| -> Vec<String> {
-            export_not_carried_packages(snap, &Default::default())
+            not_carried_packages(snap, &Default::default())
                 .iter()
                 .map(NotCarriedPackage::display_name)
                 .collect()
@@ -1755,7 +1695,7 @@ mod tests {
                 .packages_added
                 .iter_mut()
                 .find(|p| p.name == "app")
-                .expect("app is kept");
+                .expect("app has a row");
             app.disposition = Disposition::included();
         };
 
@@ -1764,7 +1704,7 @@ mod tests {
         assert_eq!(names(&included), ["cronie"]);
 
         // `firewalld` as one of several providers `app` may install: dnf
-        // may pick it, so it is not called dropped either.
+        // may pick it, so it is not listed either.
         let mut alternative = fleet();
         include_app(&mut alternative);
         let rpm = alternative.rpm.as_mut().expect("rpm section");
@@ -1776,40 +1716,6 @@ mod tests {
             .expect("app's closure");
         rpm.dep_alternatives = Some([("app.x86_64".to_string(), firewalld)].into());
         assert_eq!(names(&alternative), ["cronie"]);
-
-        let mut no_closure = fleet();
-        include_app(&mut no_closure);
-        no_closure
-            .rpm
-            .as_mut()
-            .and_then(|rpm| rpm.dep_closures.as_mut())
-            .expect("closures")
-            .remove("app.x86_64");
-        assert!(names(&no_closure).is_empty(), "{:?}", names(&no_closure));
-
-        let mut excluded_without_closure = fleet();
-        excluded_without_closure
-            .rpm
-            .as_mut()
-            .and_then(|rpm| rpm.dep_closures.as_mut())
-            .expect("closures")
-            .remove("app.x86_64");
-        assert_eq!(
-            names(&excluded_without_closure),
-            ["cronie", "firewalld"],
-            "a package the export leaves out needs no closure"
-        );
-
-        let mut leaf_tree_only = fleet();
-        leaf_tree_only
-            .rpm
-            .as_mut()
-            .expect("rpm section")
-            .dep_closures = None;
-        assert!(
-            names(&leaf_tree_only).is_empty(),
-            "the leaf tree leaves out user-installed dependencies"
-        );
     }
 
     /// The not-carried notice: absent with no unit owners, singular for

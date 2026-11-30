@@ -6,7 +6,7 @@
 //! by value and is the one conversion to an [`InspectionSnapshot`] (spec
 //! § 4.2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::types::aggregate::RepoSourceEntry;
 use crate::types::completeness::Completeness;
@@ -29,6 +29,7 @@ use crate::types::warnings::Warning;
 use std::collections::HashMap;
 
 use super::merge::{AggregateMergeable, ClassPaths, fcontext_rule_key};
+use crate::defaults::leaves::{LeafFacts, leaf_facts};
 use crate::defaults::reasons::DefaultReason;
 use crate::snapshot::InspectionSnapshot;
 use crate::types::Disposition;
@@ -538,19 +539,44 @@ pub fn visit_rows_mut(snapshot: &mut InspectionSnapshot, visitor: &mut impl RowV
 struct Recorder<'a> {
     host: &'a str,
     class: &'a ClassPaths,
+    /// The host's leaf facts; `None` when its scan has no leaf data.
+    leaves: Option<LeafFacts<'a>>,
     contributions: BTreeMap<ItemKey, Vec<HostContribution>>,
 }
 
 impl Recorder<'_> {
     fn record(&mut self, item: ItemKey, disposition: &Disposition) {
+        let contribution = self.contribution(&item, disposition);
         let hosts = self.contributions.entry(item).or_default();
         if hosts.last().is_some_and(|c| c.host == self.host) {
             return;
         }
         hosts.push(HostContribution {
             host: self.host.to_string(),
-            contribution: Contribution::of(disposition),
+            contribution,
         });
+    }
+
+    /// What the host's row contributes (spec § 4.4). A package that is not
+    /// explicit on a host with leaf data contributes "excluded,
+    /// `installed_with`" in place of an include, read from the fact the
+    /// host recorded, not from its own `installed_with` exclusion. An
+    /// edit, a final row, an informational row and a host-fact exclusion
+    /// come first, as the contributions table orders them.
+    fn contribution(&self, item: &ItemKey, disposition: &Disposition) -> Contribution {
+        let contribution = Contribution::of(disposition);
+        match (&self.leaves, &contribution) {
+            (Some(leaves), Contribution::Included)
+                if item.kind == RowKind::Package && !leaves.is_explicit(&item.key) =>
+            {
+                Contribution::Excluded {
+                    reason: DefaultReason::InstalledWith {
+                        parents: leaves.parents_of(&item.key),
+                    },
+                }
+            }
+            _ => contribution,
+        }
     }
 
     /// The rows merged outside the generic engine: the default target,
@@ -612,13 +638,45 @@ pub(super) fn record_contributions(
         let mut recorder = Recorder {
             host: name,
             class,
+            leaves: host.rpm.as_ref().and_then(leaf_facts),
             contributions,
         };
         visit_rows(host, &mut recorder);
         recorder.record_own_mergers(host);
         contributions = recorder.contributions;
     }
+    join_installed_with_parents(&mut contributions);
     contributions
+}
+
+/// Gives every host's `installed_with` contribution to a package the
+/// leaves that pull it in on any host, sorted, so the hosts give one
+/// reason and the fleet row names every parent (spec § 6.3: "installed
+/// with P").
+fn join_installed_with_parents(contributions: &mut BTreeMap<ItemKey, Vec<HostContribution>>) {
+    fn installed_with(c: &mut HostContribution) -> Option<&mut Vec<String>> {
+        match &mut c.contribution {
+            Contribution::Excluded {
+                reason: DefaultReason::InstalledWith { parents },
+            } => Some(parents),
+            _ => None,
+        }
+    }
+    for (item, hosts) in contributions.iter_mut() {
+        if item.kind != RowKind::Package {
+            continue;
+        }
+        let joined: Vec<String> = hosts
+            .iter_mut()
+            .filter_map(installed_with)
+            .flat_map(|parents| parents.iter().cloned())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        for parents in hosts.iter_mut().filter_map(installed_with) {
+            parents.clone_from(&joined);
+        }
+    }
 }
 
 /// Writes an item's tallies (spec § 4.4, § 6.13): included-on, edited-on,

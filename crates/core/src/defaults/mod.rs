@@ -5,6 +5,8 @@
 //! the operator's edits on top and never recomputes a default here. The
 //! machine-state class's table is in [`crate::machine_state`].
 //!
+//! - [`leaves`]: which added packages a scan records as explicit, read by
+//!   the `installed_with` rule on one host and in a fleet.
 //! - [`ownership`]: the ownership default.
 //! - [`tables`]: the unit name lists the rules read.
 //! - [`rules`]: one rule per row of the single-host defaults table, each a
@@ -15,6 +17,7 @@
 //!   and why a row is locked ([`reasons::LockReason`]), as typed data whose
 //!   sentences live in the catalog, never in the snapshot.
 
+pub mod leaves;
 pub mod ownership;
 pub mod reasons;
 pub mod rules;

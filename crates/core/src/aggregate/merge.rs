@@ -1645,6 +1645,7 @@ where
 // Section adapters
 // ===========================================================================
 
+use crate::defaults::leaves::{LeafFacts, leaf_facts};
 use crate::types::config::ConfigSection;
 use crate::types::containers::ContainerSection;
 use crate::types::kernelboot::KernelBootSection;
@@ -1839,97 +1840,97 @@ pub fn merge_rpm_sections(
         result
     };
 
-    // --- Leaf intersection across authoritative hosts ---
-    // An authoritative host has leaf_packages: Some(_).
-    // Hosts with leaf_packages: None (degraded) are skipped entirely.
-    let authoritative_indices: Vec<usize> = sections
+    // --- Explicit facts (spec § 4.4, § 6.3) ---
+    // A host with leaf data (`leaf_packages` present) records, for each
+    // package it has, whether it is explicit there. A host without records
+    // nothing and is left out of every count below.
+    let leaf_hosts: Vec<(HashSet<String>, LeafFacts<'_>)> = sections
         .iter()
-        .enumerate()
-        .filter(|(_, s)| s.as_ref().and_then(|s| s.leaf_packages.as_ref()).is_some())
-        .map(|(i, _)| i)
+        .flatten()
+        .filter_map(|section| {
+            let facts = leaf_facts(section)?;
+            let added = section
+                .packages_added
+                .iter()
+                .map(|p| p.identity_key().into_owned())
+                .collect();
+            Some((added, facts))
+        })
         .collect();
-
-    let leaf_authority_hosts = Some(authoritative_indices.len() as u32);
+    let leaf_authority_hosts = Some(leaf_hosts.len() as u32);
     let leaf_total_hosts = Some(total_hosts as u32);
 
-    let (leaf_packages, leaf_union, auto_packages, leaf_dep_tree) =
-        if authoritative_indices.is_empty() {
-            // All hosts degraded — no leaf truth available.
-            (
-                None,
-                None,
-                None,
-                serde_json::Value::Object(serde_json::Map::new()),
-            )
+    // Every package keeps its row. Each records on how many hosts it is
+    // explicit, of the hosts with leaf data that have it; a package no
+    // such host has records nothing. It is a fleet leaf when it is
+    // explicit on every one of them, and an auto package otherwise.
+    let mut fleet_leaves: BTreeSet<String> = BTreeSet::new();
+    let mut fleet_auto: BTreeSet<String> = BTreeSet::new();
+    for pkg in &mut packages_added {
+        let id = pkg.identity_key().into_owned();
+        let holders = leaf_hosts
+            .iter()
+            .filter(|(added, _)| added.contains(&id))
+            .count();
+        let explicit = leaf_hosts
+            .iter()
+            .filter(|(added, facts)| added.contains(&id) && facts.is_explicit(&id))
+            .count();
+        if holders > 0
+            && let Some(prevalence) = pkg.aggregate.as_mut()
+        {
+            prevalence.explicit_on = Some(u32::try_from(explicit).unwrap_or(u32::MAX));
+        }
+        if explicit < holders {
+            fleet_auto.insert(id);
         } else {
-            // Compute intersection AND union of authoritative hosts' leaf sets.
-            // Intersection: packages that are leaves on ALL authoritative hosts
-            //   → used to filter universal packages (keeps only true leaves).
-            // Union: packages that are a leaf on ANY authoritative host
-            //   → used to filter partial-prevalence packages (a package present
-            //     on 2 of 3 hosts can't be in the intersection because host 3
-            //     doesn't have it, but it should survive if it's a leaf where
-            //     it exists).
-            let leaf_sets: Vec<HashSet<String>> = authoritative_indices
-                .iter()
-                .map(|&i| {
-                    sections[i]
-                        .as_ref()
-                        .unwrap()
-                        .leaf_packages
-                        .as_ref()
-                        .unwrap()
-                        .iter()
-                        .cloned()
-                        .collect()
-                })
-                .collect();
+            fleet_leaves.insert(id);
+        }
+    }
 
-            let mut intersection = leaf_sets[0].clone();
-            let mut union = leaf_sets[0].clone();
-            for set in &leaf_sets[1..] {
-                intersection.retain(|pkg| set.contains(pkg));
-                union.extend(set.iter().cloned());
-            }
-            let mut sorted_leaf: Vec<String> = intersection.into_iter().collect();
-            sorted_leaf.sort();
-
-            // Aggregate auto_packages: None (not independently meaningful).
-            let auto = None;
-
-            // Dep tree for the intersection leaves: each leaf's closures on
-            // every authoritative host, joined. One host's closure is not
-            // enough to say what installing the leaf installs: a host where
-            // a dependency is itself user-installed leaves it out, since the
-            // collector records auto dependencies only, and the merge then
-            // drops that dependency for not being a leaf everywhere.
-            let leaf_ids: HashSet<&str> = sorted_leaf.iter().map(|s| s.as_str()).collect();
-            let dep_tree = {
-                let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-                for &i in &authoritative_indices {
-                    let tree = &sections[i].as_ref().unwrap().leaf_dep_tree;
-                    for (leaf, deps) in tree.as_object().into_iter().flatten() {
-                        if !leaf_ids.contains(leaf.as_str()) {
-                            continue;
-                        }
-                        joined.entry(leaf.as_str()).or_default().extend(
-                            deps.as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(serde_json::Value::as_str),
-                        );
-                    }
+    let (leaf_packages, auto_packages, leaf_dep_tree) = if leaf_hosts.is_empty() {
+        // No host has leaf data: no leaf truth available.
+        (
+            None,
+            None,
+            serde_json::Value::Object(serde_json::Map::new()),
+        )
+    } else {
+        // Each fleet leaf's recorded dependencies, joined across every host
+        // where it is a tree key. One host's tree is not enough to say what
+        // installing the leaf installs: a host where a dependency is itself
+        // user-installed leaves it out, since the collector records auto
+        // dependencies only.
+        let mut joined: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for section in sections
+            .iter()
+            .flatten()
+            .filter(|s| s.leaf_packages.is_some())
+        {
+            for (leaf, deps) in section.leaf_dep_tree.as_object().into_iter().flatten() {
+                if !fleet_leaves.contains(leaf) {
+                    continue;
                 }
-                serde_json::Value::Object(
-                    joined
+                joined.entry(leaf.as_str()).or_default().extend(
+                    deps.as_array()
                         .into_iter()
-                        .map(|(leaf, deps)| (leaf.to_string(), serde_json::json!(deps)))
-                        .collect(),
-                )
-            };
-
-            (Some(sorted_leaf), Some(union), auto, dep_tree)
-        };
+                        .flatten()
+                        .filter_map(serde_json::Value::as_str),
+                );
+            }
+        }
+        let dep_tree = serde_json::Value::Object(
+            joined
+                .into_iter()
+                .map(|(leaf, deps)| (leaf.to_string(), serde_json::json!(deps)))
+                .collect(),
+        );
+        (
+            Some(fleet_leaves.into_iter().collect::<Vec<_>>()),
+            Some(fleet_auto.into_iter().collect::<Vec<_>>()),
+            dep_tree,
+        )
+    };
 
     let versionlock_command_output =
         first_host_option(&sections, hostnames, |s| &s.versionlock_command_output);
@@ -1964,55 +1965,28 @@ pub fn merge_rpm_sections(
         result
     };
 
-    // Filter packages_added to leaf-only when authoritative leaf data exists.
-    // This MUST happen before repo-conflict detection so that auto/transitive
-    // packages cannot appear in the repo_conflicts map.
-    //
-    // Two-tier filter:
-    //   - Universal packages (count >= total, i.e. present on all hosts):
-    //     keep only if in the leaf intersection (leaf on ALL authoritative
-    //     hosts). A universal package that is auto on some hosts is not a
-    //     user-intent package aggregate-wide.
-    //   - Partial packages (count < total, i.e. not on every host): keep
-    //     if in the leaf union (leaf on ANY authoritative host). These
-    //     can't appear in the intersection because hosts that don't have
-    //     them won't list them as leaves. Without the union check they
-    //     would be silently deleted from the output.
-    let packages_added = if let Some(ref leaf_set) = leaf_packages {
-        let leaf_intersection: HashSet<&str> = leaf_set.iter().map(|s| s.as_str()).collect();
-        let leaf_any: HashSet<&str> = leaf_union
-            .as_ref()
-            .map(|u| u.iter().map(|s| s.as_str()).collect())
-            .unwrap_or_default();
-        packages_added
-            .into_iter()
-            .filter(|pkg| {
-                let id = format!("{}.{}", pkg.name, pkg.arch);
-                let is_universal = pkg.aggregate.as_ref().is_some_and(|f| f.count >= f.total);
-                if is_universal {
-                    leaf_intersection.contains(id.as_str())
-                } else {
-                    leaf_any.contains(id.as_str())
-                }
-            })
-            .collect()
-    } else {
-        packages_added
-    };
-
-    // Closures for every package the merge kept, the partial ones
-    // included, from every authoritative host that has it. A kept package
-    // the operator includes installs its dependencies, so without its
-    // closure the fleet would read a dependency it drops as absent from an
-    // image that installs it. The closures keep a dependency a host also
-    // user-installed, which the leaf tree leaves out.
+    // Closures for every package, from every host with leaf data that has
+    // it. A package the fleet includes installs its dependencies, so
+    // without its closure the fleet would read a dependency it excludes
+    // as absent from an image that installs it. The closures keep a
+    // dependency a host also user-installed, which the leaf tree leaves
+    // out.
     //
     // What it certainly installs is what it certainly installs on every
     // such host: a host where another package, or the base image, also
     // provides the capability shows the image need not install it. What it
     // may install is everything either map records on any host, so an
     // absence claim still rests on all of it.
-    let (dep_closures, dep_alternatives) = if authoritative_indices.is_empty() {
+    //
+    // With no host recording closures (an older or hand-built snapshot)
+    // the fleet records none either, so a reader falls back to the leaf
+    // tree as on one host, rather than reading an empty map as "installs
+    // nothing".
+    let recorded_closures = sections
+        .iter()
+        .flatten()
+        .any(|s| s.leaf_packages.is_some() && s.dep_closures.is_some());
+    let (dep_closures, dep_alternatives) = if !recorded_closures {
         (None, None)
     } else {
         let kept: HashSet<String> = packages_added
@@ -2021,10 +1995,11 @@ pub fn merge_rpm_sections(
             .collect();
         let mut installs: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
         let mut may_install: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-        for &i in &authoritative_indices {
-            let Some(section) = sections[i].as_ref() else {
-                continue;
-            };
+        for section in sections
+            .iter()
+            .flatten()
+            .filter(|s| s.leaf_packages.is_some())
+        {
             let alternatives = section.dep_alternatives.as_ref();
             for (id, deps) in section.dep_closures.iter().flatten() {
                 if !kept.contains(id) {

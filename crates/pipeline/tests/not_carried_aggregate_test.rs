@@ -1,10 +1,11 @@
-//! The scan defaults never reach an aggregate.
+//! The scan's package context defaults never reach an aggregate.
 //!
-//! `decide_host` excludes the auto packages, one a leaf pulls in
-//! and ones nothing included needs, but the aggregate merge keeps only leaves in `packages_added`
-//! and normalizes every disposition, so a fleet merged from hosts with
-//! the defaults applied must match one merged from the same hosts
-//! without them.
+//! `decide_host` excludes the auto packages, one a leaf pulls in and ones
+//! nothing included needs, but a fleet reads each host's explicit fact,
+//! not its `installed_with` or `not_needed` exclusion (spec § 4.4), and
+//! runs the context rules again on the merged data. So a fleet merged
+//! from hosts with the defaults applied must match one merged from the
+//! same hosts without them.
 
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -92,6 +93,6 @@ fn aggregate_merge_is_the_same_with_or_without_scan_defaults() {
     assert_eq!(dispositions(&from_defaulted), dispositions(&from_raw));
     assert!(
         !dispositions(&from_raw).is_empty(),
-        "the merge keeps the leaves"
+        "the merge keeps every package"
     );
 }
