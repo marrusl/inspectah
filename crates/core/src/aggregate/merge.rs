@@ -1053,6 +1053,15 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
             winner_hosts.sort();
             winner_hosts.dedup();
             let payload_hosts = (winner_hosts != hosts).then_some(winner_hosts);
+            let other_payload_counts = payload_counts[1..]
+                .iter()
+                .map(|p| {
+                    let mut hosts = p.hosts.clone();
+                    hosts.sort();
+                    hosts.dedup();
+                    u32::try_from(hosts.len()).unwrap_or(u32::MAX)
+                })
+                .collect();
 
             let count = hosts.len() as i32;
             let mut representative = group[winner_idx].1.clone();
@@ -1061,6 +1070,7 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
                 total: total_hosts as i32,
                 hosts,
                 payload_hosts,
+                other_payload_counts,
                 ..Default::default()
             });
             result.push(representative);

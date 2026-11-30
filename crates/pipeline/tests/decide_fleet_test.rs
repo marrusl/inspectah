@@ -2159,3 +2159,50 @@ fn reason_table_repo_ownership() {
         assert_eq!(disposition(path), expected, "{path}");
     }
 }
+
+/// § 6.8: a kind with one payload and no picker reports a tie. Two hosts
+/// whose cron job at one path differs hold one payload each: the winner
+/// is tied 1/1 with the other payload, and the row shows that the
+/// payload differs.
+#[test]
+fn a_two_host_differing_cron_job_is_a_tie() {
+    use inspectah_core::aggregate::advisories::item_advisories;
+    use inspectah_core::aggregate::merge::AggregateMergeable;
+    let sched = |rpm_owned: bool| ScheduledTaskSection {
+        cron_jobs: vec![CronJob {
+            path: "etc/cron.d/backup".into(),
+            source: "cron.d".into(),
+            rpm_owned,
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let fleet = rows_fleet(&[("a", sched(false)), ("b", sched(true))], |s, t| {
+        s.scheduled_tasks = Some(t)
+    });
+    let job = &fleet.scheduled_tasks.as_ref().unwrap().cron_jobs[0];
+    let item = ItemKey {
+        kind: RowKind::CronJob,
+        key: job.identity_key().into_owned(),
+    };
+    let advisories = item_advisories(&fleet, &item);
+    assert!(
+        matches!(
+            advisories.as_slice(),
+            [
+                CarryAdvisory::TiedWinner {
+                    winner_hosts: 1,
+                    total: 2,
+                    tied_count: 1,
+                    ..
+                },
+                CarryAdvisory::PayloadDiffers {
+                    winner_hosts: 1,
+                    total: 2
+                },
+            ]
+        ),
+        "{advisories:?}"
+    );
+}

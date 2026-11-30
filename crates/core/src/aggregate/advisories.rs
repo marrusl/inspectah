@@ -68,14 +68,14 @@ impl ItemTally {
         let picker = read.iter().any(|(_, s)| s.is_some());
         if !picker {
             // A kind with one payload per item: one row, its payload's hosts
-            // in `payload_hosts` when hosts differ. The merge keeps no count
-            // for the other payloads.
+            // in `payload_hosts` when hosts differ, and each other
+            // payload's host count in `other_payload_counts`.
             let winner_hosts = first.payload_hosts.clone().unwrap_or(first.hosts.clone());
             let rest = present.saturating_sub(u32_of(winner_hosts.len()));
             return Self {
                 winner: Some(0),
                 winner_hosts,
-                others: Vec::new(),
+                others: first.other_payload_counts.clone(),
                 rest,
                 unread: 0,
                 present,

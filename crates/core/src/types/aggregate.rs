@@ -31,6 +31,12 @@ pub struct AggregatePrevalence {
     /// `hosts` had the same payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_hosts: Option<Vec<String>>,
+    /// For an item merged to one representative payload, how many hosts
+    /// hold each other payload, in the merge's rank order. Empty when
+    /// every host had the representative's payload. The winner advisories
+    /// read it (spec § 6.8: a tie is shown as a tie).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_payload_counts: Vec<u32>,
     /// Of the hosts that have the item, how many included it: an untouched
     /// row no host-fact rule excluded, or an operator's include (spec
     /// § 4.4). Counted over the item, every content variant together.
