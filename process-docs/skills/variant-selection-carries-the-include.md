@@ -45,6 +45,18 @@ So every writer of a variant-kind disposition sets the **path**:
   the first entry: `config_path_included` in `session.rs`.
 - `SelectVariant` only changes `variant_selection`; the pass moves the
   include. Both op orders give the same projection.
+- A repo-file `SelectVariant` is applied **as it is replayed**
+  (`variant_ops::select_repo_file`), not after replay, and the replay then
+  rebuilds its `RepoIndex` from the selected versions: two versions of a
+  `.repo` file can define different sections naming different keys, and a
+  later repo toggle must reach the sections, keys and ownership of the
+  version selected at that point. The session's own `repo_index`, which
+  every repo view and no-op check reads, is rebuilt the same way whenever
+  the selections up to the cursor change (`refresh_repo_index`). The
+  selection also marks every decided entry at the path `edited`, keeping
+  its include and reason. It names only a recorded repo-file variant,
+  never an operator-written config variant at the same path. Test:
+  `aggregate_variant_ops_test::repo_toggles_follow_the_selected_repo_file_version`.
 
 Language environments have no `variant_selection` field. Their include
 is one decision per environment, the last `SetInclude` or `SelectVariant`
