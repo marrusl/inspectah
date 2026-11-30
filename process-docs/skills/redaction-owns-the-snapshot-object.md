@@ -816,30 +816,42 @@ The fleet merge reads the digest as variant identity, so this is also
 what makes two hosts whose file differs only in a secret one variant:
 `redact_payload` numbers tokens per payload, so both ship
 `password=REDACTED_PASSWORD_1`. A row with no digest is never a
-variant's vote, and how it groups depends on the other hosts at its path
-(`merge_items` picks the branch on whether any row there has a digest):
+variant's vote. It groups by the one field spec § 6.2's "What is
+compared" names (`AggregateMergeable::observation_key`): a link shipped
+as read by its target, anything else by its `payload_redaction` with its
+cause. Never by its timestamps, size, provenance or decision fields, so
+three hosts deploying one link target at different times are one entry.
+Each distinct value is an entry naming only its own hosts and showing its
+first host's row, with or without a digest elsewhere at the path:
 
-- **Some host at the path has a digest.** `merge_with_variants` groups a
-  no-digest row by its whole row (`VariantKey::NoDigest`), so each
-  distinct link target or withheld payload is an entry naming only its
-  own hosts, ranked after every shipped variant
+- **Some host at the path has a digest.** The no-digest entries rank
+  after every shipped variant and are never `Selected`
   (`unmanaged_rows_without_a_digest_keep_their_own_metadata`).
-- **No host at the path has a digest.** There are no variants: the path
-  is one entry. Rows are counted by whole row and the most common one is
-  the representative, ties to the first host. Its `count` is every host
-  at the path, so it is included when every host has the path, and
-  `payload_hosts` names the hosts whose row it is when that is not all of
-  them. Two hosts linking the same path to different targets therefore
-  show one target, and only `payload_hosts` says whose. No test pins
-  this case for unmanaged files.
+- **No host at the path has a digest.** The most prevalent entry is
+  `Selected`, a tie broken by the hash of its compared value, so a link
+  that wins ships when included (`unkeyed_entries_group_by_the_compared_field`,
+  `one_link_target_at_different_times_is_one_entry`).
 
 Refine's `validate_select` refuses a selection with no digest, so
 the aggregate view offers only rows with one as variants and lists the
 rest apart (`UnmanagedFileVariantPayload::unshipped`), with no choice
-offered when fewer than two shipped variants remain. The one
-gap: a file the snapshot also holds (an `.env` or compose twin) ships
-the twin, whose tokens are numbered scan-wide, so the same file can be
-two variants on two hosts. That costs merging, not a secret.
+offered when fewer than two shipped variants remain. A file the snapshot
+also holds (an `.env` or compose twin) ships the twin, which the
+snapshot pass also numbers per stored text (below), so the same file
+redacted on two hosts is one variant
+(`env_file_redacted_on_two_hosts_is_one_variant`).
+
+**Placeholders are numbered within each stored text** (spec § 6.2,
+decision 39). `redact()` runs one `CounterRegistry`, and every helper
+that redacts one stored text (`pattern_edits`, `redact_kernel_cmdline`,
+`redact_mount_options`, a `git_remote`, the shadow entries as one file)
+calls `begin_text` first, which restarts the numbering and keeps
+`issued` snapshot-wide for the hint check. A token then depends only on
+its own text: one config file redacted on two hosts whose other files
+hold different secrets reads alike on both
+(`placeholders_numbered_per_text`). A new helper that takes the registry
+for one stored text calls `begin_text` too; one that splits a text into
+parts must call it once for the whole text.
 
 Other merged digests (config, drop-in, quadlet, language package
 variants) are computed at merge time from snapshot content, which

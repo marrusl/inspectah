@@ -30,7 +30,9 @@ every other decided entry at the path is excluded, and each keeps the
 path's reason (the included entry's, or the first decided entry's) and
 its `edited`, which is set when an operator op set any entry there. A
 locked or informational entry is left as it is. It covers config files,
-drop-ins, quadlets, compose files and unmanaged files. Test:
+drop-ins, quadlets, compose files, unmanaged files and repo files (a
+repo cascade sets every repo-file entry at the path; the pass moves the
+include to the selected one). Test:
 `session_test::operator_writes::a_variant_selection_moves_edited_to_the_selected_entry`.
 
 So every writer of a variant-kind disposition sets the **path**:
