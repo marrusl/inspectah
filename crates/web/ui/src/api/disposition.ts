@@ -7,7 +7,7 @@
 // no such key, and `?? true` read the absence as a decision the user had
 // made.
 
-import type { AdvisoryType, Disposition, ReportAdvisory } from "./types";
+import type { Disposition, ReportAdvisory } from "./types";
 
 /** True when this finding is baked into the exported image. */
 export function isIncluded(disposition: Disposition): boolean {
@@ -26,16 +26,4 @@ export function isToggleable(disposition: Disposition): boolean {
 /** The report advisory an informational row carries, if any. */
 export function advisoryOf(disposition: Disposition): ReportAdvisory | null {
   return disposition.kind === "informational" ? (disposition.advisory ?? null) : null;
-}
-
-const ADVISORY_TYPE_LABELS: Record<AdvisoryType, string> = {
-  unbacked_var_dir: "Unbacked /var directory",
-  cross_tree_symlink: "Cross-tree symlink",
-  modernization: "Modernization",
-  content_not_captured: "Content not captured",
-};
-
-/** Human-readable name for an advisory type. */
-export function advisoryTypeLabel(advisoryType: AdvisoryType): string {
-  return ADVISORY_TYPE_LABELS[advisoryType];
 }

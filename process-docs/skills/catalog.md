@@ -1,0 +1,63 @@
+# Catalog
+
+The snapshot and the refine API carry wire keys and typed fields, never
+display text. Every surface takes the label and the sentence for a reason
+or an advisory from the English catalog.
+
+## Where it lives
+
+- `crates/core/src/catalog/en.json`: the catalog. `crates/core/src/catalog/mod.rs`
+  embeds it and exports `label`, `sentence` and `format_list`.
+- `crates/web/ui/src/catalog/en.json`: a byte-equal copy, bundled into the
+  UI build. `catalog.ts` exports `catalogLabel`, `catalogSentence`,
+  `formatList` and `isCatalogKey`.
+- `crates/web/ui/src/__tests__/fixtures/contract/catalog-render.json`:
+  serialized messages with their expected sentences, and lists with their
+  expected text. The Rust test `catalog_render_fixture` and the Vitest
+  `catalog.test.ts` both render it.
+
+Edit the core file, then copy it over the UI one:
+`cp crates/core/src/catalog/en.json crates/web/ui/src/catalog/en.json`.
+`ui_catalog_equals_core_catalog` fails until the two are byte-equal.
+
+## Adding a key
+
+A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType` or
+`CarryAdvisory`, or a new value of an enum one of them holds, needs:
+
+1. Its name in the matching `variant_names!` or `every_unit_variant!` list
+   in `crates/core/src/catalog/tests.rs`. The match there is exhaustive, so
+   the tests do not compile until it is named.
+2. An example in that file's `*_examples()` function. A variant with no
+   example fails `catalog_keys_equal_wire_names`. For a count named in
+   `plural_on`, give one example at 1 and one above.
+3. An entry in `en.json`, keyed by the wire name: `label`, and `sentence`
+   as one string or as `one` and `other` forms with `plural_on` naming the
+   count field. Wire names are unique across the four enums.
+4. A case in the fixture for each example. The expected sentence is
+   written by hand and read, not generated and trusted.
+
+## Rendering rules
+
+The Rust and the TypeScript lookups follow the same rules. Change both
+together, and the fixture will tell you if they drift.
+
+- A placeholder is `{field}`, and the placeholders of every sentence form
+  equal the message's fields (`catalog_placeholders_equal_fields`).
+- A number prints as is. A string prints as is, unless the entry has a
+  `variants` map for the field: then each enum value maps to its text, and
+  every value must be mapped.
+- An object tagged `kind` (an `AccountRef`) renders through the field's
+  `variants` template for its tag, filled from the object's own fields.
+- A list renders through `format_list`: up to three items, then "and N
+  more". A list of objects renders each item through the entry's `items`
+  template for that field, whose placeholders equal the item's fields.
+- Catalog sentences are user-facing text and follow the Voice Rules.
+
+## Unknown keys
+
+The Rust renderers cannot meet an unknown key: their keys are enum
+variants and the tests cover every one. The UI can, through a newer
+server. `catalogLabel` returns "Advisory" or "Reason" and logs the key
+once; a component shows the wire name in code style beside it, using
+`isCatalogKey` to tell.

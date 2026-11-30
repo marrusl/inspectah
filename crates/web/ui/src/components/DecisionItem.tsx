@@ -12,7 +12,8 @@ import type {
   TriageTag,
   TriageReason,
 } from "../api/types";
-import { advisoryOf, advisoryTypeLabel, isIncluded, isToggleable } from "../api/disposition";
+import { advisoryOf, isIncluded, isToggleable } from "../api/disposition";
+import { catalogLabel, isCatalogKey } from "../catalog/catalog";
 import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
   attentionLabelColor,
@@ -156,6 +157,8 @@ export function DecisionItem({
   // toggle here would be a control that silently does nothing.
   const toggleable = isToggleable(itemDisposition);
   const advisory = advisoryOf(itemDisposition);
+  // Logs an unknown key once; the badge then shows the wire name instead.
+  const advisoryLabel = advisory !== null ? catalogLabel(advisory.advisory_type) : null;
   const locked = isLocked(item);
   const reasonText = lockedReason(item);
   // Why the export does not write this config row's file, as the server
@@ -362,7 +365,12 @@ export function DecisionItem({
             data-testid="advisory-badge"
           >
             <Label color="blue" isCompact>
-              Advisory: {advisoryTypeLabel(advisory.advisory_type)}
+              Advisory:{" "}
+              {isCatalogKey(advisory.advisory_type) ? (
+                advisoryLabel
+              ) : (
+                <code>{advisory.advisory_type}</code>
+              )}
             </Label>
           </div>
         )}

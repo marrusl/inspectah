@@ -1,0 +1,296 @@
+{
+  "machine_state": {
+    "label": "Machine state",
+    "sentence": "This file holds {member}, which belongs to the source machine. It is left out unless you include it.",
+    "variants": {
+      "member": {
+        "hostname": "the host name",
+        "syspurpose": "the system purpose",
+        "nvme_host_id": "the NVMe host identity",
+        "iscsi_initiator_name": "the iSCSI initiator name",
+        "ipa_default_conf": "the IPA client configuration",
+        "salt_minion_id": "the Salt minion id",
+        "authselect_switchable": "the authselect profile",
+        "grub_tuned": "the tuned GRUB script"
+      }
+    }
+  },
+  "machine_state_varies": {
+    "label": "Machine state varies",
+    "sentence": "This file holds {member}, and its content differs across hosts. It is left out unless you include it.",
+    "variants": {
+      "member": {
+        "hostname": "the host name",
+        "syspurpose": "the system purpose",
+        "nvme_host_id": "the NVMe host identity",
+        "iscsi_initiator_name": "the iSCSI initiator name",
+        "ipa_default_conf": "the IPA client configuration",
+        "salt_minion_id": "the Salt minion id",
+        "authselect_switchable": "the authselect profile",
+        "grub_tuned": "the tuned GRUB script"
+      }
+    }
+  },
+  "runtime_updater": {
+    "label": "Updates packages in place",
+    "sentence": "This unit updates packages in place. An image-based host gets its updates from a new image instead."
+  },
+  "removed_package_leftover": {
+    "label": "Removed package leftover",
+    "sentence": "The file name contains {package}, the name of a package the host no longer has. It may be left over from that package."
+  },
+  "low_confidence": {
+    "label": "Low confidence",
+    "sentence": "inspectah is not confident it found this language environment correctly."
+  },
+  "installer_default": {
+    "label": "Installer default",
+    "sentence": "The installer adds this package to every install, so the base image may already cover it."
+  },
+  "unknown_provenance": {
+    "label": "Unknown provenance",
+    "sentence": "No repo the export carries serves this package, so the image build may not be able to install it."
+  },
+  "needs_review": {
+    "label": "Needs review",
+    "sentence": "This package needs review: {cause}.",
+    "variants": {
+      "cause": {
+        "local_install": "it was installed from a local RPM",
+        "no_repo_source": "no repo serves it",
+        "version_downgrade": "it is older than the base image's version",
+        "no_baseline": "there is no base image package list to compare it with"
+      }
+    }
+  },
+  "installed_with": {
+    "label": "Installed with another package",
+    "sentence": "Installed as a dependency of {parents}."
+  },
+  "not_needed": {
+    "label": "Not needed",
+    "sentence": "Installed as a dependency, and nothing the image includes brings it in."
+  },
+  "unit_owner_held": {
+    "label": "Held",
+    "sentence": "This package owns an enabled unit, but it {hold}.",
+    "variants": {
+      "hold": {
+        "disabled_repo": "needs a repo disabled on the host",
+        "no_repo": "needs a package no enabled repo serves",
+        "unresolved": "may need a package the host did not have",
+        "repo_excluded": "needs a package from a repo excluded in this export"
+      }
+    }
+  },
+  "not_on_every_host": {
+    "label": "Not on every host",
+    "sentence": "Not every host in the fleet has this item."
+  },
+  "per_host_content": {
+    "label": "Per-host content",
+    "sentence": "The most common content here is on one host only, so each host likely has its own."
+  },
+  "not_included_on_every_host": {
+    "label": "Not included on every host",
+    "sentence": "Not every host included this item."
+  },
+  "unit_not_in_image": {
+    "label": "Unit not in image",
+    "sentence": "The image will not have this unit: its package {package} is not carried."
+  },
+  "stock_tuned_profile": {
+    "label": "Stock tuned profile",
+    "sentence": "This is a stock tuned profile that the tuned package ships."
+  },
+  "value_differs_across_hosts": {
+    "label": "Value differs across hosts",
+    "sentence": "Hosts set this rule differently."
+  },
+  "entry_kinds_differ": {
+    "label": "Entry kinds differ",
+    "sentence": "Hosts have different kinds of entry at this path, and only some of them can be carried."
+  },
+  "repo_ownership": {
+    "label": "Repo ownership",
+    "sentence": "Not carried: {cause}.",
+    "variants": {
+      "cause": {
+        "unnamed": "no kept repo names it",
+        "default_repo": "it is a default repo file",
+        "rejected_key": "the key was rejected",
+        "base_image_key": "the base image already holds this key"
+      }
+    }
+  },
+  "cron_job_excluded": {
+    "label": "Cron job excluded",
+    "sentence": "This timer was generated from the cron job {cron_job}, which is excluded."
+  },
+  "incompatible_service": {
+    "label": "Incompatible service",
+    "sentence": "This service does not work on an image-based host."
+  },
+  "inspectah_own_repo": {
+    "label": "inspectah's own repo",
+    "sentence": "This is inspectah's own repo, which the image does not need."
+  },
+  "installer_platform": {
+    "label": "Installer platform",
+    "sentence": "The installer uses this package to set up the system, and the base image provides what it does."
+  },
+  "machine_identity": {
+    "label": "Machine identity",
+    "sentence": "This file holds {member}, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried.",
+    "variants": {
+      "member": {
+        "hostname": "the host name",
+        "syspurpose": "the system purpose",
+        "nvme_host_id": "the NVMe host identity",
+        "iscsi_initiator_name": "the iSCSI initiator name",
+        "ipa_default_conf": "the IPA client configuration",
+        "salt_minion_id": "the Salt minion id",
+        "authselect_switchable": "the authselect profile",
+        "grub_tuned": "the tuned GRUB script"
+      }
+    }
+  },
+  "unbacked_var_dir": {
+    "label": "Unbacked /var directory",
+    "sentence": "A directory under /var that nothing in the image creates."
+  },
+  "cross_tree_symlink": {
+    "label": "Cross-tree symlink",
+    "sentence": "A symlink that points into another tree."
+  },
+  "modernization": {
+    "label": "Modernization",
+    "sentence": "A setting that an image-based host handles another way."
+  },
+  "content_not_captured": {
+    "label": "Content not captured",
+    "sentence": "inspectah found this file but could not capture its content."
+  },
+  "full_shadow": {
+    "label": "Full shadow",
+    "sentence": "This unit file in /etc/systemd/system replaces the vendor unit of the same name, so base image updates to that unit will not take effect."
+  },
+  "adds_links": {
+    "label": "Adds links",
+    "sentence": "Its /etc files add links the package's unit does not make."
+  },
+  "also_member_off": {
+    "label": "Also= member off",
+    "sentence": "A unit it enables through Also= is not enabled alongside it."
+  },
+  "target_needs_unit": {
+    "label": "Image needs this unit",
+    "sentence": "The export does not {action} this unit: the image needs it.",
+    "variants": {
+      "action": {
+        "enable": "enable",
+        "disable": "disable",
+        "mask": "mask"
+      }
+    }
+  },
+  "instance_reads_unknown": {
+    "label": "Instance reads unknown",
+    "sentence": "inspectah does not know what this instance reads: its template is on no list, and its unit file names no path under /etc or /var for it."
+  },
+  "instance_carried_alone": {
+    "label": "Instance carried alone",
+    "sentence": "This instance's enable is carried on its unit file alone."
+  },
+  "instance_config_unchecked": {
+    "label": "Instance config unchecked",
+    "sentence": "The instance reads {path}, which comes from a scan with no redaction or holds a value redaction flagged and kept. Check it before you build."
+  },
+  "instance_data_under_var": {
+    "label": "Data under /var",
+    "sentence": "This instance keeps data under {paths}, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+  },
+  "tied_winner": {
+    "label": "Tied winner",
+    "sentence": {
+      "one": "The variant on {winner_hosts_list} is selected by rule, tied {winner_hosts}/{total} with {tied_count} other variant.",
+      "other": "The variant on {winner_hosts_list} is selected by rule, tied {winner_hosts}/{total} with {tied_count} other variants."
+    },
+    "plural_on": "tied_count"
+  },
+  "minority_winner": {
+    "label": "Minority winner",
+    "sentence": "The selected variant is on {winner_hosts} of {total} hosts, fewer than half."
+  },
+  "payload_differs": {
+    "label": "Payload differs",
+    "sentence": {
+      "one": "{winner_hosts} of {total} hosts has the carried payload.",
+      "other": "{winner_hosts} of {total} hosts have the carried payload."
+    },
+    "plural_on": "winner_hosts"
+  },
+  "content_not_read": {
+    "label": "Content not read",
+    "sentence": {
+      "one": "{hosts} host has this item, but its copy could not be read.",
+      "other": "{hosts} hosts have this item, but their copies could not be read."
+    },
+    "plural_on": "hosts"
+  },
+  "ownership_differs": {
+    "label": "Ownership differs",
+    "sentence": "The hosts with the selected variant disagree on owner and group: {values}.",
+    "items": {
+      "values": "{owner}:{group} ({hosts})"
+    },
+    "variants": {
+      "owner": {
+        "named": "{name}",
+        "unnamed": "{id}"
+      },
+      "group": {
+        "named": "{name}",
+        "unnamed": "{id}"
+      }
+    }
+  },
+  "narrower_mode_elsewhere": {
+    "label": "Narrower mode elsewhere",
+    "sentence": "Hosts outside the selected owner and group had a narrower mode: {values}.",
+    "items": {
+      "values": "{mode} ({hosts})"
+    }
+  },
+  "ownership_unknown_on_hosts": {
+    "label": "Ownership unknown",
+    "sentence": "These hosts recorded no ownership for this path: {hosts}."
+  },
+  "account_id_varies": {
+    "label": "Account id varies",
+    "sentence": "{name} has different ids on different hosts: {ids}. The image creates it with id {pinned}.",
+    "items": {
+      "ids": "{id} ({hosts})"
+    }
+  },
+  "account_source_differs": {
+    "label": "Account source differs",
+    "sentence": "{name} comes from different sources on different hosts: {sources}.",
+    "items": {
+      "sources": "{source} ({hosts})"
+    },
+    "variants": {
+      "source": {
+        "local_files": "local files",
+        "directory": "a directory service"
+      }
+    }
+  },
+  "account_not_pinned": {
+    "label": "Account not pinned",
+    "sentence": "No id was left to pin {name} to, so the image creates it without a fixed id. Its ids on the hosts: {ids}.",
+    "items": {
+      "ids": "{id} ({hosts})"
+    }
+  }
+}

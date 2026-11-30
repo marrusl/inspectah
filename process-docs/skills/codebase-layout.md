@@ -85,6 +85,8 @@ Each module defines the data model for a snapshot section:
 
 **Defaults module:** `crates/core/src/defaults/`: `ownership.rs` (`ownership_clamp`, re-exported as `core::defaults::ownership_clamp`) and `reasons.rs`: `DefaultReason` (why a decided row's default is what it is; tag `kind`; `level()` gives `Plain` or `Warn`), `LockReason` (why a row is `Locked`), and the cause enums they hold (`NeedsReviewCause`, `OwnerHold`, moved from `pipeline::render::not_carried`, which keeps the display text, and `RepoOwnershipCause`). Reasons are typed data; their sentences belong in the catalog, never in the snapshot
 
+**Catalog:** `crates/core/src/catalog/`: `en.json`, the English display text for every wire name of `DefaultReason`, `LockReason`, `ReportAdvisoryType` and `CarryAdvisory` (a `label`, a `sentence` or its `one`/`other` forms chosen by `plural_on`, and optional `variants` and `items` templates), and `mod.rs`: `label(wire_name)`, `sentence(&message)`, which reads the tag `kind` or `key` and fills `{field}` placeholders, and `format_list`. The UI has a byte-equal copy at `crates/web/ui/src/catalog/en.json`, read by `catalog.ts`. How to add a key: [catalog](catalog.md)
+
 **Repo ownership:** `crates/core/src/repo_ownership.rs` (`repo_ownership`, who owns each `.repo` file and key; `settle_repo_ownership`, run by the collector, `finish_scan` and the aggregate merge; `check_repo_ownership`, run at load); `crates/pipeline/src/render/repo_owned.rs` writes the Containerfile lines and export notices about them; refine's `RepoIndex` reads its owner maps from it
 
 **Core helper modules:** `crates/core/src/`
@@ -189,6 +191,7 @@ React/TypeScript UI embedded into the Rust binary via `rust-embed`:
   - `useKeyboard.ts`: keyboard shortcuts (number keys 1-8 jump to section groups from `/api/groups`; without groups, 1-9 jump to flat sections)
   - `useView.ts`, `useMutation.ts` — view data and mutation hooks
   - `useUnitsSectionState.ts`: the Systemd units section's state (filter, pins, collapse, reveal steps, tab stop, focus after a toggle); it calls `unitOutcome.ts` for every rule
+- `catalog/`: `en.json` (a byte-equal copy of core's catalog, bundled) and `catalog.ts` (`catalogLabel`, `catalogSentence`, `formatList`, `isCatalogKey`), the one source of display text for reason and advisory wire keys; no component keeps its own label map
 - `api/types.ts` — TypeScript types (LanguagePackageEnv, UnmanagedFileItem, ProvenanceSignals, RpmUploadRowState)
 - `utils/` — utility functions
 - `test-utils/` — test fixtures

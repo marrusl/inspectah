@@ -1,0 +1,685 @@
+//! The catalog's coverage, placeholder and rendering tests (§ 3.5 and
+//! § 12.1 of the aggregate contract convergence spec).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{Entry, Sentence, catalog, format_list, label, placeholders, sentence};
+use crate::defaults::reasons::{
+    DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
+};
+use crate::types::account_name::AccountName;
+use crate::types::advisory::{
+    CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
+};
+use crate::types::machine_state::CarriableMember;
+use crate::types::ownership::{AccountRef, AccountSource, Mode};
+use crate::types::units::UnitAction;
+
+/// The UI's copy of the catalog, held byte-equal to the core copy.
+const UI_CATALOG: &str = include_str!("../../../web/ui/src/catalog/en.json");
+
+/// The core copy, as embedded.
+const CORE_CATALOG: &str = include_str!("en.json");
+
+/// Serialized reasons and advisories with their expected sentences, and
+/// lists with their expected text. The TypeScript lookup renders the
+/// same file.
+const RENDER_FIXTURE: &str =
+    include_str!("../../../web/ui/src/__tests__/fixtures/contract/catalog-render.json");
+
+/// Every unit variant of a field enum. The inner exhaustive match fails to
+/// compile when the enum gains a variant this list does not name.
+macro_rules! every_unit_variant {
+    ($enum:ident { $($variant:ident),* $(,)? }) => {{
+        #[allow(dead_code)]
+        fn exhaustive(value: $enum) {
+            match value {
+                $($enum::$variant => {})*
+            }
+        }
+        vec![$($enum::$variant),*]
+    }};
+}
+
+/// The Rust name of `value`'s variant, and the names of every variant.
+/// The match is exhaustive, so a new variant fails to compile until it is
+/// named here; the coverage test then fails until it has an example.
+macro_rules! variant_names {
+    ($value:expr, $enum:ident { $($variant:ident),* $(,)? }) => {{
+        let names: &'static [&'static str] = &[$(stringify!($variant)),*];
+        let name: &'static str = match $value {
+            $($enum::$variant { .. } => stringify!($variant),)*
+        };
+        (name, names)
+    }};
+}
+
+fn default_reason_variant(r: &DefaultReason) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        DefaultReason {
+            MachineState,
+            MachineStateVaries,
+            RuntimeUpdater,
+            RemovedPackageLeftover,
+            LowConfidence,
+            InstallerDefault,
+            UnknownProvenance,
+            NeedsReview,
+            InstalledWith,
+            NotNeeded,
+            UnitOwnerHeld,
+            NotOnEveryHost,
+            PerHostContent,
+            NotIncludedOnEveryHost,
+            UnitNotInImage,
+            StockTunedProfile,
+            ValueDiffersAcrossHosts,
+            EntryKindsDiffer,
+            RepoOwnership,
+            CronJobExcluded,
+        }
+    )
+}
+
+fn lock_reason_variant(r: &LockReason) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        LockReason {
+            IncompatibleService,
+            InspectahOwnRepo,
+            InstallerPlatform,
+            MachineIdentity,
+        }
+    )
+}
+
+fn carry_advisory_variant(a: &CarryAdvisory) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        a,
+        CarryAdvisory {
+            FullShadow,
+            AddsLinks,
+            AlsoMemberOff,
+            TargetNeedsUnit,
+            InstanceReadsUnknown,
+            InstanceCarriedAlone,
+            InstanceConfigUnchecked,
+            InstanceDataUnderVar,
+            TiedWinner,
+            MinorityWinner,
+            PayloadDiffers,
+            ContentNotRead,
+            OwnershipDiffers,
+            NarrowerModeElsewhere,
+            OwnershipUnknownOnHosts,
+            AccountIdVaries,
+            AccountSourceDiffers,
+            AccountNotPinned,
+        }
+    )
+}
+
+fn every_report_advisory_type() -> Vec<ReportAdvisoryType> {
+    every_unit_variant!(ReportAdvisoryType {
+        UnbackedVarDir,
+        CrossTreeSymlink,
+        Modernization,
+        ContentNotCaptured,
+    })
+}
+
+fn every_member() -> Vec<CarriableMember> {
+    every_unit_variant!(CarriableMember {
+        Hostname,
+        Syspurpose,
+        NvmeHostId,
+        IscsiInitiatorName,
+        IpaDefaultConf,
+        SaltMinionId,
+        AuthselectSwitchable,
+        GrubTuned,
+    })
+}
+
+fn hosts(names: &[&str]) -> Vec<String> {
+    names.iter().map(|h| (*h).to_string()).collect()
+}
+
+fn name(value: &str) -> AccountName {
+    AccountName::parse(value).expect("a valid test account name")
+}
+
+/// Every `DefaultReason` variant, with every value of each field enum.
+fn default_reason_examples() -> Vec<DefaultReason> {
+    let mut out = Vec::new();
+    for member in every_member() {
+        out.push(DefaultReason::MachineState { member });
+        out.push(DefaultReason::MachineStateVaries { member });
+    }
+    out.extend([
+        DefaultReason::RuntimeUpdater,
+        DefaultReason::RemovedPackageLeftover {
+            package: "httpd".into(),
+        },
+        DefaultReason::LowConfidence,
+        DefaultReason::InstallerDefault,
+        DefaultReason::UnknownProvenance,
+    ]);
+    let causes = every_unit_variant!(NeedsReviewCause {
+        LocalInstall,
+        NoRepoSource,
+        VersionDowngrade,
+        NoBaseline,
+    });
+    out.extend(
+        causes
+            .into_iter()
+            .map(|cause| DefaultReason::NeedsReview { cause }),
+    );
+    out.push(DefaultReason::InstalledWith {
+        parents: hosts(&["httpd", "php"]),
+    });
+    out.push(DefaultReason::NotNeeded);
+    let holds = every_unit_variant!(OwnerHold {
+        DisabledRepo,
+        NoRepo,
+        Unresolved,
+        RepoExcluded
+    });
+    out.extend(
+        holds
+            .into_iter()
+            .map(|hold| DefaultReason::UnitOwnerHeld { hold }),
+    );
+    out.extend([
+        DefaultReason::NotOnEveryHost,
+        DefaultReason::PerHostContent,
+        DefaultReason::NotIncludedOnEveryHost,
+        DefaultReason::UnitNotInImage {
+            package: "chrony".into(),
+        },
+        DefaultReason::StockTunedProfile,
+        DefaultReason::ValueDiffersAcrossHosts,
+        DefaultReason::EntryKindsDiffer,
+    ]);
+    let repo_causes = every_unit_variant!(RepoOwnershipCause {
+        Unnamed,
+        DefaultRepo,
+        RejectedKey,
+        BaseImageKey,
+    });
+    out.extend(
+        repo_causes
+            .into_iter()
+            .map(|cause| DefaultReason::RepoOwnership { cause }),
+    );
+    out.push(DefaultReason::CronJobExcluded {
+        cron_job: "logrotate".into(),
+    });
+    out
+}
+
+/// Every `LockReason` variant, with every carriable member.
+fn lock_reason_examples() -> Vec<LockReason> {
+    let mut out = vec![
+        LockReason::IncompatibleService,
+        LockReason::InspectahOwnRepo,
+        LockReason::InstallerPlatform,
+    ];
+    out.extend(
+        every_member()
+            .into_iter()
+            .map(|member| LockReason::MachineIdentity { member }),
+    );
+    out
+}
+
+/// Every `CarryAdvisory` variant, with every value of each field enum,
+/// both `AccountRef` forms, and a count of 1 and of more than 1 on every
+/// `plural_on` field.
+fn carry_advisory_examples() -> Vec<CarryAdvisory> {
+    let root = AccountRef::Named {
+        name: name("root"),
+        id: 0,
+    };
+    let apache = AccountRef::Named {
+        name: name("apache"),
+        id: 48,
+    };
+    let orphan = AccountRef::Unnamed {
+        id: 1005,
+        host_name: None,
+    };
+    let actions = every_unit_variant!(UnitAction {
+        Enable,
+        Disable,
+        Mask
+    });
+    let sources = every_unit_variant!(AccountSource {
+        LocalFiles,
+        Directory
+    });
+    let mut out = vec![
+        CarryAdvisory::FullShadow,
+        CarryAdvisory::AddsLinks,
+        CarryAdvisory::AlsoMemberOff,
+    ];
+    out.extend(
+        actions
+            .into_iter()
+            .map(|action| CarryAdvisory::TargetNeedsUnit { action }),
+    );
+    out.extend([
+        CarryAdvisory::InstanceReadsUnknown,
+        CarryAdvisory::InstanceCarriedAlone,
+        CarryAdvisory::InstanceConfigUnchecked {
+            path: "/etc/app/app.conf".into(),
+        },
+        CarryAdvisory::InstanceDataUnderVar {
+            paths: hosts(&["/var/lib/app"]),
+        },
+        CarryAdvisory::InstanceDataUnderVar {
+            paths: hosts(&[
+                "/var/lib/app",
+                "/var/cache/app",
+                "/var/log/app",
+                "/var/spool/app",
+            ]),
+        },
+        CarryAdvisory::TiedWinner {
+            winner_hosts_list: hosts(&["web1"]),
+            winner_hosts: 1,
+            total: 2,
+            tied_count: 1,
+        },
+        CarryAdvisory::TiedWinner {
+            winner_hosts_list: hosts(&["web1", "web2"]),
+            winner_hosts: 2,
+            total: 6,
+            tied_count: 2,
+        },
+        CarryAdvisory::MinorityWinner {
+            winner_hosts: 2,
+            total: 5,
+        },
+        CarryAdvisory::PayloadDiffers {
+            winner_hosts: 1,
+            total: 3,
+        },
+        CarryAdvisory::PayloadDiffers {
+            winner_hosts: 4,
+            total: 5,
+        },
+        CarryAdvisory::ContentNotRead { hosts: 1 },
+        CarryAdvisory::ContentNotRead { hosts: 3 },
+        CarryAdvisory::OwnershipDiffers {
+            values: vec![
+                OwnerHosts {
+                    owner: root.clone(),
+                    group: root,
+                    hosts: hosts(&["web1", "web2"]),
+                },
+                OwnerHosts {
+                    owner: apache.clone(),
+                    group: apache,
+                    hosts: hosts(&["web3"]),
+                },
+                OwnerHosts {
+                    owner: orphan.clone(),
+                    group: orphan,
+                    hosts: hosts(&["web4"]),
+                },
+            ],
+        },
+        CarryAdvisory::NarrowerModeElsewhere {
+            values: vec![ModeHosts {
+                mode: Mode::new(0o640).expect("a valid mode"),
+                hosts: hosts(&["db1", "db2", "db3", "db4", "db5"]),
+            }],
+        },
+        CarryAdvisory::OwnershipUnknownOnHosts {
+            hosts: hosts(&["web5", "web6"]),
+        },
+        CarryAdvisory::AccountIdVaries {
+            name: name("postgres"),
+            pinned: 26,
+            ids: vec![
+                IdHosts {
+                    id: 26,
+                    hosts: hosts(&["db1", "db2"]),
+                },
+                IdHosts {
+                    id: 995,
+                    hosts: hosts(&["db3"]),
+                },
+            ],
+        },
+    ]);
+    out.push(CarryAdvisory::AccountSourceDiffers {
+        name: name("alice"),
+        sources: sources
+            .into_iter()
+            .zip([hosts(&["web1"]), hosts(&["web2", "web3"])])
+            .map(|(source, hosts)| SourceHosts { source, hosts })
+            .collect(),
+    });
+    out.push(CarryAdvisory::AccountNotPinned {
+        name: name("redis"),
+        ids: vec![
+            IdHosts {
+                id: 995,
+                hosts: hosts(&["cache1"]),
+            },
+            IdHosts {
+                id: 996,
+                hosts: hosts(&["cache2"]),
+            },
+        ],
+    });
+    out
+}
+
+/// Every example message, serialized as the wire carries it.
+fn every_message() -> Vec<Value> {
+    fn json<T: Serialize>(value: &T) -> Value {
+        serde_json::to_value(value).expect("examples serialize")
+    }
+    let mut out: Vec<Value> = default_reason_examples().iter().map(json).collect();
+    out.extend(lock_reason_examples().iter().map(json));
+    out.extend(carry_advisory_examples().iter().map(json));
+    out
+}
+
+/// The wire tag and the fields of a serialized message.
+fn split(message: &Value) -> (String, BTreeMap<String, Value>) {
+    let mut fields: BTreeMap<String, Value> = message
+        .as_object()
+        .expect("a message is an object")
+        .clone()
+        .into_iter()
+        .collect();
+    let tag = fields
+        .remove("key")
+        .or_else(|| fields.remove("kind"))
+        .expect("a message is tagged");
+    (tag.as_str().expect("a string tag").to_string(), fields)
+}
+
+fn wire_name<T: Serialize>(value: &T) -> String {
+    match serde_json::to_value(value).expect("serializes") {
+        Value::String(s) => s,
+        other => split(&other).0,
+    }
+}
+
+fn entry_for(key: &str) -> &'static Entry {
+    catalog()
+        .get(key)
+        .unwrap_or_else(|| panic!("{key} has no catalog entry"))
+}
+
+fn sentence_forms(entry: &Entry) -> Vec<&str> {
+    match &entry.sentence {
+        Sentence::Plain(s) => vec![s.as_str()],
+        Sentence::Plural { one, other } => vec![one.as_str(), other.as_str()],
+    }
+}
+
+/// Every variant has an example, and every wire name is unique across the
+/// four sets, since one catalog is keyed by them all.
+fn every_wire_name() -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut names = Vec::new();
+    for r in default_reason_examples() {
+        let (variant, all) = default_reason_variant(&r);
+        seen.insert(("DefaultReason", variant, all));
+        names.push(wire_name(&r));
+    }
+    for r in lock_reason_examples() {
+        let (variant, all) = lock_reason_variant(&r);
+        seen.insert(("LockReason", variant, all));
+        names.push(wire_name(&r));
+    }
+    for a in carry_advisory_examples() {
+        let (variant, all) = carry_advisory_variant(&a);
+        seen.insert(("CarryAdvisory", variant, all));
+        names.push(wire_name(&a));
+    }
+    for (set, _, all) in &seen {
+        for variant in *all {
+            assert!(
+                seen.iter().any(|(s, v, _)| s == set && v == variant),
+                "{set}::{variant} has no example in the catalog tests"
+            );
+        }
+    }
+    let mut unique: BTreeSet<String> = names.into_iter().collect();
+    let report: Vec<String> = every_report_advisory_type().iter().map(wire_name).collect();
+    for name in report {
+        assert!(
+            unique.insert(name.clone()),
+            "wire name {name} is in two sets"
+        );
+    }
+    unique
+}
+
+#[test]
+fn catalog_keys_equal_wire_names() {
+    let wire: BTreeSet<String> = every_wire_name();
+    let keys: BTreeSet<String> = catalog().keys().cloned().collect();
+    let missing: Vec<_> = wire.difference(&keys).collect();
+    let extra: Vec<_> = keys.difference(&wire).collect();
+    assert!(
+        missing.is_empty(),
+        "wire names with no catalog entry: {missing:?}"
+    );
+    assert!(
+        extra.is_empty(),
+        "catalog entries with no wire name: {extra:?}"
+    );
+    for key in &wire {
+        assert!(
+            label(key).is_some_and(|l| !l.is_empty()),
+            "{key} has no label"
+        );
+    }
+}
+
+#[test]
+fn catalog_placeholders_equal_fields() {
+    // Report advisory types carry no fields: their sentences name none.
+    for t in every_report_advisory_type() {
+        let key = wire_name(&t);
+        for form in sentence_forms(entry_for(&key)) {
+            assert!(placeholders(form).is_empty(), "{key}: {form}");
+        }
+    }
+    // Variant templates seen per (key, field), to check both directions.
+    let mut seen_variants: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut seen_items: BTreeSet<(String, String)> = BTreeSet::new();
+    for message in every_message() {
+        let (key, fields) = split(&message);
+        let entry = entry_for(&key);
+        let field_names: BTreeSet<String> = fields.keys().cloned().collect();
+        for form in sentence_forms(entry) {
+            assert_eq!(placeholders(form), field_names, "{key}: {form}");
+        }
+        match (&entry.sentence, &entry.plural_on) {
+            (Sentence::Plural { .. }, Some(field)) => assert!(
+                fields.get(field).is_some_and(Value::is_u64),
+                "{key}: plural_on {field} is not a count field"
+            ),
+            (Sentence::Plain(_), None) => {}
+            _ => panic!("{key}: plural forms and plural_on go together"),
+        }
+        check_fields(&key, entry, &fields, &mut seen_variants, &mut seen_items);
+    }
+    for (key, entry) in catalog() {
+        for (field, map) in &entry.variants {
+            let mapped: BTreeSet<String> = map.keys().cloned().collect();
+            let seen = seen_variants.remove(&(key.clone(), field.clone()));
+            assert_eq!(
+                Some(mapped),
+                seen,
+                "{key}.variants.{field} against the examples"
+            );
+        }
+        for field in entry.items.keys() {
+            assert!(
+                seen_items.contains(&(key.clone(), field.clone())),
+                "{key}.items.{field} is never used"
+            );
+        }
+    }
+    assert!(
+        seen_variants.is_empty(),
+        "fields with no variants map: {seen_variants:?}"
+    );
+}
+
+/// Hold every nested field to the entry: an enum value or tagged object
+/// needs a `variants` template, and a list of objects needs an `items`
+/// template whose placeholders equal the item's fields.
+fn check_fields(
+    key: &str,
+    entry: &Entry,
+    fields: &BTreeMap<String, Value>,
+    seen_variants: &mut BTreeMap<(String, String), BTreeSet<String>>,
+    seen_items: &mut BTreeSet<(String, String)>,
+) {
+    for (field, value) in fields {
+        let values: Vec<&Value> = match value {
+            Value::Array(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for value in values {
+            match value {
+                Value::Object(item) if item.contains_key("kind") => {
+                    let tag = item["kind"].as_str().expect("a string tag").to_string();
+                    let template = entry
+                        .variants
+                        .get(field)
+                        .and_then(|m| m.get(&tag))
+                        .unwrap_or_else(|| panic!("{key}: no variant {field}.{tag}"));
+                    let names: BTreeSet<String> =
+                        item.keys().filter(|k| *k != "kind").cloned().collect();
+                    assert!(
+                        placeholders(template).is_subset(&names),
+                        "{key}: {field}.{tag} names a field it does not have"
+                    );
+                    seen_variants
+                        .entry((key.into(), field.clone()))
+                        .or_default()
+                        .insert(tag);
+                }
+                Value::Object(item) => {
+                    let template = entry
+                        .items
+                        .get(field)
+                        .unwrap_or_else(|| panic!("{key}: no items template for {field}"));
+                    let names: BTreeSet<String> = item.keys().cloned().collect();
+                    assert_eq!(placeholders(template), names, "{key}: items.{field}");
+                    seen_items.insert((key.into(), field.clone()));
+                    let nested: BTreeMap<String, Value> = item.clone().into_iter().collect();
+                    check_fields(key, entry, &nested, seen_variants, seen_items);
+                }
+                Value::String(s) if entry.variants.contains_key(field) => {
+                    seen_variants
+                        .entry((key.into(), field.clone()))
+                        .or_default()
+                        .insert(s.clone());
+                }
+                Value::String(_) | Value::Number(_) => {}
+                other => panic!("{key}: field {field} holds {other}, which no rule renders"),
+            }
+        }
+    }
+}
+
+#[test]
+fn catalog_render_fixture() {
+    let fixture: Value = serde_json::from_str(RENDER_FIXTURE).expect("the fixture parses");
+    let cases = fixture["sentences"].as_array().expect("a sentences list");
+    let mut covered = BTreeSet::new();
+    for case in cases {
+        let message = &case["message"];
+        let expected = case["sentence"].as_str().expect("an expected sentence");
+        assert_eq!(sentence(message), expected, "rendering {message}");
+        covered.insert(split(message).0);
+    }
+    // Every example renders with no placeholder left, and the fixture
+    // covers every reason and carry advisory key.
+    for message in every_message() {
+        let text = sentence(&message);
+        assert!(!text.contains('{'), "{message} left a placeholder: {text}");
+        let (key, _) = split(&message);
+        assert!(covered.contains(&key), "the fixture has no case for {key}");
+    }
+    for case in fixture["lists"].as_array().expect("a lists list") {
+        let items: Vec<String> = serde_json::from_value(case["items"].clone()).expect("strings");
+        assert_eq!(format_list(&items), case["text"].as_str().expect("text"));
+    }
+}
+
+#[test]
+fn catalog_render_examples_match_fixture_messages() {
+    // The fixture's messages are wire values the types accept, so it cannot
+    // drift from the types it claims to cover.
+    let fixture: Value = serde_json::from_str(RENDER_FIXTURE).expect("the fixture parses");
+    for case in fixture["sentences"].as_array().expect("a sentences list") {
+        let message = case["message"].clone();
+        let accepted = serde_json::from_value::<DefaultReason>(message.clone()).is_ok()
+            || serde_json::from_value::<LockReason>(message.clone()).is_ok()
+            || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok();
+        assert!(accepted, "{message} is not a reason or an advisory");
+    }
+}
+
+#[test]
+fn spec_tied_winner_example() {
+    let message = CarryAdvisory::TiedWinner {
+        winner_hosts_list: hosts(&["web1"]),
+        winner_hosts: 1,
+        total: 2,
+        tied_count: 1,
+    };
+    assert_eq!(
+        sentence(&message),
+        "The variant on web1 is selected by rule, tied 1/2 with 1 other variant."
+    );
+    assert_eq!(label("tied_winner"), Some("Tied winner"));
+}
+
+#[test]
+fn format_list_table() {
+    let cases: &[(&[&str], &str)] = &[
+        (&[], ""),
+        (&["a"], "a"),
+        (&["a", "b"], "a and b"),
+        (&["a", "b", "c"], "a, b and c"),
+        (&["a", "b", "c", "d"], "a, b, c and 1 more"),
+        (&["a", "b", "c", "d", "e"], "a, b, c and 2 more"),
+    ];
+    for (items, expected) in cases {
+        assert_eq!(format_list(&hosts(items)), *expected, "{items:?}");
+    }
+}
+
+#[test]
+fn unknown_key_has_no_label() {
+    assert_eq!(label("no_such_key"), None);
+}
+
+#[test]
+fn ui_catalog_equals_core_catalog() {
+    assert!(
+        UI_CATALOG.as_bytes() == CORE_CATALOG.as_bytes(),
+        "crates/web/ui/src/catalog/en.json differs from crates/core/src/catalog/en.json; \
+         copy the core file over the UI one"
+    );
+}

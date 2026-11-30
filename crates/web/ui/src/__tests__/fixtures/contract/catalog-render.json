@@ -1,0 +1,706 @@
+{
+  "_comment": "Serialized reasons and advisories with the sentence each renders to, and lists with their text. The Rust catalog (crates/core/src/catalog) and the TypeScript one (crates/web/ui/src/catalog) must both match every case.",
+  "sentences": [
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "hostname"
+      },
+      "sentence": "This file holds the host name, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "hostname"
+      },
+      "sentence": "This file holds the host name, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "syspurpose"
+      },
+      "sentence": "This file holds the system purpose, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "syspurpose"
+      },
+      "sentence": "This file holds the system purpose, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "nvme_host_id"
+      },
+      "sentence": "This file holds the NVMe host identity, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "nvme_host_id"
+      },
+      "sentence": "This file holds the NVMe host identity, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "iscsi_initiator_name"
+      },
+      "sentence": "This file holds the iSCSI initiator name, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "iscsi_initiator_name"
+      },
+      "sentence": "This file holds the iSCSI initiator name, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "ipa_default_conf"
+      },
+      "sentence": "This file holds the IPA client configuration, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "ipa_default_conf"
+      },
+      "sentence": "This file holds the IPA client configuration, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "salt_minion_id"
+      },
+      "sentence": "This file holds the Salt minion id, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "salt_minion_id"
+      },
+      "sentence": "This file holds the Salt minion id, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "authselect_switchable"
+      },
+      "sentence": "This file holds the authselect profile, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "authselect_switchable"
+      },
+      "sentence": "This file holds the authselect profile, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state",
+        "member": "grub_tuned"
+      },
+      "sentence": "This file holds the tuned GRUB script, which belongs to the source machine. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "machine_state_varies",
+        "member": "grub_tuned"
+      },
+      "sentence": "This file holds the tuned GRUB script, and its content differs across hosts. It is left out unless you include it."
+    },
+    {
+      "message": {
+        "kind": "runtime_updater"
+      },
+      "sentence": "This unit updates packages in place. An image-based host gets its updates from a new image instead."
+    },
+    {
+      "message": {
+        "kind": "removed_package_leftover",
+        "package": "httpd"
+      },
+      "sentence": "The file name contains httpd, the name of a package the host no longer has. It may be left over from that package."
+    },
+    {
+      "message": {
+        "kind": "low_confidence"
+      },
+      "sentence": "inspectah is not confident it found this language environment correctly."
+    },
+    {
+      "message": {
+        "kind": "installer_default"
+      },
+      "sentence": "The installer adds this package to every install, so the base image may already cover it."
+    },
+    {
+      "message": {
+        "kind": "unknown_provenance"
+      },
+      "sentence": "No repo the export carries serves this package, so the image build may not be able to install it."
+    },
+    {
+      "message": {
+        "kind": "needs_review",
+        "cause": "local_install"
+      },
+      "sentence": "This package needs review: it was installed from a local RPM."
+    },
+    {
+      "message": {
+        "kind": "needs_review",
+        "cause": "no_repo_source"
+      },
+      "sentence": "This package needs review: no repo serves it."
+    },
+    {
+      "message": {
+        "kind": "needs_review",
+        "cause": "version_downgrade"
+      },
+      "sentence": "This package needs review: it is older than the base image's version."
+    },
+    {
+      "message": {
+        "kind": "needs_review",
+        "cause": "no_baseline"
+      },
+      "sentence": "This package needs review: there is no base image package list to compare it with."
+    },
+    {
+      "message": {
+        "kind": "installed_with",
+        "parents": [
+          "httpd",
+          "php"
+        ]
+      },
+      "sentence": "Installed as a dependency of httpd and php."
+    },
+    {
+      "message": {
+        "kind": "not_needed"
+      },
+      "sentence": "Installed as a dependency, and nothing the image includes brings it in."
+    },
+    {
+      "message": {
+        "kind": "unit_owner_held",
+        "hold": "disabled_repo"
+      },
+      "sentence": "This package owns an enabled unit, but it needs a repo disabled on the host."
+    },
+    {
+      "message": {
+        "kind": "unit_owner_held",
+        "hold": "no_repo"
+      },
+      "sentence": "This package owns an enabled unit, but it needs a package no enabled repo serves."
+    },
+    {
+      "message": {
+        "kind": "unit_owner_held",
+        "hold": "unresolved"
+      },
+      "sentence": "This package owns an enabled unit, but it may need a package the host did not have."
+    },
+    {
+      "message": {
+        "kind": "unit_owner_held",
+        "hold": "repo_excluded"
+      },
+      "sentence": "This package owns an enabled unit, but it needs a package from a repo excluded in this export."
+    },
+    {
+      "message": {
+        "kind": "not_on_every_host"
+      },
+      "sentence": "Not every host in the fleet has this item."
+    },
+    {
+      "message": {
+        "kind": "per_host_content"
+      },
+      "sentence": "The most common content here is on one host only, so each host likely has its own."
+    },
+    {
+      "message": {
+        "kind": "not_included_on_every_host"
+      },
+      "sentence": "Not every host included this item."
+    },
+    {
+      "message": {
+        "kind": "unit_not_in_image",
+        "package": "chrony"
+      },
+      "sentence": "The image will not have this unit: its package chrony is not carried."
+    },
+    {
+      "message": {
+        "kind": "stock_tuned_profile"
+      },
+      "sentence": "This is a stock tuned profile that the tuned package ships."
+    },
+    {
+      "message": {
+        "kind": "value_differs_across_hosts"
+      },
+      "sentence": "Hosts set this rule differently."
+    },
+    {
+      "message": {
+        "kind": "entry_kinds_differ"
+      },
+      "sentence": "Hosts have different kinds of entry at this path, and only some of them can be carried."
+    },
+    {
+      "message": {
+        "kind": "repo_ownership",
+        "cause": "unnamed"
+      },
+      "sentence": "Not carried: no kept repo names it."
+    },
+    {
+      "message": {
+        "kind": "repo_ownership",
+        "cause": "default_repo"
+      },
+      "sentence": "Not carried: it is a default repo file."
+    },
+    {
+      "message": {
+        "kind": "repo_ownership",
+        "cause": "rejected_key"
+      },
+      "sentence": "Not carried: the key was rejected."
+    },
+    {
+      "message": {
+        "kind": "repo_ownership",
+        "cause": "base_image_key"
+      },
+      "sentence": "Not carried: the base image already holds this key."
+    },
+    {
+      "message": {
+        "kind": "cron_job_excluded",
+        "cron_job": "logrotate"
+      },
+      "sentence": "This timer was generated from the cron job logrotate, which is excluded."
+    },
+    {
+      "message": {
+        "kind": "incompatible_service"
+      },
+      "sentence": "This service does not work on an image-based host."
+    },
+    {
+      "message": {
+        "kind": "inspectah_own_repo"
+      },
+      "sentence": "This is inspectah's own repo, which the image does not need."
+    },
+    {
+      "message": {
+        "kind": "installer_platform"
+      },
+      "sentence": "The installer uses this package to set up the system, and the base image provides what it does."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "hostname"
+      },
+      "sentence": "This file holds the host name, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "syspurpose"
+      },
+      "sentence": "This file holds the system purpose, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "nvme_host_id"
+      },
+      "sentence": "This file holds the NVMe host identity, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "iscsi_initiator_name"
+      },
+      "sentence": "This file holds the iSCSI initiator name, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "ipa_default_conf"
+      },
+      "sentence": "This file holds the IPA client configuration, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "salt_minion_id"
+      },
+      "sentence": "This file holds the Salt minion id, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "authselect_switchable"
+      },
+      "sentence": "This file holds the authselect profile, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "kind": "machine_identity",
+        "member": "grub_tuned"
+      },
+      "sentence": "This file holds the tuned GRUB script, which names the machine, and the hosts hold different values. One host's copy would give every host its name, so it cannot be carried."
+    },
+    {
+      "message": {
+        "key": "full_shadow"
+      },
+      "sentence": "This unit file in /etc/systemd/system replaces the vendor unit of the same name, so base image updates to that unit will not take effect."
+    },
+    {
+      "message": {
+        "key": "adds_links"
+      },
+      "sentence": "Its /etc files add links the package's unit does not make."
+    },
+    {
+      "message": {
+        "key": "also_member_off"
+      },
+      "sentence": "A unit it enables through Also= is not enabled alongside it."
+    },
+    {
+      "message": {
+        "key": "target_needs_unit",
+        "action": "enable"
+      },
+      "sentence": "The export does not enable this unit: the image needs it."
+    },
+    {
+      "message": {
+        "key": "target_needs_unit",
+        "action": "disable"
+      },
+      "sentence": "The export does not disable this unit: the image needs it."
+    },
+    {
+      "message": {
+        "key": "target_needs_unit",
+        "action": "mask"
+      },
+      "sentence": "The export does not mask this unit: the image needs it."
+    },
+    {
+      "message": {
+        "key": "instance_reads_unknown"
+      },
+      "sentence": "inspectah does not know what this instance reads: its template is on no list, and its unit file names no path under /etc or /var for it."
+    },
+    {
+      "message": {
+        "key": "instance_carried_alone"
+      },
+      "sentence": "This instance's enable is carried on its unit file alone."
+    },
+    {
+      "message": {
+        "key": "instance_config_unchecked",
+        "path": "/etc/app/app.conf"
+      },
+      "sentence": "The instance reads /etc/app/app.conf, which comes from a scan with no redaction or holds a value redaction flagged and kept. Check it before you build."
+    },
+    {
+      "message": {
+        "key": "instance_data_under_var",
+        "paths": [
+          "/var/lib/app"
+        ]
+      },
+      "sentence": "This instance keeps data under /var/lib/app, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+    },
+    {
+      "message": {
+        "key": "instance_data_under_var",
+        "paths": [
+          "/var/lib/app",
+          "/var/cache/app",
+          "/var/log/app",
+          "/var/spool/app"
+        ]
+      },
+      "sentence": "This instance keeps data under /var/lib/app, /var/cache/app, /var/log/app and 1 more, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+    },
+    {
+      "message": {
+        "key": "tied_winner",
+        "tied_count": 1,
+        "total": 2,
+        "winner_hosts": 1,
+        "winner_hosts_list": [
+          "web1"
+        ]
+      },
+      "sentence": "The variant on web1 is selected by rule, tied 1/2 with 1 other variant."
+    },
+    {
+      "message": {
+        "key": "tied_winner",
+        "tied_count": 2,
+        "total": 6,
+        "winner_hosts": 2,
+        "winner_hosts_list": [
+          "web1",
+          "web2"
+        ]
+      },
+      "sentence": "The variant on web1 and web2 is selected by rule, tied 2/6 with 2 other variants."
+    },
+    {
+      "message": {
+        "key": "minority_winner",
+        "total": 5,
+        "winner_hosts": 2
+      },
+      "sentence": "The selected variant is on 2 of 5 hosts, fewer than half."
+    },
+    {
+      "message": {
+        "key": "payload_differs",
+        "total": 3,
+        "winner_hosts": 1
+      },
+      "sentence": "1 of 3 hosts has the carried payload."
+    },
+    {
+      "message": {
+        "key": "payload_differs",
+        "total": 5,
+        "winner_hosts": 4
+      },
+      "sentence": "4 of 5 hosts have the carried payload."
+    },
+    {
+      "message": {
+        "key": "content_not_read",
+        "hosts": 1
+      },
+      "sentence": "1 host has this item, but its copy could not be read."
+    },
+    {
+      "message": {
+        "key": "content_not_read",
+        "hosts": 3
+      },
+      "sentence": "3 hosts have this item, but their copies could not be read."
+    },
+    {
+      "message": {
+        "key": "ownership_differs",
+        "values": [
+          {
+            "group": {
+              "id": 0,
+              "kind": "named",
+              "name": "root"
+            },
+            "hosts": [
+              "web1",
+              "web2"
+            ],
+            "owner": {
+              "id": 0,
+              "kind": "named",
+              "name": "root"
+            }
+          },
+          {
+            "group": {
+              "id": 48,
+              "kind": "named",
+              "name": "apache"
+            },
+            "hosts": [
+              "web3"
+            ],
+            "owner": {
+              "id": 48,
+              "kind": "named",
+              "name": "apache"
+            }
+          },
+          {
+            "group": {
+              "id": 1005,
+              "kind": "unnamed"
+            },
+            "hosts": [
+              "web4"
+            ],
+            "owner": {
+              "id": 1005,
+              "kind": "unnamed"
+            }
+          }
+        ]
+      },
+      "sentence": "The hosts with the selected variant disagree on owner and group: root:root (web1 and web2), apache:apache (web3) and 1005:1005 (web4)."
+    },
+    {
+      "message": {
+        "key": "narrower_mode_elsewhere",
+        "values": [
+          {
+            "hosts": [
+              "db1",
+              "db2",
+              "db3",
+              "db4",
+              "db5"
+            ],
+            "mode": "0640"
+          }
+        ]
+      },
+      "sentence": "Hosts outside the selected owner and group had a narrower mode: 0640 (db1, db2, db3 and 2 more)."
+    },
+    {
+      "message": {
+        "key": "ownership_unknown_on_hosts",
+        "hosts": [
+          "web5",
+          "web6"
+        ]
+      },
+      "sentence": "These hosts recorded no ownership for this path: web5 and web6."
+    },
+    {
+      "message": {
+        "key": "account_id_varies",
+        "ids": [
+          {
+            "hosts": [
+              "db1",
+              "db2"
+            ],
+            "id": 26
+          },
+          {
+            "hosts": [
+              "db3"
+            ],
+            "id": 995
+          }
+        ],
+        "name": "postgres",
+        "pinned": 26
+      },
+      "sentence": "postgres has different ids on different hosts: 26 (db1 and db2) and 995 (db3). The image creates it with id 26."
+    },
+    {
+      "message": {
+        "key": "account_source_differs",
+        "name": "alice",
+        "sources": [
+          {
+            "hosts": [
+              "web1"
+            ],
+            "source": "local_files"
+          },
+          {
+            "hosts": [
+              "web2",
+              "web3"
+            ],
+            "source": "directory"
+          }
+        ]
+      },
+      "sentence": "alice comes from different sources on different hosts: local files (web1) and a directory service (web2 and web3)."
+    },
+    {
+      "message": {
+        "key": "account_not_pinned",
+        "ids": [
+          {
+            "hosts": [
+              "cache1"
+            ],
+            "id": 995
+          },
+          {
+            "hosts": [
+              "cache2"
+            ],
+            "id": 996
+          }
+        ],
+        "name": "redis"
+      },
+      "sentence": "No id was left to pin redis to, so the image creates it without a fixed id. Its ids on the hosts: 995 (cache1) and 996 (cache2)."
+    }
+  ],
+  "lists": [
+    {
+      "items": [],
+      "text": ""
+    },
+    {
+      "items": [
+        "web1"
+      ],
+      "text": "web1"
+    },
+    {
+      "items": [
+        "web1",
+        "web2"
+      ],
+      "text": "web1 and web2"
+    },
+    {
+      "items": [
+        "web1",
+        "web2",
+        "web3"
+      ],
+      "text": "web1, web2 and web3"
+    },
+    {
+      "items": [
+        "web1",
+        "web2",
+        "web3",
+        "web4"
+      ],
+      "text": "web1, web2, web3 and 1 more"
+    },
+    {
+      "items": [
+        "web1",
+        "web2",
+        "web3",
+        "web4",
+        "web5"
+      ],
+      "text": "web1, web2, web3 and 2 more"
+    }
+  ]
+}

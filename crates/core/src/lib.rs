@@ -1,6 +1,7 @@
 pub mod accounts;
 pub mod aggregate;
 pub mod baseline;
+pub mod catalog;
 pub mod defaults;
 pub mod machine_state;
 pub mod ownership_recorder;
