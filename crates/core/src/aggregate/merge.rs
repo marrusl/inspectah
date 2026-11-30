@@ -238,8 +238,16 @@ impl AggregateMergeable for ConfigFileEntry {
         Some(&mut self.variant_selection)
     }
 
+    /// `None` for a cross-tree symlink placeholder: it has no payload to
+    /// key, so [`merge_with_variants`] groups it by its whole row, apart
+    /// from every content variant and from the hosts whose read failed
+    /// (spec § 6.1: present, no variant). Its empty content would
+    /// otherwise hash like a genuinely empty file.
     fn content_variant_key(&self) -> Option<Cow<'_, str>> {
         use sha2::{Digest, Sha256};
+        if self.is_cross_tree_placeholder() {
+            return None;
+        }
         Some(Cow::Owned(format!(
             "{:x}",
             Sha256::digest(self.content.as_bytes())

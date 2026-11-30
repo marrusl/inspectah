@@ -97,12 +97,28 @@ impl ConfigFileEntry {
     ///
     /// False for a `ContentNotCaptured` advisory: the file exists on the
     /// host, but `content` is empty because the read failed, not because
-    /// the file is. Such an entry is no evidence of what the file holds.
+    /// the file is. False for a cross-tree symlink placeholder too: the
+    /// link is recorded, never copied, so `content` is empty because there
+    /// is no payload. Neither entry is evidence of what the file holds.
     pub fn content_captured(&self) -> bool {
-        !matches!(
+        !self.is_cross_tree_placeholder()
+            && !matches!(
+                self.disposition.advisory(),
+                Some(ReportAdvisory {
+                    advisory_type: AdvisoryType::ContentNotCaptured,
+                    ..
+                })
+            )
+    }
+
+    /// Whether this row is a cross-tree symlink placeholder: the
+    /// `CrossTreeSymlink` advisory the config inspector records for a link
+    /// it does not copy. It has no payload.
+    pub fn is_cross_tree_placeholder(&self) -> bool {
+        matches!(
             self.disposition.advisory(),
             Some(ReportAdvisory {
-                advisory_type: AdvisoryType::ContentNotCaptured,
+                advisory_type: AdvisoryType::CrossTreeSymlink,
                 ..
             })
         )

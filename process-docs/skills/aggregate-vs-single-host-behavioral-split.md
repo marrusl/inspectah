@@ -52,6 +52,14 @@ section afterwards. Three properties combine to break the invariant:
 - Config variant identity hashes **content**, not disposition
   (`crates/core/src/aggregate/merge.rs:119-125`). Two hosts with byte-identical
   files land in one variant group however they were dispositioned.
+- A config row with no payload holds no variant (spec § 6.1): an unread
+  copy (`ContentNotCaptured`) and a cross-tree symlink placeholder
+  (`CrossTreeSymlink`) both have empty `content`, which hashes like a
+  genuinely empty file. `ConfigFileEntry::content_captured()` is false for
+  both, and the placeholder's `content_variant_key` is `None`, so it groups
+  by its whole row, apart from content variants and from unread copies.
+  Its host stays present through `aggregate_hosts`. A new no-payload row
+  kind needs the same treatment or it votes for the empty variant.
 - A single-content group clones the **lowest-host-index** entry with its
   disposition (`merge.rs`). The merge writes no include; `decide_fleet`
   sets a decided row's include with `fleet_include`, keeping its reason,

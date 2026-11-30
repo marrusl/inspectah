@@ -4418,3 +4418,418 @@ fn the_default_target_merges_to_the_most_prevalent_one() {
     );
     assert_eq!(summary(merged(&[None, None])), None);
 }
+
+// ===========================================================================
+// § 6.1 presence
+// ===========================================================================
+
+mod presence {
+    use super::*;
+    use inspectah_core::aggregate::MergedRows;
+    use inspectah_core::types::config::ConfigFileKind;
+    use inspectah_core::types::machine_state::{MachineStateMember, WithheldConfigEntry};
+    use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+    use inspectah_core::types::rpm::{FileOwnershipEntry, PackageState, RpmVaEntry};
+    use inspectah_core::types::{AdvisoryType, ReportAdvisory};
+
+    const PATH: &str = "/etc/app/app.conf";
+
+    /// A host's row at [`PATH`], as its scan recorded it.
+    #[derive(Clone, Copy, Debug)]
+    enum Row {
+        /// Content captured, with this disposition.
+        Content(&'static str, Seen),
+        /// A cross-tree symlink placeholder: no payload.
+        Placeholder,
+        /// The file exists, but its content could not be read.
+        Unread,
+        /// A machine-state withheld row at the path.
+        Withheld,
+    }
+
+    /// The disposition a captured row carries.
+    #[derive(Clone, Copy, Debug)]
+    enum Seen {
+        Included,
+        EditedOut,
+        Inventory,
+    }
+
+    fn placeholder() -> ConfigFileEntry {
+        ConfigFileEntry {
+            path: PATH.into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::CrossTreeSymlink,
+                    "Symlink crosses from /etc into /var",
+                )),
+            },
+            ..Default::default()
+        }
+    }
+
+    fn unread() -> ConfigFileEntry {
+        ConfigFileEntry {
+            path: PATH.into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::ContentNotCaptured,
+                    "Content not captured: permission denied reading the file.",
+                )),
+            },
+            ..Default::default()
+        }
+    }
+
+    fn captured(content: &str, seen: Seen) -> ConfigFileEntry {
+        ConfigFileEntry {
+            path: PATH.into(),
+            content: content.into(),
+            disposition: match seen {
+                Seen::Included => Disposition::included(),
+                Seen::EditedOut => Disposition::included().with_edit(false),
+                Seen::Inventory => Disposition::informational(),
+            },
+            ..Default::default()
+        }
+    }
+
+    /// An empty host named `name`, with an rpm section.
+    fn host(name: &str) -> InspectionSnapshot {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot
+            .meta
+            .insert("hostname".into(), serde_json::json!(name));
+        snapshot.os_release = Some(OsRelease {
+            version_id: "9.4".into(),
+            ..Default::default()
+        });
+        snapshot.rpm = Some(RpmSection::default());
+        snapshot
+    }
+
+    /// `snapshot` as the aggregate command reads it: written and loaded.
+    fn written_and_read(snapshot: &InspectionSnapshot) -> InspectionSnapshot {
+        let json = snapshot.to_validated_json().expect("the host writes");
+        InspectionSnapshot::load(&json).expect("the host reads back")
+    }
+
+    /// A host whose config section holds `row` at [`PATH`] (or nothing).
+    fn config_host(name: &str, row: Option<Row>) -> InspectionSnapshot {
+        let mut snapshot = host(name);
+        let mut section = ConfigSection::default();
+        match row {
+            Some(Row::Content(content, seen)) => section.files.push(captured(content, seen)),
+            Some(Row::Placeholder) => section.files.push(placeholder()),
+            Some(Row::Unread) => section.files.push(unread()),
+            Some(Row::Withheld) => section.withheld.push(WithheldConfigEntry {
+                path: PATH.into(),
+                kind: ConfigFileKind::Unowned,
+                package: None,
+                member: MachineStateMember::PrivateKeyFile,
+                mode: None,
+                size: None,
+                aggregate: None,
+            }),
+            None => {}
+        }
+        snapshot.config = Some(section);
+        written_and_read(&snapshot)
+    }
+
+    fn merge(hosts: Vec<InspectionSnapshot>) -> MergedRows {
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        facts.rows().clone()
+    }
+
+    /// What a merged row at [`PATH`] is: a content variant, or a row with
+    /// no payload named by its advisory.
+    fn row_label(entry: &ConfigFileEntry) -> String {
+        match entry.disposition.advisory() {
+            Some(a) if !entry.content_captured() => format!("{:?}", a.advisory_type),
+            _ => format!("content {:?}", entry.content),
+        }
+    }
+
+    /// Each merged `config.files` row at [`PATH`] as (label, its hosts),
+    /// each withheld row as ("withheld", its hosts), and the hosts present
+    /// at the path: the union over every row.
+    fn summary(merged: &MergedRows) -> (Vec<(String, Vec<String>)>, Vec<String>) {
+        let config = merged.config.as_ref().expect("a config section");
+        let mut rows: Vec<(String, Vec<String>)> = config
+            .files
+            .iter()
+            .filter(|e| e.path == PATH)
+            .map(|e| {
+                let p = e.aggregate.as_ref().expect("prevalence");
+                (row_label(e), p.hosts.clone())
+            })
+            .collect();
+        rows.extend(config.withheld.iter().filter(|w| w.path == PATH).map(|w| {
+            let p = w.aggregate.as_ref().expect("prevalence");
+            ("withheld".to_owned(), p.hosts.clone())
+        }));
+        rows.sort();
+        let mut present: Vec<String> = rows.iter().flat_map(|(_, h)| h.clone()).collect();
+        present.sort();
+        present.dedup();
+        (rows, present)
+    }
+
+    fn names(hosts: &[&str]) -> Vec<String> {
+        hosts.iter().map(|h| (*h).to_owned()).collect()
+    }
+
+    /// One case per line of § 6.1's `config.files` table. Host `a` holds
+    /// captured content in every case, so each line is read beside a host
+    /// that holds a variant.
+    #[test]
+    fn presence_table() {
+        use Row::*;
+        let content = |hosts: &[&str]| ("content \"x=1\\n\"".to_owned(), names(hosts));
+        type Case = (
+            &'static str,
+            Option<Row>,
+            Vec<(String, Vec<String>)>,
+            &'static [&'static str],
+        );
+        let cases: Vec<Case> = vec![
+            (
+                "a cross-tree symlink placeholder: present, no variant",
+                Some(Placeholder),
+                vec![content(&["a"]), ("CrossTreeSymlink".into(), names(&["b"]))],
+                &["a", "b"],
+            ),
+            (
+                "a row whose content could not be read: present, copy not read",
+                Some(Unread),
+                vec![
+                    content(&["a"]),
+                    ("ContentNotCaptured".into(), names(&["b"])),
+                ],
+                &["a", "b"],
+            ),
+            (
+                "a withheld row: the path stays one withheld row",
+                Some(Withheld),
+                vec![("withheld".into(), names(&["a", "b"]))],
+                &["a", "b"],
+            ),
+            (
+                "any other row, of any disposition: holds its content's variant",
+                Some(Content("x=1\n", Seen::EditedOut)),
+                vec![content(&["a", "b"])],
+                &["a", "b"],
+            ),
+            (
+                "an informational row with content holds its variant too",
+                Some(Content("x=1\n", Seen::Inventory)),
+                vec![content(&["a", "b"])],
+                &["a", "b"],
+            ),
+            ("no row: absent", None, vec![content(&["a"])], &["a"]),
+        ];
+        for (label, b_row, mut rows, present) in cases {
+            rows.sort();
+            let merged = merge(vec![
+                config_host("a", Some(Content("x=1\n", Seen::Included))),
+                config_host("b", b_row),
+            ]);
+            let (got_rows, got_present) = summary(&merged);
+            assert_eq!(got_rows, rows, "{label}");
+            assert_eq!(got_present, names(present), "{label}");
+            for entry in merged.config.as_ref().unwrap().files.iter() {
+                let p = entry.aggregate.as_ref().unwrap();
+                assert_eq!(p.total, 2, "{label}");
+                let path_count = p.aggregate_count.unwrap_or(p.count);
+                assert_eq!(path_count as usize, present.len(), "{label}: presence");
+            }
+        }
+    }
+
+    /// A row with no payload never votes for content: beside a host whose
+    /// copy is really empty, a placeholder or an unread copy does not join
+    /// the empty variant, and keeps its own row. Both hostname orders,
+    /// since a variant's row is cloned from its first host.
+    #[test]
+    fn no_payload_row_never_votes() {
+        for (no_payload, advisory) in [
+            (Row::Placeholder, "CrossTreeSymlink"),
+            (Row::Unread, "ContentNotCaptured"),
+        ] {
+            for (empty_host, other_host) in [("alpha", "bravo"), ("bravo", "alpha")] {
+                let label = format!("{advisory} on {other_host}, empty file on {empty_host}");
+                let merged = merge(vec![
+                    config_host(empty_host, Some(Row::Content("", Seen::Included))),
+                    config_host(other_host, Some(no_payload)),
+                ]);
+                let files = &merged.config.as_ref().unwrap().files;
+                assert_eq!(files.len(), 2, "{label}: {files:?}");
+
+                let variant = files
+                    .iter()
+                    .find(|e| e.content_captured())
+                    .unwrap_or_else(|| panic!("{label}: the empty file's variant"));
+                assert_eq!(variant.disposition, Disposition::included(), "{label}");
+                let p = variant.aggregate.as_ref().unwrap();
+                assert_eq!(p.hosts, names(&[empty_host]), "{label}: votes");
+                assert_eq!(p.count, 1, "{label}");
+                assert_eq!(p.aggregate_count, Some(2), "{label}: both present");
+                assert_eq!(variant.variant_selection, VariantSelection::Selected);
+
+                let row = files
+                    .iter()
+                    .find(|e| !e.content_captured())
+                    .unwrap_or_else(|| panic!("{label}: the no-payload row"));
+                assert_eq!(row_label(row), advisory, "{label}: keeps its own row");
+                assert!(!row.disposition.is_included(), "{label}");
+                assert_eq!(
+                    row.aggregate.as_ref().unwrap().hosts,
+                    names(&[other_host]),
+                    "{label}"
+                );
+            }
+        }
+    }
+
+    /// The count cases of § 12.1's § 6.1 row: presence is exactly where a
+    /// scan recorded a row (decision 36).
+    #[test]
+    fn presence_counts() {
+        let modified = || Some(Row::Content("workers=8\n", Seen::Included));
+        let path_count = |merged: &MergedRows| -> (i32, i32, Vec<String>) {
+            let rows: Vec<&ConfigFileEntry> = merged
+                .config
+                .as_ref()
+                .unwrap()
+                .files
+                .iter()
+                .filter(|e| e.path == PATH)
+                .collect();
+            assert_eq!(rows.len(), 1, "{rows:?}");
+            let p = rows[0].aggregate.as_ref().unwrap();
+            (p.count, p.total, p.hosts.clone())
+        };
+
+        // Modified on one host of three, left as packaged on the others.
+        let merged = merge(vec![
+            config_host("a", modified()),
+            config_host("b", None),
+            config_host("c", None),
+        ]);
+        assert_eq!(path_count(&merged), (1, 3, names(&["a"])), "1/3");
+
+        // Modified the same way on two hosts of three.
+        let merged = merge(vec![
+            config_host("a", modified()),
+            config_host("b", modified()),
+            config_host("c", None),
+        ]);
+        assert_eq!(path_count(&merged), (2, 3, names(&["a", "b"])), "2/3");
+
+        // Deleted on the third host: rpm owns the path there and reports
+        // it missing, and the scan recorded no row, so the host is absent.
+        let mut deleted = host("c");
+        let rpm = deleted.rpm.as_mut().unwrap();
+        rpm.rpm_va = vec![RpmVaEntry {
+            path: PATH.into(),
+            flags: "missing".into(),
+            package: Some("app".into()),
+        }];
+        rpm.file_ownership = vec![FileOwnershipEntry {
+            package_name: "app".into(),
+            paths: vec![PATH.into()],
+        }];
+        deleted.config = Some(ConfigSection::default());
+        let merged = merge(vec![
+            config_host("a", modified()),
+            config_host("b", modified()),
+            written_and_read(&deleted),
+        ]);
+        assert_eq!(path_count(&merged), (2, 3, names(&["a", "b"])), "deleted");
+
+        // A package on two hosts of three, and an unowned file on two.
+        let with = |name: &str, on: bool| {
+            let mut snapshot = host(name);
+            if on {
+                snapshot.rpm.as_mut().unwrap().packages_added = vec![PackageEntry {
+                    name: "httpd".into(),
+                    arch: "x86_64".into(),
+                    state: PackageState::Added,
+                    ..Default::default()
+                }];
+                snapshot.unmanaged_files = Some(UnmanagedFileSection {
+                    items: vec![UnmanagedFile {
+                        path: "/opt/app/run.sh".into(),
+                        file_type: FileType::Script,
+                        content_hash: "ab".repeat(32),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+            } else {
+                snapshot.unmanaged_files = Some(UnmanagedFileSection::default());
+            }
+            written_and_read(&snapshot)
+        };
+        let merged = merge(vec![with("a", true), with("b", true), with("c", false)]);
+        let pkg = &merged.rpm.as_ref().unwrap().packages_added;
+        assert_eq!(pkg.len(), 1);
+        let p = pkg[0].aggregate.as_ref().unwrap();
+        assert_eq!((p.count, p.total), (2, 3), "package");
+        assert_eq!(p.hosts, names(&["a", "b"]));
+        let files = &merged.unmanaged_files.as_ref().unwrap().items;
+        assert_eq!(files.len(), 1);
+        let p = files[0].aggregate.as_ref().unwrap();
+        assert_eq!((p.count, p.total), (2, 3), "unowned file");
+        assert_eq!(p.hosts, names(&["a", "b"]));
+    }
+
+    /// A host whose scan has no config section at all (the inspector
+    /// failed there) is absent from every config row; nothing panics, and
+    /// the sections it does have merge as they would with the config
+    /// section present.
+    #[test]
+    fn host_missing_a_section_is_absent_from_its_rows() {
+        let full = |name: &str, with_config: bool| {
+            let mut snapshot = host(name);
+            snapshot.rpm.as_mut().unwrap().packages_added = vec![PackageEntry {
+                name: "httpd".into(),
+                arch: "x86_64".into(),
+                state: PackageState::Added,
+                ..Default::default()
+            }];
+            snapshot.config = with_config.then(|| ConfigSection {
+                files: vec![
+                    captured("x=1\n", Seen::Included),
+                    ConfigFileEntry {
+                        path: "/etc/app/other.conf".into(),
+                        content: "y=2\n".into(),
+                        ..Default::default()
+                    },
+                ],
+                withheld: Vec::new(),
+            });
+            written_and_read(&snapshot)
+        };
+        let merged = merge(vec![full("a", true), full("b", true), full("c", false)]);
+        let files = &merged.config.as_ref().expect("config merges").files;
+        assert_eq!(files.len(), 2);
+        for entry in files {
+            let p = entry.aggregate.as_ref().unwrap();
+            assert_eq!((p.count, p.total), (2, 3), "{}", entry.path);
+            assert_eq!(p.hosts, names(&["a", "b"]), "{}", entry.path);
+        }
+
+        let all = merge(vec![full("a", true), full("b", true), full("c", true)]);
+        assert_eq!(
+            merged.rpm, all.rpm,
+            "the rpm section does not change when one host lacks config"
+        );
+        let p = merged.rpm.as_ref().unwrap().packages_added[0]
+            .aggregate
+            .as_ref()
+            .unwrap();
+        assert_eq!((p.count, p.total), (3, 3));
+    }
+}
