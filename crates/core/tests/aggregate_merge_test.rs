@@ -5125,9 +5125,10 @@ mod fleet_ownership {
         // `ownership.paths`, its disagreement row and its unknown row: the
         // hosts with the winning variant decide (a, b, c, e and f; d's
         // other variant does not). The most prevalent pair is app:app (a
-        // and b); the mode is the AND of a's and b's image modes, each
-        // clamp applied first; c's pair differs and its mode is narrower;
-        // e's `stat` failed and f recorded nothing.
+        // and b); the mode is the AND of every recorded deciding host's
+        // image mode, each clamp applied first, so it is never wider than
+        // c's 0600 although c's pair lost; c's mode is narrower than the
+        // winning pair's; e's `stat` failed and f recorded nothing.
         let merged = merge(vec![
             Host::new("a")
                 .config(APP, "x\n")
@@ -5148,13 +5149,10 @@ mod fleet_ownership {
         assert_eq!(
             section.paths.get(&dest(APP)),
             Some(&PathRecord::File {
-                host: rec("app", "app", 0o646),
-                clamp: Some(ModeClamp {
-                    mode: mode(0o644),
-                    reason: ClampReason::WorldWritableUnderEtc,
-                }),
+                host: rec("app", "app", 0o600),
+                clamp: None,
             }),
-            "paths: the winning pair, the AND of its hosts' image modes"
+            "paths: the winning pair, the AND of every holder's image mode"
         );
         assert_eq!(
             section.path_advisories(&dest(APP)),
@@ -5184,6 +5182,28 @@ mod fleet_ownership {
                 },
             ],
             "disagreement and unknown rows"
+        );
+
+        // The clamp: the record keeps the AND of the raw modes, the clamp
+        // the AND of the image modes when that is narrower.
+        let merged = merge(vec![
+            Host::new("a")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o666), Some(0o664)),
+            Host::new("b")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o646), Some(0o644)),
+        ]);
+        assert_eq!(
+            ownership(&merged).paths.get(&dest(APP)),
+            Some(&PathRecord::File {
+                host: rec("app", "app", 0o646),
+                clamp: Some(ModeClamp {
+                    mode: mode(0o644),
+                    reason: ClampReason::WorldWritableUnderEtc,
+                }),
+            }),
+            "paths: the raw AND, clamped to the image AND"
         );
 
         // `Unknown` on every host: the path takes the fallback, and no
@@ -5376,7 +5396,8 @@ mod fleet_ownership {
     }
 
     /// Two pairs on one host each: the first pair in byte order of owner
-    /// wins, whichever host sorts first, and the mode is the winner's.
+    /// wins, whichever host sorts first; the mode is the AND of both
+    /// hosts' modes, and the losing pair's narrower mode is named.
     #[test]
     fn tied_owner_pair_both_orders() {
         for (app_host, bin_host) in [("a", "b"), ("b", "a")] {
@@ -5392,7 +5413,7 @@ mod fleet_ownership {
             assert_eq!(
                 section.paths.get(&dest(APP)),
                 Some(&PathRecord::File {
-                    host: rec("app", "app", 0o640),
+                    host: rec("app", "app", 0o600),
                     clamp: None
                 }),
                 "app on {app_host}"

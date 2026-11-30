@@ -187,19 +187,14 @@ impl OwnershipSection {
     }
 
     /// The ownership advisories of the file or directory recorded at
-    /// `path` (spec § 6.13): computed from the fleet tally and the merged
-    /// mode, never stored. Empty on a single host.
+    /// `path` (spec § 6.13): computed from the fleet tally, never stored.
+    /// Empty on a single host.
     pub fn path_advisories(&self, path: &Destination) -> Vec<CarryAdvisory> {
-        let Some(tally) = self.fleet.paths.get(path) else {
-            return Vec::new();
-        };
-        let image_mode = match self.paths.get(path) {
-            Some(PathRecord::File { host, clamp } | PathRecord::Directory { host, clamp }) => {
-                image_mode(host, *clamp)
-            }
-            Some(PathRecord::Symlink) | None => None,
-        };
-        tally.advisories(image_mode)
+        self.fleet
+            .paths
+            .get(path)
+            .map(OwnershipTally::advisories)
+            .unwrap_or_default()
     }
 
     /// The ownership advisories of a merged `/var` directory, as
@@ -208,7 +203,7 @@ impl OwnershipSection {
         self.fleet
             .var_directories
             .get(&dir.path)
-            .map(|tally| tally.advisories(image_mode(&dir.ownership, None)))
+            .map(OwnershipTally::advisories)
             .unwrap_or_default()
     }
 
@@ -245,15 +240,6 @@ impl OwnershipSection {
             .groups
             .get(name)
             .is_some_and(AccountTally::unpinned)
-    }
-}
-
-/// The mode the image gets for `host`: the clamp's when there is one.
-/// `None` for `Unknown`.
-fn image_mode(host: &Ownership, clamp: Option<ModeClamp>) -> Option<Mode> {
-    match host {
-        Ownership::Recorded { mode, .. } => Some(clamp.map_or(*mode, |c| c.mode)),
-        Ownership::Unknown { .. } => None,
     }
 }
 
@@ -296,8 +282,10 @@ pub struct OwnershipTally {
     /// them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owners: Vec<OwnerHosts>,
-    /// The image modes of the deciding hosts outside the winning pair,
-    /// in mode order.
+    /// The image modes of the deciding hosts outside the winning pair
+    /// that lack a bit the winning pair's own mode (the AND of its hosts'
+    /// image modes) has, in mode order. The image mode already includes
+    /// them, since it is the AND of every deciding host's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_modes: Vec<ModeHosts>,
     /// The deciding hosts that recorded no ownership for the path:
@@ -308,29 +296,22 @@ pub struct OwnershipTally {
 
 impl OwnershipTally {
     /// `ownership_differs`, `narrower_mode_elsewhere` and
-    /// `ownership_unknown_on_hosts`, in that order, for a path whose image
-    /// mode is `image_mode` (`None` when no deciding host recorded one).
+    /// `ownership_unknown_on_hosts`, in that order.
     ///
-    /// A mode is narrower when it lacks a bit the image mode has. The
+    /// The narrower modes are those the merge kept in `other_modes`. The
     /// unknown hosts are named only when some host recorded ownership:
     /// unknown on every host takes the fallback, which says so itself.
-    pub fn advisories(&self, image_mode: Option<Mode>) -> Vec<CarryAdvisory> {
+    pub fn advisories(&self) -> Vec<CarryAdvisory> {
         let mut out = Vec::new();
         if self.owners.len() > 1 {
             out.push(CarryAdvisory::OwnershipDiffers {
                 values: self.owners.clone(),
             });
         }
-        if let Some(image) = image_mode {
-            let narrower: Vec<ModeHosts> = self
-                .other_modes
-                .iter()
-                .filter(|m| image.bits() & !m.mode.bits() != 0)
-                .cloned()
-                .collect();
-            if !narrower.is_empty() {
-                out.push(CarryAdvisory::NarrowerModeElsewhere { values: narrower });
-            }
+        if !self.other_modes.is_empty() {
+            out.push(CarryAdvisory::NarrowerModeElsewhere {
+                values: self.other_modes.clone(),
+            });
         }
         if !self.owners.is_empty() && !self.unknown_hosts.is_empty() {
             out.push(CarryAdvisory::OwnershipUnknownOnHosts {

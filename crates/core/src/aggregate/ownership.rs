@@ -286,8 +286,9 @@ struct Recorded<'a> {
 /// The ownership a set of deciding hosts settles on (§ 6.10, decision
 /// 15), its clamp, and the tally. The hosts that recorded ownership
 /// decide: owner and group are the most prevalent pair, a tie to the
-/// first in byte order of owner, then group; the mode is the AND of the
-/// winning pair's hosts' image modes, each clamp applied first. With no
+/// first in byte order of owner, then group; the mode is the AND of
+/// every recorded host's image mode, each clamp applied first, so it is
+/// never wider than any host holding the content. With no
 /// recorded host, `Unknown` when one host's `stat` failed, `None` when
 /// none recorded anything.
 fn settle_ownership(
@@ -341,14 +342,14 @@ fn settle_ownership(
     ranked.sort_by_key(|hosts| std::cmp::Reverse(hosts.len()));
 
     let winner = &ranked[0];
-    let raw = and_modes(winner.iter().map(|r| r.raw));
-    let image = and_modes(winner.iter().map(|r| r.image));
+    let raw = and_modes(recorded.iter().map(|r| r.raw));
+    let image = and_modes(recorded.iter().map(|r| r.image));
     // The record keeps the AND of the raw modes; the image mode, when
     // narrower, is the clamp's.
     let clamp = if image == raw {
         None
     } else {
-        winner.iter().find_map(|r| r.clamp).map(|c| ModeClamp {
+        recorded.iter().find_map(|r| r.clamp).map(|c| ModeClamp {
             mode: image,
             reason: c.reason,
         })
@@ -364,8 +365,15 @@ fn settle_ownership(
             hosts: hosts.iter().map(|r| r.host.to_string()).collect(),
         })
         .collect();
+    // The hosts outside the winning pair whose image mode lacks a bit
+    // the pair's own AND has: the facts `narrower_mode_elsewhere` names.
+    let pair_image = and_modes(winner.iter().map(|r| r.image));
     let mut by_mode: BTreeMap<u16, Vec<String>> = BTreeMap::new();
-    for seen in ranked[1..].iter().flatten() {
+    for seen in ranked[1..]
+        .iter()
+        .flatten()
+        .filter(|r| pair_image.bits() & !r.image.bits() != 0)
+    {
         by_mode
             .entry(seen.image.bits())
             .or_default()

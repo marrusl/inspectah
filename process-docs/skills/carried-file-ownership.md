@@ -300,9 +300,12 @@ it like a single host's (convergence spec § 6.10).
 - **The pair**: owner and group group by name for a named account
   (its id may differ by host) and by id and host name for an unnamed
   one. The most prevalent pair wins, a tie to the first in byte order
-  of owner, then group. Only the winning pair's hosts AND their modes:
-  the record keeps the AND of raw modes, and a clamp holds the AND of
-  image modes when it is narrower. `Unknown` and a missing record count
+  of owner, then group. Every recorded deciding host ANDs its mode,
+  whichever pair it holds, so the image mode is never wider than any
+  host holding the content: the record keeps the AND of raw modes, and
+  a clamp holds the AND of image modes when it is narrower. The tally's
+  `other_modes` keeps only the losing-pair hosts whose mode lacks a bit
+  the winning pair's own AND has (`narrower_mode_elsewhere`). `Unknown` and a missing record count
   as unknown hosts; with no recorded host the record is `Unknown` (one
   `stat` failed) or absent.
 - **Accounts**: one entry per name, `Found` if any host found it. Ids
