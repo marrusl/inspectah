@@ -574,7 +574,7 @@ Decision 13. The units are `dnf-makecache.service`, `dnf-makecache.timer` and `p
 
 - The unit does not count as enabled on the host when deciding which packages to carry, as today (`normalize_incompatible_services` removes it from the enabled inventory).
 - The rule is keyed on the unit's name and its state, and runs in both passes. In a fleet it is judged on the winning state (§ 4.6 step 3, decision 30), never read from a host's own lock: when one host enables the unit and two disable it, the winner is disabled and the row is ordinary, with `payload_differs`. No op can make the row ship an enable (§ 9.1).
-- **Unverified:** the preset of `dnf-makecache.timer` on RHEL 9 and RHEL 10. The scan records a state row only when a unit differs from its preset, so the preset decides which of these rows exist (§ 12.5).
+- **The presets, measured on RHEL 9.8 and RHEL 10.2 VMs (2026-11-30, § 12.5).** The scan records a state row only when a unit differs from its preset, so the preset decides which of these rows exist. On both releases `dnf-makecache.timer` is enabled by preset (`90-default.preset`: `enable dnf-makecache.timer`) and enabled on a stock host, so a stock host has no state row for it: a host that disables or masks it produces an ordinary row, and a host that leaves it enabled produces none. `dnf-makecache.service` is `static`, with no preset, so no host has a state row for it. `packagekit.service` is not installed on a stock host of either release (no `PackageKit` package, no unit file), so its rows exist only where a host installed it.
 
 ### 6.6 Kernel arguments
 
@@ -1137,11 +1137,11 @@ The run also records its times (decision 29): the wall-clock time of each scan, 
 
 ### 12.5 Real-host checks owed
 
-None of these was run for this spec.
+Only the first was run for this spec, on 2026-11-30.
 
 | Claim | Needed for |
 |---|---|
-| The preset of `dnf-makecache.timer` on RHEL 9 and RHEL 10 | § 6.5; a gate before that rule is built |
+| The preset of `dnf-makecache.timer` on RHEL 9 and RHEL 10. Measured on RHEL 9.8 and RHEL 10.2 VMs, 2026-11-30: enabled by preset and enabled on a stock host on both; `dnf-makecache.service` static; `packagekit.service` not installed | § 6.5; a gate before that rule is built |
 | `systemd-sysusers` leaves an existing account's id alone | Decision 18 |
 | A `tmpfiles.d` `d` line sets the owner and mode of the directory it names and leaves the files inside it alone | § 10's account listing text |
 | The lookup order in `nsswitch.conf` on a host joined to a directory | Decision 16's rationale; it does not change the rule, and § 6.10's no-creation rule does not depend on it. Made in the release run where a directory-joined host exists; where none does, the release report records it as owed and the tag does not wait for it (decision 55) |
