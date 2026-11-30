@@ -444,6 +444,16 @@ After it, an aggregate tarball equals an untouched refine export of it, and refi
 - [ ] **Step 1: failing tests:** `unit_state_most_prevalent_with_preset_votes`; `unit_state_tie_rules` (enabled beats anything; disabled beats masked); `state_row_follows_its_package`; `incompatible_service_fleet_rows` (§ 6.5's three rows, judged on the winning state, on Gate A's presets); precedence rows 1 and 6.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. **Step 5:** extend the fleet-defaults entry; update `unit-install-state.md`. **Step 6:** commit.
 
+### Task 20b: incompatible units keep their inventory vote (`conv/20b-incompatible-vote`; Rust lane; S)
+
+**Spec:** § 6.4, § 6.5, decision 57.
+
+**Files:** `crates/pipeline/src/defaults/host.rs` (`decide_host` no longer drops the enabled inventory entry of an incompatible unit); the fleet lock path (`fleet_locks`, or wherever the same drop happens).
+
+**Steps:**
+- [ ] **Step 1: failing tests:** `stock_host_casts_preset_vote` (two hosts disable `dnf-makecache.timer`, one is stock: disabled on 3 of 3, included); `incompatible_unit_not_enabled_for_package_carry` (an enabled incompatible unit does not make its owner package carried); the existing pinning test flips to the new reading.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. **Step 5:** add the changelog line. **Step 6:** commit.
+
 ### Task 21: kernel arguments and `/etc/hosts` (`conv/21-fleet-kargs`; Rust lane; M)
 
 **Spec:** § 6.6 (all bullets and examples), § 6.7, § 7 rows `kernel_boot.argument_tallies` and `network.hosts_additions`; decision 45 (read-only in these landings).
