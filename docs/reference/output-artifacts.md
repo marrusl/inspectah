@@ -43,7 +43,7 @@ system state.
 | `Containerfile` | Yes | Image build definition. COPY lines are derived from the materialized config tree roots. |
 | `audit-report.html` | No | HTML audit report (PatternFly). |
 | `audit-report.md` | Yes | Findings, recommendations, storage plan, version drift. |
-| `secrets-review.md` | No | Redacted sensitive content for operator review. |
+| `secrets-review.md` | Yes | Redacted sensitive content for operator review. |
 | `README.md` | No | Summary with build commands and FIXME checklist. |
 | `kickstart-suggestion.ks` | No | Deploy-time settings (network, storage, bootloader). |
 | `inspection-snapshot.json` | Yes | Full structured snapshot (JSON). Can be re-rendered or imported into refine. |
@@ -269,11 +269,7 @@ capture. A real name from a directory input is
 
 `inspectah aggregate` calls `render_all()` on the merged snapshot, producing the
 same always-written and conditional artifacts as `inspectah scan` (see
-above). The following additional artifacts are aggregate-specific:
-
-| File / Directory | Condition | Description |
-|------------------|-----------|-------------|
-| `schema/snapshot.schema.json` | Always written | JSON Schema placeholder for the snapshot format. |
+above).
 
 The Containerfile receives a prepended header with aggregate metadata (host
 count, baseline image, provisionality note).
@@ -288,9 +284,10 @@ rendered artifacts.
 
 ## `inspectah refine` export
 
-The refine UI export produces a **narrower** artifact set than scan, plus
-two directories scan does not write. It excludes artifacts that are not
-part of the approved export contract.
+The refine UI export of an untouched scan equals the scan tarball, except
+for three files only the scan writes and `compose/`, which only the export
+writes. It excludes artifacts that are not part of the approved export
+contract.
 
 ### Tarball structure
 
@@ -306,7 +303,7 @@ file `inspectah-<hostname>-refined.tar.gz` instead.
 | `Containerfile` | Reflects the session's include/exclude decisions. Package groups render as individual members, not a single `dnf group install` line, unlike the preview pane. |
 | `audit-report.md` | Findings and recommendations. |
 | `inspection-snapshot.json` | Projected snapshot reflecting all refinement operations applied. |
-| `schema/snapshot.schema.json` | JSON Schema placeholder. Scan does not write it. |
+| `schema/snapshot.schema.json` | JSON Schema placeholder. Scan writes it too. |
 
 ### Conditional artifacts
 
@@ -350,8 +347,8 @@ configs. A file copied into the image also hides later package updates to
 it. Review the Configuration Files section in refine and exclude any you
 do not want in the image.
 
-An export with no decisions still differs from the scan in one other
-way: it enables `sshd.service`.
+An export with no decisions equals the scan tarball it came from, apart
+from the three files only the scan writes and a repo-less RPM you uploaded.
 
 ### Excluded from refine export
 
@@ -359,7 +356,6 @@ These scan artifacts are intentionally omitted from the export contract:
 
 - `audit-report.html`
 - `README.md`
-- `secrets-review.md`
 - `kickstart-suggestion.ks`
 
 The export contract is enforced by an allowlist in `render_refine_export()`
@@ -457,8 +453,7 @@ rhel9-20261104-223931.tar.gz`, from `sudo inspectah -y scan
 ### Refine export tarball
 
 The export has a prefix directory. It has no `README.md`,
-`audit-report.html`, `secrets-review.md`, or `kickstart-suggestion.ks`,
-and it adds `compose/` and `schema/snapshot.schema.json`. This export
+`audit-report.html` or `kickstart-suggestion.ks`, and it adds `compose/`. This export
 has no `unmanaged/` because the scan it came from did not use
 `--include-unmanaged`.
 
@@ -504,6 +499,7 @@ inspectah-rhel9-refined/quadlet/redis.container
 inspectah-rhel9-refined/quadlet/webapp.container
 inspectah-rhel9-refined/schema/
 inspectah-rhel9-refined/schema/snapshot.schema.json
+inspectah-rhel9-refined/secrets-review.md
 ```
 
 *Sample output from a RHEL 9.8 test host. Command: `tar tzf
@@ -560,5 +556,4 @@ aggregate-scans-20261104-234031/secrets-review.md
 aggregate-scans-20261104-234031.tar.gz`, from `inspectah aggregate scans/`
 over two scans of the sample host.*
 
-Apart from the added `schema/snapshot.schema.json`, an aggregate tarball
-has the same structure as a scan tarball.
+An aggregate tarball has the same structure as a scan tarball.

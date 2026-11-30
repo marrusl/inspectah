@@ -194,10 +194,9 @@ module-stream and repo-enabling `dnf` transactions, with one comment
 saying the repository was enabled on the source host. That also rests on
 the source: the example host had no CodeReady Builder repository.
 
-The scan and refine disagree on the default. The scan tarball installs
-`epel-release` in the block above. In refine it starts excluded, and an
-untouched export has no repo-enabling section; include the package to
-get it.
+The scan tarball and an untouched refine export agree on the default:
+`epel-release` starts excluded in both, and neither has a repo-enabling
+section. Include the package in refine to get it.
 
 ## Providing missing RPMs
 

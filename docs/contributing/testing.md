@@ -220,11 +220,19 @@ rather than the screen alone. Stop the server with Ctrl-C.
   and the fixture server running it ended `1 skipped, 109 passed`. A
   failure there is yours to explain.
 
-- **The e2e fixtures under `crates/web/ui/e2e/fixtures/` are hand-written
-  JSON, not generated from the server's DTOs.** A DTO change updates them
-  by hand. `fixture_structure_test.rs` snapshots them as untyped JSON, so
-  it detects an edit to a fixture, not a change to the server type, and a
-  passing e2e run does not show the DTO matches what ships.
+- **Most single-host e2e fixtures are recorded from the real router, and
+  the rest are not checked against it.** `e2e_fixtures_test` builds each
+  single-host preset's small snapshot, sends the requests the UI sends,
+  and fails when a committed body differs from the response. It records
+  the single-host views, the units views, the `post-responses/` bodies and
+  the single-host sequences. After a deliberate change, re-record with
+  `UPDATE_E2E_FIXTURES=1 cargo test -p inspectah-web --test integration e2e_fixtures_test::`
+  and read the diff. `fixture_round_trip_test` also deserializes every
+  single-host fixture into its response type and serializes it again, so a
+  missing or retired field fails there. The aggregate fixtures, `errors/`
+  and `single-host/sections.json` are still written by hand and describe
+  an API the server may not serve, so a passing e2e run does not show they
+  match what ships.
 - **An unmocked route falls through to whatever is listening on port
   8642.** `e2e/helpers/mock-api.ts` registers only its preset route map,
   and `vite.config.ts` proxies every other `/api/*` request to

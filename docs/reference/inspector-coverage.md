@@ -23,7 +23,7 @@ Inspectors run in two waves:
 
 If the RPM inspector fails entirely, the Wave 2 inspectors that require RPM state return `InspectorError::Failed`: Config, ScheduledTasks, Selinux, and NonRpm. The rest still run, and the scan is marked incomplete.
 
-After both waves, one cross-inspector pass marks a file that two sections both carry. The section that writes the file to the export keeps the decision, and the other section's entry becomes Inventory. See [Unit shadows](#unit-shadows).
+After both waves, one cross-inspector pass marks a file that two sections both carry. The section that writes the file to the export keeps the decision, and the other section's entry becomes informational. See [Unit shadows](#unit-shadows).
 
 The modernization advisory catalog (`inspectors/modernization.rs`) is not an inspector. The Config inspector calls it. See [Advisory catalogs](#advisory-catalogs).
 
@@ -217,7 +217,7 @@ Both are Service Drop-ins entries. Drop-ins are collected for a unit of any kind
 
 A full shadow that has no state change gets no unit row, in the scan or in `refine`. Its decision is its Service Drop-ins entry, which in `refine` is a row in the Systemd units section and carries the shadow badge and explanation and the include toggle for the file. Excluding that row leaves the file out of the export; the export writes no `systemctl` line for the unit.
 
-**One decision per file.** The same path can appear in Configuration Files (from the `/etc` walk) and in Service Drop-ins. The Service Drop-ins entry owns the decision; in single-host `refine` it is the row in the Systemd units section. The Configuration Files entry for that path is marked Inventory with the note "controlled in Service Drop-ins", and `refine` refuses to toggle it. This avoids two checkboxes over one file, where one could be on and the other off. Sysctl files need no such handling: the Kernel/Boot inspector records them for its explanation and offers no decision over them.
+**One decision per file.** The same path can appear in Configuration Files (from the `/etc` walk) and in Service Drop-ins. The Service Drop-ins entry owns the decision; in single-host `refine` it is the row in the Systemd units section. The Configuration Files entry for that path is marked informational with the note "controlled in Service Drop-ins", and `refine` refuses to toggle it. This avoids two checkboxes over one file, where one could be on and the other off. Sysctl files need no such handling: the Kernel/Boot inspector records them for its explanation and offers no decision over them.
 
 **Drop-ins with no unit-state row.** A unit with no state change, such as one at its preset state, has no parent unit row. In `refine`, its drop-ins appear in a separate group headed "Other drop-in overrides", with the note "These overrides have no unit-state decision row." Each drop-in row there is the decision for its file.
 
@@ -584,7 +584,7 @@ list. RHEL 9.8 ships it.
 
 ## Advisory catalogs
 
-Some findings are Advisory: they tell you about a pattern that needs a decision or a different approach in an image, but they do not ask you to include or exclude a file. Three catalogs produce them. Each is folded into Configuration Files by the Config inspector.
+Some findings are informational rows with an advisory: they tell you about a pattern that needs a decision or a different approach in an image, but they do not ask you to include or exclude a file. Three catalogs produce them. Each is folded into Configuration Files by the Config inspector.
 
 ### Modernization
 

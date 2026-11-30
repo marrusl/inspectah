@@ -67,8 +67,9 @@ as they are.
 
 The stats bar at the top shows a Packages counter and a Configs counter,
 each as `N included / M excluded`. When a counter has rows with no
-decision it adds `/ K advisory`; the count is left out at zero. `K` counts
-the rows you cannot toggle, Advisory and Inventory alike. The stats bar
+decision it adds `/ K informational`; the count is left out at zero. `K`
+counts the rows that offer no decision and ship nothing of their own. A
+locked row counts as excluded. The stats bar
 also holds Undo, Redo, Reset to defaults, and Export.
 
 ### Find items and move around
@@ -107,9 +108,12 @@ version downgrades, and items at security-sensitive paths.
 
 Each triage tag also carries a reason explaining why it was classified that
 way (for example, "Matches base image package" or "Locally installed RPM").
-An item that was excluded by default and is not locked shows a short label
-for the reason: "Installer default", "Unclear provenance", "No repo source",
-or "Dependency".
+A row that is excluded by default, or locked, shows its reason in the
+words of inspectah's catalog, such as "Installer default", "Unknown
+provenance", "Needs review" or "Incompatible service", with a sentence that
+says why. A scan tarball and an untouched refine export of it start from the
+same defaults: refine shows what the scan wrote and does not decide them
+again.
 
 ### Findings you can and cannot decide
 
@@ -120,11 +124,17 @@ model.
 
 | Row shows | Meaning |
 |-----------|---------|
-| A checkbox | Actionable. You decide whether it goes into the image. |
-| "Advisory: Modernization" or "Advisory: Cross-tree symlink", with a rationale beneath the row | Advisory. inspectah is reporting something, not asking for a decision. There is no checkbox. The finding is listed in the audit report, and its file is not copied into the image. |
-| "Inventory", or a badge naming the row that owns the decision | Inventory. The row is shown for reference. There is no checkbox. |
+| A checkbox | You decide whether it goes into the image. A grey label beside it gives the reason for the default, when a rule set one. |
+| A lock badge, such as "Incompatible service" | Locked. The item is on the host and never goes into the image, and the row offers no decision. |
+| "Informational", or a badge naming the row that owns the decision | The row is shown for reference. There is no checkbox. |
 
-A configuration file that a unit drop-in already carries is Inventory,
+A row can also list "Advisories": warnings about the row, each with its
+label, such as "Full shadow", "Modernization" or "Unbacked /var directory",
+and a sentence. An advisory on a row with a checkbox does not change the
+decision. An informational row's advisory is listed in the audit report, and
+its file is not copied into the image.
+
+A configuration file that a unit drop-in already carries is informational,
 so the decision is made once. Its badge reads "Controlled in Systemd
 units", with the owning row's state beside it and a "Go to owner" link. The
 explanation beside it reads "The Systemd units row for this same path
@@ -195,13 +205,13 @@ yet show unit kinds, groups, the outcome filter, the reason a command is
 declined, withheld files or mount findings: they appear in the
 single-host view and in the Containerfile preview.
 
-If a request to change an Advisory or Inventory row does reach the server,
-the server refuses it with HTTP 422 and a message. The refine UI does not
-offer the control in the first place.
+If a request to change a locked or informational row does reach the server,
+the server refuses it with HTTP 422. A locked row answers `row_locked`.
+The refine UI does not offer the control in the first place.
 
 ## Include and exclude items
 
-Toggle any actionable item between included and excluded to control whether
+Toggle any item that has a checkbox between included and excluded to control whether
 it appears in the generated Containerfile. The UI reflects these changes
 immediately in the Containerfile preview pane.
 
@@ -221,7 +231,7 @@ A repository has one of three kinds of switch, or none:
 
 - **A full switch** decides the repository's packages, its `.repo` file and
   its keys. A repository gets one when it is not a distro repository, its
-  repo definition on the host is enabled, and it has an actionable,
+  repo definition on the host is enabled, and it has an
   unlocked package or a file or key the export can copy, so a repository
   whose packages are all locked, or that has none, still has a switch for
   its file. An incomplete definition adds "repo definition incomplete" to
@@ -241,7 +251,7 @@ A repository has one of three kinds of switch, or none:
 | "disabled on host" | The repo definition is present but disabled, and owns no file or key to copy |
 | "repo id not found in any .repo file" | Packages name the repository, but no repo definition on the host does, usually because it was removed or renamed after install |
 | "installed outside any repo" | A pseudo repository or an empty repo id. The `@commandline` repository, for packages installed from a local file, is titled "Local / Manual installs". |
-| "nothing to decide: no package to change and no file or key the export can carry" | Every package is locked or not actionable, and there is no file or key to copy |
+| "nothing to decide: no package to change and no file or key the export can carry" | Every package is locked or informational, and there is no file or key to copy |
 
 A switch never touches a locked package. Its label counts what it decides:
 
@@ -258,7 +268,9 @@ The switch is on when the repository is not excluded, every file and key it
 can copy is copied, and, for a full switch, every one of its packages is
 included. Turning it off excludes the repository: a full switch excludes its
 packages, and both kinds leave out its `.repo` file and keys. Turning it on
-includes them all again.
+again restores the package selection the repository had when you turned it
+off, your earlier choices included, and includes its file and keys. A package
+you changed while the repository was off keeps your change.
 
 Under each line, the bar lists the files and keys the repository owns, by
 name, with what the export does with each. A file that is copied has no
@@ -413,18 +425,40 @@ locked or from base", and a group action on it is refused.
 
 ### Locked items
 
-Some items display as locked: their include/exclude state is visible but
-the checkbox is disabled, and a grey badge gives the reason, or reads
-"LOCKED" when there is none. Locked items are set before refine opens the
-snapshot. They represent decisions where toggling would produce an invalid
-Containerfile, for example host state such as `/etc/fstab` entries that
-cannot move into an image.
+Some items display as locked: the row has no checkbox, and a lock badge
+gives the reason. Locked items are set by the scan, before refine opens the
+snapshot. They are decisions where including the item would produce an
+invalid Containerfile, such as a service state row that would enable
+`dnf-makecache.service`, `dnf-makecache.timer` or `packagekit.service`,
+inspectah's own repo file, or a package the installer uses for platform
+setup. A row that disables or masks one of those services, and a drop-in for
+one, is an ordinary row and is carried by default. Host state such as
+`/etc/fstab` entries is informational: shown, never carried.
+
+Refine refuses every change to a locked row, and refuses to open, resume or
+export a snapshot whose locks are not the ones the scan writes. Re-scan the
+host to get a snapshot it accepts.
+
+### Rows that need confirmation
+
+An include is never silent on a row whose reason says including it needs a
+second look: a package with no repo source ("Unknown provenance") and a file
+that names the machine, such as the host name. Including one asks you to
+confirm first, and the API refuses the change with 422 `warn_unacknowledged`
+unless the request sets `acknowledged: true`, as the confirmation dialog
+does. The same holds for choosing a variant, editing or discarding such a
+row when it changes what the row ships. A repository or group switch that
+includes leaves these rows as they are and lists them in the result; when
+nothing else would change, the switch is refused with
+`warn_rows_left_unchanged`.
 
 ### Change a whole section at once
 
 Sections where you decide have an Actions menu beside the section name
-(Include all, Exclude all). The menu acts on every actionable, unlocked item in
-that section, and one undo reverses the whole change. Excluding every package
+(Exclude all). The menu acts on every unlocked item with a checkbox in
+that section, and one undo reverses the whole change. There is no
+"Include all": it would include rows that need confirmation with no prompt.
+Include rows one at a time, or by repository or directory. Excluding every package
 asks you to confirm first. There is no menu on Users & Identity, and none on
 the reference sections.
 
@@ -517,7 +551,7 @@ directory. Each line gives, in order:
 Directories that need attention are listed first. Each unbacked or
 unconfirmed directory also gets its own row under the summary, showing its
 path and, where it applies, a state such as `backing unconfirmed`. A carried
-directory whose mode or owner differs from the default gets an Inventory
+directory whose mode or owner differs from the default gets an informational
 row.
 
 ## Check a carried file's ownership
@@ -597,11 +631,8 @@ acknowledge it before it lets you export.
 
 When you are satisfied with your selections, choose Export, or press
 `Ctrl+Shift+E`. The dialog reports how many packages and configuration files
-are excluded. It reports advisory findings apart from exclusions: "Advisory
-findings (N)" counts Advisory and Inventory rows together, and the note
-that their files are not copied into the image holds for Advisory rows
-only, since an Inventory row's file travels with the row that owns the
-decision. The browser saves `inspectah-refine-output.tar.gz`. The archive
+are excluded. It reports informational rows apart from exclusions: "Informational
+rows (N) are listed in the audit report." The browser saves `inspectah-refine-output.tar.gz`. The archive
 inside unpacks to `inspectah-<hostname>-refined/`, which contains:
 
 - The refined Containerfile reflecting all your include/exclude decisions
@@ -670,7 +701,7 @@ the full explanation.
 
 Every change you make is tracked. Use the Undo and Redo buttons in the stats
 bar, or `Ctrl+Z` and `Ctrl+Shift+Z`, to step back and forward through your
-edit history. A section-wide "Include all" or "Exclude all" counts as one
+edit history. A section-wide "Exclude all" counts as one
 step.
 
 ### Resume a previous session

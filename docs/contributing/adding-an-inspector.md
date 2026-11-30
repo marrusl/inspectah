@@ -29,7 +29,7 @@ structures. For example, if adding a `Firewall` inspector:
 ```rust
 // crates/core/src/types/firewall.rs
 
-use super::FindingKind;
+use super::Disposition;
 use super::aggregate::AggregatePrevalence;
 use serde::{Deserialize, Serialize};
 
@@ -47,29 +47,34 @@ pub struct FirewallZone {
     pub target: String,
     #[serde(default)]
     pub services: Vec<String>,
-    /// Whether this item is included in the generated Containerfile.
-    /// An actionable item keeps the bare `serde(default)`, which resolves
-    /// to `FindingKind::default()`: actionable and included.
+    /// What the operator can do with this item, and whether it ships:
+    /// `Decided` (include or exclude, with an optional reason), `Locked`
+    /// (on the host, never shipped) or `Informational`. A bare
+    /// `serde(default)` resolves to `Disposition::default()`: decided and
+    /// included, with no reason.
     #[serde(default)]
-    pub disposition: FindingKind,
-    /// When true, the UI prevents toggling this item's disposition.
-    /// Used for non-negotiable decisions (e.g., baseline-subtracted items).
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     /// Prevalence across hosts, filled in by `inspectah aggregate`.
     pub aggregate: Option<AggregatePrevalence>,
 }
 ```
 
 Every item type that a user can include or exclude carries a
-`disposition: FindingKind` field, a `locked` flag, and an `aggregate`
-field. `FindingKind` is `Actionable { include }`, `Advisory { .. }` or
-`Inventory`.
+`disposition: Disposition` field and an `aggregate` field. `Disposition`
+is `Decided { include, reason, edited }`, `Locked { reason }` or
+`Informational { advisory }`. The scan's default rules write it through
+the constructors in `crates/core/src/types/finding.rs`:
+`Disposition::included()`, `Disposition::excluded()` and
+`Disposition::decided(include, reason)`, where `reason` is the
+`DefaultReason` that set the default. An operator's change in refine goes
+through `with_edit`, which keeps the reason and sets `edited`. There is no
+separate `locked` flag: a locked row is `Disposition::Locked` with its
+`LockReason`, and it offers no decision.
 
-A `disposition` field that is not actionable by default must name its
-default function, because the bare `#[serde(default)]` always produces an
-actionable, included item, and an absent key in a hand-edited or older
-snapshot would silently render into the Containerfile. Use
+A `disposition` field that is not decided and included by default must
+name its default function, because the bare `#[serde(default)]` always
+produces an included item, and an absent key in a hand-edited snapshot
+would silently render into the Containerfile. Use
 `crate::types::finding::default_finding_inventory` for informational items
 and `crate::types::finding::default_finding_excluded` for items that must
 not be baked in without an explicit decision. `KernelModule` in

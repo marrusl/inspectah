@@ -14,7 +14,7 @@ inspectah sorts findings along two independent axes.
   Sysctl files are configuration files and are triaged as such. For
   packages and configuration files the bucket also sets the default
   inclusion in the generated Containerfile.
-- A **disposition** (Actionable, Advisory, or Inventory) says whether the user
+- A **disposition** (Decided, Locked, or Informational) says whether the user
   can decide the finding at all. Every finding carries one. See
   [Finding dispositions](#finding-dispositions).
 
@@ -235,37 +235,47 @@ below high confidence defaults to excluded).
 
 ## Finding dispositions
 
-Every finding in the snapshot carries a disposition, a `FindingKind` in the
-code. It replaced the `include: bool` flag that item types used to carry. The
-disposition answers a different question from the bucket: not "how much
-attention does this need" but "can the user decide it, and if not, why not".
+Every finding in the snapshot carries a `disposition`. It replaced the
+`include: bool` flag that item types used to carry. The disposition answers a
+different question from the bucket: not "how much attention does this need"
+but "can the user decide it, and if not, why not".
 
 | Disposition | In the snapshot | In the refine UI | In the export |
 |---|---|---|---|
-| **Actionable** | `"kind": "actionable"` with an `include` flag | The row has an include control. The user decides. | Included findings reach the Containerfile and the config tree. Excluded ones do not. |
-| **Advisory** | `"kind": "advisory"` with an `advisory_type` and a `rationale` | The row shows an "Advisory" badge and the rationale beneath it. No control. The stats bar counts it, together with Inventory rows, as "N advisory", omitted at zero. | A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or a create-only line when the owner and mode were not recorded. Listed under "Advisories" in the audit report. |
-| **Inventory** | `"kind": "inventory"` | The row shows an "Inventory" badge, or a badge naming the row that owns the decision. No control. | Shown for reference only. Never produces a Containerfile line. |
+| **Decided** | `"kind": "decided"` with `include`, an optional `reason` and `edited` | The row has an include control. `reason` is why the default is what it is, when a rule set it. `edited` is set once an operator changed the row. | Included findings reach the Containerfile and the config tree. Excluded ones do not. |
+| **Locked** | `"kind": "locked"` with a `reason` | The row shows a lock badge with the reason. No control. The stats bar counts it as excluded. | The item is on the host and never ships. |
+| **Informational** | `"kind": "informational"` with an optional `advisory` | The row shows an "Informational" badge, or a badge naming the row that owns the decision, and its advisory when it has one. No control. The stats bar counts it as "N informational", omitted at zero. | Shown for reference only. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or a create-only line when the owner and mode were not recorded. Listed under "Advisories" in the audit report. |
 
-The field is named `disposition` on 26 types, and `tuned_disposition` on
-the kernel and boot section. No type carries a bare `include` flag any
-more: the flag lives inside the Actionable variant. An Advisory or Inventory finding is not toggleable. The refine session
-refuses a request to change one and the server answers HTTP 422 with a JSON
-body whose `error` field names the reason:
+The field is named `disposition` on every item type, and `tuned_disposition` on
+the kernel and boot section. No type carries a bare `include` flag, a `locked`
+flag, an `attention_reason` or a `shadow_rationale`: the include state lives
+inside the Decided variant, and a lock and its reason are the Locked variant.
+Reasons and advisories are wire keys with typed fields. The snapshot holds no
+sentence for them (a stored advisory's `rationale` is the one exception); the
+refine UI and the reports read each key's label and sentence from one catalog.
 
-- `advisory finding is not toggleable: <path>`
-- `inventory finding is not toggleable: <target>`
+The refine session refuses a request to change a locked or informational row.
+The server answers HTTP 422 with a JSON body whose `error` field names the
+reason:
+
+- `row_locked`, with the row's `item_id`, for a locked row
+- `advisory finding is not toggleable: <path>` and
+  `inventory finding is not toggleable: <target>`, for an informational row
 
 The same status code carries the refusal of a group or repository operation
 that would change nothing (`nothing to change: <target>`).
 
-Aggregate merging leaves Advisory and Inventory findings as they are. Only
-Actionable findings have their include flag changed.
+Aggregate merging leaves Informational findings as they are. Only
+Decided findings have their include flag changed.
 
 ### What is an advisory
 
-An advisory is a finding the user cannot act on through include and exclude.
-It carries a rationale and nothing else. Three advisory types exist, in the
-`advisory_type` field:
+An advisory is a message about a finding. An informational row stores one in
+its `advisory`, with a `rationale`, when the user cannot act on the finding
+through include and exclude. A row that has a decision can also list advisories
+that the refine UI computes from the row's own facts, such as "Full shadow";
+these are not stored in the snapshot and do not change the decision. Four
+stored advisory types exist, in the `advisory_type` field:
 
 | Type | What triggers it |
 |---|---|
@@ -289,22 +299,23 @@ Two related reports are not advisory dispositions:
   `/etc/sysconfig/network-scripts/`, the Network section shows a deprecation
   banner: RHEL 9 and later use NetworkManager keyfiles, and ifcfg support is
   removed in RHEL 10. It is a note on the section. The connection rows
-  themselves are Inventory.
+  themselves are informational.
 
-### What is inventory
+### What is informational
 
-Inventory findings are displayed for review and never decided. These item types
-default to Inventory:
+Informational findings are displayed for review and never decided. These item
+types default to Informational:
 
 - NetworkManager connections
 - Firewall zones and firewall direct rules
 - Loaded kernel modules
+- `/etc/fstab` entries
 
 Nothing renders a firewall zone or a loaded module into the image. The files
 that configure module loading (`/etc/modules-load.d/`, `/etc/modprobe.d/`) are
 ordinary Configuration Files entries.
 
-A **Configuration Files** row can also become Inventory when another section
+A **Configuration Files** row can also become Informational when another section
 carries the same file. This keeps one decision per file. The row shows the
 owner instead of a control:
 
@@ -325,8 +336,8 @@ file keeps its own Configuration Files row and control.
 
 ### Include defaults by bucket
 
-Only Actionable findings have an include default. Advisory and Inventory
-findings pass through classification unchanged. For Actionable packages and
+Only Decided findings have an include default. Locked and Informational
+findings pass through classification unchanged. For Decided packages and
 configuration files, the bucket sets the starting state:
 
 | Bucket | Effective include | Rationale |
@@ -347,35 +358,71 @@ Two sources of exclusion apply on top of the bucket:
    pass.
 
 Snapshots written without a `disposition` key read back with a named default:
-Actionable and included for most item types, Inventory for network findings and
+Decided and included for most item types, Informational for network findings and
 loaded modules, and excluded for `tuned_disposition`.
+
+### Defaults the scan writes
+
+The scan writes every single-host default itself, and refine shows what the
+scan wrote: it does not decide them again when it opens a snapshot. A scan
+tarball and an untouched refine export of the same snapshot therefore agree,
+apart from an upload made in refine. These rows are excluded by default, and
+each shows its reason:
+
+| Row | Reason shown |
+|---|---|
+| A package that is not a leaf | Installed with the packages that pulled it in |
+| An auto package nothing included needs | Not needed |
+| An auto package that owns a unit enabled on the host, when a repo problem would stop the image from installing it | Unit owner held |
+| A package installed from no repo | Unknown provenance. Including it asks for confirmation. |
+| A package the classifier marks Investigate: a local install, no repo source, a downgrade, or no baseline to compare with. Without a base image every added package is marked. | Needs review, with the cause |
+| An anaconda installer-default package | Installer default |
+| A configuration file left by a removed package (Orphaned) | Removed package leftover |
+| A unit that updates packages in place | Updates packages in place |
+| A language environment below high confidence | Low confidence |
+| A machine-state file such as `/etc/hostname`, or a repo file or key the repo ownership check rejects | Machine state, or its repo reason |
+
+A package that owns a unit enabled on the host, and an anaconda package
+promoted by an enabled service or a modified configuration file, are included
+with no reason.
 
 ### Locked items
 
-Some items carry a `locked: true` flag that prevents toggling in the refine
-UI. Locked items display their include/exclude state but the toggle is
-disabled. A reason string explains why the item is locked. Reasons in use
-include a service state row that would enable a package-manager service
-incompatible with image mode (a row that disables or masks one, and a
-drop-in for one, are ordinary rows), inspectah's own COPR repo file, and
-platform-plumbing packages installed by Anaconda. Fstab entries are not
-locked: they are shown for reference and offer no decision, and
-`/etc/fstab` and `/etc/crypttab` are never configuration files.
+A locked row is `Locked` with a `reason`. The UI shows its include/exclude state
+as excluded with no control, and a lock badge names the reason. Reasons in use:
+
+| Reason | Row |
+|---|---|
+| Incompatible service | A service state row that would enable `dnf-makecache.service`, `dnf-makecache.timer` or `packagekit.service`, which do not work on an image-based host |
+| inspectah's own repo | inspectah's own COPR repo file |
+| Installer platform | A platform package installed by Anaconda |
+
+Only a row that would enable one of those services is locked. A row that
+disables or masks one, and a drop-in for one, is an ordinary row and is carried
+by default. Fstab entries are not locked: they are informational, shown for
+reference with no decision, and `/etc/fstab` and `/etc/crypttab` are never
+configuration files.
 
 Locked items are set by the scan, before refine opens the snapshot. They
-represent non-negotiable decisions: items where toggling would produce an
-invalid or broken Containerfile. Refine refuses every change to a locked
-item, and refuses to open a snapshot whose locks are not the ones the scan
-writes.
+represent non-negotiable decisions: items where including them would produce an
+invalid or broken Containerfile. Refine refuses every change to a locked item
+with `row_locked`, and refuses to open, resume or export a snapshot whose locks
+are not the ones the scan writes.
 
-A lock on a config file keeps it out of the image and leaves an Advisory or
-Inventory disposition as it is. A locked config file whose content the scan
-could not capture stays a `content_not_captured` advisory, in a refine export too, so an
-aggregate of such exports never treats its empty content as the file's.
+A lock on a config file keeps it out of the image. A locked config file whose
+content the scan could not capture stays a `content_not_captured` advisory, in
+a refine export too, so an aggregate of such exports never treats its empty
+content as the file's.
 
-Users can override any **unlocked** Actionable item's include/exclude state in
-the refine UI. The Containerfile is regenerated from the current include
-states when exported.
+Users can override any **Decided** item's include/exclude state in the refine
+UI, with one condition. A reason that needs a second look (Unknown provenance,
+and a machine-state file that names the machine) makes the API refuse an
+include, a variant choice, an edit or a discard that changes what the row
+ships, with 422 `warn_unacknowledged`, unless the request sets
+`acknowledged: true`. The refine UI sets it after its confirmation dialog.
+A repository or group switch that includes leaves such rows unchanged and
+lists them. The Containerfile is regenerated from the current include states
+when exported.
 
 ### What "included" means in the Containerfile
 
@@ -394,7 +441,7 @@ The Containerfile action depends on the item type:
 | Scheduled task: an `@reboot` service converted from cron | `COPY config/etc/systemd/system/ /etc/systemd/system/` and `RUN systemctl enable -- <name>.service` in the Scheduled Tasks section, unless a unit collected from the host has its name (a `# FIXME:` instead) |
 | Scheduled task: an existing timer | No instruction of its own: a description. Its file is a config file or a unit drop-in row, and its state a unit row in the `Systemd Unit State` section |
 
-Advisory and Inventory findings produce no Containerfile line, apart from
+Locked and Informational findings produce no Containerfile line, apart from
 the unbacked `/var` directories the export provisions. That includes
 firewall zones, NetworkManager connections, and loaded kernel modules: the
 Containerfile never runs `firewall-offline-cmd`.

@@ -167,36 +167,36 @@ const dispositionRoot = {
   label: 'Finding',
   sublabel: 'Every finding in the snapshot',
   color: 'teal',
-  tooltip: 'Every finding carries a disposition, a FindingKind, that says whether the user can decide it.',
+  tooltip: 'Every finding carries a disposition, Decided, Locked or Informational, that says whether the user can decide it.',
 };
 
 const dispositionBranches = [
   {
-    id: 'dp-actionable',
-    label: 'Actionable',
+    id: 'dp-decided',
+    label: 'Decided',
     sublabel: 'Carries include decision',
     color: 'purple',
     tooltip: 'The only disposition with an include decision. The row has an include control and the user decides.',
-    definition: 'The finding carries an include flag. Included findings reach the Containerfile and the config tree; excluded ones do not.',
+    definition: 'The finding carries an include flag and, when a rule set the default, the reason. Included findings reach the Containerfile and the config tree; excluded ones do not.',
     example: 'A package installed by the admin, a modified config file, an enabled service.',
   },
   {
-    id: 'dp-advisory',
-    label: 'Advisory',
-    sublabel: 'No toggle',
+    id: 'dp-locked',
+    label: 'Locked',
+    sublabel: 'On the host, never shipped',
     color: 'rose',
-    tooltip: 'A finding the user cannot act on through include and exclude. It carries a rationale and no control.',
-    definition: 'Shown with an Advisory badge and its rationale. A toggle request is refused with HTTP 422. A configuration-file advisory is not copied into the image; an unbacked /var directory is provisioned by the export. Listed under Advisories in the audit report.',
-    example: 'A /var directory that no tmpfiles.d entry or package declares (unbacked_var_dir).',
+    tooltip: 'An item on the host that inspectah is certain is wrong for the target. The row has a lock badge and no control.',
+    definition: 'Shown with a lock badge naming the reason. A change request is refused with HTTP 422 (row_locked). Set by the scan, never by refine.',
+    example: 'A service state row that would enable dnf-makecache.service or packagekit.service.',
   },
   {
-    id: 'dp-inventory',
-    label: 'Inventory',
+    id: 'dp-informational',
+    label: 'Informational',
     sublabel: 'No toggle',
     color: 'blue',
-    tooltip: 'Displayed for reference and never decided. The row has no control.',
-    definition: 'Shown with an Inventory badge. A toggle request is refused with HTTP 422. Never produces a Containerfile line.',
-    example: 'Network findings such as connections and firewall zones.',
+    tooltip: 'Displayed for reference and never decided. The row has no control, and may carry an advisory.',
+    definition: 'Shown with an Informational badge, and its advisory when it has one. A toggle request is refused with HTTP 422. Never produces a Containerfile line of its own; a configuration-file advisory is not copied into the image, and an unbacked /var directory is provisioned by the export.',
+    example: 'Network findings such as connections and firewall zones, or a /var directory that nothing declares (unbacked_var_dir).',
   },
 ];
 
@@ -210,9 +210,9 @@ const { svg, g, width, height, zoom } = createDiagramShell({
     { color: colors.amber.stroke,  label: 'Site / Partial' },
     { color: colors.orange.stroke, label: 'Divergent' },
     { color: colors.red.stroke,    label: 'Investigate' },
-    { color: colors.blue.stroke,   label: 'Partial (aggregate) / Inventory' },
-    { color: colors.purple.stroke, label: 'Actionable' },
-    { color: colors.rose.stroke,   label: 'Advisory' },
+    { color: colors.blue.stroke,   label: 'Partial (aggregate) / Informational' },
+    { color: colors.purple.stroke, label: 'Decided' },
+    { color: colors.rose.stroke,   label: 'Locked' },
     { color: colors.teal.stroke,   label: 'Input / Root' },
   ],
 });
@@ -227,7 +227,7 @@ svg.append('desc').text(
   'Two-layer diagram showing how inspectah classifies found items. ' +
   'Top layer: single-host triage into Baseline, Site, or Investigate. ' +
   'Middle layer: aggregate consensus into Universal, Partial, Divergent, or Investigate. ' +
-  'Bottom layer: finding disposition into Actionable, Advisory, or Inventory; only Actionable findings carry an include decision.'
+  'Bottom layer: finding disposition into Decided, Locked, or Informational; only Decided findings carry an include decision.'
 );
 
 // ─── Layout constants ───────────────────────────────────────────────
@@ -579,8 +579,8 @@ const flNodes = aggregateBranches.map(b => {
 });
 
 // ─── Locked items annotation ──────────────────────────────────────
-// Post-classification attribute: items may carry locked: true to prevent
-// toggling in the refine UI. Drawn near the leaf nodes as a visual note.
+// Post-classification attribute: a locked item has the Locked disposition
+// and offers no decision in the refine UI. Drawn near the leaf nodes as a visual note.
 const lockAnnotation = g.append('g').attr('class', 'lock-annotation');
 
 // Single-host locked note (below single-host branches, centered)
@@ -605,7 +605,7 @@ shLockG.append('text')
   .attr('text-anchor', 'start')
   .attr('fill', textDim)
   .attr('font-size', '10px')
-  .text('Classified items may be locked: prevents toggling in refine UI');
+  .text('Classified items may be locked: no decision offered in refine UI');
 
 // Aggregate locked note (below aggregate branches, centered)
 const flLockY = flBranchY + aggregateNodeH + 24;
@@ -627,7 +627,7 @@ flLockG.append('text')
   .attr('text-anchor', 'start')
   .attr('fill', textDim)
   .attr('font-size', '10px')
-  .text('Aggregate narrowing applies locked: true to items below consensus threshold');
+  .text('Aggregate narrowing excludes items below the consensus threshold');
 
 // ─── Expand indicator hints ─────────────────────────────────────────
 const allBranchNodes = [...shNodes, ...flNodes, ...dpNodes];

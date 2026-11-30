@@ -69,10 +69,8 @@ Core contains several important modules:
   `nonrpm`, `aggregate`, `subscription`, `repo`, `os`, `system`, and supporting
   types like `warnings`, `redaction`, `completeness`, `preflight`, and
   `progress`. Each defines the serializable structs that flow through the
-  entire pipeline. Item types that can be toggled carry a `locked` boolean that
-  prevents toggling for non-negotiable decisions (e.g., baseline-subtracted
-  items). Their include state lives in the `disposition` field described
-  below.
+  entire pipeline. Every row a user can include or exclude carries a `disposition`
+  field, described below.
 - **traits/** -- The `Inspector`, `Renderer`, `Detector`, `Executor`, and
   `Progress` traits that define the contracts between crates. Collectors
   implement `Inspector`. Output generators implement `Renderer`. The executor
@@ -86,13 +84,18 @@ Core contains several important modules:
 - **pipeline.rs** -- Pipeline configuration types shared between the
   orchestrator and its consumers.
 
-Dispositions are defined in core. `FindingKind` in
-`crates/core/src/types/finding.rs` has three variants: `Actionable` (the
-only one that carries an `include` flag), `Advisory` (an advisory type and a
-rationale, not toggleable), and `Inventory` (displayed, never rendered into
-the Containerfile). Every item type carries `disposition: FindingKind`; there
-is no standalone `include: bool` on items. Renderers and refine ask the
-disposition whether an item is included instead of reading a flag.
+Dispositions are defined in core. `Disposition` in
+`crates/core/src/types/finding.rs` has three variants: `Decided` (the only
+one that offers a choice: it carries `include`, an optional reason for the
+default and `edited`, set when an operator changed it), `Locked` (a reason;
+the item is on the host and never ships, and no choice is offered) and
+`Informational` (an optional advisory; shown for reference, with no choice).
+Every item type carries `disposition: Disposition`; there is no standalone
+`include: bool` on items. Renderers and refine ask the disposition whether
+an item is included instead of reading a flag. The scan writes each row's
+default through the defaults module in `crates/core/src/defaults/`, the same
+rules refine uses for a row the operator changes, so a scan tarball and an
+untouched refine export of it agree.
 
 ## inspectah-collect: talking to the host
 

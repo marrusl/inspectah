@@ -277,8 +277,8 @@ Your browser opens automatically. If it does not, navigate to
 
 The refine UI shows every finding organized by section (packages,
 configs, services, language packages, unmanaged files, etc.). Each item
-has a triage classification (see below). Actionable items have an
-include/exclude toggle; Advisory and Inventory items do not. Your changes
+has a triage classification (see below). Decided items have an
+include/exclude toggle; Locked and Informational items do not. Your changes
 are autosaved: close the browser and stop the server with Ctrl-C when
 you are done.
 
@@ -342,11 +342,11 @@ whether you can decide it at all:
 
 | Disposition | Meaning | Toggle in the refine UI |
 |-------------|---------|-------------------------|
-| **Actionable** | You decide whether it reaches the image | Yes |
-| **Advisory** | Shown with a rationale. No include control. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or a create-only line, `d <path> :0700 :root :root -`, when the owner and mode were not recorded | No |
-| **Inventory** | Shown for reference only | No |
+| **Decided** | You decide whether it reaches the image. A reason shows why the default is what it is | Yes |
+| **Locked** | On the host, never shipped, because including it would break the image. The lock badge names the reason | No |
+| **Informational** | Shown for reference, with an advisory when there is something to say. A configuration-file advisory (modernization, cross-tree symlink) is not copied into the image. The unbacked `/var` advisory is the exception: the export provisions those directories through `inspectah-var.conf`, or a create-only line, `d <path> :0700 :root :root -`, when the owner and mode were not recorded | No |
 
-The refine server refuses a request to toggle an Advisory or Inventory
+The refine server refuses a request to toggle a Locked or Informational
 finding. See [Finding dispositions](reference/triage-classification.md#finding-dispositions)
 for the details.
 

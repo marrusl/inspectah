@@ -255,20 +255,20 @@ Each item has a bucket and a disposition:
 
 - The **bucket** (Baseline, Site, or Investigate) says how much attention
   the item needs. Packages and config files get one.
-- The **disposition** (Actionable, Advisory, or Inventory) says whether you
-  can decide it. Only Actionable items have an include/exclude toggle.
-  Advisory and Inventory items are listed with an explanation and no
+- The **disposition** (Decided, Locked, or Informational) says whether you
+  can decide it. Only Decided items have an include/exclude toggle.
+  Locked and Informational items are listed with an explanation and no
   toggle; refine refuses a change to one.
 
 For this host, the 25 packages are 24 Site packages and one Investigate
 package (`epel-release`, which has no repository source). All 25 are
-Actionable. Of the 62 configs, 57 are Actionable and 5 are not: 2
-Advisory (`/etc/init.d/legacy-app`, a SysV init script that needs a
+Decided. Of the 62 configs, 57 are Decided and 5 are not: 2
+Informational with an advisory (`/etc/init.d/legacy-app`, a SysV init script that needs a
 `.service` unit in image mode, and `/etc/mydb/config.yaml`, a symlink that
-crosses from `/etc` into `/var`) and 3 Inventory (two `httpd.service.d`
+crosses from `/etc` into `/var`) and 3 Informational with no advisory (two `httpd.service.d`
 drop-ins and the `sshd.service` unit file, which the export carries
 through the service drop-ins). The sysctl files under `/etc/sysctl.d/`
-are ordinary Actionable configs. Eight of the Actionable configs
+are ordinary Decided configs. Eight of the Decided configs
 are RPM-owned files you modified; Step 5 covers them.
 
 See [Triage Classification](../reference/triage-classification.md) for
@@ -313,7 +313,7 @@ the image, which is how `htop` installs.
   `security/faillock.conf` are often rewritten by subscription-manager
   and authselect rather than by hand. This tutorial keeps all eight.
   Exclude any you do not want in the image.
-- **Nothing to decide:** `/etc/init.d/legacy-app` (Advisory) has no
+- **Nothing to decide:** `/etc/init.d/legacy-app` (informational, with an advisory) has no
   toggle. The advisory is work you do outside refine: write a systemd
   unit for the init script.
 - **Keep the sysctl files.** `/etc/sysctl.d/thp.conf` and the other
@@ -322,8 +322,8 @@ the image, which is how `htop` installs.
   runs at a different value on the host; it has nothing to decide.
 
 After these decisions the stats bar shows 18 packages included and 7
-excluded, and `Configs: 56 included / 1 excluded / 5 advisory`. The 5
-counts every config you cannot toggle: the 2 Advisory and the 3 Inventory.
+excluded, and `Configs: 56 included / 1 excluded / 5 informational`. The 5
+counts every config you cannot toggle: the 2 with an advisory and the 3 without.
 
 The goal is not to migrate everything. The goal is to migrate what
 defines this workload and leave behind what was incidental to the
