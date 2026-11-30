@@ -315,6 +315,7 @@ pub fn stock_units(rhel9: bool) -> InspectionSnapshot {
             .expect("a target"),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }),
         ..Default::default()
     });

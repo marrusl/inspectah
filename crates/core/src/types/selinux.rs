@@ -1,4 +1,4 @@
-use super::aggregate::AggregatePrevalence;
+use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,11 @@ pub enum FcontextRule {
         #[serde(default)]
         disposition: Disposition,
         aggregate: Option<AggregatePrevalence>,
+        /// In a fleet, each value the hosts set for this rule's key, with
+        /// its hosts, in rank order ([`FcontextValue`]). Absent on a
+        /// single host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        values: Option<Vec<ValueEntry<FcontextValue>>>,
     },
     /// `<<None>>` in the context column: do not relabel.
     Unlabel {
@@ -76,6 +81,11 @@ pub enum FcontextRule {
         #[serde(default)]
         disposition: Disposition,
         aggregate: Option<AggregatePrevalence>,
+        /// In a fleet, each value the hosts set for this rule's key, with
+        /// its hosts, in rank order ([`FcontextValue`]). Absent on a
+        /// single host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        values: Option<Vec<ValueEntry<FcontextValue>>>,
     },
     /// `subject = labeled_like` in the equivalence section; renders as
     /// `semanage fcontext -a -e <labeled_like> <subject>`.
@@ -85,10 +95,42 @@ pub enum FcontextRule {
         #[serde(default)]
         disposition: Disposition,
         aggregate: Option<AggregatePrevalence>,
+        /// In a fleet, each value the hosts set for this rule's key, with
+        /// its hosts, in rank order ([`FcontextValue`]). Absent on a
+        /// single host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        values: Option<Vec<ValueEntry<FcontextValue>>>,
     },
     /// A line the parser could not place. Display-only; the renderer prints
     /// it inside the FIXME so the operator can transcribe it.
     Unparsed { raw: String },
+}
+
+/// What a file-context rule sets for its key: the part of the rule a
+/// fleet compares between hosts. A `Label` and an `Unlabel` of one spec and
+/// file type share a key, so either value can stand for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FcontextValue {
+    Label { context: SelinuxContext },
+    Unlabel,
+    Equivalence { labeled_like: String },
+}
+
+impl FcontextRule {
+    /// The value this rule sets for its key; `None` for an unparsed line.
+    pub fn value(&self) -> Option<FcontextValue> {
+        match self {
+            Self::Label { context, .. } => Some(FcontextValue::Label {
+                context: context.clone(),
+            }),
+            Self::Unlabel { .. } => Some(FcontextValue::Unlabel),
+            Self::Equivalence { labeled_like, .. } => Some(FcontextValue::Equivalence {
+                labeled_like: labeled_like.clone(),
+            }),
+            Self::Unparsed { .. } => None,
+        }
+    }
 }
 
 /// Where `SelinuxSection.fcontext_rules`'s order came from.
@@ -328,6 +370,7 @@ mod tests {
                 },
                 disposition: Disposition::included(),
                 aggregate: None,
+                values: None,
             }],
             fcontext_source: FcontextSource::PolicyStore,
             fips_mode: false,

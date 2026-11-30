@@ -2280,6 +2280,7 @@ fn rich_snapshot() -> InspectionSnapshot {
             },
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }],
         ..Default::default()
     });

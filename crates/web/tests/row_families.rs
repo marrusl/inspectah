@@ -174,6 +174,7 @@ pub fn row_families_snapshot() -> InspectionSnapshot {
             .expect("a target"),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }),
         ..Default::default()
     });

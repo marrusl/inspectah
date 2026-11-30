@@ -9,6 +9,7 @@ pub use finding::{AdvisoryType, Disposition, ShadowType};
 pub mod containers;
 pub mod destination;
 pub mod group_render;
+pub mod hash;
 pub mod kernelboot;
 pub mod machine_state;
 pub mod network;

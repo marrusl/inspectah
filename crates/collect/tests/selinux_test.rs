@@ -368,6 +368,7 @@ fn label(
         },
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 
@@ -394,6 +395,7 @@ fn fcontext_parser_table() {
                 file_type: FcontextFileType::RegularFile,
                 disposition: Disposition::included(),
                 aggregate: None,
+                values: None,
             },
         ),
         // a user_u:object_r:foo_t:s0-s0:c0 context with the level kept intact
@@ -416,6 +418,7 @@ fn fcontext_parser_table() {
                 labeled_like: "/home".into(),
                 disposition: Disposition::included(),
                 aggregate: None,
+                values: None,
             },
         ),
         // a stray line -> Unparsed
@@ -471,6 +474,7 @@ fn policy_store_forms_and_order() {
             labeled_like: "/home".into(),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }),
     );
 
@@ -734,6 +738,7 @@ fn policy_store_forms_and_order() {
             labeled_like: "/home".into(),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }],
         "subs_dist must never be read, only subs"
     );

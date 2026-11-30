@@ -11,7 +11,6 @@ use inspectah_core::types::units::{SystemdDropIn, UnitName, UnitStateChange};
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::classify::TriageTag;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PackageTarget {
@@ -31,29 +30,7 @@ impl std::fmt::Display for PackageTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct ContentHash(String);
-
-impl ContentHash {
-    pub fn new(s: impl Into<String>) -> Result<Self, String> {
-        let s = s.into();
-        if s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(format!(
-                "invalid content hash: expected 64 hex chars, got {} chars",
-                s.len()
-            ));
-        }
-        Ok(Self(s))
-    }
-
-    pub fn from_content(content: &[u8]) -> Self {
-        Self(format!("{:x}", Sha256::digest(content)))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+pub use inspectah_core::types::hash::ContentHash;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "key")]

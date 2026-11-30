@@ -47,6 +47,7 @@ pub fn label(spec: &str, file_type: FcontextFileType, type_: &str) -> FcontextRu
         context: ctx(type_),
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 
@@ -63,6 +64,7 @@ pub fn label_with(
         context,
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 
@@ -78,6 +80,7 @@ pub fn unlabel(spec: &str, file_type: FcontextFileType) -> FcontextRule {
         file_type,
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 
@@ -87,6 +90,7 @@ pub fn equivalence(subject: &str, labeled_like: &str) -> FcontextRule {
         labeled_like: labeled_like.into(),
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 

@@ -492,6 +492,7 @@ mod tests {
                 target: _,      // exempt: a proved target name and its fragment
                 disposition: _, // exempt: the toggle
                 aggregate: _,   // fleet counts
+                values: _,      // exempt: each host's target, as `target`, and host names
             } = target;
         }
 
@@ -635,6 +636,7 @@ mod tests {
             loaded_modules: _, // `lsmod`: names, sizes, users
             tuned_active: _,   // a profile name
             tuned_disposition: _,
+            tuned_values: _, // profile names and host names
             locale: _,       // a locale name
             timezone: _,     // a zone name
             alternatives: _, // `alternatives`: names and paths
@@ -686,18 +688,21 @@ mod tests {
                     context: _, // exempt: user, role, type and level names
                     disposition: _,
                     aggregate: _,
+                    values: _, // each host's context or `labeled_like`, as above, and host names
                 } => {}
                 FcontextRule::Unlabel {
                     spec: _, // scrubbed: the URL pass; a path expression
                     file_type: _,
                     disposition: _,
                     aggregate: _,
+                    values: _, // each host's context or `labeled_like`, as above, and host names
                 } => {}
                 FcontextRule::Equivalence {
                     subject: _,      // scrubbed: the URL pass; a path
                     labeled_like: _, // scrubbed: the URL pass; a path
                     disposition: _,
                     aggregate: _,
+                    values: _, // each host's context or `labeled_like`, as above, and host names
                 } => {}
                 // scrubbed: the content pass. A line the parser could not
                 // place, which the Containerfile's FIXME prints.
@@ -1341,12 +1346,14 @@ mod tests {
                         },
                         disposition: Disposition::included(),
                         aggregate: None,
+                        values: None,
                     },
                     FcontextRule::Equivalence {
                         subject: "https://u:SENTINEL-URL-FCEQUIV@h.example/".into(),
                         labeled_like: "/var/www".into(),
                         disposition: Disposition::included(),
                         aggregate: None,
+                        values: None,
                     },
                     FcontextRule::Unparsed {
                         raw: "https://u:SENTINEL-URL-SELINUX@repo.example/ \

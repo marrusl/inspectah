@@ -226,6 +226,7 @@ pub fn selinux_equivalences(snap: &InspectionSnapshot) -> Vec<Equivalence> {
             labeled_like: (*link).to_string(),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         };
 
         // A collected row mapping the other direction is a conflict whether

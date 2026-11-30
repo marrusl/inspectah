@@ -2140,6 +2140,7 @@ fn default_target(exec: &dyn Executor, warnings: &mut Vec<Warning>) -> Option<De
             target,
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }),
         Err(detail) => {
             warnings.push(default_target_warning(Some(&link), &detail));

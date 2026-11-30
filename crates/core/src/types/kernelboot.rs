@@ -50,6 +50,13 @@ pub struct KernelBootSection {
     // must not be baked into the Containerfile, so the default is excluded.
     #[serde(default = "crate::types::finding::default_finding_excluded")]
     pub tuned_disposition: Disposition,
+    /// In a fleet, every active tuned profile the hosts have, by name, with
+    /// the hosts that have it, in rank order: the most hosts first, a tie
+    /// broken by the name's hash ([`crate::types::hash::value_hash`]). A
+    /// host with no active profile is in no entry. `tuned_active` is the
+    /// selected one. Absent on a single host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuned_values: Option<Vec<super::aggregate::ValueEntry<String>>>,
     pub locale: Option<String>,
     pub timezone: Option<String>,
     #[serde(default)]
@@ -97,6 +104,7 @@ mod tests {
             locale: Some("en_US.UTF-8".to_string()),
             timezone: Some("America/New_York".to_string()),
             alternatives: vec![],
+            tuned_values: None,
         };
 
         let json = serde_json::to_string(&section).unwrap();

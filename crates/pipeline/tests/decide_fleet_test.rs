@@ -802,6 +802,7 @@ fn target_section(name: Option<&str>) -> Option<UnitSection> {
             .expect("a target"),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }),
         ..Default::default()
     })
@@ -855,6 +856,7 @@ fn label(spec: &str, type_: &str) -> FcontextRule {
         },
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 
@@ -914,6 +916,7 @@ fn fcontext_rules_are_included_only_when_every_host_has_the_same_rule() {
                     file_type: FcontextFileType::All,
                     disposition: Disposition::included(),
                     aggregate: None,
+                    values: None,
                 }],
                 ..Default::default()
             }),

@@ -2802,6 +2802,7 @@ mod tests {
                 },
                 disposition: inspectah_core::types::Disposition::included(),
                 aggregate: None,
+                values: None,
             }],
             fips_mode: false,
             ..Default::default()

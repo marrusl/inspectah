@@ -145,6 +145,7 @@ fn snapshot_with_selinux() -> InspectionSnapshot {
             },
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }],
         fips_mode: true,
         port_labels: vec![SelinuxPortLabel {

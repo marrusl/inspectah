@@ -1577,6 +1577,7 @@ fn selinux_excluded_rules_render_nothing_anywhere() {
         context: sel::ctx(HTTPD_TYPE),
         disposition: Disposition::excluded(),
         aggregate: None,
+        values: None,
     };
 
     let mixed = sel::snapshot_rules(vec![
@@ -2008,6 +2009,7 @@ fn selinux_an_unemitted_equivalence_refuses_nothing() {
                 labeled_like: "/srv".into(),
                 disposition: Disposition::excluded(),
                 aggregate: None,
+                values: None,
             },
             sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE),
         ],
@@ -2171,6 +2173,7 @@ fn excluded_label(spec: &str, aggregate: Option<AggregatePrevalence>) -> Fcontex
         context: sel::ctx(HTTPD_TYPE),
         disposition: Disposition::excluded(),
         aggregate,
+        values: None,
     }
 }
 

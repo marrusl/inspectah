@@ -2707,6 +2707,7 @@ pub fn merge_kernelboot_sections(
         locale,
         timezone,
         alternatives,
+        tuned_values: None,
     })
 }
 

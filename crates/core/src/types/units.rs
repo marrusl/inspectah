@@ -1444,6 +1444,13 @@ pub struct DefaultTarget {
     #[serde(default)]
     pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
+    /// In a fleet, every target the hosts set, the complete host-sourced
+    /// [`TargetUnit`] with the hosts that set it, in rank order: the most
+    /// hosts first, a tie broken by the value's hash
+    /// ([`crate::types::hash::value_hash`]). `target` is the selected one.
+    /// Absent on a single host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<crate::types::aggregate::ValueEntry<TargetUnit>>>,
 }
 
 /// Why a link on the source host is reported and not carried (§ 6.6 of

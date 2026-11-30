@@ -1884,6 +1884,7 @@ fn fcontext_label(spec: &str) -> FcontextRule {
         },
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 
@@ -2107,6 +2108,7 @@ fn test_merge_selinux_fcontext_order_and_disposition() {
         },
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     };
     let s1 = SelinuxSection {
         fcontext_rules: vec![fcontext_label("/opt/a"), h1_shared],
@@ -2125,6 +2127,7 @@ fn test_merge_selinux_fcontext_order_and_disposition() {
         },
         disposition: Disposition::excluded(),
         aggregate: None,
+        values: None,
     };
     let s2 = SelinuxSection {
         fcontext_rules: vec![h2_shared, fcontext_label("/opt/c")],
@@ -2220,6 +2223,7 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
             file_type: FcontextFileType::All,
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }],
         ..Default::default()
     };
@@ -4352,6 +4356,7 @@ fn default_target(name: &str) -> inspectah_core::types::units::DefaultTarget {
         .expect("a target"),
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     }
 }
 

@@ -134,6 +134,7 @@ impl Inspector for KernelbootInspector {
             locale,
             timezone,
             alternatives: Vec::new(),
+            tuned_values: None,
         };
 
         // Check for primary failure → Degraded

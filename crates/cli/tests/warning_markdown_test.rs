@@ -290,6 +290,7 @@ fn audit_host_paths_render_literally() {
                         },
                         disposition: Disposition::excluded(),
                         aggregate: None,
+                        values: None,
                     }],
                     ..Default::default()
                 }),

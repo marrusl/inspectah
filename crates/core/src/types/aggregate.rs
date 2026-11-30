@@ -64,6 +64,15 @@ pub struct ReasonHosts {
     pub hosts: Vec<String>,
 }
 
+/// One value a fleet's hosts hold for a row that keeps a single value
+/// (the default target, the active tuned profile, a file-context rule),
+/// with the hosts that hold it, in the merge's host order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueEntry<T> {
+    pub value: T,
+    pub hosts: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AggregateMeta {
     #[serde(default)]

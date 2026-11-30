@@ -681,6 +681,7 @@ pub fn parse_file_contexts_local_line(line: &str) -> Option<FcontextRule> {
             file_type,
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         });
     }
 
@@ -691,6 +692,7 @@ pub fn parse_file_contexts_local_line(line: &str) -> Option<FcontextRule> {
             context,
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         }),
         None => Some(FcontextRule::Unparsed {
             raw: trimmed.to_string(),
@@ -723,6 +725,7 @@ pub fn parse_file_contexts_subs_line(line: &str) -> Option<FcontextRule> {
         labeled_like,
         disposition: Disposition::included(),
         aggregate: None,
+        values: None,
     })
 }
 
@@ -762,6 +765,7 @@ pub fn parse_semanage_line(line: &str) -> Option<FcontextRule> {
                 file_type,
                 disposition: Disposition::included(),
                 aggregate: None,
+                values: None,
             });
         }
         if let Some(context) = parse_selinux_context(context_col) {
@@ -771,6 +775,7 @@ pub fn parse_semanage_line(line: &str) -> Option<FcontextRule> {
                 context,
                 disposition: Disposition::included(),
                 aggregate: None,
+                values: None,
             });
         }
     }
@@ -781,6 +786,7 @@ pub fn parse_semanage_line(line: &str) -> Option<FcontextRule> {
             labeled_like: caps[2].to_string(),
             disposition: Disposition::included(),
             aggregate: None,
+            values: None,
         });
     }
 

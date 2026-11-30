@@ -3281,6 +3281,7 @@ mod unit_rows {
                 target,
                 disposition: Disposition::included(),
                 aggregate: None,
+                values: None,
             });
             snap
         };
@@ -3455,6 +3456,7 @@ mod operator_writes {
                 target,
                 disposition: excluded_with_reason(),
                 aggregate: None,
+                values: None,
             }),
             ..Default::default()
         });

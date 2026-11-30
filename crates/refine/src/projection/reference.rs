@@ -3014,18 +3014,21 @@ mod tests {
                         },
                         disposition: Disposition::included(),
                         aggregate: None,
+                        values: None,
                     },
                     FcontextRule::Unlabel {
                         spec: "/opt/private".into(),
                         file_type: FcontextFileType::RegularFile,
                         disposition: Disposition::included(),
                         aggregate: None,
+                        values: None,
                     },
                     FcontextRule::Equivalence {
                         subject: "/home1".into(),
                         labeled_like: "/home".into(),
                         disposition: Disposition::included(),
                         aggregate: None,
+                        values: None,
                     },
                     FcontextRule::Unparsed {
                         raw: "garbage line".into(),
