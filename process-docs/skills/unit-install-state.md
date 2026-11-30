@@ -553,8 +553,17 @@ Since the state comes from the links, a test host that lists a unit
   `UnitStateChange::new`, with fresh decision fields; `union_lists` then
   fills the lists. A mask on a name with no unit file (`Absent`) cannot
   take an enable or a disable, so it is passed over. When every row is
-  such a mask, the unit has no merged row: the image keeps the unit's
-  preset, which is the winning state. Never fall back to a losing state.
+  such a mask, the row is the unit on an `Unrecorded` fragment in the
+  winning state (`unrecorded_row`), with the first winning preset host's
+  preset: the preset hosts' inventory entries are the evidence for the
+  state, and no host recorded a file. The row keeps its counts and
+  `payload_differs`. Never fall back to a losing state, and never drop
+  the row: input hosts' presets say nothing about the target image.
+- `UnitFragment::Unrecorded` is fleet-only; the collector never writes
+  it. The plan declines any command on it as `UnitFileNotStaged`, and
+  step 8 excludes it with `unit_not_in_image`, no package named. A
+  storage name with it classifies as advisory
+  (`AdminStorageFragment::Unrecorded`).
 - The merged inventory (`merge_unit_inventory`, read by the README's
   service counts and refine's reference view) breaks a tie by the same
   `unit_state_tie_rank`, so it agrees with a tied state row.
@@ -586,8 +595,11 @@ Since the state comes from the links, a test host that lists a unit
   no row of it is in `export_installs(..).possible`, and the reason names
   it. A `Local` unit has no package, so the reason omits `package`, and
   the catalog's `without.package` sentence says so. An owner no host
-  added, or an unknown one, is taken to be the base image's. An `Absent`
-  mask needs no file.
+  added is taken to be the base image's, and so is a `Vendor` unit's
+  unknown owner (the earlier reading, kept). A `Shadowed` unit's unknown
+  owner is no evidence of a providing package: with its `/etc` file not
+  carried it is not in the image, no package named. An `Absent` mask
+  needs no file.
 - Refine does not rerun step 8: including the owner package in refine
   leaves the state row excluded. A refine test on an aggregate whose
   hosts have no baseline or leaf data (their packages excluded) must
