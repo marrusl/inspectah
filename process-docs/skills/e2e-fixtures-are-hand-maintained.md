@@ -1,6 +1,6 @@
 ---
 name: e2e-fixtures-are-hand-maintained
-description: Where a Playwright or Vitest fixture can be recorded from the real handler on a small snapshot, it is (convergence spec § 9.4); the single-host presets are recorded by `e2e_fixtures_test`, every single-host fixture round-trips through its DTO (`fixture_round_trip_test`), the fixtures still written by hand describe an API the server may not serve, and `npm run test:e2e` can report green while its real-server coverage silently skips.
+description: Where a Playwright or Vitest fixture can be recorded from the real handler on a small snapshot, it is (convergence spec § 9.4); the single-host presets and the units fixtures are recorded by `e2e_fixtures_test`, every single-host fixture round-trips through its DTO (`fixture_round_trip_test`), the fixtures still written by hand describe an API the server may not serve, and `npm run test:e2e` can report green while its real-server coverage silently skips.
 ---
 
 # Record a Fixture; Hold the Rest to the Types
@@ -17,16 +17,19 @@ every fixture a frontend test reads:
   hand-built objects."
 
 **Recorded.** `crates/web/tests/e2e_fixtures_test.rs` builds each
-single-host preset's small snapshot (`crates/web/tests/e2e_presets.rs`),
-drives it through the router with the requests the UI sends, and fails
-when a committed body differs from what the router returns. It records
-`single-host/view.json`, `view-with-groups.json` and
-`view-units-stock10.json`; `post-responses/{op,undo,redo,user-password}/success.json`
-(with `_status`); the `exclude-undo-redo`, `group-exclude`,
-`group-ungroup`, `local-user-delivery` and `repo-disagree-single-host`
-sequences; and the Vitest units fixtures `stock10.units.json` and
-`stock9.units.json` (the six unit fields of a recorded view). After a
-deliberate change, re-record and read the diff:
+single-host preset's small snapshot (`crates/web/tests/e2e_presets.rs`,
+and `units_presets.rs` for the units scenarios), drives it through the
+router with the requests the UI sends, and fails when a committed body
+differs from what the router returns. It records
+`single-host/view.json`, `view-with-groups.json`, `view-units-stock10.json`
+and `view-units-kitchen-sink.json`;
+`post-responses/{op,undo,redo,user-password}/success.json` (with
+`_status`); the `exclude-undo-redo`, `group-exclude`, `group-ungroup`,
+`local-user-delivery`, `repo-disagree-single-host` and
+`units-exclude-tmp-mount` sequences; and every Vitest units fixture
+(`kitchen-sink`, `planted`, `stock10` and `stock9.units.json`, the six unit
+fields of a recorded view). After a deliberate change, re-record and read
+the diff:
 
 ```bash
 UPDATE_E2E_FIXTURES=1 cargo test -p inspectah-web --test integration e2e_fixtures_test::
@@ -39,23 +42,28 @@ package files are site rows, listed without a collapsed group; a
 package the scan excluded and nobody included is not listed, so the
 preset has none.
 
-**Not recorded yet: the kitchen-sink and planted units bodies.**
-`view-units-kitchen-sink.json`,
-`sequences/units-exclude-tmp-mount/01-after-exclude.json`,
-`kitchen-sink.units.json` and `planted.units.json` were taken from a
-refine session over a real host's kitchen-sink scan (`planted` adds
-synthetic records to it), and were converted by script for the
-single-host DTO change. § 9.4 does not exempt them: every scenario they
-hold is a units section a small snapshot can carry (its state changes,
-drop-ins, links, undetermined installs, mount findings and default
-target, with the packages and unit files the plan reads), so each is to
-be built in `e2e_presets.rs`, recorded through the router, and its
-synthetic variants seeded from a recorded row with the varied fields
-overridden. That work is owed; until it lands, treat these four files
-as converted, not recorded. The aggregate fixtures (`aggregate/`,
-`sequences/aggregate-toggle-undo/`, `sequences/repo-disagree/`) are the
-aggregate DTOs' work. `errors/` and `single-host/sections.json` are
-unchanged.
+**The units scenarios.** `units_presets::kitchen_sink` is the units
+section of a driftify kitchen-sink scan of RHEL 10.2 with the `/etc`
+files its plan reads: the local unit files, the service the local timer
+starts and its `scheduled_tasks` description (without them the plan
+declines the enable), and the WireGuard configuration with the redaction
+finding that declines its instance. `units_presets::planted` adds one
+record per case the scan lacks. Inputs no single scan writes (the `dup-*`
+records twice, an orphan drop-in, a file where a drop-in directory is)
+are planted in the snapshot, so the server's answer to them is what is
+recorded. The scan's defaults come from `decide_host` (`crate::scanned`),
+so the incompatible-service lock and the runtime-updater exclusion are
+the scan's, not written by hand. One planted row cannot be recorded,
+because no host holds it: a unit row for `data-demo.mount` beside its
+own mount finding (a host's mount is a packaged unit with a state change
+or the administrator's, never both). `systemd-units/load.ts` seeds it
+from the recorded `watch-demo.path` row and changes only the name, kind
+and unit file. A new planted case goes into the snapshot first; seed one
+in `load.ts` only when no snapshot can produce it, and say why there.
+
+The aggregate fixtures (`aggregate/`, `sequences/aggregate-toggle-undo/`,
+`sequences/repo-disagree/`) are the aggregate DTOs' work. `errors/` and
+`single-host/sections.json` are unchanged.
 
 **Every single-host fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`
 deserializes each recording and each fixture `manifest.json` types as
@@ -241,17 +249,12 @@ starts its own count, so a test that serves one recording after another
 renumbers the second (`e2e/repo-ownership.spec.ts`'s `renumbered`), or
 the page keeps showing the first and the test reads stale rows.
 
-**The recorded units bodies are the other kind of recording.**
-`e2e/systemd-units.spec.ts` and the units Vitest tests load three bodies
-taken from one refine session over a driftify kitchen-sink scan of a real
-host: `single-host/view-units-kitchen-sink.json` (the view with every
-list outside the six unit fields emptied),
-`single-host/sections-units-kitchen-sink.json` (the sections body cut to
-`units` and `scheduled_tasks`) and
-`sequences/units-exclude-tmp-mount/01-after-exclude.json` (the response
-to excluding `tmp.mount`). `single-host/view-units-stock10.json` is a
-recorded stock host (`e2e_fixtures_test`). Rules for taking or changing
-a real-host body:
+**The units sections body is a real-host recording.**
+`e2e/systemd-units.spec.ts` serves the recorded kitchen-sink view with
+`single-host/sections-units-kitchen-sink.json`, the sections body of one
+refine session over a driftify kitchen-sink scan of a real host, cut to
+`units` and `scheduled_tasks`. Its `myapp-report.timer` row is the unit
+row the view holds. Rules for taking or changing a real-host body:
 
 - Check the body before committing, and leave out every row that names
   an account of the scanned machine. In a sections body these are an `at`
