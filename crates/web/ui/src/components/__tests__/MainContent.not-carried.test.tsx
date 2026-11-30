@@ -46,7 +46,7 @@ function packageFor(row: NotCarriedRow, include: boolean): RefinedPackage {
       release: "1.el10",
       arch: row.item_id.key.arch,
       state: "added",
-      disposition: { kind: "actionable", include },
+      disposition: { kind: "decided", include, edited: false },
       source_repo: row.source_repo,
       aggregate: null,
     },

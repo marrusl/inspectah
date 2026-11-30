@@ -62,8 +62,7 @@ fn snapshot_with_services() -> InspectionSnapshot {
             unit: "httpd.service".into(),
             path: "etc/systemd/system/httpd.service.d/override.conf".into(),
             content: "[Service]\nLimitNOFILE=65535\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         mount_findings: Vec::new(),
@@ -124,7 +123,7 @@ fn snapshot_all_sections() -> InspectionSnapshot {
             path: "/etc/modules-load.d/br_netfilter.conf".into(),
             category: ConfigCategory::KernelModule,
             content: "br_netfilter\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -289,21 +288,21 @@ fn kernelboot_configs_in_config_tree() {
                 path: "/etc/modules-load.d/br_netfilter.conf".into(),
                 category: ConfigCategory::KernelModule,
                 content: "br_netfilter\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/modprobe.d/blacklist-nouveau.conf".into(),
                 category: ConfigCategory::KernelModule,
                 content: "blacklist nouveau\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/dracut.conf.d/lvm.conf".into(),
                 category: ConfigCategory::Initramfs,
                 content: "add_dracutmodules+=\" lvm \"\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -467,8 +466,7 @@ fn credential_refs_in_secrets_review() {
             unit: "myapp.service".into(),
             path: "etc/systemd/system/myapp.service.d/override.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=supersecret\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1194,7 +1192,7 @@ fn selinux_install_precondition_renders_for_a_port_label_alone() {
 fn selinux_port_label_disposition_gates_the_line_and_the_precondition() {
     let excluded_label = || {
         let mut pl = sel::port_label("http_port_t", "tcp", "8443");
-        pl.disposition = FindingKind::excluded();
+        pl.disposition = FindingKind::excluded().into();
         pl
     };
     let render = |ports| {
@@ -1440,7 +1438,7 @@ fn selinux_install_precondition_is_never_folded_into_the_package_list() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         leaf_packages: Some(vec!["httpd.x86_64".into()]),
@@ -1577,7 +1575,7 @@ fn selinux_excluded_rules_render_nothing_anywhere() {
         spec: spec.into(),
         file_type: FcontextFileType::All,
         context: sel::ctx(HTTPD_TYPE),
-        disposition: FindingKind::excluded(),
+        disposition: FindingKind::excluded().into(),
         aggregate: None,
     };
 
@@ -2008,7 +2006,7 @@ fn selinux_an_unemitted_equivalence_refuses_nothing() {
             FcontextRule::Equivalence {
                 subject: "/var/srv".into(),
                 labeled_like: "/srv".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 aggregate: None,
             },
             sel::label(UNDER, FcontextFileType::All, HTTPD_TYPE),
@@ -2171,7 +2169,7 @@ fn excluded_label(spec: &str, aggregate: Option<AggregatePrevalence>) -> Fcontex
         spec: spec.into(),
         file_type: FcontextFileType::All,
         context: sel::ctx(HTTPD_TYPE),
-        disposition: FindingKind::excluded(),
+        disposition: FindingKind::excluded().into(),
         aggregate,
     }
 }

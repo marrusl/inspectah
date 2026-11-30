@@ -1,4 +1,4 @@
-use super::FindingKind;
+use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
 use super::aggregate::AggregatePrevalence;
@@ -16,9 +16,7 @@ pub struct KernelModule {
     // mounts a decision on it, so an absent key must not read back as
     // an actionable, included finding.
     #[serde(default = "crate::types::finding::default_finding_inventory")]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -32,12 +30,13 @@ pub struct AlternativeEntry {
     pub status: String,
 }
 
+/// Unknown fields are refused, so a snapshot that still holds the removed
+/// `grub_defaults` text does not load.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KernelBootSection {
     #[serde(default)]
     pub cmdline: String,
-    #[serde(default)]
-    pub grub_defaults: String,
     /// The sysctl search path and runtime values, collected read-only.
     /// `None` when collection failed and on an aggregate.
     #[serde(default)]
@@ -46,11 +45,11 @@ pub struct KernelBootSection {
     pub loaded_modules: Vec<KernelModule>,
     #[serde(default)]
     pub tuned_active: String,
-    // Field-level `serde(default)` uses `FindingKind::default()` (actionable,
+    // Field-level `serde(default)` uses `FindingKind::default().into()` (actionable,
     // included). A tuned profile that a snapshot never recorded a decision for
     // must not be baked into the Containerfile, so the default is excluded.
     #[serde(default = "crate::types::finding::default_finding_excluded")]
-    pub tuned_disposition: FindingKind,
+    pub tuned_disposition: Disposition,
     pub locale: Option<String>,
     pub timezone: Option<String>,
     #[serde(default)]
@@ -85,16 +84,16 @@ pub fn is_stock_tuned_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn test_kernelboot_section_roundtrip() {
         let section = KernelBootSection {
             cmdline: "quiet crashkernel=auto".to_string(),
-            grub_defaults: "GRUB_TIMEOUT=5".to_string(),
             sysctl: None,
             loaded_modules: vec![],
             tuned_active: "virtual-guest".to_string(),
-            tuned_disposition: FindingKind::included(),
+            tuned_disposition: FindingKind::included().into(),
             locale: Some("en_US.UTF-8".to_string()),
             timezone: Some("America/New_York".to_string()),
             alternatives: vec![],
@@ -114,6 +113,9 @@ mod tests {
             "absent tuned_disposition must not deserialize as included — an \
              undecided profile would be baked into the Containerfile"
         );
-        assert_eq!(section.tuned_disposition, FindingKind::excluded());
+        assert_eq!(
+            section.tuned_disposition,
+            Disposition::from(FindingKind::excluded())
+        );
     }
 }

@@ -91,7 +91,7 @@ const PACKAGE = {
     release: "1",
     arch: "x86_64",
     state: "added",
-    disposition: { kind: "actionable", include: true },
+    disposition: { kind: "decided", include: true, edited: false },
     source_repo: "vendor",
     aggregate: null,
   },

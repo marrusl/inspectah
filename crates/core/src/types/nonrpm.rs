@@ -1,6 +1,6 @@
-use super::FindingKind;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::config::ConfigFileEntry;
+use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -28,9 +28,7 @@ pub struct NonRpmItem {
     #[serde(default)]
     pub confidence: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     #[serde(default)]
@@ -134,9 +132,7 @@ pub struct UnmanagedFile {
     pub provenance: ProvenanceSignals,
     /// Include in export (default true — user toggles in refine)
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     /// True if path is under /var (needs bootc persistence warning).
@@ -278,9 +274,9 @@ pub struct UnmanagedUsrEntry {
     /// Detected file type (meaningful for single-file entries; `Other`
     /// for collapsed directories).
     pub file_type: FileType,
-    /// Always `FindingKind::included()` — /usr findings are actionable
+    /// Always `FindingKind::included().into()` — /usr findings are actionable
     /// (they need COPY into the container image).
-    pub disposition: FindingKind,
+    pub disposition: Disposition,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -307,6 +303,7 @@ pub struct UnmanagedFileSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn test_nonrpm_section_roundtrip() {
@@ -319,8 +316,7 @@ mod tests {
                 name: "custom-app".to_string(),
                 method: "binary".to_string(),
                 confidence: "high".to_string(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 acknowledged: false,
                 lang: "c".to_string(),
                 r#static: true,
@@ -365,7 +361,7 @@ mod tests {
                 writable_mount: false,
                 service_working_dir: false,
             },
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             under_var: false,
             ..Default::default()
         };

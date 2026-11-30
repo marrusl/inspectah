@@ -1,0 +1,31 @@
+{
+  "schema_version": 34,
+  "rpm": {
+    "packages_added": [
+      {
+        "name": "httpd",
+        "arch": "x86_64",
+        "disposition": {"kind": "actionable", "include": true}
+      },
+      {
+        "name": "grub2-tools",
+        "arch": "x86_64",
+        "disposition": {"kind": "actionable", "include": false},
+        "locked": true
+      }
+    ]
+  },
+  "config": {
+    "files": [
+      {
+        "path": "/etc/iscsi/initiatorname.iscsi",
+        "content": "InitiatorName=iqn.1994-05.com.redhat:host\n",
+        "disposition": {"kind": "machine_state", "member": "iscsi_initiator_name", "include": false}
+      }
+    ]
+  },
+  "kernel_boot": {
+    "cmdline": "quiet",
+    "grub_defaults": "GRUB_TIMEOUT=5"
+  }
+}

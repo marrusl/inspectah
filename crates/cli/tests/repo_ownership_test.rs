@@ -19,10 +19,10 @@ use inspectah_core::repo_ownership::{
     OwnedKind, check_repo_ownership, repo_ownership, settle_repo_ownership,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::config::ConfigShadow;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::rpm::KeyRejection;
+use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::export_warning::{ExportWarning, ExportWarningKind};
 use inspectah_refine::repo_index::RepoIndex;
 use inspectah_refine::session::RefineSession;
@@ -2488,7 +2488,7 @@ fn t9_load_refuses_each_violation() {
     let i = at(CUSTOM_KEY);
     unshadowed["config"]["files"][i]["shadowed_by"] = serde_json::Value::Null;
     unshadowed["config"]["files"][i]["disposition"] =
-        serde_json::to_value(FindingKind::included()).unwrap();
+        serde_json::to_value(Disposition::from(FindingKind::included())).unwrap();
     let err = InspectionSnapshot::load(&unshadowed.to_string()).unwrap_err();
     assert!(err.to_string().contains(CUSTOM_KEY), "{err}");
 
@@ -2496,7 +2496,7 @@ fn t9_load_refuses_each_violation() {
     let i = at(ORPHAN_KEY);
     stray["config"]["files"][i]["shadowed_by"] = serde_json::json!("repositories");
     stray["config"]["files"][i]["disposition"] =
-        serde_json::to_value(FindingKind::inventory()).unwrap();
+        serde_json::to_value(Disposition::from(FindingKind::inventory())).unwrap();
     let err = InspectionSnapshot::load(&stray.to_string()).unwrap_err();
     assert!(err.to_string().contains("no repo records it"), "{err}");
 }
@@ -2516,7 +2516,7 @@ fn t9_load_refuses_an_included_key_no_copied_version_names() {
         .unwrap();
     let mut included = json.clone();
     included["rpm"]["gpg_keys"][i]["disposition"] =
-        serde_json::to_value(FindingKind::included()).unwrap();
+        serde_json::to_value(Disposition::from(FindingKind::included())).unwrap();
     let err = InspectionSnapshot::load(&included.to_string()).unwrap_err();
     assert!(
         err.to_string().contains(&format!(

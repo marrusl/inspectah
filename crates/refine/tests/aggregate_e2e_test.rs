@@ -47,7 +47,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/app/main.conf".into(),
                 content: "setting=alpha".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -61,7 +61,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/app/main.conf".into(),
                 content: "setting=beta".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,
@@ -75,7 +75,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/app/main.conf".into(),
                 content: "setting=gamma".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,
@@ -89,7 +89,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/app/db.conf".into(),
                 content: "host=db-primary".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 4,
@@ -108,7 +108,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/app/db.conf".into(),
                 content: "host=db-replica".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,
@@ -122,7 +122,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/app/logging.conf".into(),
                 content: "level=info".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Only,
                 aggregate: Some(AggregatePrevalence {
                     count: 5,

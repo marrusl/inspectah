@@ -2263,7 +2263,7 @@ mod tests {
                 .push(ConfigFileEntry {
                     path: path.into(),
                     content: content.into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             self
@@ -2292,7 +2292,7 @@ mod tests {
                 .push(ConfigFileEntry {
                     path: path.into(),
                     content: "x\n".into(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     ..Default::default()
                 });
             self.record(path, PathRecord::File { host, clamp: None })
@@ -2307,7 +2307,7 @@ mod tests {
                 .push(UnmanagedFile {
                     path: path.into(),
                     file_type,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             self
@@ -3337,7 +3337,7 @@ mod tests {
             .as_mut()
             .expect("unmanaged")
             .items[0]
-            .disposition = FindingKind::excluded();
+            .disposition = FindingKind::excluded().into();
         let excluded = excluded.plan();
         assert!(excluded.create.is_empty(), "{:?}", excluded.create);
         assert!(excluded.rows.is_empty(), "{:?}", excluded.rows);
@@ -3371,7 +3371,7 @@ mod tests {
             let items = &mut host.snap.unmanaged_files.as_mut().expect("unmanaged").items;
             items[0].link_target = "../../share/app/tmpfiles.conf".into();
             if !target_included {
-                items[1].disposition = FindingKind::excluded();
+                items[1].disposition = FindingKind::excluded().into();
             }
             host.plan()
         };
@@ -3593,7 +3593,7 @@ mod tests {
             path: path.into(),
             name: name.into(),
             content: "[Container]\nImage=registry.example.com/app:1\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let mut host = Host::new()

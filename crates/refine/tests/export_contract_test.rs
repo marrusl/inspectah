@@ -55,7 +55,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -63,7 +63,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -74,7 +74,7 @@ fn test_snapshot() -> InspectionSnapshot {
         files: vec![ConfigFileEntry {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -205,7 +205,7 @@ fn every_copy_source_is_in_the_archive() {
         kind: ConfigFileKind::Unowned,
         category: ConfigCategory::Tmpfiles,
         content: "d /var/lib/appone 0750 root root -\n".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     });
     snap.storage = Some(StorageSection {
@@ -440,7 +440,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -448,7 +448,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
                 arch: "x86_64".into(),
                 state: PackageState::LocalInstall,
                 source_repo: String::new(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -456,7 +456,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: String::new(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
         ],
@@ -638,7 +638,7 @@ fn export_carries_the_quadlet_root_its_containerfile_copies() {
         quadlet_units: vec![QuadletUnit {
             name: "myapp.container".into(),
             content: "[Container]\nImage=registry.example.com/myapp:latest\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -738,7 +738,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -746,7 +746,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -754,7 +754,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -854,7 +854,7 @@ fn export_includes_language_packages_root() {
             name: "myapp".into(),
             method: METHOD_NPM_LOCKFILE.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -897,7 +897,7 @@ fn export_excludes_language_packages_when_none_included() {
             name: "venv".into(),
             method: METHOD_PYTHON_VENV.into(),
             confidence: "medium".into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -935,7 +935,7 @@ fn export_redacts_manifest_files_when_snapshot_redacted() {
             name: "venv".into(),
             method: METHOD_PYTHON_VENV.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -992,7 +992,7 @@ fn export_redacts_manifest_files_in_snapshot_json() {
             name: "venv".into(),
             method: METHOD_PYTHON_VENV.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -1049,7 +1049,7 @@ fn export_preserves_manifest_files_when_unredacted() {
             name: "venv".into(),
             method: METHOD_PYTHON_VENV.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -1102,7 +1102,7 @@ fn export_redacts_package_json_registry_auth() {
             name: "myapp".into(),
             method: METHOD_NPM_LOCKFILE.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -1146,7 +1146,7 @@ fn export_redacts_gemfile_source_auth() {
             name: "railsapp".into(),
             method: METHOD_GEM_LOCKFILE.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -1210,7 +1210,7 @@ fn export_redacts_package_lock_json_resolved_auth() {
             name: "webapp".into(),
             method: METHOD_NPM_LOCKFILE.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -1271,7 +1271,7 @@ fn export_redacts_gemfile_lock_auth() {
             name: "railsapp".into(),
             method: METHOD_GEM_LOCKFILE.into(),
             confidence: "high".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files: manifests,
             ..Default::default()
         }],
@@ -1325,7 +1325,7 @@ fn export_allowlist_includes_unmanaged_root() {
             path: "/opt/myapp/server".into(),
             size: 1024,
             file_type: FileType::ElfBinary,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         usr_entries: Vec::new(),
@@ -1380,14 +1380,14 @@ fn export_prunes_excluded_unmanaged_files() {
                 path: "/opt/app/included".into(),
                 size: 512,
                 file_type: FileType::DataFile,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/opt/app/excluded".into(),
                 size: 256,
                 file_type: FileType::DataFile,
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
         ],
@@ -1444,7 +1444,7 @@ fn export_allowlist_includes_repoless_packages_root() {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: String::new(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             repoless_cached: true,
             repoless_annotation: "No repo source — cached RPM bundled".into(),
             ..Default::default()
@@ -1509,7 +1509,7 @@ fn export_includes_uploaded_rpms() {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: String::new(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             repoless_cached: true,
             uploaded: true,
             cache_path: Some(
@@ -1566,7 +1566,7 @@ fn export_merges_cached_and_uploaded_rpms() {
                 release: "1.el9".into(),
                 arch: "x86_64".into(),
                 source_repo: String::new(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 repoless_cached: true,
                 repoless_annotation: "No repo source — cached RPM bundled".into(),
                 ..Default::default()
@@ -1577,7 +1577,7 @@ fn export_merges_cached_and_uploaded_rpms() {
                 release: "1.el9".into(),
                 arch: "x86_64".into(),
                 source_repo: String::new(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 repoless_cached: true, // set by set_uploaded after upload
                 uploaded: true,
                 cache_path: Some(
@@ -1648,7 +1648,7 @@ fn export_includes_compose_files() {
         compose_files: vec![ComposeFile {
             path: "opt/myapp/docker-compose.yml".to_string(),
             raw_content: Some("services:\n  web:\n    image: nginx\n".to_string()),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1680,7 +1680,7 @@ fn export_redacts_compose_secrets() {
         compose_files: vec![ComposeFile {
             path: "opt/db/docker-compose.yml".to_string(),
             raw_content: Some(yaml.to_string()),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()

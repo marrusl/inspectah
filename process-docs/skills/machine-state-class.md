@@ -21,9 +21,11 @@ A member is either:
   breaks (machine-id, Insights state, `lvm/devices`). Recorded as a
   `WithheldConfigEntry`, which has no `content` and no `include` field.
   Credentials are never overridable (Mark Russell, 2026-11-21).
-- **carriable** (`RuleTarget::Carriable`): a `ConfigFileEntry` with
-  `FindingKind::MachineState { member, include: false }`; overridable at
-  `warn` or `plain`. `with_include` keeps the variant. Only the
+- **carriable** (`RuleTarget::Carriable`): a `ConfigFileEntry` decided
+  with the reason `machine_state { member }`, excluded by default
+  (`Disposition::decided(false, Some(DefaultReason::MachineState { .. }))`);
+  overridable at `warn` or `plain`. An operator edit (`with_edit`) keeps
+  the reason, so an included row keeps its member and its level. Only the
   member's own path holds that entry (`validate` refuses one anywhere
   else). Another name for a carriable member screens as
   `Screened::CarriableAlias`, and the gate's `read_file` refuses it as
@@ -457,8 +459,18 @@ purpose so the gate records it as a row under the alias spelling.
 `--inspect-only`, `aggregate --json-only`) and on refine resume. It walks
 the serialized value, so a new field is covered with no list to update:
 no string outside `subscription` is a credential, and no object with a
-string `path` beside `content` or `raw_content` sits at a class path. A
-failure is reported, never repaired. A test that builds a snapshot in
+string `path` beside `content` or `raw_content` sits at a class path. The
+walker recognizes a class row with `machine_state::is_class_disposition`,
+which reads the row's serialized `disposition` through the `Disposition`
+deserializer: a decided row with a `machine_state` or
+`machine_state_varies` reason, or a row locked as `machine_identity`. It
+recognizes exactly what the serializer writes, so a renamed key fails
+`class_recognizer_matches_serializer_output`
+(`crates/core/tests/machine_state_validate_test.rs`) instead of passing
+every snapshot; never test the wire string by hand. At a carriable path a
+`config.files` row must be one of those three forms naming that path's
+member: any other disposition there, a lock with another reason included,
+is refused. A failure is reported, never repaired. A test that builds a snapshot in
 process with an ordinary entry at a class path now fails to render; use
 `staged_writes` or `render_containerfile` to test the guard, and expect
 `render_all` to refuse.

@@ -16,7 +16,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -24,7 +24,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -410,7 +410,7 @@ fn units_snapshot() -> InspectionSnapshot {
             unit: SHADOW_ONLY_UNIT.into(),
             path: format!("/etc/systemd/system/{SHADOW_ONLY_UNIT}"),
             content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             shadow_type: Some(ShadowType::FullShadow),
             ..Default::default()
         }],

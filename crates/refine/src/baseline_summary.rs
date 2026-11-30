@@ -114,7 +114,7 @@ mod tests {
                     name: "bash".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     source_repo: "baseos".into(),
                     ..Default::default()
                 },
@@ -122,7 +122,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },

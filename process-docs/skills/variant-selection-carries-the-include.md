@@ -24,8 +24,14 @@ facts make this easy to get wrong:
 After replay, `RefineSession::project_ops` runs
 `variant_ops::carry_path_include`: for each path with more than one entry
 and a `Selected` one, the path is included when any entry is, and only the
-`Selected` entry carries that include. It covers config files, drop-ins,
-quadlets, compose files and unmanaged files.
+`Selected` entry carries that include. It moves the path's one
+disposition, not a bool: the `Selected` entry takes the path's include,
+every other decided entry at the path is excluded, and each keeps the
+path's reason (the included entry's, or the first decided entry's) and
+its `edited`, which is set when an operator op set any entry there. A
+locked or informational entry is left as it is. It covers config files,
+drop-ins, quadlets, compose files and unmanaged files. Test:
+`session_test::operator_writes::a_variant_selection_moves_edited_to_the_selected_entry`.
 
 So every writer of a variant-kind disposition sets the **path**:
 
@@ -44,7 +50,8 @@ on it (selecting one includes it), recorded in
 `VariantProjectionState::language_env_include`. After replay,
 `materialize_language_env_variants` gives that include to exactly one
 variant, the selected one or, with no selection, the first (the merge's
-most prevalent), and excludes the rest. So an include never installs two
+most prevalent), and excludes the rest, moving the reason and `edited`
+the same way. So an include never installs two
 variants over the same staged manifests, and an explicit exclusion holds
 even when a selection was made earlier. The variants are the items
 `is_language_env_at` matches, the item whose `language_ecosystem()` (the

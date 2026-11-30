@@ -392,7 +392,7 @@ pub fn project_ref_kernel_boot(snap: &InspectionSnapshot) -> RefKernelBoot {
             path: entry.path.clone(),
             category: entry.category.clone(),
             disposition: entry.disposition.clone(),
-            locked: entry.locked,
+            locked: entry.disposition.is_locked(),
             shadowed_by: entry.shadowed_by.clone(),
         })
         .collect();
@@ -417,7 +417,6 @@ pub fn project_ref_kernel_boot(snap: &InspectionSnapshot) -> RefKernelBoot {
 
     RefKernelBoot {
         cmdline: non_empty(&kb.cmdline),
-        grub_defaults: non_empty(&kb.grub_defaults),
         tuned_active: non_empty(&kb.tuned_active),
         tuned_disposition: kb.tuned_disposition.clone(),
         locale: kb.locale.clone(),
@@ -533,8 +532,8 @@ pub fn project_ref_storage(snap: &InspectionSnapshot, uploads: &VerifiedUploads)
             fstype: e.fstype.clone(),
             options: e.options.clone(),
             include: e.disposition.is_included(),
-            locked: e.locked,
-            attention_reason: e.attention_reason.clone(),
+            locked: e.disposition.is_locked(),
+            attention_reason: None,
         })
         .collect();
 
@@ -1057,7 +1056,6 @@ mod tests {
 
     use super::*;
     use inspectah_core::baseline::BaselineData;
-    use inspectah_core::types::FindingKind;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection, PipPackage};
     use inspectah_core::types::rpm::{RpmSection, VersionChange};
@@ -1067,6 +1065,7 @@ mod tests {
     use inspectah_core::types::selinux::{
         FcontextFileType, SelinuxContext, SelinuxPortLabel, SelinuxSection,
     };
+    use inspectah_core::types::{Disposition, FindingKind};
     use std::collections::HashMap;
 
     #[test]
@@ -1250,8 +1249,7 @@ mod tests {
                     unit: "chronyd.service".into(),
                     path: "/etc/systemd/system/chronyd.service.d/override.conf".into(),
                     content: "[Service]\nExecStart=".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 mount_findings: Vec::new(),
@@ -1376,8 +1374,7 @@ mod tests {
                     unit: "phantom.service".into(),
                     path: "/etc/systemd/system/phantom.service.d/10-custom.conf".into(),
                     content: "[Service]\nRestart=always".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 mount_findings: Vec::new(),
@@ -1430,8 +1427,7 @@ mod tests {
                     unit: "httpd.service".into(),
                     path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                     content: "[Service]\nLimitNOFILE=65536".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 mount_findings: Vec::new(),
@@ -1674,8 +1670,7 @@ mod tests {
                             image: "postgres:16".into(),
                         },
                     ],
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1812,7 +1807,6 @@ mod tests {
         let result = project_ref_kernel_boot(&snap);
 
         assert!(result.cmdline.is_none());
-        assert!(result.grub_defaults.is_none());
         assert!(result.tuned_active.is_none());
         assert!(result.locale.is_none());
         assert!(result.timezone.is_none());
@@ -1836,7 +1830,7 @@ mod tests {
                 files: vec![ConfigFileEntry {
                     path: "/etc/modprobe.d/myapp.conf".into(),
                     category: ConfigCategory::KernelModule,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
             }),
@@ -1864,7 +1858,6 @@ mod tests {
 
         // Empty strings become None
         assert!(result.cmdline.is_none());
-        assert!(result.grub_defaults.is_none());
         assert!(result.tuned_active.is_none());
     }
 
@@ -1904,7 +1897,7 @@ mod tests {
         let entry = |path: &str, category: ConfigCategory| ConfigFileEntry {
             path: path.into(),
             category,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let snap = InspectionSnapshot {
@@ -2001,7 +1994,6 @@ mod tests {
         let snap = InspectionSnapshot {
             kernel_boot: Some(KernelBootSection {
                 cmdline: "quiet crashkernel=auto".into(),
-                grub_defaults: "GRUB_TIMEOUT=5".into(),
                 tuned_active: "virtual-guest".into(),
                 locale: Some("C.UTF-8".into()),
                 timezone: Some("UTC".into()),
@@ -2018,7 +2010,6 @@ mod tests {
         let result = project_ref_kernel_boot(&snap);
 
         assert_eq!(result.cmdline.as_deref(), Some("quiet crashkernel=auto"));
-        assert_eq!(result.grub_defaults.as_deref(), Some("GRUB_TIMEOUT=5"));
         assert_eq!(result.tuned_active.as_deref(), Some("virtual-guest"));
         assert_eq!(result.locale.as_deref(), Some("C.UTF-8"));
         assert_eq!(result.timezone.as_deref(), Some("UTC"));
@@ -2348,7 +2339,7 @@ mod tests {
     }
 
     #[test]
-    fn test_fstab_locked_entry_surfaces_reason() {
+    fn test_fstab_informational_entry_offers_no_decision() {
         let snap = InspectionSnapshot {
             storage: Some(StorageSection {
                 fstab_entries: vec![FstabEntry {
@@ -2356,9 +2347,7 @@ mod tests {
                     mount_point: "/boot".into(),
                     fstype: "xfs".into(),
                     options: "defaults".into(),
-                    disposition: FindingKind::excluded(),
-                    locked: true,
-                    attention_reason: Some("host state \u{2014} not image-portable".into()),
+                    disposition: Disposition::informational(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -2370,11 +2359,8 @@ mod tests {
 
         assert_eq!(result.fstab_entries.len(), 1);
         assert!(!result.fstab_entries[0].include);
-        assert!(result.fstab_entries[0].locked);
-        assert_eq!(
-            result.fstab_entries[0].attention_reason.as_deref(),
-            Some("host state \u{2014} not image-portable"),
-        );
+        assert!(!result.fstab_entries[0].locked);
+        assert!(result.fstab_entries[0].attention_reason.is_none());
     }
 
     #[test]
@@ -3026,19 +3012,19 @@ mod tests {
                             type_: "httpd_sys_content_t".into(),
                             level: Some("s0".into()),
                         },
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         aggregate: None,
                     },
                     FcontextRule::Unlabel {
                         spec: "/opt/private".into(),
                         file_type: FcontextFileType::RegularFile,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         aggregate: None,
                     },
                     FcontextRule::Equivalence {
                         subject: "/home1".into(),
                         labeled_like: "/home".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         aggregate: None,
                     },
                     FcontextRule::Unparsed {

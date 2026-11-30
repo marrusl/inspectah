@@ -14,8 +14,9 @@ expression: section
       "current_state": "enabled",
       "default_state": "disable",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       },
       "aggregate": null
     },
@@ -29,8 +30,9 @@ expression: section
       "current_state": "disabled",
       "default_state": "enable",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       },
       "aggregate": null
     }
@@ -103,8 +105,9 @@ expression: section
       "path": "/etc/systemd/system/httpd.service.d/override.conf",
       "content": "[Service]\nEnvironment=LANG=C\nLimitNOFILE=65535\n",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       },
       "variant_selection": "Only",
       "aggregate": null

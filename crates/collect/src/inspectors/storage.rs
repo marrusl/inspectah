@@ -159,7 +159,8 @@ impl Inspector for StorageInspector {
                     "These /var directories have no declarative backing (tmpfiles.d, \
                      StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding \
                      tmpfiles.d entries for a more reproducible, declarative approach.",
-                ),
+                )
+                .into(),
                 paths: unbacked_paths,
             })
         };
@@ -378,11 +379,9 @@ fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<Redac
             mount_point,
             fstype,
             options,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             acknowledged: false,
             aggregate: None,
-            attention_reason: None,
         });
     }
 

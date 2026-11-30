@@ -1,6 +1,7 @@
+use super::advisory::ReportAdvisory;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::destination::Destination;
-use super::{AdvisoryType, FindingKind};
+use super::{AdvisoryType, Disposition, FindingKind};
 use serde::{Deserialize, Serialize};
 
 /// authselect's record of the selected profile and its features: the
@@ -81,14 +82,10 @@ pub struct ConfigFileEntry {
     pub package: Option<String>,
     pub diff_against_rpm: Option<String>,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default)]
     pub variant_selection: VariantSelection,
     pub aggregate: Option<AggregatePrevalence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
     /// Set when another section's decision carries this file's content.
     /// `disposition` is `Inventory` whenever this is `Some`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,11 +100,11 @@ impl ConfigFileEntry {
     /// the file is. Such an entry is no evidence of what the file holds.
     pub fn content_captured(&self) -> bool {
         !matches!(
-            self.disposition,
-            FindingKind::Advisory {
+            self.disposition.advisory(),
+            Some(ReportAdvisory {
                 advisory_type: AdvisoryType::ContentNotCaptured,
                 ..
-            }
+            })
         )
     }
 }
@@ -118,7 +115,7 @@ impl ConfigFileEntry {
 /// absolute path another section records.
 ///
 /// An advisory lives in the same field, and shadowing would erase it:
-/// `config_advisories` matches on `FindingKind::Advisory`, so the operator
+/// `config_advisories` matches on an informational row's advisory, so the operator
 /// would lose the warning that the file points outside /etc. An advisory
 /// entry is already never materialized, so the shadow would buy nothing in
 /// exchange. A machine-state entry is decided in its own list and is left
@@ -137,7 +134,7 @@ pub fn shadow_matching_config_entries(
         }
         if Destination::new(&entry.path).is_ok_and(|d| owners.contains(&d)) {
             entry.shadowed_by = Some(shadow.clone());
-            entry.disposition = FindingKind::inventory();
+            entry.disposition = FindingKind::inventory().into();
         }
     }
 }
@@ -154,6 +151,7 @@ pub struct ConfigSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn test_config_section_roundtrip() {
@@ -163,7 +161,7 @@ mod tests {
                 kind: ConfigFileKind::RpmOwnedModified,
                 category: ConfigCategory::Other,
                 content: "ServerRoot \"/etc/httpd\"".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()

@@ -23,7 +23,7 @@ function configEntry(overrides: Partial<ConfigFileEntry> = {}): ConfigFileEntry 
     rpm_va_flags: null,
     package: null,
     diff_against_rpm: null,
-    disposition: { kind: "inventory" },
+    disposition: { kind: "informational" },
     tie: false,
     tie_winner: false,
     aggregate: null,
@@ -47,7 +47,7 @@ describe("resolveShadowOwner", () => {
   it("returns null for an entry that owns its own decision", () => {
     expect(
       resolveShadowOwner(
-        configEntry({ disposition: { kind: "actionable", include: true } }),
+        configEntry({ disposition: { kind: "decided", include: true, edited: false } }),
         [dropin()],
       ),
     ).toBeNull();

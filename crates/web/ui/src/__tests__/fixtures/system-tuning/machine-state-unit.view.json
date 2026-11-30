@@ -8,8 +8,9 @@
         "content": "[Unit]\nDescription=TLS proxy for %i\nConditionPathExists=/etc/pki/tls/private/%i.key\n\n[Service]\nExecStart=/usr/local/bin/tls-proxy %i\n\n[Install]\nWantedBy=multi-user.target\n",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "unowned",
         "package": null,
@@ -91,8 +92,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "bash",

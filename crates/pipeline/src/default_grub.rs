@@ -21,7 +21,7 @@ use inspectah_collect::inspectors::modernization::{DEFAULT_GRUB_PATH, DEFAULT_GR
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::destination::Destination;
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, FindingKind, ReportAdvisory};
 use std::iter::Peekable;
 use std::str::Chars;
 
@@ -91,7 +91,7 @@ pub(crate) fn settle_default_grub(snapshot: &mut InspectionSnapshot) {
             Comparison::NotCarried => NOT_CARRIED_RATIONALE,
             Comparison::Unknown => DEFAULT_GRUB_RATIONALE,
         };
-        entry.disposition = FindingKind::advisory(AdvisoryType::Modernization, rationale);
+        entry.disposition = FindingKind::advisory(AdvisoryType::Modernization, rationale).into();
         true
     });
 }
@@ -108,9 +108,11 @@ fn keeps_its_disposition(entry: &ConfigFileEntry) -> bool {
     entry.disposition.is_machine_state()
         || matches!(
             entry.disposition,
-            FindingKind::Advisory {
-                advisory_type: AdvisoryType::ContentNotCaptured,
-                ..
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory {
+                    advisory_type: AdvisoryType::ContentNotCaptured,
+                    ..
+                })
             }
         )
 }
@@ -800,7 +802,7 @@ mod tests {
         }
     }
 
-    fn grub_entry(path: &str, content: &str, disposition: FindingKind) -> ConfigFileEntry {
+    fn grub_entry(path: &str, content: &str, disposition: Disposition) -> ConfigFileEntry {
         ConfigFileEntry {
             path: path.into(),
             kind: ConfigFileKind::RpmOwnedModified,
@@ -815,19 +817,21 @@ mod tests {
     /// carried, even when the modernization pass did not run.
     #[test]
     fn the_grub_row_is_settled_against_the_carried_arguments() {
-        let modernization =
-            FindingKind::advisory(AdvisoryType::Modernization, DEFAULT_GRUB_RATIONALE);
-        let not_carried = FindingKind::advisory(AdvisoryType::Modernization, NOT_CARRIED_RATIONALE);
-        let not_captured = FindingKind::advisory(AdvisoryType::ContentNotCaptured, "too large");
+        let modernization: Disposition =
+            FindingKind::advisory(AdvisoryType::Modernization, DEFAULT_GRUB_RATIONALE).into();
+        let not_carried: Disposition =
+            FindingKind::advisory(AdvisoryType::Modernization, NOT_CARRIED_RATIONALE).into();
+        let not_captured: Disposition =
+            FindingKind::advisory(AdvisoryType::ContentNotCaptured, "too large").into();
         let edited = "GRUB_CMDLINE_LINUX=\"quiet rd.iscsi.password=Sup3rS3cret audit=1\"\n";
         let generic = Some(modernization.clone());
         type Case<'a> = (
             &'a str,
             &'a str,
             &'a str,
-            FindingKind,
+            Disposition,
             Option<&'a str>,
-            Option<FindingKind>,
+            Option<Disposition>,
         );
         let cases: Vec<Case> = vec![
             (
@@ -842,7 +846,7 @@ mod tests {
                 "matches, modernization did not run: no row",
                 DEFAULT_GRUB_PATH,
                 "GRUB_CMDLINE_LINUX=\"quiet\"\n",
-                FindingKind::included(),
+                FindingKind::included().into(),
                 Some("ro quiet"),
                 None,
             ),
@@ -850,7 +854,7 @@ mod tests {
                 "matches, OSTree's relative path: no row",
                 "etc/default/grub",
                 "GRUB_CMDLINE_LINUX=\"quiet\"\n",
-                FindingKind::included(),
+                FindingKind::included().into(),
                 Some("ro quiet"),
                 None,
             ),
@@ -858,7 +862,7 @@ mod tests {
                 "not carried: the fixed advisory",
                 DEFAULT_GRUB_PATH,
                 edited,
-                FindingKind::included(),
+                FindingKind::included().into(),
                 Some("ro quiet audit=1"),
                 Some(not_carried.clone()),
             ),
@@ -866,7 +870,7 @@ mod tests {
                 "not carried, OSTree's relative path: the fixed advisory",
                 "etc/default/grub",
                 edited,
-                FindingKind::included(),
+                FindingKind::included().into(),
                 Some("ro quiet audit=1"),
                 Some(not_carried.clone()),
             ),
@@ -890,7 +894,7 @@ mod tests {
                 "unreadable, modernization did not run",
                 DEFAULT_GRUB_PATH,
                 "GRUB_CMDLINE_LINUX=\"$(cat x)\"\n",
-                FindingKind::included(),
+                FindingKind::included().into(),
                 Some("ro quiet"),
                 generic.clone(),
             ),
@@ -898,7 +902,7 @@ mod tests {
                 "unreadable, OSTree's relative path",
                 "etc/default/grub",
                 "GRUB_CMDLINE_LINUX=\"$(cat x)\"\n",
-                FindingKind::included(),
+                FindingKind::included().into(),
                 Some("ro quiet"),
                 generic.clone(),
             ),
@@ -943,7 +947,7 @@ mod tests {
             "GRUB_CMDLINE_LINUX=\"quiet rd.iscsi.password=Sup3rS3cret\"\n",
         ] {
             let mut snap = snapshot(
-                grub_entry(DEFAULT_GRUB_PATH, grub, FindingKind::included()),
+                grub_entry(DEFAULT_GRUB_PATH, grub, FindingKind::included().into()),
                 Some("ro quiet"),
             );
             settle_default_grub(&mut snap);

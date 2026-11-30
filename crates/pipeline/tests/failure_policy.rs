@@ -139,8 +139,7 @@ fn snapshot_with_degraded_services_and_secret() -> InspectionSnapshot {
             unit: "myapp.service".into(),
             path: "etc/systemd/system/myapp.service.d/override.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=supersecret123\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -307,7 +306,7 @@ fn degraded_section_contributes_to_containerfile_with_fixme() {
             unit: "httpd.service".into(),
             path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
             content: "[Service]\nLimitNOFILE=65535\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     let output = containerfile::render_containerfile(&with_drop_in, None, None);
@@ -656,8 +655,7 @@ fn redaction_state_set_after_engine() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/config".into(),
             content: "db_password = s3cretP@ss\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });

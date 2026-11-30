@@ -12,8 +12,9 @@ expression: json
         "content": "-w /etc/shadow -p wa -k shadow_changes",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "unowned",
         "package": null,
@@ -36,8 +37,9 @@ expression: json
         "content": "auth required pam_google_authenticator.so",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "unowned",
         "package": null,
@@ -60,8 +62,9 @@ expression: json
         "content": "br_netfilter",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "unowned",
         "package": null,
@@ -187,8 +190,9 @@ expression: json
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "",
         "name": "httpd",

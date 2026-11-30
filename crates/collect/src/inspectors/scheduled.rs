@@ -227,7 +227,7 @@ fn scan_cron_dir(
             path: strip_leading_slash(&file_path),
             source: cron_source.clone(),
             rpm_owned: is_rpm_owned,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
 
@@ -272,7 +272,7 @@ fn scan_cron_file(
         path: strip_leading_slash(file_path),
         source: source.into(),
         rpm_owned: is_rpm_owned,
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     });
 
@@ -339,7 +339,7 @@ fn parse_cron_entries(
                         cron_expr: "@reboot".into(),
                         source_path: rel_path,
                         command,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 } else {
@@ -352,7 +352,7 @@ fn parse_cron_entries(
                         cron_expr: shortcut.into(),
                         source_path: rel_path,
                         command,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 }
@@ -397,7 +397,7 @@ fn parse_cron_entries(
             cron_expr,
             source_path: rel_path,
             command,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     }
@@ -454,7 +454,7 @@ fn scan_cron_period_dir(
             path: rel_path.clone(),
             source: format!("cron.{period}"),
             rpm_owned: is_rpm_owned,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
 
@@ -484,7 +484,7 @@ fn scan_cron_period_dir(
             cron_expr: format!("@{period}"),
             source_path: rel_path,
             command,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     }
@@ -1142,7 +1142,7 @@ fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
     if content.is_empty() {
         return AtJob {
             file: rel_path.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
     }
@@ -1201,7 +1201,7 @@ fn parse_at_job(content: &str, rel_path: &str) -> AtJob {
         command,
         user,
         working_dir,
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     }
 }

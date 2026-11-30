@@ -648,7 +648,7 @@ mod tests {
         crate::types::rpm::PackageEntry {
             name: name.into(),
             arch: arch.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }
     }

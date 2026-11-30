@@ -1,8 +1,18 @@
-use crate::types::FindingKind;
+use crate::types::{Disposition, FindingKind};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::types::aggregate::{AggregatePrevalence, RepoSourceEntry, VariantSelection};
+
+/// What a merge rule writes over a row's disposition: a decided row takes
+/// `include` and keeps its reason, with no edit; a locked or informational
+/// row offers no decision and is kept as it is.
+fn merged_include(disposition: &Disposition, include: bool) -> Disposition {
+    match disposition {
+        Disposition::Decided { reason, .. } => Disposition::decided(include, reason.clone()),
+        Disposition::Locked { .. } | Disposition::Informational { .. } => disposition.clone(),
+    }
+}
 
 /// Trait for types that participate in aggregate prevalence tracking.
 ///
@@ -115,7 +125,7 @@ impl AggregateMergeable for PackageEntry {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -134,7 +144,7 @@ impl AggregateMergeable for RepoFile {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 
     fn usable_payload(&self) -> bool {
@@ -157,7 +167,7 @@ impl AggregateMergeable for EnabledModuleStream {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -176,7 +186,7 @@ impl AggregateMergeable for VersionLockEntry {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -204,7 +214,7 @@ impl AggregateMergeable for ConfigFileEntry {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -268,7 +278,7 @@ impl AggregateMergeable for UnitStateChange {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -287,7 +297,7 @@ impl AggregateMergeable for SystemdDropIn {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -324,7 +334,7 @@ impl AggregateMergeable for QuadletUnit {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -355,7 +365,7 @@ impl AggregateMergeable for ComposeFile {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -387,7 +397,7 @@ impl AggregateMergeable for FlatpakApp {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -412,7 +422,7 @@ impl AggregateMergeable for NMConnection {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -431,7 +441,7 @@ impl AggregateMergeable for FirewallZone {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -456,7 +466,7 @@ impl AggregateMergeable for SelinuxPortLabel {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -481,7 +491,7 @@ impl AggregateMergeable for KernelModule {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -550,7 +560,7 @@ impl AggregateMergeable for NonRpmItem {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -570,7 +580,7 @@ impl AggregateMergeable for UnmanagedFile {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 
     /// The digest of the bytes the export ships, so hosts whose files
@@ -610,7 +620,7 @@ impl AggregateMergeable for CronJob {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -649,7 +659,7 @@ impl AggregateMergeable for AtJob {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -668,7 +678,7 @@ impl AggregateMergeable for GeneratedTimerUnit {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -693,7 +703,7 @@ impl AggregateMergeable for FstabEntry {
     }
 
     fn set_include(&mut self, val: bool) {
-        self.disposition = self.disposition.with_include(val);
+        self.disposition = merged_include(&self.disposition, val);
     }
 }
 
@@ -1138,7 +1148,7 @@ fn merge_fcontext_rules(
                 aggregate,
                 ..
             } => {
-                *disposition = disposition.with_include(include);
+                *disposition = merged_include(disposition, include);
                 *aggregate = Some(prevalence);
             }
             FcontextRule::Unparsed { .. } => {}
@@ -1725,7 +1735,7 @@ pub fn merge_rpm_sections(
         for pkg in &mut packages_added {
             let id = format!("{}.{}", pkg.name, pkg.arch);
             if leaf_intersection.contains(id.as_str()) {
-                pkg.disposition = FindingKind::included();
+                pkg.disposition = FindingKind::included().into();
             }
         }
     }
@@ -1862,12 +1872,10 @@ pub fn merge_config_sections(
     for (idx, section) in sections.iter().enumerate() {
         let Some(section) = section else { continue };
         for entry in section.files.iter().filter(|f| class.contains(&f.path)) {
-            let member = match &entry.disposition {
-                FindingKind::MachineState { member, .. } => {
-                    Some(MachineStateMember::Carriable(*member))
-                }
-                _ => None,
-            };
+            let member = entry
+                .disposition
+                .machine_state_member()
+                .map(MachineStateMember::Carriable);
             by_path
                 .entry(class_key(&entry.path))
                 .or_default()
@@ -2065,7 +2073,7 @@ fn merge_default_target(
     hosts.sort();
     let count = hosts.len();
     if count < total_hosts {
-        target.disposition = target.disposition.with_include(false);
+        target.disposition = merged_include(&target.disposition, false);
     }
     target.aggregate = Some(AggregatePrevalence {
         count: count as i32,
@@ -2668,7 +2676,6 @@ pub fn merge_kernelboot_sections(
 
     // Most-prevalent scalars
     let cmdline = most_prevalent_scalar(&sections, |s| &s.cmdline);
-    let grub_defaults = most_prevalent_scalar(&sections, |s| &s.grub_defaults);
     let tuned_active = most_prevalent_scalar(&sections, |s| &s.tuned_active);
     // locale/timezone: pass through from first host sorted by hostname (per spec)
     let locale = first_host_option(&sections, hostnames, |s| &s.locale);
@@ -2687,12 +2694,11 @@ pub fn merge_kernelboot_sections(
 
     Some(KernelBootSection {
         cmdline,
-        grub_defaults,
         // The sysctl section explains one host's files; an aggregate has
         // no host to explain.
         sysctl: None,
         loaded_modules,
-        tuned_disposition: FindingKind::from_bool(tuned_include),
+        tuned_disposition: FindingKind::from_bool(tuned_include).into(),
         tuned_active,
         locale,
         timezone,
@@ -3047,7 +3053,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "epel".into(),
                 ..Default::default()
             }],
@@ -3058,7 +3064,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -3069,7 +3075,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "epel".into(),
                 ..Default::default()
             }],
@@ -3119,7 +3125,7 @@ mod tests {
                 name: "epel-release".into(),
                 arch: "noarch".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "@commandline".into(),
                 repo_enabling_from: vec![RepoId::new(serving)],
                 repoless_annotation: String::new(),
@@ -3279,7 +3285,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3290,7 +3296,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3322,7 +3328,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "epel".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3333,7 +3339,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "appstream".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3379,7 +3385,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "anaconda".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3390,7 +3396,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3401,7 +3407,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3436,7 +3442,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3447,7 +3453,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "epel".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3485,7 +3491,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/chrony.conf".into(),
                 content: "server ntp1.example.com".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             withheld: Vec::new(),
@@ -3494,7 +3500,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/chrony.conf".into(),
                 content: "server ntp2.example.com".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             withheld: Vec::new(),
@@ -3557,7 +3563,7 @@ mod tests {
             Observed::Captured(content) => ConfigFileEntry {
                 path: UNCAPTURED_PATH.into(),
                 content: content.into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             Observed::NotCaptured => ConfigFileEntry {
@@ -3565,7 +3571,8 @@ mod tests {
                 disposition: FindingKind::advisory(
                     AdvisoryType::ContentNotCaptured,
                     UNCAPTURED_RATIONALE,
-                ),
+                )
+                .into(),
                 ..Default::default()
             },
         }
@@ -3703,7 +3710,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 version: "1.0".into(),
                 ..Default::default()
@@ -3716,7 +3723,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "epel".into(),
                 version: "1.1".into(),
                 ..Default::default()
@@ -3729,7 +3736,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "epel".into(),
                 version: "1.2".into(),
                 ..Default::default()
@@ -4187,7 +4194,7 @@ mod tests {
                         name: name.into(),
                         arch: arch.into(),
                         state: PackageState::Added,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     })
                     .collect(),
@@ -4304,7 +4311,7 @@ mod tests {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
                 method: "venv".to_string(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             env_files: vec![],
@@ -4314,7 +4321,7 @@ mod tests {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
                 method: "venv".to_string(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             env_files: vec![],
@@ -4348,7 +4355,7 @@ mod tests {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
                 method: "venv".to_string(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             env_files: vec![],
@@ -4389,7 +4396,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 content_hash: "aaa111".to_string(),
                 ..Default::default()
             }],
@@ -4402,7 +4409,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 content_hash: "aaa111".to_string(),
                 ..Default::default()
             }],
@@ -4441,7 +4448,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 content_hash: "aaa111".to_string(),
                 ..Default::default()
             }],
@@ -4454,7 +4461,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 content_hash: "bbb222".to_string(),
                 ..Default::default()
             }],
@@ -4497,7 +4504,7 @@ mod tests {
             Some(UnmanagedFileSection {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/service.conf".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     content_hash: hash.to_string(),
                     ..Default::default()
                 }],
@@ -4544,7 +4551,7 @@ mod tests {
             Some(UnmanagedFileSection {
                 items: vec![UnmanagedFile {
                     path: PATH.to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..item
                 }],
                 total_count: 1,
@@ -4634,7 +4641,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/app/server".to_string(),
                 size: 10_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             usr_entries: Vec::new(),
@@ -4646,7 +4653,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/app/server".to_string(),
                 size: 10_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             usr_entries: Vec::new(),
@@ -4682,7 +4689,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/app/server".to_string(),
                 size: 10_000,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             usr_entries: Vec::new(),

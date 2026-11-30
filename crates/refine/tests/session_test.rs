@@ -1,4 +1,4 @@
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::{Disposition, FindingKind};
 
 use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -24,7 +24,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -32,7 +32,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -40,7 +40,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "i686".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -51,7 +51,7 @@ fn test_snapshot() -> InspectionSnapshot {
         files: vec![ConfigFileEntry {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -501,7 +501,7 @@ fn test_non_leaf_tier2_excluded_from_view() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -509,7 +509,7 @@ fn test_non_leaf_tier2_excluded_from_view() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -539,7 +539,7 @@ fn test_non_leaf_needs_review_stays_visible_and_counted_with_leaf_data() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -547,7 +547,7 @@ fn test_non_leaf_needs_review_stays_visible_and_counted_with_leaf_data() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: String::new(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -585,7 +585,7 @@ fn test_user_included_non_leaf_package_stays_visible_under_leaf_filter() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -593,7 +593,7 @@ fn test_user_included_non_leaf_package_stays_visible_under_leaf_filter() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -641,7 +641,7 @@ fn test_leaf_data_unavailable_shows_all_packages_in_view() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -649,7 +649,7 @@ fn test_leaf_data_unavailable_shows_all_packages_in_view() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -674,7 +674,7 @@ fn test_multiarch_leaf_truth_does_not_leak_across_arches_in_view_stats() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -682,7 +682,7 @@ fn test_multiarch_leaf_truth_does_not_leak_across_arches_in_view_stats() {
                 arch: "i686".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -730,7 +730,7 @@ fn test_aggregate_snapshot_skips_leaf_only_filter() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 aggregate: Some(aggregate(3, 5, &["host-a", "host-b", "host-c"])),
                 ..Default::default()
             },
@@ -739,7 +739,7 @@ fn test_aggregate_snapshot_skips_leaf_only_filter() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 aggregate: Some(aggregate(2, 5, &["host-d", "host-e"])),
                 ..Default::default()
             },
@@ -796,7 +796,7 @@ fn test_session_normalizes_at_construction() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "baseos".into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             ..Default::default()
         }],
         baseline_package_names: Some(vec!["glibc".into()]),
@@ -826,7 +826,7 @@ fn test_session_preview_export_parity() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             ..Default::default()
         }],
         baseline_package_names: Some(vec![]),
@@ -878,13 +878,13 @@ fn test_tier1_configs_not_in_containerfile() {
             ConfigFileEntry {
                 path: "/etc/default.conf".into(),
                 kind: ConfigFileKind::RpmOwnedDefault,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/custom.conf".into(),
                 kind: ConfigFileKind::Unowned,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 content: "custom content".into(),
                 ..Default::default()
             },
@@ -973,13 +973,13 @@ fn test_exclude_repo_rejects_distro_repo() {
     for f in &mut rpm.repo_files {
         if f.content.contains("[baseos]") {
             f.is_default_repo = true;
-            f.disposition = FindingKind::excluded();
+            f.disposition = FindingKind::excluded().into();
         }
     }
     for k in &mut rpm.gpg_keys {
         if k.path.ends_with("centosofficial") {
             k.shipped_by_base = Some("centos-gpg-keys".into());
-            k.disposition = FindingKind::excluded();
+            k.disposition = FindingKind::excluded().into();
         }
     }
     let mut session = RefineSession::new(snap);
@@ -1007,7 +1007,7 @@ fn test_exclude_repo_rejects_incomplete_provenance() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "no-repo-file".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     let mut session = RefineSession::new(snap);
@@ -1256,13 +1256,13 @@ fn test_exclude_repo_case_insensitive() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "Epel-Testing".into(), // Mixed case
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/epel-testing.repo".into(),
             content: "[epel-testing]\nname=EPEL Testing\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         baseline_package_names: Some(vec![]),
@@ -1307,13 +1307,13 @@ fn test_include_repo_case_insensitive() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "Epel-Testing".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/epel-testing.repo".into(),
             content: "[epel-testing]\nname=EPEL Testing\ngpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         baseline_package_names: Some(vec![]),
@@ -1369,7 +1369,7 @@ fn container_management_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -1377,7 +1377,7 @@ fn container_management_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             // Leaf, non-member package: survives normalization as included,
@@ -1390,7 +1390,7 @@ fn container_management_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -1426,8 +1426,9 @@ fn all_locked_group_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
-                locked: true,
+                disposition: Disposition::Locked {
+                    reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                },
                 ..Default::default()
             },
             PackageEntry {
@@ -1435,8 +1436,9 @@ fn all_locked_group_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
-                locked: true,
+                disposition: Disposition::Locked {
+                    reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                },
                 ..Default::default()
             },
         ],
@@ -1642,7 +1644,7 @@ fn verified_repo_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "vendor".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -1650,14 +1652,14 @@ fn verified_repo_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "vendor".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1677,8 +1679,9 @@ fn all_members_locked_repo_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "vendor".into(),
-                disposition: FindingKind::included(),
-                locked: true,
+                disposition: Disposition::Locked {
+                    reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                },
                 ..Default::default()
             },
             PackageEntry {
@@ -1686,15 +1689,16 @@ fn all_members_locked_repo_session() -> RefineSession {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "vendor".into(),
-                disposition: FindingKind::included(),
-                locked: true,
+                disposition: Disposition::Locked {
+                    reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                },
                 ..Default::default()
             },
         ],
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1712,7 +1716,7 @@ fn repo_known_to_index_with_no_packages() -> RefineSession {
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1907,7 +1911,7 @@ fn excluding_the_serving_repo_annotates_the_package_in_the_projection() {
                 arch: "noarch".into(),
                 state: PackageState::Added,
                 source_repo: "@commandline".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 repo_enabling_from: vec![inspectah_core::types::repo::RepoId::new("bootstrap")],
                 ..Default::default()
             },
@@ -1920,7 +1924,7 @@ fn excluding_the_serving_repo_annotates_the_package_in_the_projection() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "bootstrap".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -1928,8 +1932,7 @@ fn excluding_the_serving_repo_annotates_the_package_in_the_projection() {
             path: "/etc/yum.repos.d/bootstrap.repo".into(),
             content: "[bootstrap]\nbaseurl=https://example.invalid/bootstrap\nenabled=1\n".into(),
             is_default_repo: false,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -1999,7 +2002,7 @@ fn shadowed_drop_in_snapshot() -> InspectionSnapshot {
             unit: "httpd.service".into(),
             path: SHADOWED_DROP_IN.into(),
             content: "[Service]\nLimitNOFILE=65536\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -2010,7 +2013,7 @@ fn shadowed_drop_in_snapshot() -> InspectionSnapshot {
             path: SHADOWED_DROP_IN.into(),
             kind: ConfigFileKind::Unowned,
             content: "[Service]\nLimitNOFILE=65536\n".into(),
-            disposition: FindingKind::inventory(),
+            disposition: FindingKind::inventory().into(),
             // The pair `finalize_cross_inspector` actually writes. The
             // refusal's predicate is `is_inventory()` alone, but a
             // fixture that cannot occur is a worse guard than one that
@@ -2096,7 +2099,7 @@ fn full_shadow_snapshot() -> InspectionSnapshot {
             content:
                 "[Unit]\nDescription=sshd, replaced\n\n[Service]\nExecStart=/usr/sbin/sshd -D\n"
                     .into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             shadow_type: Some(ShadowType::FullShadow),
             shadow_rationale: Some("replaces the vendor unit".into()),
             ..Default::default()
@@ -2409,7 +2412,7 @@ fn cascade_snapshot() -> InspectionSnapshot {
         unit: unit.into(),
         path: path.into(),
         content: "[Service]\nNice=5\n".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     };
 
@@ -2631,7 +2634,7 @@ mod unit_rows {
         ConfigFileEntry {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }
     }
@@ -2760,14 +2763,14 @@ mod unit_rows {
                     unit: "other.service".into(),
                     path: "/etc/systemd//system/ostree-finalize-staged.service".into(),
                     content: String::new(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 SystemdDropIn {
                     unit: "sshd.service".into(),
                     path: "/etc/systemd/system/sshd.service.d/../x.conf".into(),
                     content: "[Service]\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -3229,8 +3232,7 @@ mod unit_rows {
                     .expect("a target");
             snap.units.as_mut().expect("units").default_target = Some(DefaultTarget {
                 target,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 aggregate: None,
             });
             snap
@@ -3286,5 +3288,656 @@ mod unit_rows {
 
         let none = RefineSession::new(snapshot(vec![], vec![], vec![]));
         assert_eq!(view(&none), None);
+    }
+}
+
+/// Operator disposition writes (§ 3.2 rule 10, decision 34): every op an
+/// operator makes, and every row a cascade, a group switch or a variant
+/// selection expands it to, writes through `with_edit`: the new include,
+/// the row's reason kept, and `edited` set. A row the op would not change
+/// is left as it is, and undo, redo, reset and resume replay the session's
+/// ops over the opened snapshot.
+mod operator_writes {
+    use crate::helpers::make_snap_with_repos;
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::snapshot::InspectionSnapshot;
+    use inspectah_core::types::ReportAdvisory;
+    use inspectah_core::types::advisory::ReportAdvisoryType;
+    use inspectah_core::types::aggregate::VariantSelection;
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::containers::{ContainerSection, FlatpakApp, QuadletUnit};
+    use inspectah_core::types::kernelboot::KernelBootSection;
+    use inspectah_core::types::machine_state::CarriableMember;
+    use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
+    use inspectah_core::types::rpm::{InstalledGroup, PackageEntry, PackageState, RpmSection};
+    use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
+    use inspectah_core::types::units::{
+        CarriedUnit, DefaultTarget, SystemdDropIn, TargetUnit, UnitFragment, UnitName, UnitSection,
+        UnitState, UnitStateChange, UnitSubject,
+    };
+    use inspectah_core::types::{Disposition, FindingKind};
+    use inspectah_core::util::METHOD_PYTHON_VENV;
+    use inspectah_refine::aggregate::variant_ops::carry_path_include;
+    use inspectah_refine::session::RefineSession;
+    use inspectah_refine::types::{ItemId, RefinementOp};
+
+    const UNIT: &str = "httpd.service";
+    const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/limits.conf";
+    const QUADLET: &str = "/etc/containers/systemd/web.container";
+    const CRON: &str = "/etc/cron.d/backup";
+    const TIMER: &str = "cron-backup";
+    const VENV: &str = "/opt/app/venv";
+    const TUNED: &str = "my-profile";
+    const HOSTNAME: &str = "/etc/hostname";
+
+    /// A reason with no rule behind it in refine, so a session load keeps
+    /// it as the snapshot wrote it.
+    fn reason() -> Option<DefaultReason> {
+        Some(DefaultReason::NotOnEveryHost)
+    }
+
+    fn excluded_with_reason() -> Disposition {
+        Disposition::decided(false, reason())
+    }
+
+    fn name(unit: &str) -> UnitName {
+        unit.to_owned().try_into().expect("a unit name")
+    }
+
+    fn vendor(file: &str) -> UnitFragment {
+        UnitFragment::Vendor {
+            file: name(file),
+            owning_package: None,
+        }
+    }
+
+    /// One row of every kind an operator op writes, each decided with a
+    /// reason: excluded where the op includes, included where it excludes.
+    fn snapshot() -> InspectionSnapshot {
+        let mut snap = InspectionSnapshot::new();
+        snap.baseline = Some(super::empty_baseline());
+        snap.rpm = Some(RpmSection {
+            packages_added: vec![PackageEntry {
+                name: "podman".into(),
+                arch: "x86_64".into(),
+                state: PackageState::Added,
+                source_repo: "appstream".into(),
+                disposition: FindingKind::included().into(),
+                ..Default::default()
+            }],
+            installed_groups: Some(vec![InstalledGroup {
+                name: "Container Management".into(),
+                members: vec!["podman".into()],
+                ..Default::default()
+            }]),
+            ..Default::default()
+        });
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: HOSTNAME.into(),
+                content: "host\n".into(),
+                disposition: FindingKind::MachineState {
+                    member: CarriableMember::Hostname,
+                    include: false,
+                }
+                .into(),
+                ..Default::default()
+            }],
+        });
+        let carried = CarriedUnit::try_from(UnitSubject::new(name(UNIT), vendor(UNIT)).unwrap())
+            .expect("a carried unit");
+        let mut change = UnitStateChange::new(carried, UnitState::Enabled, None).unwrap();
+        change.disposition = excluded_with_reason();
+        let target = TargetUnit::try_from(
+            UnitSubject::new(name("graphical.target"), vendor("graphical.target")).unwrap(),
+        )
+        .expect("a target");
+        snap.units = Some(UnitSection {
+            state_changes: vec![change],
+            drop_ins: vec![SystemdDropIn {
+                unit: UNIT.into(),
+                path: DROP_IN.into(),
+                content: "[Service]\nLimitNOFILE=65536\n".into(),
+                disposition: excluded_with_reason(),
+                ..Default::default()
+            }],
+            default_target: Some(DefaultTarget {
+                target,
+                disposition: excluded_with_reason(),
+                aggregate: None,
+            }),
+            ..Default::default()
+        });
+        snap.containers = Some(ContainerSection {
+            quadlet_units: vec![QuadletUnit {
+                path: QUADLET.into(),
+                name: "web.container".into(),
+                content: "[Container]\nImage=registry.example/web\n".into(),
+                disposition: excluded_with_reason(),
+                ..Default::default()
+            }],
+            flatpak_apps: vec![FlatpakApp {
+                app_id: "org.example.App".into(),
+                remote: "flathub".into(),
+                branch: "stable".into(),
+                disposition: excluded_with_reason(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.kernel_boot = Some(KernelBootSection {
+            tuned_active: TUNED.into(),
+            tuned_disposition: excluded_with_reason(),
+            ..Default::default()
+        });
+        snap.scheduled_tasks = Some(ScheduledTaskSection {
+            cron_jobs: vec![CronJob {
+                path: CRON.into(),
+                source: "cron.d".into(),
+                disposition: Disposition::decided(true, reason()),
+                ..Default::default()
+            }],
+            generated_timer_units: vec![GeneratedTimerUnit {
+                name: TIMER.into(),
+                source_path: CRON.into(),
+                cron_expr: "0 2 * * *".into(),
+                command: "/usr/local/bin/backup".into(),
+                disposition: Disposition::decided(true, reason()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap.non_rpm_software = Some(NonRpmSoftwareSection {
+            items: vec![NonRpmItem {
+                path: VENV.into(),
+                name: "venv".into(),
+                method: METHOD_PYTHON_VENV.into(),
+                confidence: "high".into(),
+                disposition: excluded_with_reason(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        snap
+    }
+
+    fn set(item_id: ItemId, include: bool) -> RefinementOp {
+        RefinementOp::SetInclude { item_id, include }
+    }
+
+    type Row = fn(&InspectionSnapshot) -> Disposition;
+
+    fn package(s: &InspectionSnapshot) -> Disposition {
+        s.rpm.as_ref().unwrap().packages_added[0]
+            .disposition
+            .clone()
+    }
+    fn hostname(s: &InspectionSnapshot) -> Disposition {
+        s.config.as_ref().unwrap().files[0].disposition.clone()
+    }
+    fn unit(s: &InspectionSnapshot) -> Disposition {
+        s.units.as_ref().unwrap().state_changes[0]
+            .disposition
+            .clone()
+    }
+    fn drop_in(s: &InspectionSnapshot) -> Disposition {
+        s.units.as_ref().unwrap().drop_ins[0].disposition.clone()
+    }
+    fn default_target(s: &InspectionSnapshot) -> Disposition {
+        let units = s.units.as_ref().unwrap();
+        units.default_target.as_ref().unwrap().disposition.clone()
+    }
+    fn quadlet(s: &InspectionSnapshot) -> Disposition {
+        s.containers.as_ref().unwrap().quadlet_units[0]
+            .disposition
+            .clone()
+    }
+    fn flatpak(s: &InspectionSnapshot) -> Disposition {
+        s.containers.as_ref().unwrap().flatpak_apps[0]
+            .disposition
+            .clone()
+    }
+    fn tuned(s: &InspectionSnapshot) -> Disposition {
+        s.kernel_boot.as_ref().unwrap().tuned_disposition.clone()
+    }
+    fn cron(s: &InspectionSnapshot) -> Disposition {
+        s.scheduled_tasks.as_ref().unwrap().cron_jobs[0]
+            .disposition
+            .clone()
+    }
+    fn timer(s: &InspectionSnapshot) -> Disposition {
+        s.scheduled_tasks.as_ref().unwrap().generated_timer_units[0]
+            .disposition
+            .clone()
+    }
+    fn venv(s: &InspectionSnapshot) -> Disposition {
+        s.non_rpm_software.as_ref().unwrap().items[0]
+            .disposition
+            .clone()
+    }
+    fn repo_package(s: &InspectionSnapshot) -> Disposition {
+        let rpm = s.rpm.as_ref().unwrap();
+        let pkg = rpm.packages_added.iter().find(|p| p.name == "epel-release");
+        pkg.unwrap().disposition.clone()
+    }
+    fn repo_file(s: &InspectionSnapshot) -> Disposition {
+        let rpm = s.rpm.as_ref().unwrap();
+        let file = rpm
+            .repo_files
+            .iter()
+            .find(|f| f.path.ends_with("epel.repo"));
+        file.unwrap().disposition.clone()
+    }
+
+    /// Every write site, with the op and every row it reaches.
+    fn cases() -> Vec<(&'static str, InspectionSnapshot, RefinementOp, Vec<Row>)> {
+        let flatpak_id = ItemId::Flatpak {
+            app_id: "org.example.App".into(),
+            remote: "flathub".into(),
+            branch: "stable".into(),
+        };
+        vec![
+            (
+                "package",
+                snapshot(),
+                set(
+                    ItemId::Package {
+                        name: "podman".into(),
+                        arch: "x86_64".into(),
+                    },
+                    false,
+                ),
+                vec![package],
+            ),
+            (
+                "config, a machine-state row",
+                snapshot(),
+                set(
+                    ItemId::Config {
+                        path: HOSTNAME.into(),
+                    },
+                    true,
+                ),
+                vec![hostname],
+            ),
+            (
+                "unit, with its drop-ins",
+                snapshot(),
+                set(ItemId::Unit { unit: name(UNIT) }, true),
+                vec![unit, drop_in],
+            ),
+            (
+                "default target",
+                snapshot(),
+                set(ItemId::DefaultTarget, true),
+                vec![default_target],
+            ),
+            (
+                "quadlet",
+                snapshot(),
+                set(
+                    ItemId::Quadlet {
+                        path: QUADLET.into(),
+                    },
+                    true,
+                ),
+                vec![quadlet],
+            ),
+            ("flatpak", snapshot(), set(flatpak_id, true), vec![flatpak]),
+            (
+                "tuned profile",
+                snapshot(),
+                set(
+                    ItemId::TunedSelection {
+                        profile: TUNED.into(),
+                    },
+                    true,
+                ),
+                vec![tuned],
+            ),
+            (
+                "group members",
+                snapshot(),
+                set(
+                    ItemId::Group {
+                        name: "Container Management".into(),
+                    },
+                    false,
+                ),
+                vec![package],
+            ),
+            (
+                "cron job, with its generated unit",
+                snapshot(),
+                set(ItemId::CronJob { path: CRON.into() }, false),
+                vec![cron, timer],
+            ),
+            (
+                "generated timer",
+                snapshot(),
+                set(ItemId::GeneratedTimer { name: TIMER.into() }, false),
+                vec![timer],
+            ),
+            (
+                "language environment",
+                snapshot(),
+                set(
+                    ItemId::LanguageEnv {
+                        ecosystem: "pip".into(),
+                        path: VENV.into(),
+                    },
+                    true,
+                ),
+                vec![venv],
+            ),
+            (
+                "repo cascade, with its owned file",
+                make_snap_with_repos(),
+                set(
+                    ItemId::Repo {
+                        path: "epel".into(),
+                    },
+                    false,
+                ),
+                vec![repo_package, repo_file],
+            ),
+        ]
+    }
+
+    /// The row as the edit should leave it: the opened row's include
+    /// flipped, its reason kept, `edited` set.
+    fn edited(opened: &Disposition) -> Disposition {
+        let Disposition::Decided {
+            include, reason, ..
+        } = opened
+        else {
+            panic!("a decided row: {opened:?}");
+        };
+        Disposition::Decided {
+            include: !include,
+            reason: reason.clone(),
+            edited: true,
+        }
+    }
+
+    #[test]
+    fn operator_writes_keep_reason_and_set_edited() {
+        for (label, snap, op, rows) in cases() {
+            let mut session = RefineSession::new(snap);
+            session
+                .apply(op)
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+            let projected = session.snapshot_projected();
+            for row in rows {
+                let opened = row(session.snapshot());
+                assert_eq!(row(&projected), edited(&opened), "{label}");
+            }
+        }
+        // The rows that load with a reason keep it through the edit.
+        let session = RefineSession::new(snapshot());
+        for row in [
+            unit as Row,
+            drop_in,
+            default_target,
+            quadlet,
+            flatpak,
+            tuned,
+            cron,
+            timer,
+            venv,
+        ] {
+            assert!(
+                matches!(
+                    row(session.snapshot()),
+                    Disposition::Decided {
+                        reason: Some(_),
+                        ..
+                    }
+                ),
+                "{:?}",
+                row(session.snapshot())
+            );
+        }
+        assert!(matches!(
+            hostname(session.snapshot()),
+            Disposition::Decided {
+                reason: Some(DefaultReason::MachineState { .. }),
+                ..
+            }
+        ));
+    }
+
+    /// A variant selection moves the path's disposition, `edited`
+    /// included, to the selected entry, and excludes every other entry at
+    /// the path with the same reason and `edited`.
+    #[test]
+    fn a_variant_selection_moves_edited_to_the_selected_entry() {
+        let entry = |content: &str, selection, disposition| ConfigFileEntry {
+            path: "/etc/app.conf".into(),
+            content: content.into(),
+            variant_selection: selection,
+            disposition,
+            ..Default::default()
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.config = Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![
+                entry(
+                    "a\n",
+                    VariantSelection::Alternative,
+                    Disposition::decided(true, reason()).with_edit(true),
+                ),
+                entry(
+                    "b\n",
+                    VariantSelection::Selected,
+                    Disposition::decided(false, reason()),
+                ),
+            ],
+        });
+        carry_path_include(&mut snap);
+        let files = &snap.config.as_ref().unwrap().files;
+        assert_eq!(
+            files[1].disposition,
+            Disposition::decided(false, reason()).with_edit(true),
+            "the selected entry carries the path's include and edit"
+        );
+        assert_eq!(
+            files[0].disposition,
+            Disposition::decided(false, reason()).with_edit(false),
+            "the other entry is excluded, with the same reason and edit"
+        );
+    }
+
+    /// The issue the repo cascade used to have: an informational package
+    /// attributed to the repo is left as it is, its advisory with it.
+    #[test]
+    fn repo_cascade_keeps_informational_rows() {
+        let advisory = Disposition::Informational {
+            advisory: Some(ReportAdvisory {
+                advisory_type: ReportAdvisoryType::Modernization,
+                rationale: "replaced by a newer package".into(),
+            }),
+        };
+        let mut snap = make_snap_with_repos();
+        let rpm = snap.rpm.as_mut().unwrap();
+        rpm.packages_added.push(PackageEntry {
+            name: "epel-legacy".into(),
+            arch: "noarch".into(),
+            state: PackageState::Added,
+            source_repo: "epel".into(),
+            disposition: advisory.clone(),
+            ..Default::default()
+        });
+        let mut session = RefineSession::new(snap);
+        let legacy = |s: &InspectionSnapshot| {
+            let rpm = s.rpm.as_ref().unwrap();
+            let pkg = rpm.packages_added.iter().find(|p| p.name == "epel-legacy");
+            pkg.unwrap().disposition.clone()
+        };
+        assert_eq!(legacy(session.snapshot()), advisory, "opened");
+        for include in [false, true] {
+            session
+                .apply(set(
+                    ItemId::Repo {
+                        path: "epel".into(),
+                    },
+                    include,
+                ))
+                .unwrap_or_else(|e| panic!("{include}: {e:?}"));
+            assert_eq!(legacy(&session.snapshot_projected()), advisory, "{include}");
+            assert!(
+                !repo_package(&session.snapshot_projected()).is_informational(),
+                "the decided member moves"
+            );
+        }
+    }
+
+    /// An op that changes nothing records nothing and sets no `edited`;
+    /// a cascade sets `edited` only on the members it changes.
+    #[test]
+    fn no_op_write_records_nothing() {
+        let mut session = RefineSession::new(snapshot());
+        let op = set(
+            ItemId::Package {
+                name: "podman".into(),
+                arch: "x86_64".into(),
+            },
+            true,
+        );
+        let _ = session.apply(op);
+        assert_eq!(session.timeline_len(), 0, "no timeline entry");
+        assert_eq!(
+            package(&session.snapshot_projected()),
+            package(session.snapshot())
+        );
+        assert!(matches!(
+            package(&session.snapshot_projected()),
+            Disposition::Decided { edited: false, .. }
+        ));
+
+        // A repo cascade over two members, one already excluded.
+        let mut snap = make_snap_with_repos();
+        let rpm = snap.rpm.as_mut().unwrap();
+        rpm.packages_added.push(PackageEntry {
+            name: "epel-off".into(),
+            arch: "noarch".into(),
+            state: PackageState::Added,
+            source_repo: "epel".into(),
+            disposition: FindingKind::excluded().into(),
+            ..Default::default()
+        });
+        // Not a leaf, so the session opens it excluded.
+        rpm.leaf_packages = Some(vec!["httpd.x86_64".into(), "epel-release.noarch".into()]);
+        let mut session = RefineSession::new(snap);
+        let off = |s: &InspectionSnapshot| {
+            let rpm = s.rpm.as_ref().unwrap();
+            let pkg = rpm.packages_added.iter().find(|p| p.name == "epel-off");
+            pkg.unwrap().disposition.clone()
+        };
+        assert!(!off(session.snapshot()).is_included(), "opened excluded");
+        session
+            .apply(set(
+                ItemId::Repo {
+                    path: "epel".into(),
+                },
+                false,
+            ))
+            .unwrap();
+        let projected = session.snapshot_projected();
+        assert_eq!(off(&projected), off(session.snapshot()), "left as it is");
+        assert!(matches!(
+            repo_package(&projected),
+            Disposition::Decided {
+                include: false,
+                edited: true,
+                ..
+            }
+        ));
+    }
+
+    /// Undo and reset give the opened row back, reason and `edited:
+    /// false`; redo gives the edit again; a session resumed from its
+    /// autosave replays to the same rows.
+    #[test]
+    fn undo_redo_reset_and_replay_restore_the_opened_row() {
+        let op = || set(ItemId::Unit { unit: name(UNIT) }, true);
+        let mut session = RefineSession::new(snapshot());
+        let opened = unit(session.snapshot());
+        session.apply(op()).unwrap();
+        let after = unit(&session.snapshot_projected());
+        assert_eq!(after, edited(&opened));
+        session.undo().unwrap();
+        assert_eq!(unit(&session.snapshot_projected()), opened, "undo");
+        session.redo().unwrap();
+        assert_eq!(unit(&session.snapshot_projected()), after, "redo");
+        session.reset().unwrap();
+        assert_eq!(unit(&session.snapshot_projected()), opened, "reset");
+
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("host.tar.gz");
+        write_tarball(&tarball, &snapshot());
+        let mut session = inspectah_refine::tarball::from_tarball(&tarball).unwrap();
+        session.set_tarball_path(tarball.clone());
+        session.apply(op()).unwrap();
+        let before_resume = session.snapshot_projected();
+        drop(session);
+        let resumed = RefineSession::resume_from(&tarball)
+            .unwrap()
+            .expect("an autosave");
+        let replayed = resumed.snapshot_projected();
+        for row in [unit as Row, drop_in] {
+            assert_eq!(row(&replayed), row(&before_resume));
+        }
+        assert_eq!(unit(&replayed), edited(&opened));
+    }
+
+    fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        let json = snap.to_validated_json().unwrap();
+        let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
+        let mut tar = tar::Builder::new(gz);
+        let mut header = tar::Header::new_gnu();
+        header.set_path("inspection-snapshot.json").unwrap();
+        header.set_size(json.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append(&header, json.as_bytes()).unwrap();
+        tar.finish().unwrap();
+    }
+
+    /// The projected snapshot behind the Containerfile preview holds the
+    /// session row's disposition, reason and `edited` included.
+    #[test]
+    fn view_projection_keeps_reason_and_edited() {
+        let mut session = RefineSession::new(snapshot());
+        session
+            .apply(set(
+                ItemId::Package {
+                    name: "podman".into(),
+                    arch: "x86_64".into(),
+                },
+                false,
+            ))
+            .unwrap();
+        let opened = package(session.snapshot());
+        let view_pkg = session
+            .view()
+            .packages
+            .iter()
+            .find(|p| p.entry.name == "podman")
+            .map(|p| p.entry.disposition.clone());
+        assert_eq!(view_pkg, Some(edited(&opened)), "the view row");
+        assert_eq!(
+            package(&session.snapshot_projected()),
+            edited(&opened),
+            "the projected snapshot"
+        );
+        assert!(
+            !session.view().containerfile_preview.contains("podman"),
+            "the preview drops the excluded package"
+        );
     }
 }

@@ -63,8 +63,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
                 name: "bash".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -72,8 +71,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },

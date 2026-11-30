@@ -655,7 +655,7 @@ fn case_12_one_drifted_key_does_not_drop_the_file() {
             .iter()
             .find(|e| e["path"] == TUNING)
             .expect("serialized entry")["disposition"]["kind"],
-        "actionable"
+        "decided"
     );
 
     let section = section(&snap);

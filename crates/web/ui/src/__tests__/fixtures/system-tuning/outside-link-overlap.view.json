@@ -8,9 +8,11 @@
         "content": "",
         "diff_against_rpm": null,
         "disposition": {
-          "advisory_type": "cross_tree_symlink",
-          "kind": "advisory",
-          "rationale": "Symlink crosses /etc → /usr: target is in the immutable /usr layer"
+          "advisory": {
+            "advisory_type": "cross_tree_symlink",
+            "rationale": "Symlink crosses /etc → /usr: target is in the immutable /usr layer"
+          },
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -63,8 +65,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "bash",

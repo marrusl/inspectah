@@ -53,10 +53,10 @@ section afterwards. Three properties combine to break the invariant:
   (`crates/core/src/aggregate/merge.rs:119-125`). Two hosts with byte-identical
   files land in one variant group however they were dispositioned.
 - A single-content group clones the **lowest-host-index** entry and calls
-  `set_include(true)` on it (`merge.rs:622-635`). `FindingKind::with_include`
-  preserves `Inventory` and `Advisory` but rewrites `Actionable`
-  (`crates/core/src/types/finding.rs:57-65`), so the merged disposition is
-  whichever kind the first host happened to contribute.
+  `set_include(true)` on it (`merge.rs`). The merge's `merged_include`
+  keeps a locked or informational disposition and sets a decided one's
+  include, keeping its reason, so the merged disposition is whichever
+  kind the first host happened to contribute.
 - The other host's section entry survives in full alongside it, including
   fields the renderer keys off.
 

@@ -8,8 +8,8 @@
 
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::render::not_carried::apply_scan_package_defaults;
 
 fn pkg(name: &str, arch: &str) -> PackageEntry {
@@ -17,7 +17,7 @@ fn pkg(name: &str, arch: &str) -> PackageEntry {
         name: name.into(),
         arch: arch.into(),
         source_repo: "appstream".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     }
 }
@@ -74,7 +74,7 @@ fn aggregate_merge_is_the_same_with_or_without_scan_defaults() {
         merge_snapshots(defaulted, Some("fleet"), None).expect("defaulted hosts merge");
 
     assert_eq!(packages_added(&from_defaulted), packages_added(&from_raw));
-    let dispositions = |snap: &InspectionSnapshot| -> Vec<(String, FindingKind)> {
+    let dispositions = |snap: &InspectionSnapshot| -> Vec<(String, Disposition)> {
         packages_added(snap)
             .iter()
             .map(|p| (format!("{}.{}", p.name, p.arch), p.disposition.clone()))

@@ -1,4 +1,4 @@
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -269,23 +269,28 @@ fn package_attributed_to_repo(pkg: &PackageEntry, index: &RepoIndex, repo: &str)
     index.repo_identity(&pkg.source_repo) == repo
 }
 
+/// What an operator op writes on one row it reaches, directly or through
+/// a cascade, a group switch or a batch: a decided row whose include
+/// differs takes `include` through [`Disposition::with_edit`], keeping its
+/// reason and recording the edit. A row already at `include` is left as it
+/// is, so an op sets `edited` only on rows it changes, and a locked or
+/// informational row, which offers no decision, is never changed.
+fn edit_include(disposition: &mut Disposition, include: bool) {
+    if disposition.is_decided() && disposition.is_included() != include {
+        *disposition = disposition.with_edit(include);
+    }
+}
+
 /// The package half of the `ItemId::Repo` cascade (§ 3.2): set every
 /// package attributed to `repo` ([`package_attributed_to_repo`]) to
-/// `include`, skipping locked
-/// packages -- they are outside both the effective-member counts
-/// (`group_state::is_effective_member`) and this cascade. Extracted so it
-/// can be unit-tested directly: `project_snapshot`'s final
-/// `clamp_locked_items` pass unconditionally forces every locked RPM
-/// package's disposition to excluded in every snapshot the session ever
-/// returns, which makes a locked package's disposition after this cascade
-/// indistinguishable from before it when observed through `view()` /
-/// `snapshot_projected()` -- this function's own `rpm.packages_added` is
-/// the only place the behavior this fixes is actually visible.
+/// `include` through [`edit_include`]. A locked or informational package
+/// offers no decision and is outside both the effective-member counts
+/// (`group_state::is_effective_member`) and this cascade, so its
+/// disposition, an advisory included, is kept.
 fn cascade_repo_packages(rpm: &mut RpmSection, index: &RepoIndex, repo: &str, include: bool) {
-    let disposition = FindingKind::from_bool(include);
     for pkg in &mut rpm.packages_added {
-        if package_attributed_to_repo(pkg, index, repo) && !pkg.locked {
-            pkg.disposition = disposition.clone();
+        if package_attributed_to_repo(pkg, index, repo) {
+            edit_include(&mut pkg.disposition, include);
         }
     }
 }
@@ -293,7 +298,7 @@ fn cascade_repo_packages(rpm: &mut RpmSection, index: &RepoIndex, repo: &str, in
 /// Every disposition a repo op can move: the packages, repo files and
 /// keys of the RPM section, in order. Two projections with equal values
 /// differ in nothing a repo op decides.
-fn rpm_dispositions(snapshot: &InspectionSnapshot) -> Vec<FindingKind> {
+fn rpm_dispositions(snapshot: &InspectionSnapshot) -> Vec<Disposition> {
     snapshot
         .rpm
         .iter()
@@ -366,36 +371,36 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
                     .iter()
                     .find(|e| e.name == *name && e.arch == *arch)
             })
-            .map(|e| e.locked)
+            .map(|e| e.disposition.is_locked())
             .unwrap_or(false),
         ItemId::Config { path } => snapshot
             .config
             .as_ref()
             .and_then(|c| c.files.iter().find(|e| e.path == *path))
-            .map(|e| e.locked)
+            .map(|e| e.disposition.is_locked())
             .unwrap_or(false),
         ItemId::Unit { unit } => snapshot
             .units
             .as_ref()
             .and_then(|s| s.state_changes.iter().find(|sc| sc.unit().name() == unit))
-            .map(|sc| sc.locked)
+            .map(|sc| sc.disposition.is_locked())
             .unwrap_or(false),
         ItemId::DropIn { path } => snapshot
             .units
             .as_ref()
             .and_then(|s| s.drop_ins.iter().find(|d| d.path == *path))
-            .map(|d| d.locked)
+            .map(|d| d.disposition.is_locked())
             .unwrap_or(false),
         ItemId::DefaultTarget => snapshot
             .units
             .as_ref()
             .and_then(|s| s.default_target.as_ref())
-            .is_some_and(|t| t.locked),
+            .is_some_and(|t| t.disposition.is_locked()),
         ItemId::Quadlet { path } => snapshot
             .containers
             .as_ref()
             .and_then(|c| c.quadlet_units.iter().find(|q| q.path == *path))
-            .map(|q| q.locked)
+            .map(|q| q.disposition.is_locked())
             .unwrap_or(false),
         ItemId::Flatpak {
             app_id,
@@ -409,7 +414,7 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
                     .iter()
                     .find(|f| f.app_id == *app_id && f.remote == *remote && f.branch == *branch)
             })
-            .map(|f| f.locked)
+            .map(|f| f.disposition.is_locked())
             .unwrap_or(false),
         ItemId::Fstab { mount_point } => snapshot
             .storage
@@ -419,27 +424,27 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
                     .iter()
                     .find(|e| e.mount_point == *mount_point)
             })
-            .map(|e| e.locked)
+            .map(|e| e.disposition.is_locked())
             .unwrap_or(false),
         ItemId::CronJob { path } => snapshot
             .scheduled_tasks
             .as_ref()
             .and_then(|st| st.cron_jobs.iter().find(|c| c.path == *path))
-            .map(|c| c.locked)
+            .map(|c| c.disposition.is_locked())
             .unwrap_or(false),
         ItemId::GeneratedTimer { name } => snapshot.scheduled_tasks.as_ref().is_some_and(|st| {
             st.generated_timer_units
                 .iter()
-                .any(|u| u.name == *name && u.locked)
+                .any(|u| u.name == *name && u.disposition.is_locked())
         }),
         ItemId::LanguageEnv { ecosystem, path } => {
             snapshot.non_rpm_software.as_ref().is_some_and(|nrs| {
                 nrs.items
                     .iter()
-                    .any(|i| is_language_env_at(i, ecosystem, path) && i.locked)
+                    .any(|i| is_language_env_at(i, ecosystem, path) && i.disposition.is_locked())
             })
         }
-        // Item kinds without locked field or not yet handled: not lockable
+        // Item kinds not yet handled: not lockable
         _ => false,
     }
 }
@@ -460,137 +465,20 @@ fn exclude_units_of_excluded_cron_jobs(snapshot: &mut InspectionSnapshot) {
         .map(|c| c.path.as_str())
         .collect();
     for unit in &mut sched.generated_timer_units {
-        if excluded.iter().any(|path| unit.generated_from(path)) {
-            unit.disposition = FindingKind::excluded();
-        }
-    }
-}
-
-/// Defense-in-depth: clamp all locked items to include=false in the
-/// projected snapshot. Ensures renderers and exporters never see a
-/// locked item with include=true, regardless of op-stack state.
-fn clamp_locked_items(snapshot: &mut InspectionSnapshot) {
-    if let Some(ref mut rpm) = snapshot.rpm {
-        for pkg in &mut rpm.packages_added {
-            if pkg.locked {
-                pkg.disposition = FindingKind::excluded();
-            }
-        }
-        for ms in &mut rpm.module_streams {
-            if ms.locked {
-                ms.disposition = FindingKind::excluded();
-            }
-        }
-        for vl in &mut rpm.version_locks {
-            if vl.locked {
-                vl.disposition = FindingKind::excluded();
-            }
-        }
-        for rf in &mut rpm.repo_files {
-            if rf.locked {
-                rf.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    // `with_include` keeps a config advisory: a locked `ContentNotCaptured`
-    // entry rewritten as an ordinary exclusion would claim its empty
-    // content is the file's once a later aggregate merges this export.
-    if let Some(ref mut config) = snapshot.config {
-        for f in &mut config.files {
-            if f.locked {
-                f.disposition = f.disposition.with_include(false);
-            }
-        }
-    }
-    if let Some(ref mut services) = snapshot.units {
-        for sc in &mut services.state_changes {
-            if sc.locked {
-                sc.disposition = FindingKind::excluded();
-            }
-        }
-        for di in &mut services.drop_ins {
-            if di.locked {
-                di.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    if let Some(ref mut containers) = snapshot.containers {
-        for q in &mut containers.quadlet_units {
-            if q.locked {
-                q.disposition = FindingKind::excluded();
-            }
-        }
-        for cf in &mut containers.compose_files {
-            if cf.locked {
-                cf.disposition = FindingKind::excluded();
-            }
-        }
-        for rc in &mut containers.running_containers {
-            if rc.locked {
-                rc.disposition = FindingKind::excluded();
-            }
-        }
-        for f in &mut containers.flatpak_apps {
-            if f.locked {
-                f.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    if let Some(ref mut storage) = snapshot.storage {
-        for e in &mut storage.fstab_entries {
-            if e.locked {
-                e.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    // Loaded modules are inventory: no surface toggles them, so a lock
-    // has nothing to hold shut.
-    if let Some(ref mut net) = snapshot.network {
-        for c in &mut net.connections {
-            if c.locked && !c.disposition.is_inventory() {
-                c.disposition = FindingKind::excluded();
-            }
-        }
-        for fz in &mut net.firewall_zones {
-            if fz.locked && !fz.disposition.is_inventory() {
-                fz.disposition = FindingKind::excluded();
-            }
-        }
-        for fdr in &mut net.firewall_direct_rules {
-            if fdr.locked && !fdr.disposition.is_inventory() {
-                fdr.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    if let Some(ref mut sched) = snapshot.scheduled_tasks {
-        for cj in &mut sched.cron_jobs {
-            if cj.locked {
-                cj.disposition = FindingKind::excluded();
-            }
-        }
-        for aj in &mut sched.at_jobs {
-            if aj.locked {
-                aj.disposition = FindingKind::excluded();
-            }
-        }
-        for gtu in &mut sched.generated_timer_units {
-            if gtu.locked {
-                gtu.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    if let Some(ref mut sel) = snapshot.selinux {
-        for pl in &mut sel.port_labels {
-            if pl.locked {
-                pl.disposition = FindingKind::excluded();
-            }
-        }
-    }
-    if let Some(ref mut nonrpm) = snapshot.non_rpm_software {
-        for item in &mut nonrpm.items {
-            if item.locked {
-                item.disposition = FindingKind::excluded();
-            }
+        if excluded.iter().any(|path| unit.generated_from(path))
+            && let Disposition::Decided {
+                include: true,
+                reason,
+                edited,
+            } = &unit.disposition
+        {
+            // The row's reason and `edited` are kept: this follows from the
+            // cron job's row, and is not a decision about this one.
+            unit.disposition = Disposition::Decided {
+                include: false,
+                reason: reason.clone(),
+                edited: *edited,
+            };
         }
     }
 }
@@ -2265,8 +2153,8 @@ impl RefineSession {
                         let Some(entry) = entry else {
                             return Err(RefineError::UnknownTarget(path.clone()));
                         };
-                        // Advisory findings are display-only: `with_include()`
-                        // discards the flag, so accepting the op would report
+                        // Advisory findings are display-only: `with_edit()`
+                        // leaves them unchanged, so accepting the op would report
                         // success and change nothing. Config entries are the
                         // only toggleable item kind that carries advisories
                         // (cross-tree symlink, modernization).
@@ -2275,8 +2163,8 @@ impl RefineSession {
                         }
                         // A shadowed entry's content travels under another
                         // section's decision (a service drop-in reaches the
-                        // image through its Service Drop-ins row). `with_include()`
-                        // discards the flag for Inventory, so accepting the
+                        // image through its Service Drop-ins row). `with_edit()`
+                        // leaves an informational row unchanged, so accepting the
                         // op would report success and change nothing.
                         if entry.disposition.is_inventory() {
                             return Err(RefineError::InventoryNotToggleable(path.clone()));
@@ -2351,7 +2239,8 @@ impl RefineSession {
                                     s.unit().name().as_str() == dropin.unit
                                         && matches!(
                                             s.disposition,
-                                            FindingKind::Actionable { include: false }
+                                            Disposition::Decided { include: false, .. }
+                                                | Disposition::Locked { .. }
                                         )
                                 });
                                 if parent_excluded {
@@ -2944,7 +2833,7 @@ impl RefineSession {
                 if Destination::new(&entry.path).is_ok_and(|d| moving.contains(&d))
                     && ownership.carriable(kind, entry)
                 {
-                    entry.disposition = FindingKind::from_bool(include);
+                    edit_include(&mut entry.disposition, include);
                 }
             }
         }
@@ -3045,7 +2934,7 @@ impl RefineSession {
                                         .iter_mut()
                                         .find(|e| e.name == *name && e.arch == *arch)
                                 {
-                                    pkg.disposition = FindingKind::from_bool(*include);
+                                    edit_include(&mut pkg.disposition, *include);
                                 }
                             }
                             // Every variant at the path: the include is the
@@ -3055,19 +2944,17 @@ impl RefineSession {
                                 if let Some(ref mut config) = snap.config {
                                     for entry in config.files.iter_mut().filter(|e| e.path == *path)
                                     {
-                                        // `with_include`, not `from_bool`: the op may
-                                        // be a stale `SetInclude` replayed by
-                                        // `resume_from` from a session autosaved
-                                        // before advisory toggles were refused, and
-                                        // `resume_from` does not re-validate per op.
-                                        // `from_bool` would rewrite a modernization
-                                        // or cross-tree-symlink finding as
-                                        // actionable-included, and the export reads
-                                        // this projection — so the flagged file would
-                                        // be copied into the image. Config is the only
-                                        // toggleable item kind that carries advisories.
-                                        entry.disposition =
-                                            entry.disposition.with_include(*include);
+                                        // An informational row is left as it is:
+                                        // the op may be a stale `SetInclude`
+                                        // replayed by `resume_from` from a session
+                                        // autosaved before advisory toggles were
+                                        // refused, and `resume_from` does not
+                                        // re-validate per op. Rewriting a
+                                        // modernization or cross-tree-symlink
+                                        // finding as decided would copy the
+                                        // flagged file into the image, since the
+                                        // export reads this projection.
+                                        edit_include(&mut entry.disposition, *include);
                                     }
                                 }
                             }
@@ -3091,7 +2978,7 @@ impl RefineSession {
                                         .iter_mut()
                                         .find(|s| s.unit().name() == unit)
                                     {
-                                        svc.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut svc.disposition, *include);
                                     }
                                     // Symmetric cascade: toggling a unit cascades
                                     // to all drop-ins for that unit.
@@ -3100,7 +2987,7 @@ impl RefineSession {
                                         .iter_mut()
                                         .filter(|d| d.unit == unit.as_str())
                                     {
-                                        dropin.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut dropin.disposition, *include);
                                     }
                                 }
                             }
@@ -3110,7 +2997,7 @@ impl RefineSession {
                                     .as_mut()
                                     .and_then(|units| units.default_target.as_mut())
                                 {
-                                    target.disposition = FindingKind::from_bool(*include);
+                                    edit_include(&mut target.disposition, *include);
                                 }
                             }
                             ItemId::DropIn { path } => {
@@ -3118,7 +3005,7 @@ impl RefineSession {
                                     for dropin in
                                         services.drop_ins.iter_mut().filter(|d| d.path == *path)
                                     {
-                                        dropin.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut dropin.disposition, *include);
                                     }
                                 }
                             }
@@ -3129,7 +3016,7 @@ impl RefineSession {
                                         .iter_mut()
                                         .filter(|q| q.path == *path)
                                     {
-                                        quadlet.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut quadlet.disposition, *include);
                                     }
                                 }
                             }
@@ -3146,14 +3033,14 @@ impl RefineSession {
                                                 && f.branch == *branch
                                         })
                                 {
-                                    flatpak.disposition = FindingKind::from_bool(*include);
+                                    edit_include(&mut flatpak.disposition, *include);
                                 }
                             }
                             ItemId::TunedSelection { profile } => {
                                 if let Some(ref mut kb) = snap.kernel_boot
                                     && kb.tuned_active == *profile
                                 {
-                                    kb.tuned_disposition = FindingKind::from_bool(*include);
+                                    edit_include(&mut kb.tuned_disposition, *include);
                                 }
                             }
                             ItemId::Group { name } => {
@@ -3168,11 +3055,8 @@ impl RefineSession {
                                 if let Some(ref mut rpm) = snap.rpm {
                                     for pkg in &mut rpm.packages_added {
                                         if member_names.contains(&pkg.name) {
-                                            if *include && pkg.locked {
-                                                // Locked members stay excluded
-                                                continue;
-                                            }
-                                            pkg.disposition = FindingKind::from_bool(*include);
+                                            // Locked members stay excluded.
+                                            edit_include(&mut pkg.disposition, *include);
                                         }
                                     }
                                 }
@@ -3184,15 +3068,14 @@ impl RefineSession {
                                     if let Some(cron) =
                                         sched.cron_jobs.iter_mut().find(|c| c.path == *path)
                                     {
-                                        cron.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut cron.disposition, *include);
                                     }
                                     for unit in sched
                                         .generated_timer_units
                                         .iter_mut()
                                         .filter(|u| u.generated_from(path))
-                                        .filter(|u| !(*include && u.locked))
                                     {
-                                        unit.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut unit.disposition, *include);
                                     }
                                 }
                             }
@@ -3203,7 +3086,7 @@ impl RefineSession {
                                         .iter_mut()
                                         .filter(|u| u.name == *name)
                                     {
-                                        unit.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut unit.disposition, *include);
                                     }
                                 }
                             }
@@ -3218,7 +3101,7 @@ impl RefineSession {
                                         .iter_mut()
                                         .filter(|i| is_language_env_at(i, ecosystem, path))
                                     {
-                                        item.disposition = FindingKind::from_bool(*include);
+                                        edit_include(&mut item.disposition, *include);
                                     }
                                 }
                                 variant_ops::apply_language_env_include(
@@ -3425,10 +3308,6 @@ impl RefineSession {
             }
         }
 
-        // Defense-in-depth: clamp locked items to include=false regardless
-        // of op-stack state. Ensures renderers and exporters never see a
-        // locked item with include=true.
-        clamp_locked_items(&mut snap);
         exclude_units_of_excluded_cron_jobs(&mut snap);
 
         // § 3.3: a repo-enabling package whose serving repo definition
@@ -3490,7 +3369,7 @@ impl RefineSession {
                         rpm.packages_added
                             .iter()
                             .filter(|p| package_attributed_to_repo(p, &self.repo_index, repo))
-                            .filter(|p| !p.locked)
+                            .filter(|p| p.disposition.is_decided())
                             .map(id_of)
                             .collect()
                     }
@@ -3504,7 +3383,7 @@ impl RefineSession {
                         rpm.packages_added
                             .iter()
                             .filter(|p| members.contains(&p.name))
-                            .filter(|p| !(*include && p.locked))
+                            .filter(|p| p.disposition.is_decided())
                             .map(id_of)
                             .collect()
                     }
@@ -3825,7 +3704,6 @@ impl RefineSession {
                     .find(|e| e.name == pkg.entry.name && e.arch == pkg.entry.arch)
                 {
                     pkg.entry.disposition = entry.disposition.clone();
-                    pkg.entry.locked = entry.locked;
                 }
             }
         }
@@ -3945,13 +3823,12 @@ impl RefineSession {
         // Snapshot classified include/locked state before all_packages is
         // consumed by into_iter(). Used below to sync the projected snapshot
         // for Containerfile preview rendering.
-        let classified_state: Vec<(String, bool, bool)> = all_packages
+        let classified_state: Vec<(String, Disposition)> = all_packages
             .iter()
             .map(|p| {
                 (
                     canonical_package_id(&p.entry.name, &p.entry.arch),
-                    p.entry.disposition.is_included(),
-                    p.entry.locked,
+                    p.entry.disposition.clone(),
                 )
             })
             .collect();
@@ -4065,15 +3942,14 @@ impl RefineSession {
         // so the Containerfile preview matches the view.
         let mut projected = projected;
         if let Some(rpm) = &mut projected.rpm {
-            let state_map: std::collections::HashMap<&str, (bool, bool)> = classified_state
+            let state_map: std::collections::HashMap<&str, &Disposition> = classified_state
                 .iter()
-                .map(|(key, inc, locked)| (key.as_str(), (*inc, *locked)))
+                .map(|(key, disposition)| (key.as_str(), disposition))
                 .collect();
             for pkg in &mut rpm.packages_added {
                 let key = canonical_package_id(&pkg.name, &pkg.arch);
-                if let Some(&(include, locked)) = state_map.get(key.as_str()) {
-                    pkg.disposition = FindingKind::from_bool(include);
-                    pkg.locked = locked;
+                if let Some(disposition) = state_map.get(key.as_str()) {
+                    pkg.disposition = (*disposition).clone();
                 }
             }
         }
@@ -4920,12 +4796,13 @@ fn copy_proved_uploads(proved: Vec<ProvedUpload>, out: &Path) -> Result<(), Refi
 
 /// Check whether a finding should be included in the generated Containerfile.
 ///
-/// **Contract:** Only `Actionable { include: true }` items produce Containerfile
-/// lines. Advisory and Inventory items are display-only and never appear in
-/// generated output. This is the single source of truth for the Containerfile
-/// inclusion gate.
-pub fn should_include_in_containerfile(disposition: &FindingKind) -> bool {
-    matches!(disposition, FindingKind::Actionable { include: true })
+/// **Contract:** Only an included decided row that is not a machine-state
+/// row produces Containerfile lines. Informational and locked rows are
+/// display-only and never appear in generated output. This is the single
+/// source of truth for the Containerfile inclusion gate.
+pub fn should_include_in_containerfile(disposition: &Disposition) -> bool {
+    matches!(disposition, Disposition::Decided { include: true, .. })
+        && !disposition.is_machine_state()
 }
 
 /// Render exactly the approved refine export file set to a tarball at
@@ -5320,6 +5197,7 @@ fn sanitize_path_for_log(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use inspectah_core::types::FindingKind;
     /// A carried unit from the vendor directory, owned as given.
     fn test_carried_unit(
         name: inspectah_core::types::units::UnitName,
@@ -5367,8 +5245,7 @@ mod tests {
         rpm.packages_added = vec![PackageEntry {
             name: "httpd".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             source_repo: "appstream".into(),
             ..Default::default()
         }];
@@ -5419,16 +5296,14 @@ mod tests {
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "i686".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5453,16 +5328,14 @@ mod tests {
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5490,16 +5363,14 @@ mod tests {
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5534,16 +5405,14 @@ mod tests {
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "i686".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5575,16 +5444,14 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 state: PackageState::Modified,
                 ..Default::default()
@@ -5613,8 +5480,7 @@ mod tests {
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 state: PackageState::LocalInstall,
                 ..Default::default()
@@ -5622,8 +5488,7 @@ mod tests {
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 state: PackageState::Modified,
                 ..Default::default()
@@ -5656,16 +5521,14 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 state: PackageState::Modified,
                 ..Default::default()
@@ -5696,16 +5559,14 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -6025,16 +5886,14 @@ mod tests {
                         unit: "httpd.service".into(),
                         path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
                         content: "[Service]\nLimitNOFILE=65536".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     SystemdDropIn {
                         unit: "httpd.service".into(),
                         path: "/etc/systemd/system/httpd.service.d/timeout.conf".into(),
                         content: "[Service]\nTimeoutStartSec=120".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -6283,16 +6142,14 @@ mod tests {
                         path: "/etc/containers/systemd/myapp.container".into(),
                         name: "myapp.container".into(),
                         image: "quay.io/myorg/myapp:latest".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     QuadletUnit {
                         path: "/etc/containers/systemd/db.container".into(),
                         name: "db.container".into(),
                         image: "docker.io/library/postgres:16".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -6301,16 +6158,14 @@ mod tests {
                         app_id: "org.mozilla.firefox".into(),
                         remote: "flathub".into(),
                         branch: "stable".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     FlatpakApp {
                         app_id: "org.gimp.GIMP".into(),
                         remote: "flathub".into(),
                         branch: "stable".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -6453,7 +6308,7 @@ mod tests {
             rpm: Some(RpmSection::default()),
             kernel_boot: Some(KernelBootSection {
                 tuned_active: "throughput-performance".into(),
-                tuned_disposition: FindingKind::included(),
+                tuned_disposition: FindingKind::included().into(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -6562,8 +6417,7 @@ mod tests {
                 unit: "httpd.service".into(),
                 path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
                 content: "[Service]\nLimitNOFILE=65535".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6575,16 +6429,14 @@ mod tests {
                 path: "/etc/containers/systemd/myapp.container".into(),
                 name: "myapp.container".into(),
                 content: "[Container]\nImage=quay.io/test:latest".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             flatpak_apps: vec![FlatpakApp {
                 app_id: "org.example.App".into(),
                 remote: "flathub".into(),
                 branch: "stable".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 remote_url: "https://flathub.org/repo/".into(),
                 ..Default::default()
             }],
@@ -6593,7 +6445,7 @@ mod tests {
 
         // Tuned activation
         snap.kernel_boot = Some(KernelBootSection {
-            tuned_disposition: FindingKind::included(),
+            tuned_disposition: FindingKind::included().into(),
             tuned_active: "my-profile".into(),
             ..Default::default()
         });
@@ -6606,7 +6458,7 @@ mod tests {
                 path: "/etc/tuned/my-profile/tuned.conf".into(),
                 category: inspectah_core::types::config::ConfigCategory::Tuned,
                 content: "[main]\nsummary=Custom".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -6755,8 +6607,7 @@ mod tests {
                     arch: "x86_64".into(),
                     version: "1.24.0".into(),
                     release: "1.el9".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
                     ..Default::default()
@@ -6794,7 +6645,7 @@ mod tests {
                         Some(PresetDefault::Disable),
                     )
                     .unwrap();
-                    change.disposition = FindingKind::excluded();
+                    change.disposition = FindingKind::excluded().into();
                     change
                 }],
                 inventory: vec![UnitInventoryEntry {
@@ -6877,8 +6728,9 @@ mod tests {
         let mut snap = test_snapshot_with_services();
         // Lock httpd.service to simulate a semantic exclusion
         let services = snap.units.as_mut().unwrap();
-        services.state_changes[0].disposition = FindingKind::excluded();
-        services.state_changes[0].locked = true;
+        services.state_changes[0].disposition = Disposition::Locked {
+            reason: inspectah_core::defaults::reasons::LockReason::IncompatibleService,
+        };
 
         let mut session = RefineSession::new(snap);
 
@@ -6916,8 +6768,7 @@ mod tests {
         let mut snap = test_snapshot_with_services();
         let services = snap.units.as_mut().unwrap();
         // Start unlocked and excluded
-        services.state_changes[0].disposition = FindingKind::excluded();
-        services.state_changes[0].locked = false;
+        services.state_changes[0].disposition = FindingKind::excluded().into();
 
         let mut session = RefineSession::new(snap);
 
@@ -6953,9 +6804,10 @@ mod tests {
         // We do this by directly locking the original snapshot's item and
         // forcing a recompute. This models resume_from() with a snapshot
         // where the normalize layer now locks this item.
-        session.original.units.as_mut().unwrap().state_changes[0].locked = true;
         session.original.units.as_mut().unwrap().state_changes[0].disposition =
-            FindingKind::excluded();
+            Disposition::Locked {
+                reason: inspectah_core::defaults::reasons::LockReason::IncompatibleService,
+            };
         session.cached_view = None;
         session.cached_decisions = None;
         session.recompute_view();
@@ -6976,97 +6828,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn export_clamp_forces_locked_items_excluded() {
-        // Verify clamp_locked_items forces include=false on locked items
-        // even if the working snapshot somehow has include=true.
-        let mut snap = test_snapshot_with_services();
-        let services = snap.units.as_mut().unwrap();
-        // Simulate a locked item that somehow has include=true
-        services.state_changes[0].disposition = FindingKind::included();
-        services.state_changes[0].locked = true;
-
-        clamp_locked_items(&mut snap);
-
-        let httpd = snap
-            .units
-            .as_ref()
-            .unwrap()
-            .state_changes
-            .iter()
-            .find(|s| s.unit().name().as_str() == "httpd.service")
-            .unwrap();
-        assert!(
-            !httpd.disposition.is_included(),
-            "clamp must force locked item to include=false"
-        );
-
-        // Verify unlocked items are not affected
-        let sshd = snap
-            .units
-            .as_ref()
-            .unwrap()
-            .state_changes
-            .iter()
-            .find(|s| s.unit().name().as_str() == "sshd.service")
-            .unwrap();
-        assert!(
-            sshd.disposition.is_included(),
-            "clamp must not affect unlocked items"
-        );
-    }
-
-    /// The clamp holds a locked config out of the image without rewriting
-    /// a disposition that is not actionable: a locked capture failure
-    /// stays one, so a later merge never counts its empty content as the
-    /// file's. A locked actionable config is still forced excluded.
-    #[test]
-    fn export_clamp_keeps_a_locked_config_capture_failure() {
-        use inspectah_core::types::AdvisoryType;
-        use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-
-        let failure = FindingKind::advisory(AdvisoryType::ContentNotCaptured, "permission denied");
-        let mut snap = InspectionSnapshot {
-            config: Some(ConfigSection {
-                withheld: Vec::new(),
-                files: vec![
-                    ConfigFileEntry {
-                        path: "/etc/crypttab".into(),
-                        disposition: failure.clone(),
-                        locked: true,
-                        ..Default::default()
-                    },
-                    ConfigFileEntry {
-                        path: "/etc/fstab".into(),
-                        disposition: FindingKind::included(),
-                        locked: true,
-                        ..Default::default()
-                    },
-                ],
-            }),
-            ..Default::default()
-        };
-
-        clamp_locked_items(&mut snap);
-
-        let files = &snap.config.as_ref().unwrap().files;
-        assert_eq!(files[0].disposition, failure);
-        assert_eq!(files[1].disposition, FindingKind::excluded());
-    }
-
-    /// Review round 1, item 1: the `ItemId::Repo` cascade matched packages
-    /// on `source_repo` alone, with no `locked` guard -- a repo op would
-    /// flip a locked member's disposition exactly like an unlocked one.
-    /// `project_snapshot`'s final `clamp_locked_items` pass unconditionally
-    /// re-forces every locked RPM package back to excluded afterward, so
-    /// this is invisible through `view()`/`snapshot_projected()` (confirmed
-    /// empirically: reverting the `!pkg.locked` guard and rerunning an
-    /// integration-level assertion against `install_list`/
-    /// `snapshot_projected()` fails identically with or without the guard,
-    /// because the locked package already reads excluded before any op
-    /// even runs). `cascade_repo_packages` is tested directly here,
-    /// bypassing `project_snapshot`/clamp entirely, which is the only point
-    /// in the pipeline where the fixed behavior is actually observable.
+    /// The `ItemId::Repo` cascade never moves a locked member, in either
+    /// direction: a locked row offers no decision. Tested on
+    /// `cascade_repo_packages` directly.
     #[test]
     fn repo_package_cascade_skips_locked_members_in_both_directions() {
         fn pkg(name: &str, locked: bool, included: bool) -> PackageEntry {
@@ -7074,8 +6838,13 @@ mod tests {
                 name: name.into(),
                 arch: "x86_64".into(),
                 source_repo: "vendor".into(),
-                disposition: FindingKind::from_bool(included),
-                locked,
+                disposition: if locked {
+                    Disposition::Locked {
+                        reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                    }
+                } else {
+                    FindingKind::from_bool(included).into()
+                },
                 ..Default::default()
             }
         }
@@ -7092,7 +6861,7 @@ mod tests {
         let index = RepoIndex::build(&InspectionSnapshot::default());
         cascade_repo_packages(&mut rpm, &index, "vendor", false);
         assert!(
-            rpm.packages_added[0].disposition.is_included(),
+            rpm.packages_added[0].disposition.is_locked(),
             "exclude-all must not touch the locked member"
         );
         assert!(
@@ -7109,7 +6878,7 @@ mod tests {
         };
         cascade_repo_packages(&mut rpm, &index, "vendor", true);
         assert!(
-            !rpm.packages_added[0].disposition.is_included(),
+            rpm.packages_added[0].disposition.is_locked(),
             "include-all must not touch the locked member"
         );
         assert!(
@@ -7144,8 +6913,7 @@ mod tests {
         rpm.packages_added = vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             source_repo: "appstream".into(),
             aggregate: Some(Default::default()),
             ..Default::default()
@@ -7220,8 +6988,7 @@ mod tests {
                     arch: "aarch64".into(),
                     state: PackageState::Added,
                     source_repo: "anaconda".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -7266,7 +7033,10 @@ mod tests {
                 !pkg.entry.disposition.is_included(),
                 "view: locked package must stay excluded"
             );
-            assert!(pkg.entry.locked, "view: locked flag must be preserved");
+            assert!(
+                pkg.entry.disposition.is_locked(),
+                "view: locked flag must be preserved"
+            );
         }
 
         // Projected snapshot: the package must still be excluded
@@ -7283,7 +7053,10 @@ mod tests {
             !proj_pkg.disposition.is_included(),
             "projected: locked package must stay excluded"
         );
-        assert!(proj_pkg.locked, "projected: locked flag must be preserved");
+        assert!(
+            proj_pkg.disposition.is_locked(),
+            "projected: locked flag must be preserved"
+        );
     }
 
     // ── UngroupGroup / apply_directive tests ──────────────────────────
@@ -7300,24 +7073,21 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "skopeo".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7424,24 +7194,24 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: true,
+                        disposition: Disposition::Locked {
+                            reason:
+                                inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                        },
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "skopeo".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7472,24 +7242,21 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "podman".into(),
                         arch: "i686".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7707,32 +7474,28 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "skopeo".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "python3-podman".into(),
                         arch: "noarch".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -8006,16 +7769,14 @@ mod tests {
                     PackageEntry {
                         name: "httpd".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "mod_ssl".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -8103,16 +7864,14 @@ mod tests {
                     PackageEntry {
                         name: "vim".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "glibc".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "baseos".into(),
                         ..Default::default()
                     },
@@ -8173,16 +7932,14 @@ mod tests {
                         PackageEntry {
                             name: "vim".into(),
                             arch: "x86_64".into(),
-                            disposition: FindingKind::included(),
-                            locked: false,
+                            disposition: FindingKind::included().into(),
                             source_repo: "appstream".into(),
                             ..Default::default()
                         },
                         PackageEntry {
                             name: "glibc".into(),
                             arch: "x86_64".into(),
-                            disposition: FindingKind::included(),
-                            locked: false,
+                            disposition: FindingKind::included().into(),
                             source_repo: "baseos".into(),
                             ..Default::default()
                         },
@@ -8238,14 +7995,14 @@ mod tests {
             PackageEntry {
                 name: "grub2-tools".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "shim-x64".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
@@ -8253,7 +8010,7 @@ mod tests {
             PackageEntry {
                 name: "harfbuzz".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
@@ -8261,7 +8018,7 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -8335,21 +8092,21 @@ mod tests {
             PackageEntry {
                 name: "grub2-tools".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "cronie".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -8408,7 +8165,7 @@ mod tests {
                 packages_added: vec![PackageEntry {
                     name: "harfbuzz".into(),
                     arch: "aarch64".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     source_repo: "anaconda".into(),
                     ..Default::default()
                 }],
@@ -8452,7 +8209,10 @@ mod tests {
             pkg.entry.disposition.is_included(),
             "harfbuzz should start included"
         );
-        assert!(!pkg.entry.locked, "harfbuzz should not be locked");
+        assert!(
+            !pkg.entry.disposition.is_locked(),
+            "harfbuzz should not be locked"
+        );
 
         // User toggles harfbuzz to exclude
         session
@@ -8523,7 +8283,7 @@ mod tests {
                     version: ver.into(),
                     release: rel.into(),
                     arch: arch.into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     repoless_annotation: "No repo source".into(),
                     ..Default::default()
                 }],
@@ -8658,7 +8418,7 @@ mod tests {
             version: "1".into(),
             release: "1".into(),
             arch: "noarch".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             uploaded: true,
             cache_path: cache_path.map(|p| p.to_string_lossy().into_owned()),
             ..Default::default()
@@ -8902,7 +8662,7 @@ mod tests {
                     version: "2.4.57".into(),
                     release: "5.el9".into(),
                     arch: "x86_64".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     repoless_annotation: String::new(), // not repo-less
                     ..Default::default()
@@ -9327,9 +9087,9 @@ mod tests {
         use inspectah_core::types::config::{
             ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
         };
-        use inspectah_core::types::{AdvisoryType, FindingKind};
+        use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
 
-        let entry = |path: &str, disposition: FindingKind| ConfigFileEntry {
+        let entry = |path: &str, disposition: Disposition| ConfigFileEntry {
             path: path.into(),
             kind: ConfigFileKind::Unowned,
             category: ConfigCategory::Other,
@@ -9346,9 +9106,10 @@ mod tests {
                     FindingKind::advisory(
                         AdvisoryType::Modernization,
                         "sysvinit script — port to a systemd unit",
-                    ),
+                    )
+                    .into(),
                 ),
-                entry(ACTIONABLE_CONFIG_PATH, FindingKind::included()),
+                entry(ACTIONABLE_CONFIG_PATH, FindingKind::included().into()),
             ],
         });
         snap
@@ -9480,7 +9241,7 @@ mod tests {
                     name: "venv".into(),
                     method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                     confidence: "high".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     packages: vec![
                         LanguagePackage {
                             name: "requests".into(),
@@ -9705,6 +9466,7 @@ mod tests {
     /// and nothing at all appeared outside the export root.
     mod export_write_confinement {
         use super::*;
+        use inspectah_core::types::FindingKind;
         use inspectah_core::types::aggregate::VariantSelection;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
         use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
@@ -9827,7 +9589,7 @@ mod tests {
                         .iter()
                         .map(|p| UnmanagedFile {
                             path: (*p).into(),
-                            disposition: FindingKind::included(),
+                            disposition: FindingKind::included().into(),
                             ..Default::default()
                         })
                         .collect(),

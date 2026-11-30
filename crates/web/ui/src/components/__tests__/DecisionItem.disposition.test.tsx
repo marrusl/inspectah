@@ -57,13 +57,14 @@ function pkg(disposition: Disposition): RefinedPackage {
 }
 
 const ADVISORY: Disposition = {
-  kind: "advisory",
-  advisory_type: "modernization",
+  kind: "informational",
+  advisory: { advisory_type: "modernization",
   rationale: MODERNIZATION_RATIONALE,
+}
 };
-const INVENTORY: Disposition = { kind: "inventory" };
-const INCLUDED: Disposition = { kind: "actionable", include: true };
-const EXCLUDED: Disposition = { kind: "actionable", include: false };
+const INVENTORY: Disposition = { kind: "informational" };
+const INCLUDED: Disposition = { kind: "decided", include: true, edited: false };
+const EXCLUDED: Disposition = { kind: "decided", include: false, edited: false };
 
 function renderItem(item: DecisionItemKind, onToggleInclude = vi.fn()) {
   render(
@@ -123,7 +124,7 @@ describe("DecisionItem renders the disposition it was given", () => {
   it("names the advisory type and shows its rationale", () => {
     renderItem({ type: "config", data: config(ADVISORY) });
     const row = screen.getByTestId(`decision-item-configs:${ADVISORY_PATH}`);
-    expect(row.getAttribute("data-disposition")).toBe("advisory");
+    expect(row.getAttribute("data-disposition")).toBe("informational");
     expect(screen.getByTestId("advisory-badge")).toHaveTextContent(
       /modernization/i,
     );
@@ -134,7 +135,7 @@ describe("DecisionItem renders the disposition it was given", () => {
     renderItem({ type: "config", data: config(INVENTORY) });
     expect(screen.queryByRole("checkbox")).toBeNull();
     const row = screen.getByTestId(`decision-item-configs:${ADVISORY_PATH}`);
-    expect(row.getAttribute("data-disposition")).toBe("inventory");
+    expect(row.getAttribute("data-disposition")).toBe("informational");
   });
 
   it("does not render an advisory as an included item", () => {

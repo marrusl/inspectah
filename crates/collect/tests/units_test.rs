@@ -6,9 +6,10 @@ use inspectah_collect::inspectors::units::UnitsInspector;
 use inspectah_core::traits::executor::ExecResult;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
+use inspectah_core::types::ReportAdvisory;
 use inspectah_core::types::completeness::{SectionData, SourceSystemKind};
 use inspectah_core::types::config::ConfigFileEntry;
-use inspectah_core::types::finding::{AdvisoryType, FindingKind, ShadowType};
+use inspectah_core::types::finding::{AdvisoryType, Disposition, ShadowType};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::units::{
@@ -3121,9 +3122,11 @@ fn quiet_mock() -> MockExecutor {
 fn is_content_not_captured(entry: &ConfigFileEntry) -> bool {
     matches!(
         entry.disposition,
-        FindingKind::Advisory {
-            advisory_type: AdvisoryType::ContentNotCaptured,
-            ..
+        Disposition::Informational {
+            advisory: Some(ReportAdvisory {
+                advisory_type: AdvisoryType::ContentNotCaptured,
+                ..
+            })
         }
     )
 }

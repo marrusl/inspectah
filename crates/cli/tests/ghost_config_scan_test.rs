@@ -459,7 +459,9 @@ fn a_ghost_default_grub_with_arguments_not_running_is_an_advisory_and_never_copi
         "the content stays visible"
     );
     match &grub.disposition {
-        inspectah_core::types::FindingKind::Advisory { rationale, .. } => {
+        inspectah_core::types::Disposition::Informational {
+            advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }),
+        } => {
             assert!(
                 rationale.contains("kargs.d/*.toml file by hand"),
                 "{rationale}"
@@ -557,7 +559,9 @@ fn a_default_grub_secret_never_reaches_the_advisory_or_any_output() {
     for (label, content_keeps_secret, host) in grub_secret_hosts() {
         let snap = scan(host);
         let grub = entry(&snap, "/etc/default/grub").expect("the grub defaults are collected");
-        let inspectah_core::types::FindingKind::Advisory { rationale, .. } = &grub.disposition
+        let inspectah_core::types::Disposition::Informational {
+            advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }),
+        } = &grub.disposition
         else {
             panic!("{label}: expected an advisory, got {:?}", grub.disposition);
         };
@@ -695,7 +699,7 @@ fn an_ostree_default_grub_is_settled_and_never_copied() {
         assert!(
             matches!(
                 row.disposition,
-                inspectah_core::types::FindingKind::Advisory { .. }
+                inspectah_core::types::Disposition::Informational { advisory: Some(_) }
             ),
             "{:?}",
             row.disposition
@@ -1976,7 +1980,7 @@ fn a_modernization_advisory_finds_the_entry_at_its_real_path() {
     assert!(
         matches!(
             &row.disposition,
-            inspectah_core::types::FindingKind::Advisory { rationale, .. }
+            inspectah_core::types::Disposition::Informational { advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }) }
                 if rationale.contains("SysVinit script")
         ),
         "{:?}",

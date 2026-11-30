@@ -1,5 +1,5 @@
-use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
+use super::finding::Disposition;
 use super::repo::{RepoAttribution, RepoId};
 use super::warnings::{WARNING_CODE_KEY, Warning};
 use serde::{Deserialize, Serialize};
@@ -71,9 +71,7 @@ pub struct PackageEntry {
     #[serde(default)]
     pub state: PackageState,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     #[serde(default)]
@@ -145,9 +143,7 @@ pub struct EnabledModuleStream {
     #[serde(default)]
     pub profiles: Vec<String>,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default)]
     pub baseline_match: bool,
     pub aggregate: Option<AggregatePrevalence>,
@@ -168,9 +164,7 @@ pub struct VersionLockEntry {
     #[serde(default)]
     pub arch: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -224,9 +218,7 @@ pub struct RepoFile {
     #[serde(default)]
     pub is_default_repo: bool,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
     /// For a GPG key: the `gpgkey=` paths that named it, as the repo file
     /// writes them (dnf variables unexpanded, `file://` removed), where
@@ -542,6 +534,7 @@ pub struct RpmSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     /// A key answers its own path and each recorded literal path; a
     /// snapshot without the field still loads, and an empty set is not
@@ -588,7 +581,7 @@ mod tests {
             release: "5.el9".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             source_repo: "appstream".into(),
             ..Default::default()
         };
@@ -631,7 +624,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "vim-enhanced".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             version_changes: vec![VersionChange {

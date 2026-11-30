@@ -7,8 +7,11 @@ use serde::{Deserialize, Serialize};
 /// so the two names cannot drift apart.
 pub use super::advisory::ReportAdvisoryType as AdvisoryType;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+/// The disposition vocabulary before [`Disposition`]. Internal only: it has
+/// no serde form, so it is never loaded or written. Constructors not yet
+/// rewritten build it and convert with `From<FindingKind> for Disposition`;
+/// Task 1c of the aggregate contract convergence removes both.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FindingKind {
     Actionable {
         include: bool,
@@ -66,29 +69,6 @@ impl FindingKind {
         }
     }
 
-    /// Merge-safe include setter: preserves Advisory and Inventory semantics.
-    /// Only Actionable findings have their include flag changed; Advisory and
-    /// Inventory findings are non-toggleable and pass through unchanged.
-    ///
-    /// A machine-state finding keeps its variant: only its `include`
-    /// changes, and only when the member is overridable.
-    pub fn with_include(&self, val: bool) -> Self {
-        match self {
-            Self::Advisory { .. } | Self::Inventory => self.clone(),
-            Self::MachineState { member, .. } => {
-                if member.override_level() == super::machine_state::OverrideLevel::Never {
-                    self.clone()
-                } else {
-                    Self::MachineState {
-                        member: *member,
-                        include: val,
-                    }
-                }
-            }
-            Self::Actionable { .. } => Self::from_bool(val),
-        }
-    }
-
     pub fn is_included(&self) -> bool {
         matches!(
             self,
@@ -107,6 +87,30 @@ impl FindingKind {
 
     pub fn is_inventory(&self) -> bool {
         matches!(self, Self::Inventory)
+    }
+}
+
+/// The value each [`FindingKind`] variant converts to. Internal only, never
+/// a load path: removed with `FindingKind` in Task 1c of the aggregate
+/// contract convergence.
+impl From<FindingKind> for Disposition {
+    fn from(kind: FindingKind) -> Self {
+        match kind {
+            FindingKind::Actionable { include } => Self::from_bool(include),
+            FindingKind::Advisory {
+                advisory_type,
+                rationale,
+            } => Self::Informational {
+                advisory: Some(ReportAdvisory {
+                    advisory_type,
+                    rationale,
+                }),
+            },
+            FindingKind::Inventory => Self::Informational { advisory: None },
+            FindingKind::MachineState { member, include } => {
+                Self::decided(include, Some(DefaultReason::MachineState { member }))
+            }
+        }
     }
 }
 
@@ -137,7 +141,80 @@ pub enum Disposition {
     },
 }
 
+/// An absent `disposition` key on a row whose field names no other default
+/// reads as included, with no reason and no edit.
+impl Default for Disposition {
+    fn default() -> Self {
+        Self::included()
+    }
+}
+
 impl Disposition {
+    /// Informational, with no advisory: a row that offers no decision.
+    pub fn informational() -> Self {
+        Self::Informational { advisory: None }
+    }
+
+    /// Whether the row is locked: on the host, never shipped, no decision
+    /// offered.
+    pub fn is_locked(&self) -> bool {
+        matches!(self, Self::Locked { .. })
+    }
+
+    /// Whether this is a machine-state class row (see
+    /// [`Self::machine_state_member`]).
+    pub fn is_machine_state(&self) -> bool {
+        self.machine_state_member().is_some()
+    }
+
+    /// Whether this is an informational row carrying a report advisory.
+    pub fn is_advisory(&self) -> bool {
+        self.advisory().is_some()
+    }
+
+    /// Whether this is an informational row with no advisory.
+    pub fn is_inventory(&self) -> bool {
+        matches!(self, Self::Informational { advisory: None })
+    }
+
+    /// Whether the row offers a decision.
+    pub fn is_decided(&self) -> bool {
+        matches!(self, Self::Decided { .. })
+    }
+
+    /// Whether the row is informational.
+    pub fn is_informational(&self) -> bool {
+        matches!(self, Self::Informational { .. })
+    }
+
+    /// The report advisory an informational row carries, if any.
+    pub fn advisory(&self) -> Option<&ReportAdvisory> {
+        match self {
+            Self::Informational { advisory } => advisory.as_ref(),
+            Self::Decided { .. } | Self::Locked { .. } => None,
+        }
+    }
+
+    /// The carriable member a machine-state row names: a decided row with a
+    /// `machine_state` or `machine_state_varies` reason, or a row locked as
+    /// `machine_identity`.
+    pub fn machine_state_member(&self) -> Option<CarriableMember> {
+        match self {
+            Self::Decided {
+                reason:
+                    Some(
+                        DefaultReason::MachineState { member }
+                        | DefaultReason::MachineStateVaries { member },
+                    ),
+                ..
+            }
+            | Self::Locked {
+                reason: crate::defaults::reasons::LockReason::MachineIdentity { member },
+            } => Some(*member),
+            _ => None,
+        }
+    }
+
     /// Included, with no reason and no edit.
     pub fn included() -> Self {
         Self::from_bool(true)
@@ -231,16 +308,16 @@ pub enum ShadowType {
     FullShadow,
 }
 
-/// Serde default helper: returns `FindingKind::excluded()`.
+/// Serde default helper: excluded, with no reason and no edit.
 /// Used for fields that default to excluded (e.g. tuned_disposition).
-pub fn default_finding_excluded() -> FindingKind {
-    FindingKind::excluded()
+pub fn default_finding_excluded() -> Disposition {
+    Disposition::excluded()
 }
 
-/// Serde default helper: returns `FindingKind::inventory()`.
-/// Used for fields that default to inventory (e.g. network items).
-pub fn default_finding_inventory() -> FindingKind {
-    FindingKind::inventory()
+/// Serde default helper: informational, with no advisory.
+/// Used for fields that default to informational (e.g. network items).
+pub fn default_finding_inventory() -> Disposition {
+    Disposition::informational()
 }
 
 #[cfg(test)]
@@ -248,85 +325,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_finding_kind_serde_roundtrip_actionable() {
-        let kind = FindingKind::included();
-        let json = serde_json::to_string(&kind).unwrap();
-        let parsed: FindingKind = serde_json::from_str(&json).unwrap();
-        assert_eq!(kind, parsed);
-        assert!(parsed.is_included());
-        assert!(!parsed.is_advisory());
-    }
-
-    #[test]
-    fn test_finding_kind_serde_roundtrip_advisory() {
-        let kind = FindingKind::advisory(AdvisoryType::UnbackedVarDir, "No tmpfiles.d backing");
-        let json = serde_json::to_string(&kind).unwrap();
-        let parsed: FindingKind = serde_json::from_str(&json).unwrap();
-        assert_eq!(kind, parsed);
-        assert!(!parsed.is_included());
-        assert!(parsed.is_advisory());
-    }
-
-    #[test]
-    fn test_advisory_json_shape() {
-        let kind = FindingKind::advisory(AdvisoryType::Modernization, "xinetd is deprecated");
-        let json = serde_json::to_string(&kind).unwrap();
-        assert!(json.contains(r#""kind":"advisory"#));
-        assert!(json.contains(r#""advisory_type":"modernization"#));
-        assert!(json.contains(r#""rationale":"xinetd is deprecated"#));
-    }
-
-    #[test]
-    fn test_finding_kind_serde_roundtrip_inventory() {
-        let kind = FindingKind::inventory();
-        let json = serde_json::to_string(&kind).unwrap();
-        let parsed: FindingKind = serde_json::from_str(&json).unwrap();
-        assert_eq!(kind, parsed);
-        assert!(!parsed.is_included());
-        assert!(!parsed.is_advisory());
-        assert!(parsed.is_inventory());
-    }
-
-    #[test]
-    fn test_inventory_json_shape() {
-        let kind = FindingKind::inventory();
-        let json = serde_json::to_string(&kind).unwrap();
-        assert!(json.contains(r#""kind":"inventory"#));
-        // No additional fields — unit variant
-        assert!(!json.contains("include"));
-        assert!(!json.contains("advisory_type"));
-    }
-
-    #[test]
-    fn machine_state_round_trips_and_toggles_in_place() {
-        let kind = FindingKind::MachineState {
+    fn finding_kind_helpers() {
+        assert!(FindingKind::included().is_included());
+        assert!(!FindingKind::excluded().is_included());
+        assert!(FindingKind::advisory(AdvisoryType::Modernization, "x").is_advisory());
+        assert!(FindingKind::inventory().is_inventory());
+        let ms = FindingKind::MachineState {
             member: CarriableMember::IscsiInitiatorName,
-            include: false,
+            include: true,
         };
-        let json = serde_json::to_string(&kind).unwrap();
-        assert_eq!(
-            json,
-            r#"{"kind":"machine_state","member":"iscsi_initiator_name","include":false}"#
-        );
-        assert_eq!(serde_json::from_str::<FindingKind>(&json).unwrap(), kind);
-        assert!(!kind.is_included());
-        assert!(kind.is_machine_state());
-        assert!(!kind.is_advisory() && !kind.is_inventory());
-        let on = kind.with_include(true);
-        assert!(on.is_included());
-        assert!(on.is_machine_state());
-        assert_eq!(on.with_include(false), kind);
-    }
-
-    #[test]
-    fn a_credential_cannot_be_a_machine_state_disposition() {
-        let json = r#"{"kind":"machine_state","member":"kerberos_keytab","include":true}"#;
-        assert!(serde_json::from_str::<FindingKind>(json).is_err());
+        assert!(ms.is_included() && ms.is_machine_state());
     }
 
     #[test]
     fn test_default_is_included() {
-        let kind = FindingKind::default();
-        assert!(kind.is_included());
+        assert!(FindingKind::default().is_included());
+        assert_eq!(Disposition::default(), Disposition::included());
     }
 }

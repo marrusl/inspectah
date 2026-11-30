@@ -221,7 +221,7 @@ impl RepoIndex {
             .as_ref()?
             .packages_added
             .iter()
-            .filter(|p| p.disposition.is_included() && !p.locked)
+            .filter(|p| p.disposition.is_included() && !p.disposition.is_locked())
             .filter(|p| self.repo_identity(&p.source_repo) == section.as_str())
             .map(|p| p.name.clone())
             .min()
@@ -361,13 +361,13 @@ mod tests {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "@commandline".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/centos.repo".into(),
                 content: "[baseos]\nname=CentOS BaseOS\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -397,13 +397,13 @@ mod tests {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "AppStream".into(), // Mixed case from dnf repoquery
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/centos.repo".into(),
                 content: content.into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -440,7 +440,7 @@ mod tests {
         let file = |path: &str, content: &str| RepoFile {
             path: format!("/etc/yum.repos.d/{path}"),
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let mut redacted = file(

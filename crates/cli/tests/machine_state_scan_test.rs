@@ -22,12 +22,12 @@ use inspectah_collect::inspectors::units::UnitsInspector;
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::inspector::Inspector;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::config::ConfigFileKind;
 use inspectah_core::types::machine_state::{
     CarriableMember, MachineStateMember, WithheldConfigEntry,
 };
 use inspectah_core::types::sysctl::SysctlFileBody;
+use inspectah_core::types::{Disposition, FindingKind};
 
 /// A marker run inside every synthetic key, searched for in every
 /// artifact in raw, hex and base64 form.
@@ -363,10 +363,10 @@ fn a_modified_iqn_is_a_machine_state_entry() {
     assert_eq!(entry.kind, ConfigFileKind::RpmOwnedModified);
     assert_eq!(
         entry.disposition,
-        FindingKind::MachineState {
+        Disposition::from(FindingKind::MachineState {
             member: CarriableMember::IscsiInitiatorName,
             include: false
-        }
+        })
     );
     assert!(entry.content.contains("iqn.1994-05"));
 }
@@ -1103,10 +1103,10 @@ fn a_member_listed_through_a_directory_link_is_read_at_its_own_path() {
         .expect("the member is an entry at its own path");
     assert_eq!(
         entry.disposition,
-        FindingKind::MachineState {
+        Disposition::from(FindingKind::MachineState {
             member: CarriableMember::NvmeHostId,
             include: false
-        }
+        })
     );
     assert_eq!(entry.content, HOSTNQN);
     assert_never_opened(&exec, "/etc/nvme-conf/hostnqn");
@@ -1218,7 +1218,7 @@ fn validation_refuses_edited_snapshots_and_accepts_collected_ones() {
         serde_json::json!({
             "path": path, "kind": "unowned", "category": "other", "content": content,
             "rpm_va_flags": null, "package": null, "diff_against_rpm": null,
-            "disposition": {"kind": "actionable", "include": include},
+            "disposition": {"kind": "decided", "include": include, "edited": false},
             "variant_selection": "Only", "aggregate": null
         })
     };
@@ -1313,7 +1313,7 @@ fn units_with_drop_in(path: &str, content: &str) -> serde_json::Value {
         unit: "app.service".into(),
         path: path.into(),
         content: content.into(),
-        disposition: FindingKind::excluded(),
+        disposition: FindingKind::excluded().into(),
         ..Default::default()
     };
     serde_json::to_value(UnitSection {

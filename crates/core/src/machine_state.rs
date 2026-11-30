@@ -2350,7 +2350,8 @@ impl Executor for ScreenedExecutor<'_> {
 // ---------------------------------------------------------------------------
 
 use crate::snapshot::{InspectionSnapshot, SnapshotError};
-use crate::types::FindingKind;
+use crate::types::Disposition;
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The top-level section validation leaves alone: `--preserve
@@ -2370,15 +2371,17 @@ fn violation(path: &str, section: &str, why: &str) -> SnapshotError {
 /// or variant selection says:
 ///
 /// 1. no `config.files` entry sits at a withheld rule's path;
-/// 2. a `config.files` entry at a carriable rule's path is a
-///    `MachineState` entry for that member, and a `MachineState` entry
-///    sits at its member's path;
+/// 2. a `config.files` entry at a carriable rule's path is a machine-state
+///    row for that member (decided with a `machine_state` or
+///    `machine_state_varies` reason, or locked as `machine_identity`; any
+///    other disposition, another lock included, is refused), and a
+///    machine-state row sits at its member's path;
 /// 3. no string anywhere outside `subscription` is a keytab or a
 ///    whole-file private key ([`credential_content`]);
 /// 4. a file row (any object holding a string `path` beside a string
 ///    `content` or `raw_content`, in any section) is never at a withheld
 ///    class path, and a carriable class path has exactly one, its own
-///    `MachineState` entry; no path is in both `config.files` and
+///    machine-state entry, recognized by [`is_class_disposition`]; no path is in both `config.files` and
 ///    `config.withheld`, and none is in `config.withheld` twice;
 /// 5. a path in `unmanaged_files.withheld` is in no `items` entry and is
 ///    listed once.
@@ -2394,7 +2397,10 @@ pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
         let mut ordinary: BTreeSet<String> = BTreeSet::new();
         for entry in &config.files {
             let path = norm(&entry.path);
-            match (classify_path(&path), &entry.disposition) {
+            match (
+                classify_path(&path),
+                entry.disposition.machine_state_member(),
+            ) {
                 (Some(RuleTarget::Withheld(m)), _) => {
                     return Err(violation(
                         &entry.path,
@@ -2402,8 +2408,7 @@ pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
                         &format!("a {} file is never held with content", m.as_str()),
                     ));
                 }
-                (Some(RuleTarget::Carriable(m)), FindingKind::MachineState { member, .. })
-                    if *member == m => {}
+                (Some(RuleTarget::Carriable(m)), Some(member)) if member == m => {}
                 (Some(RuleTarget::Carriable(m)), _) => {
                     return Err(violation(
                         &entry.path,
@@ -2411,14 +2416,14 @@ pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
                         &format!("a {} file must be a machine_state entry", m.as_str()),
                     ));
                 }
-                (None, FindingKind::MachineState { member, .. }) => {
+                (None, Some(member)) => {
                     return Err(violation(
                         &entry.path,
                         "config.files",
                         &format!("a machine_state {} entry at another path", member.as_str()),
                     ));
                 }
-                (None, _) => {}
+                (None, None) => {}
             }
             if entry.disposition.is_machine_state() {
                 carriable_paths.insert(path.clone());
@@ -2498,6 +2503,15 @@ pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
     Ok(())
 }
 
+/// Whether a serialized disposition is a machine-state class row's: a
+/// `decided` row with a `machine_state` or `machine_state_varies` reason,
+/// or a row locked as `machine_identity`. It reads the value through the
+/// `Disposition` deserializer, so it recognizes exactly what the
+/// serializer writes and a renamed key cannot slip past it.
+pub fn is_class_disposition(value: &serde_json::Value) -> bool {
+    Disposition::deserialize(value).is_ok_and(|d| d.is_machine_state())
+}
+
 /// Rule 3 over every string under `value`, and the file rows rule 4
 /// checks: `(section, is a machine_state entry)` by normalized path.
 fn walk_value(
@@ -2527,11 +2541,7 @@ fn walk_value(
                 .iter()
                 .any(|k| fields.get(*k).is_some_and(|v| v.is_string()));
             if let (Some(path), true) = (own_path, holds_text) {
-                let is_class = fields
-                    .get("disposition")
-                    .and_then(|d| d.get("kind"))
-                    .and_then(|k| k.as_str())
-                    == Some("machine_state");
+                let is_class = fields.get("disposition").is_some_and(is_class_disposition);
                 let key = normal_path(path).unwrap_or_else(|| path.to_string());
                 file_rows
                     .entry(key)

@@ -9,8 +9,9 @@
         "arch": "x86_64",
         "state": "added",
         "disposition": {
-          "kind": "actionable",
-          "include": false
+          "kind": "decided",
+          "include": false,
+          "edited": false
         },
         "source_repo": "vendor",
         "aggregate": null
@@ -33,8 +34,9 @@
         "arch": "x86_64",
         "state": "added",
         "disposition": {
-          "kind": "actionable",
-          "include": false
+          "kind": "decided",
+          "include": false,
+          "edited": false
         },
         "source_repo": "vendor",
         "aggregate": null

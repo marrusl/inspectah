@@ -372,7 +372,7 @@ fn toggle_restores(
         for entry in list.iter_mut() {
             let at_owned = Destination::new(&entry.path).is_ok_and(|d| owned.contains(&d));
             if at_owned && ownership.carriable(kind, entry) {
-                entry.disposition = FindingKind::included();
+                entry.disposition = FindingKind::included().into();
             }
         }
     }
@@ -504,14 +504,14 @@ mod tests {
     fn a_key_the_base_image_ships_is_present_in_the_image() {
         const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release";
         let cases = [
-            ("copied", FindingKind::included(), None, true),
+            ("copied", FindingKind::included().into(), None, true),
             (
                 "left to the base image",
-                FindingKind::excluded(),
+                FindingKind::excluded().into(),
                 Some("redhat-release"),
                 true,
             ),
-            ("excluded", FindingKind::excluded(), None, false),
+            ("excluded", FindingKind::excluded().into(), None, false),
         ];
         for (name, disposition, shipped_by_base, present) in cases {
             let snap = InspectionSnapshot {
@@ -553,12 +553,12 @@ mod tests {
                      gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-gone\n\
                      [epel]\ngpgkey=file://{CARRIED}\n"
                 ),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             gpg_keys: vec![RepoFile {
                 path: CARRIED.into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -566,7 +566,7 @@ mod tests {
         let pkg = PackageEntry {
             name: "epel-release".into(),
             repo_enabling_from: vec![RepoId::new("epel")],
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let snap = InspectionSnapshot {
@@ -584,7 +584,7 @@ mod tests {
         RepoFile {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }
     }

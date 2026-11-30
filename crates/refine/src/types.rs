@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{AggregateSnapshotMeta, PrevalenceZone, RepoSourceEntry};
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::{FlatpakApp, QuadletUnit};
@@ -533,11 +533,11 @@ impl SectionStats {
     /// `is_included()` filed every advisory under `excluded`, so the stats
     /// bar claimed a decision the user never made and any advisory count
     /// derived as the remainder was structurally zero.
-    /// A new `FindingKind` variant has to fail to compile here rather than
+    /// A new `Disposition` variant has to fail to compile here rather than
     /// fall into a bucket by default.
     pub fn from_dispositions<'a>(
         kind: SectionKind,
-        dispositions: impl Iterator<Item = &'a FindingKind>,
+        dispositions: impl Iterator<Item = &'a Disposition>,
     ) -> Self {
         let mut stats = SectionStats {
             kind,
@@ -549,19 +549,23 @@ impl SectionStats {
         for disposition in dispositions {
             stats.total += 1;
             match disposition {
-                FindingKind::Actionable { include: true } => stats.included += 1,
-                FindingKind::Actionable { include: false } => stats.excluded += 1,
+                // The Config section's caller partitions machine-state rows
+                // out before counting, so they never reach a bucket there;
+                // anywhere else they are display-only, like advisories.
+                Disposition::Decided { .. } if disposition.is_machine_state() => {
+                    stats.advisory += 1
+                }
+                Disposition::Decided { include: true, .. } => stats.included += 1,
+                Disposition::Decided { include: false, .. } | Disposition::Locked { .. } => {
+                    stats.excluded += 1
+                }
                 // Inventory shares the advisory bucket: it is the other
                 // display-only disposition, never a decision either. The
                 // Config section does reach this arm -- a config file whose
                 // path is a service drop-in the services section carries is
                 // shadowed to inventory during collection -- so the bucket
                 // choice is load-bearing, not theoretical.
-                FindingKind::Advisory { .. } | FindingKind::Inventory => stats.advisory += 1,
-                // The Config section's caller partitions machine-state rows
-                // out before counting, so they never reach a bucket there;
-                // anywhere else they are display-only, like advisories.
-                FindingKind::MachineState { .. } => stats.advisory += 1,
+                Disposition::Informational { .. } => stats.advisory += 1,
             }
         }
         stats
@@ -1243,6 +1247,7 @@ mod timeline_entry_tests {
 mod section_stats_tests {
     use super::*;
     use inspectah_core::types::AdvisoryType;
+    use inspectah_core::types::FindingKind;
 
     /// Which bucket each disposition belongs in, asserted one variant at
     /// a time so a swapped arm names itself.
@@ -1258,16 +1263,24 @@ mod section_stats_tests {
         // Expectations are the whole bucket vector, not just the bucket
         // that should be 1: comparing all three at once is what makes a
         // swapped arm fail, since the two zeros have to hold as well.
-        let cases: &[(&str, FindingKind, [usize; 3])] = &[
-            ("a kept finding", FindingKind::included(), [1, 0, 0]),
-            ("an excluded finding", FindingKind::excluded(), [0, 1, 0]),
+        let cases: &[(&str, Disposition, [usize; 3])] = &[
+            ("a kept finding", FindingKind::included().into(), [1, 0, 0]),
+            (
+                "an excluded finding",
+                FindingKind::excluded().into(),
+                [0, 1, 0],
+            ),
             (
                 "an advisory",
-                FindingKind::advisory(AdvisoryType::Modernization, "rationale"),
+                FindingKind::advisory(AdvisoryType::Modernization, "rationale").into(),
                 [0, 0, 1],
             ),
             // Display-only like an advisory, and bucketed with it.
-            ("an inventory finding", FindingKind::inventory(), [0, 0, 1]),
+            (
+                "an inventory finding",
+                FindingKind::inventory().into(),
+                [0, 0, 1],
+            ),
         ];
 
         for (label, disposition, expected) in cases {

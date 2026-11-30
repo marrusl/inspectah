@@ -45,7 +45,7 @@ drifted in two independent ways:
    waits for `.inspectah-statsbar` still passes; the next locator then
    times out. When a mocked spec times out on an element that should be
    there, capture `page.on("pageerror")` before anything else. The rows
-   now carry `{ "kind": "actionable", "include": ... }`, the form
+   now carry `{ "kind": "decided", "include": ..., "edited": false }`, the form
    `contract_snapshots__contract_view.snap` shows; the group fixtures
    carry the full `GroupInfo` field set from `grouped_view.snap`.
 

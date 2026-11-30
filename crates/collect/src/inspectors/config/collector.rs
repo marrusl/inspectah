@@ -21,7 +21,7 @@ use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::machine_state::{MachineStateMember, WithheldConfigEntry};
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -167,8 +167,9 @@ impl<'e> ConfigCollector<'e> {
                     Some(member) => FindingKind::MachineState {
                         member,
                         include: false,
-                    },
-                    None => FindingKind::default(),
+                    }
+                    .into(),
+                    None => FindingKind::default().into(),
                 },
             ),
             Err(CaptureFailure::Refused(member)) => {
@@ -182,7 +183,8 @@ impl<'e> ConfigCollector<'e> {
                 }
                 (
                     String::new(),
-                    FindingKind::advisory(AdvisoryType::ContentNotCaptured, failure.rationale()),
+                    FindingKind::advisory(AdvisoryType::ContentNotCaptured, failure.rationale())
+                        .into(),
                 )
             }
         };
@@ -194,7 +196,7 @@ impl<'e> ConfigCollector<'e> {
     /// Still classifies, so a member path never becomes an advisory: a
     /// withheld member is a withheld row, and a carriable member, having
     /// no content here, is withheld as well.
-    pub fn admit_advisory(&mut self, c: Candidate<'_>, disposition: FindingKind) {
+    pub fn admit_advisory(&mut self, c: Candidate<'_>, disposition: Disposition) {
         let requested = c.path;
         let real = self.real_path(requested);
         let c = Candidate { path: &real, ..c };
@@ -276,7 +278,7 @@ impl<'e> ConfigCollector<'e> {
         &mut self,
         c: Candidate<'_>,
         content: String,
-        disposition: FindingKind,
+        disposition: Disposition,
     ) -> &mut ConfigFileEntry {
         self.seen.insert(key(c.path));
         self.ownership.record_content(self.exec, c.path, c.read);

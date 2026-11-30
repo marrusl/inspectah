@@ -117,7 +117,7 @@ fn package(name: &str, arch: &str, state: PackageState, source_repo: &str) -> Pa
         release: "1.el9".into(),
         arch: arch.into(),
         state,
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         source_repo: source_repo.into(),
         ..Default::default()
     }
@@ -165,7 +165,7 @@ fn with_unmanaged(file: UnmanagedFile) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.unmanaged_files = Some(UnmanagedFileSection {
         items: vec![UnmanagedFile {
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..file
         }],
         ..Default::default()
@@ -177,7 +177,7 @@ fn with_non_rpm(item: NonRpmItem) -> InspectionSnapshot {
     let mut snap = InspectionSnapshot::new();
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![NonRpmItem {
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..item
         }],
         ..Default::default()
@@ -532,7 +532,7 @@ const CONTAINERFILE_ROWS: &[Row] = &[
             let mut snap = InspectionSnapshot::new();
             snap.kernel_boot = Some(KernelBootSection {
                 tuned_active: v.into(),
-                tuned_disposition: FindingKind::included(),
+                tuned_disposition: FindingKind::included().into(),
                 ..Default::default()
             });
             containerfile(&snap)
@@ -696,7 +696,7 @@ fn flatpak_unit_remote_comment_keeps_a_hostile_remote_inside_the_comment() {
                 app_id: "org.example.App".into(),
                 branch: "stable".into(),
                 remote: remote.clone(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()

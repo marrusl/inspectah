@@ -13,25 +13,46 @@ export type AdvisoryType =
   | "modernization"
   | "content_not_captured";
 
+/** Rust: ReportAdvisory. The advisory an informational row carries. */
+export interface ReportAdvisory {
+  advisory_type: AdvisoryType;
+  rationale: string;
+}
+
 /**
- * Rust: FindingKind — #[serde(tag = "kind", rename_all = "snake_case")]
+ * Rust: DefaultReason and LockReason, each `#[serde(tag = "kind")]`. A wire
+ * key plus typed fields; the sentence for a key is the catalog's, never
+ * the wire's. A machine-state reason (`machine_state`,
+ * `machine_state_varies`) and the `machine_identity` lock carry `member`.
+ */
+export interface DispositionReason {
+  kind: string;
+  member?: CarriableMember;
+  [field: string]: unknown;
+}
+
+/**
+ * Rust: Disposition — #[serde(tag = "kind", rename_all = "snake_case")]
  *
- * Four dispositions, not a boolean. Only `actionable` and `machine_state`
- * carry an `include` key, so reading `include` off the others yields
- * `undefined`, which is why this is a discriminated union and not
+ * Three dispositions, not a boolean. Only `decided` carries an `include`
+ * key, so reading `include` off the others yields `undefined`, which is
+ * why this is a discriminated union and not
  * `{ kind: string; include?: boolean }`. Use the helpers in
  * `api/disposition.ts` rather than reading fields directly.
  */
 export type Disposition =
-  | { kind: "actionable"; include: boolean }
-  | { kind: "advisory"; advisory_type: AdvisoryType; rationale: string }
-  | { kind: "inventory" }
   /**
-   * A configuration file that belongs to one machine. Excluded by default;
-   * `include` is true only after an operator override. Never in
-   * `config_files`: the view lists these rows in `machine_state`.
+   * A decision is offered. `reason` says why the default is what it is,
+   * and is kept when an operator edits the row; `edited` says an operator
+   * action set `include`. A machine-state row is decided with a
+   * `machine_state` reason, and is never in `config_files`: the view lists
+   * these rows in `machine_state`.
    */
-  | { kind: "machine_state"; member: CarriableMember; include: boolean };
+  | { kind: "decided"; include: boolean; reason?: DispositionReason; edited: boolean }
+  /** On the host, never shipped. No decision is offered. */
+  | { kind: "locked"; reason: DispositionReason }
+  /** No decision is offered on this row. */
+  | { kind: "informational"; advisory?: ReportAdvisory };
 
 // --- Machine-state class (inspectah-core/src/types/machine_state.rs) ---
 
@@ -69,7 +90,7 @@ export type MachineStateMember =
 export type MachineStateReason = "host_identity" | "host_credential" | "generated";
 
 /** Rust: OverrideLevel. How refine offers to carry the row anyway. */
-export type OverrideLevel = "never" | "warn" | "plain";
+export type OverrideLevel = "never" | "warn" | "plain" | "locked";
 
 /** Rust: ProvisioningStep. `command` beside it holds the display text. */
 export type ProvisioningStep =
@@ -200,7 +221,7 @@ export interface ConfigFileEntry {
   aggregate: AggregatePrevalence | null;
   /**
    * Set when another section's decision carries this file. `disposition`
-   * is `{ kind: "inventory" }` whenever this is present, and the key is
+   * is `{ kind: "informational" }` whenever this is present, and the key is
    * omitted entirely (not null) when the file owns its own decision.
    */
   shadowed_by?: ConfigShadow;

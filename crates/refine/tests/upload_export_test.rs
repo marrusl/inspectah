@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_refine::session::{
     RefineSession, RemovalOutcome, UploadMatchKind, render_refine_export,
@@ -50,7 +50,7 @@ fn repoless_snapshot() -> InspectionSnapshot {
             version: "9".into(),
             release: "11.el9".into(),
             arch: "noarch".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             repoless_annotation: "No repo source".into(),
             ..Default::default()
         }],
@@ -135,7 +135,7 @@ impl Harness {
     /// Include every repo-less package.
     ///
     /// Refine pre-excludes a package with no repository provenance, so a
-    /// fixture built with `FindingKind::included()` still projects as
+    /// fixture built with `FindingKind::included().into()` still projects as
     /// excluded; the operator saying yes is a `SetInclude` op, and
     /// without it every assertion about an active `COPY` here would be
     /// testing the pre-excluded comment block instead.
@@ -258,7 +258,7 @@ fn claimed_by_custom_tool(cache_path: &Path, uploaded: bool) -> InspectionSnapsh
             version: "1.0".into(),
             release: "1.el9".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             repoless_annotation: "No repo source".into(),
             repoless_cached: true,
             uploaded,
@@ -1057,7 +1057,7 @@ fn a_destination_another_step_already_wrote_fails_the_export() {
         version: "1".into(),
         release: "1.el9".into(),
         arch: "noarch".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         repoless_annotation: "No repo source".into(),
         ..Default::default()
     });
@@ -1407,7 +1407,7 @@ fn rescan_costs_one_generation_whatever_it_marks() {
             version: "1.0".into(),
             release: "1.el9".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             repoless_annotation: "No repo source".into(),
             ..Default::default()
         });
@@ -1594,7 +1594,7 @@ fn disabled_repo_snapshot(cache_path: &Path) -> InspectionSnapshot {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: "epel-cisco-openh264".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             repoless_cached: true,
             cache_path: Some(cache_path.to_string_lossy().into_owned()),
             repoless_annotation: "No repo source \u{2014} repo 'epel-cisco-openh264' not in \
@@ -1608,8 +1608,7 @@ fn disabled_repo_snapshot(cache_path: &Path) -> InspectionSnapshot {
                       metalink=https://example.invalid/metalink\nenabled=0\n"
                 .into(),
             is_default_repo: false,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -1701,7 +1700,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
         release: "1.el9".into(),
         arch: arch.into(),
         source_repo: source_repo.into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     };
     let mut vendor = package("vendor-release", "noarch", "@commandline");
@@ -1720,8 +1719,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
             path: "/etc/yum.repos.d/bootstrap.repo".into(),
             content: "[bootstrap]\nbaseurl=https://example.invalid/bootstrap\nenabled=1\n".into(),
             is_default_repo: false,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -1857,7 +1855,7 @@ fn distro_repo_enabling_snapshot(included: bool) -> InspectionSnapshot {
     let file = &mut rpm.repo_files[0];
     file.path = "/etc/yum.repos.d/extras.repo".into();
     file.content = "[extras]\nbaseurl=https://example.invalid/extras\nenabled=1\n".into();
-    file.disposition = FindingKind::from_bool(included);
+    file.disposition = FindingKind::from_bool(included).into();
     snap
 }
 
@@ -1925,7 +1923,9 @@ fn a_distro_repo_that_would_serve_is_named_as_a_carriage_only_switch() {
 #[test]
 fn a_locked_repo_file_the_toggle_leaves_out_is_not_named_in_the_demotion_fixme() {
     let mut snap = repo_enabling_snapshot();
-    snap.rpm.as_mut().unwrap().repo_files[0].locked = true;
+    snap.rpm.as_mut().unwrap().repo_files[0].disposition = Disposition::Locked {
+        reason: inspectah_core::defaults::reasons::LockReason::InspectahOwnRepo,
+    };
     let mut h = Harness::with_snapshot(snap);
     h.set_include("vendor-release", "noarch", true);
     // A member to re-include, so the toggle is not refused as a no-op.
@@ -1979,7 +1979,7 @@ fn an_uploaded_package_installs_before_its_units_and_its_dependents() {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: "appstream".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
         rpm.leaf_packages = Some(vec!["vlc.x86_64".into()]);
@@ -2067,7 +2067,7 @@ fn repoless_leaf_with_a_dependency() -> InspectionSnapshot {
         release: "1.el9".into(),
         arch: "noarch".into(),
         source_repo: "appstream".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     });
     rpm.leaf_packages = Some(vec![CANONICAL.into()]);

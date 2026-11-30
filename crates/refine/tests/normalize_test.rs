@@ -1,7 +1,7 @@
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::{Disposition, FindingKind};
 #[test]
 fn omitted_include_defaults_to_true() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added"}]}}"#;
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added"}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         snap.rpm.as_ref().unwrap().packages_added[0]
@@ -13,7 +13,7 @@ fn omitted_include_defaults_to_true() {
 
 #[test]
 fn explicit_false_preserved() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "actionable", "include": false}}]}}"#;
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         !snap.rpm.as_ref().unwrap().packages_added[0]
@@ -25,7 +25,7 @@ fn explicit_false_preserved() {
 
 #[test]
 fn explicit_true_preserved() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "actionable", "include": true}}]}}"#;
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         snap.rpm.as_ref().unwrap().packages_added[0]
@@ -36,7 +36,7 @@ fn explicit_true_preserved() {
 
 #[test]
 fn omitted_config_include_defaults_to_true() {
-    let json = r#"{"schema_version": 34, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other"}]}}"#;
+    let json = r#"{"schema_version": 35, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other"}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         snap.config.as_ref().unwrap().files[0]
@@ -48,7 +48,7 @@ fn omitted_config_include_defaults_to_true() {
 
 #[test]
 fn explicit_config_false_preserved() {
-    let json = r#"{"schema_version": 34, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other", "disposition": {"kind": "actionable", "include": false}}]}}"#;
+    let json = r#"{"schema_version": 35, "config": {"files": [{"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         !snap.config.as_ref().unwrap().files[0]
@@ -60,7 +60,7 @@ fn explicit_config_false_preserved() {
 
 #[test]
 fn base_image_only_include_false_preserved() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only", "disposition": {"kind": "actionable", "include": false}}]}}"#;
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only", "disposition": {"kind": "decided", "include": false, "edited": false}}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         !snap.rpm.as_ref().unwrap().base_image_only[0]
@@ -71,7 +71,7 @@ fn base_image_only_include_false_preserved() {
 
 #[test]
 fn base_image_only_omitted_include_defaults_true() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only"}]}}"#;
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [], "base_image_only": [{"name": "kernel", "arch": "x86_64", "state": "base_image_only"}]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(
         snap.rpm.as_ref().unwrap().base_image_only[0]
@@ -83,9 +83,9 @@ fn base_image_only_omitted_include_defaults_true() {
 
 #[test]
 fn mixed_present_and_absent_includes() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [
-        {"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "actionable", "include": false}},
-        {"name": "vim", "arch": "x86_64", "state": "added", "disposition": {"kind": "actionable", "include": true}},
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [
+        {"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": false, "edited": false}},
+        {"name": "vim", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}},
         {"name": "curl", "arch": "x86_64", "state": "added"}
     ]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
@@ -106,7 +106,7 @@ fn mixed_present_and_absent_includes() {
 
 #[test]
 fn empty_snapshot_loads() {
-    let json = r#"{"schema_version": 34}"#;
+    let json = r#"{"schema_version": 35}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     assert!(snap.rpm.is_none());
     assert!(snap.config.is_none());
@@ -128,13 +128,13 @@ fn reject_future_schema() {
 
 #[test]
 fn snapshot_with_all_sections_roundtrip() {
-    let json = r#"{"schema_version": 34, "rpm": {"packages_added": [
-        {"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "actionable", "include": true}},
-        {"name": "vim", "arch": "x86_64", "state": "added", "disposition": {"kind": "actionable", "include": true}}
+    let json = r#"{"schema_version": 35, "rpm": {"packages_added": [
+        {"name": "httpd", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}},
+        {"name": "vim", "arch": "x86_64", "state": "added", "disposition": {"kind": "decided", "include": true, "edited": false}}
     ], "base_image_only": [
-        {"name": "kernel", "arch": "x86_64", "state": "base_image_only", "disposition": {"kind": "actionable", "include": false}}
+        {"name": "kernel", "arch": "x86_64", "state": "base_image_only", "disposition": {"kind": "decided", "include": false, "edited": false}}
     ]}, "config": {"files": [
-        {"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other", "disposition": {"kind": "actionable", "include": true}}
+        {"path": "/etc/httpd/conf/httpd.conf", "kind": "rpm_owned_modified", "category": "other", "disposition": {"kind": "decided", "include": true, "edited": false}}
     ]}}"#;
     let snap = inspectah_refine::normalize::load_for_refine(json).unwrap();
     let rpm = snap.rpm.as_ref().unwrap();
@@ -190,7 +190,7 @@ fn test_tier1_packages_include_true() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "baseos".into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -214,7 +214,7 @@ fn test_tier3_packages_include_false() {
             arch: "x86_64".into(),
             state: PackageState::LocalInstall,
             source_repo: "".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -242,7 +242,7 @@ fn test_leaf_filtering_hides_non_leaf_site() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -250,7 +250,7 @@ fn test_leaf_filtering_hides_non_leaf_site() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -281,7 +281,7 @@ fn test_leaf_defaults_do_not_leak_across_arches() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -289,7 +289,7 @@ fn test_leaf_defaults_do_not_leak_across_arches() {
                 arch: "i686".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
         ],
@@ -322,19 +322,19 @@ fn test_tier1_configs_include_false_not_copied() {
             ConfigFileEntry {
                 path: "/etc/default.conf".into(),
                 kind: ConfigFileKind::RpmOwnedDefault,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/baseline.conf".into(),
                 kind: ConfigFileKind::BaselineMatch,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/custom.conf".into(),
                 kind: ConfigFileKind::Unowned,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -361,7 +361,7 @@ fn test_orphaned_configs_include_false() {
         files: vec![ConfigFileEntry {
             path: "/etc/old.conf".into(),
             kind: ConfigFileKind::Orphaned,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -386,7 +386,7 @@ fn test_site_leaf_fallback_when_no_leaf_data() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             ..Default::default()
         }],
         leaf_packages: None, // no leaf data
@@ -414,7 +414,7 @@ fn test_user_added_with_baseline_is_site_leaf_filtered() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -422,7 +422,7 @@ fn test_user_added_with_baseline_is_site_leaf_filtered() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
         ],
@@ -493,7 +493,7 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             .map(|u| SystemdDropIn {
                 unit: (*u).into(),
                 path: format!("/etc/systemd/system/{u}.d/override.conf"),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             })
             .collect(),
@@ -514,12 +514,15 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             .find(|s| s.unit().name().as_str() == unit)
             .unwrap_or_else(|| panic!("{unit} must keep its state row"));
         assert!(
-            sc.locked && !sc.disposition.is_included(),
+            sc.disposition.is_locked() && !sc.disposition.is_included(),
             "{unit}'s state row must be locked and excluded, got {sc:?}"
         );
         assert_eq!(
-            sc.attention_reason.as_deref(),
-            Some("service-image-mode-incompatible")
+            sc.disposition,
+            Disposition::Locked {
+                reason: inspectah_core::defaults::reasons::LockReason::IncompatibleService
+            },
+            "{unit}"
         );
         let di = section
             .drop_ins
@@ -527,7 +530,7 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             .find(|d| d.unit == unit)
             .unwrap_or_else(|| panic!("{unit} must keep its drop-in"));
         assert!(
-            di.locked && !di.disposition.is_included(),
+            di.disposition.is_locked() && !di.disposition.is_included(),
             "{unit}'s drop-in must be locked and excluded, got {di:?}"
         );
         assert!(
@@ -545,7 +548,7 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             .find(|s| s.unit().name().as_str() == unit)
             .expect("the control unit keeps its state row");
         assert!(
-            !control.locked && control.disposition.is_included(),
+            !control.disposition.is_locked() && control.disposition.is_included(),
             "{unit}"
         );
         assert_eq!(control.attention_reason, None, "{unit}");
@@ -555,7 +558,7 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             .find(|d| d.unit == unit)
             .expect("the control unit keeps its drop-in");
         assert!(
-            !control_di.locked && control_di.disposition.is_included(),
+            !control_di.disposition.is_locked() && control_di.disposition.is_included(),
             "{unit}"
         );
         assert!(

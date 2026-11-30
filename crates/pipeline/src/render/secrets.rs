@@ -843,9 +843,9 @@ mod tests {
     /// line says so without claiming where the value is.
     #[test]
     fn test_supply_advice_for_a_generated_unit() {
-        use inspectah_core::types::FindingKind;
         use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
-        let with_unit = |disposition: FindingKind| {
+        use inspectah_core::types::{Disposition, FindingKind};
+        let with_unit = |disposition: Disposition| {
             let mut snap = InspectionSnapshot::new();
             snap.scheduled_tasks = Some(ScheduledTaskSection {
                 generated_timer_units: vec![GeneratedTimerUnit {
@@ -871,7 +871,7 @@ mod tests {
             "pattern",
             RedactionKind::Flagged,
         );
-        let included = with_unit(FindingKind::included());
+        let included = with_unit(FindingKind::included().into());
         assert_eq!(
             included.advice(&group_key(&svc.path), &[&svc]),
             SupplyAdvice::Carried
@@ -880,7 +880,7 @@ mod tests {
             included.advice(&group_key(&flagged.path), &[&flagged]),
             SupplyAdvice::ReviewOnly { carried: true }
         );
-        let excluded = with_unit(FindingKind::excluded());
+        let excluded = with_unit(FindingKind::excluded().into());
         assert_eq!(
             excluded.advice(&group_key(&svc.path), &[&svc]),
             SupplyAdvice::Unmatched
@@ -893,9 +893,9 @@ mod tests {
     /// does not ship.
     #[test]
     fn test_supply_advice_for_a_flagged_file_follows_its_route() {
-        use inspectah_core::types::FindingKind;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-        let with_file = |disposition: FindingKind| {
+        use inspectah_core::types::{Disposition, FindingKind};
+        let with_file = |disposition: Disposition| {
             let mut snap = InspectionSnapshot::new();
             snap.config = Some(ConfigSection {
                 withheld: Vec::new(),
@@ -913,10 +913,10 @@ mod tests {
             "inspector_hint",
             RedactionKind::Flagged,
         );
-        let included = with_file(FindingKind::included()).advice(&f.path, &[&f]);
+        let included = with_file(FindingKind::included().into()).advice(&f.path, &[&f]);
         assert_eq!(included, SupplyAdvice::ReviewOnly { carried: true });
         assert!(included.line("").contains("as the host had it"));
-        let excluded = with_file(FindingKind::excluded()).advice(&f.path, &[&f]);
+        let excluded = with_file(FindingKind::excluded().into()).advice(&f.path, &[&f]);
         assert_eq!(excluded, SupplyAdvice::ReviewOnly { carried: false });
         assert!(
             !excluded.line("").contains("as the host had it"),
@@ -934,19 +934,19 @@ mod tests {
     /// provisioning table describes it, not as recreated.
     #[test]
     fn test_supply_advice_for_a_machine_state_file_not_needed() {
-        use inspectah_core::types::FindingKind;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
         use inspectah_core::types::machine_state::CarriableMember;
+        use inspectah_core::types::{Disposition, FindingKind};
         let mut snap = InspectionSnapshot::new();
         snap.config = Some(ConfigSection {
             withheld: Vec::new(),
             files: vec![ConfigFileEntry {
                 path: "/etc/grub.d/00_tuned".to_string(),
                 content: "password = REDACTED_PASSWORD_1\n".to_string(),
-                disposition: FindingKind::MachineState {
+                disposition: Disposition::from(FindingKind::MachineState {
                     member: CarriableMember::GrubTuned,
                     include: false,
-                },
+                }),
                 ..Default::default()
             }],
         });
@@ -1024,15 +1024,15 @@ mod tests {
     /// left out and why, and names no shipped copy.
     #[test]
     fn test_supply_advice_for_unmanaged_payloads() {
-        use inspectah_core::types::FindingKind as Disposition;
+        use inspectah_core::types::FindingKind;
         use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
         let item = |path: &str, redaction: PayloadRedaction, included: bool| UnmanagedFile {
             path: path.into(),
             file_type: FileType::DataFile,
             disposition: if included {
-                Disposition::included()
+                FindingKind::included().into()
             } else {
-                Disposition::excluded()
+                FindingKind::excluded().into()
             },
             payload_redaction: redaction,
             ..Default::default()

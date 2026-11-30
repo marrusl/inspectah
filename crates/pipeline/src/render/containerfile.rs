@@ -1124,7 +1124,7 @@ fn packages_section_lines(
                 return false;
             }
             // Locked packages are already decided — skip leaf filter
-            if pkg.locked {
+            if pkg.disposition.is_locked() {
                 return true;
             }
             // Anaconda-classified packages with include=true had their
@@ -2334,8 +2334,8 @@ fn kernel_boot_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
             let excluded = &entry.path;
             let toggleable = matches!(
                 entry.disposition,
-                inspectah_core::types::FindingKind::Actionable { .. }
-            ) && !entry.locked;
+                inspectah_core::types::Disposition::Decided { .. }
+            ) && !entry.disposition.is_locked();
             body.push(if toggleable {
                 format!(
                     "# FIXME: include {excluded} under Configuration Files or activate a stock \
@@ -3544,9 +3544,9 @@ mod tests {
     }
 
     use super::*;
-    use inspectah_core::types::FindingKind;
     use inspectah_core::types::completeness::{Completeness, InspectorId};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+    use inspectah_core::types::{Disposition, FindingKind};
 
     fn snapshot_with_packages(names: &[&str]) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
@@ -3558,8 +3558,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 })
                 .collect(),
@@ -3587,8 +3586,7 @@ mod tests {
             path: path.into(),
             content: content.into(),
             is_default_repo: false,
-            disposition: FindingKind::from_bool(included),
-            locked: false,
+            disposition: FindingKind::from_bool(included).into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -3629,7 +3627,7 @@ mod tests {
     fn a_demoted_repo_enabling_package_keeps_its_fixme_after_projection() {
         let mut snap = snapshot_with_packages(&["epel-release", "htop"]);
         make_epel_repo_enabling(&mut snap, "epel-release");
-        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded();
+        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded().into();
         super::super::repo_enabling::demote_lost_routes(&mut snap);
         assert!(
             !snap
@@ -3666,9 +3664,9 @@ mod tests {
         for pkg in rpm
             .packages_added
             .iter_mut()
-            .filter(|p| p.source_repo == repo && !p.locked)
+            .filter(|p| p.source_repo == repo && !p.disposition.is_locked())
         {
-            pkg.disposition = FindingKind::included();
+            pkg.disposition = FindingKind::included().into();
         }
         let mut key_paths: Vec<String> = Vec::new();
         for file in rpm.repo_files.iter_mut() {
@@ -3685,14 +3683,14 @@ mod tests {
                     .iter()
                     .flat_map(|s| s.local_keys().map(str::to_owned)),
             );
-            if !file.locked {
-                file.disposition = FindingKind::included();
+            if !file.disposition.is_locked() {
+                file.disposition = FindingKind::included().into();
             }
         }
         for key in rpm.gpg_keys.iter_mut().filter(|k| {
             k.shipped_by_base.is_none() && key_paths.iter().any(|p| k.is_key_named_by(p))
         }) {
-            key.disposition = FindingKind::included();
+            key.disposition = FindingKind::included().into();
         }
     }
 
@@ -3715,11 +3713,11 @@ mod tests {
         // What excluding repo epel did, then the package re-included.
         {
             let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
-            rpm.packages_added[1].disposition = FindingKind::excluded();
+            rpm.packages_added[1].disposition = FindingKind::excluded().into();
         }
         // The key stays: on the host other enabled EPEL sections name it,
         // so the exclude kept it carried.
-        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded();
+        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded().into();
         let mut projected = snap.clone();
         super::super::repo_enabling::demote_lost_routes(&mut projected);
 
@@ -3958,7 +3956,7 @@ mod tests {
                 files: vec![inspectah_core::types::config::ConfigFileEntry {
                     path: "/etc/pki/rpm-gpg/KEY-epel/stray".into(),
                     content: "x\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
             });
@@ -4003,7 +4001,7 @@ mod tests {
                     files: vec![inspectah_core::types::config::ConfigFileEntry {
                         path: STRAY.into(),
                         content: "x\n".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     }],
                 });
@@ -4065,13 +4063,13 @@ mod tests {
     fn demoted_epel_leaf(uploaded: bool) -> InspectionSnapshot {
         let mut snap = snapshot_with_packages(&["epel-release", "openh264"]);
         make_epel_repo_enabling(&mut snap, "epel-release");
-        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded();
+        repo_file_mut(&mut snap, EPEL_REPO_PATH).disposition = FindingKind::excluded().into();
         {
             let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
             rpm.repo_files
                 .push(repo_file(DISABLED_REPO_PATH, DISABLED_REPO_CONTENT, true));
             rpm.packages_added[0].uploaded = uploaded;
-            rpm.packages_added[1].disposition = FindingKind::excluded();
+            rpm.packages_added[1].disposition = FindingKind::excluded().into();
             rpm.baseline_package_names = Some(vec!["bash".into()]);
             rpm.leaf_packages = Some(vec!["epel-release.x86_64".into()]);
             rpm.auto_packages = Some(vec!["openh264.x86_64".into()]);
@@ -4174,7 +4172,7 @@ mod tests {
             tool.repoless_cached = true;
             tool.cache_path = Some("/staging/vendor-tool-1.0-1.el9.x86_64.rpm".into());
         }
-        rpm.packages_added[1].disposition = FindingKind::excluded();
+        rpm.packages_added[1].disposition = FindingKind::excluded().into();
         rpm.baseline_package_names = Some(vec!["bash".into()]);
         rpm.leaf_packages = Some(vec!["vendor-tool.x86_64".into()]);
         rpm.auto_packages = Some(vec!["libvendor.x86_64".into()]);
@@ -4508,7 +4506,7 @@ mod tests {
                     .iter_mut()
                     .find(|p| p.name == "openh264")
                     .expect("fixture has openh264");
-                pkg.disposition = FindingKind::from_bool(case.included);
+                pkg.disposition = FindingKind::from_bool(case.included).into();
                 pkg.state = case.state.clone();
                 if let Some((content, included)) = case.repo_file {
                     rpm.repo_files
@@ -4535,7 +4533,7 @@ mod tests {
                     Leaf::DependencyOfExcluded => {
                         let mut parent = rpm.packages_added[1].clone();
                         parent.name = "vlc".into();
-                        parent.disposition = FindingKind::excluded();
+                        parent.disposition = FindingKind::excluded().into();
                         rpm.packages_added.push(parent);
                         rpm.leaf_packages = Some(vec!["htop.x86_64".into(), "vlc.x86_64".into()]);
                         rpm.leaf_dep_tree =
@@ -4925,7 +4923,7 @@ mod tests {
             app.repoless_cached = true;
             app.repoless_annotation = "No repo source \u{2014} cached RPM bundled".into();
             for provider in &mut rpm.packages_added[1..] {
-                provider.disposition = FindingKind::excluded();
+                provider.disposition = FindingKind::excluded().into();
             }
             rpm.repo_files
                 .push(repo_file(DISABLED_REPO_PATH, DISABLED_REPO_CONTENT, true));
@@ -5143,7 +5141,7 @@ RUN dnf install -y \
     fn exclude_key(snap: &mut InspectionSnapshot, name: &str) {
         let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
         for key in rpm.gpg_keys.iter_mut().filter(|k| k.path.ends_with(name)) {
-            key.disposition = FindingKind::excluded();
+            key.disposition = FindingKind::excluded().into();
         }
     }
 
@@ -5187,7 +5185,7 @@ RUN dnf install -y \
                 label: "bootstrap.repo excluded",
                 mutate: |s| {
                     repo_file_mut(s, "/etc/yum.repos.d/bootstrap.repo").disposition =
-                        FindingKind::excluded();
+                        FindingKind::excluded().into();
                 },
                 id: "bootstrap",
                 repo: Some("bootstrap"),
@@ -5211,7 +5209,7 @@ RUN dnf install -y \
                         .iter_mut()
                         .filter(|k| k.path.ends_with("RPM-GPG-KEY-BOOTSTRAP"))
                     {
-                        key.disposition = FindingKind::excluded();
+                        key.disposition = FindingKind::excluded().into();
                     }
                 },
                 id: "bootstrap",
@@ -5221,7 +5219,7 @@ RUN dnf install -y \
                 label: "the vendor.repo the package owns is excluded",
                 mutate: |s| {
                     repo_file_mut(s, "/etc/yum.repos.d/vendor.repo").disposition =
-                        FindingKind::excluded();
+                        FindingKind::excluded().into();
                 },
                 id: "bootstrap",
                 repo: Some("vendor"),
@@ -5232,7 +5230,7 @@ RUN dnf install -y \
                 label: "the owned vendor.repo is excluded beside an excluded later [bootstrap]",
                 mutate: |s| {
                     repo_file_mut(s, "/etc/yum.repos.d/vendor.repo").disposition =
-                        FindingKind::excluded();
+                        FindingKind::excluded().into();
                     s.rpm
                         .as_mut()
                         .expect("fixture has an rpm section")
@@ -5254,7 +5252,7 @@ RUN dnf install -y \
                 label: "the owned vendor.repo is excluded and a.repo shadows [bootstrap] disabled",
                 mutate: |s| {
                     repo_file_mut(s, "/etc/yum.repos.d/vendor.repo").disposition =
-                        FindingKind::excluded();
+                        FindingKind::excluded().into();
                     s.rpm
                         .as_mut()
                         .expect("fixture has an rpm section")
@@ -5426,7 +5424,7 @@ RUN dnf install -y \
                 .push(inspectah_core::types::rpm::EnabledModuleStream {
                     module_name: "nodejs".into(),
                     stream: "18".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             rpm.installed_groups = Some(vec![InstalledGroup {
@@ -5442,8 +5440,7 @@ RUN dnf install -y \
                 protocol: "tcp".into(),
                 port: "8443".into(),
                 label_type: "http_port_t".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 aggregate: None,
             }],
             ..Default::default()
@@ -5621,8 +5618,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -5630,8 +5626,7 @@ RUN dnf install -y \
                     arch: "i686".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::excluded(),
-                    locked: false,
+                    disposition: FindingKind::excluded().into(),
                     ..Default::default()
                 },
             ],
@@ -5667,8 +5662,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -5676,8 +5670,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::LocalInstall,
                     source_repo: String::new(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -5685,8 +5678,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::NoRepo,
                     source_repo: String::new(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -5694,8 +5686,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: String::new(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -5822,7 +5813,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: case.state.clone(),
                     source_repo: case.source_repo.into(),
-                    disposition: FindingKind::from_bool(case.included),
+                    disposition: FindingKind::from_bool(case.included).into(),
                     repoless_cached: case.cached,
                     repoless_annotation: "No repo source".into(),
                     ..Default::default()
@@ -6060,8 +6051,7 @@ RUN dnf install -y \
                     module_name: "safe-module".into(),
                     stream: "1.0".into(),
                     profiles: vec![],
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     baseline_match: false,
                     ..Default::default()
                 },
@@ -6069,8 +6059,7 @@ RUN dnf install -y \
                     module_name: "evil$(whoami)".into(),
                     stream: "2.0".into(),
                     profiles: vec![],
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     baseline_match: false,
                     ..Default::default()
                 },
@@ -6105,14 +6094,12 @@ RUN dnf install -y \
             version_locks: vec![
                 VersionLockEntry {
                     raw_pattern: "httpd-0:2.4.57-5.el9.*".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 VersionLockEntry {
                     raw_pattern: "pkg;rm -rf /".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -6189,7 +6176,7 @@ RUN dnf install -y \
                 cron_expr: "0 2 * * *".into(),
                 timer_content: "[Timer]".into(),
                 service_content: "[Service]".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6224,7 +6211,7 @@ RUN dnf install -y \
         let key = |path: &str| inspectah_core::types::rpm::RepoFile {
             path: path.into(),
             content: "key-data".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let mut snap = InspectionSnapshot::new();
@@ -6273,15 +6260,13 @@ RUN dnf install -y \
                 inspectah_core::types::rpm::RepoFile {
                     path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9".into(),
                     content: "key-data".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 inspectah_core::types::rpm::RepoFile {
                     path: "/opt/custom/keys/signing-key.asc".into(),
                     content: "key-data".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -6312,15 +6297,13 @@ RUN dnf install -y \
                 inspectah_core::types::rpm::RepoFile {
                     path: "/etc/pki/rpm-gpg/GOOD-KEY".into(),
                     content: "key-data".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 inspectah_core::types::rpm::RepoFile {
                     path: "../../etc/shadow".into(),
                     content: "bad".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -6350,8 +6333,7 @@ RUN dnf install -y \
             gpg_keys: vec![inspectah_core::types::rpm::RepoFile {
                 path: "/opt/custom keys/signing-key.asc".into(),
                 content: "key-data".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6375,15 +6357,13 @@ RUN dnf install -y \
                 inspectah_core::types::rpm::RepoFile {
                     path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9".into(),
                     content: "key1".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 inspectah_core::types::rpm::RepoFile {
                     path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial".into(),
                     content: "key2".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -6414,15 +6394,13 @@ RUN dnf install -y \
                 inspectah_core::types::rpm::RepoFile {
                     path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9".into(),
                     content: "key1".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 inspectah_core::types::rpm::RepoFile {
                     path: "/opt/custom/keys/signing-key.asc".into(),
                     content: "key2".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -6594,8 +6572,7 @@ RUN dnf install -y \
             gpg_keys: vec![inspectah_core::types::rpm::RepoFile {
                 path: "/good-key".into(),
                 content: "key-data".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6685,8 +6662,7 @@ RUN dnf install -y \
             quadlet_units: vec![QuadletUnit {
                 name: "excluded.container".into(),
                 content: "[Container]\nImage=quay.io/test:latest".into(),
-                disposition: FindingKind::excluded(),
-                locked: false,
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6711,7 +6687,7 @@ RUN dnf install -y \
             quadlet_units: vec![QuadletUnit {
                 name: "app.container".into(),
                 content: "[Container]\nImage=quay.io/test:latest".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6734,7 +6710,7 @@ RUN dnf install -y \
         // Tuned with include=true (set by collectors) produces output.
         snap.kernel_boot = Some(KernelBootSection {
             tuned_active: "virtual-guest".into(),
-            tuned_disposition: FindingKind::included(),
+            tuned_disposition: FindingKind::included().into(),
             ..Default::default()
         });
         let output = render_containerfile(&snap, None, None);
@@ -6771,8 +6747,7 @@ RUN dnf install -y \
                 app_id: "org.example.Excluded".into(),
                 origin: "flathub".into(),
                 branch: "stable".into(),
-                disposition: FindingKind::excluded(),
-                locked: false,
+                disposition: FindingKind::excluded().into(),
                 aggregate: None,
                 remote: "flathub".into(),
                 remote_url: "https://flathub.org/repo/".into(),
@@ -6803,16 +6778,14 @@ RUN dnf install -y \
                     PackageEntry {
                         name: "httpd".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "kernel".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         source_repo: "baseos".into(),
                         ..Default::default()
                     },
@@ -6854,7 +6827,7 @@ RUN dnf install -y \
                         Some(PresetDefault::Disable),
                     )
                     .unwrap();
-                    change.disposition = FindingKind::excluded(); // excluded by triage
+                    change.disposition = FindingKind::excluded().into(); // excluded by triage
                     change
                 },
             ],
@@ -6947,7 +6920,7 @@ RUN dnf install -y \
         });
         snap.kernel_boot = Some(KernelBootSection {
             tuned_active: "virtual-guest".into(),
-            tuned_disposition: FindingKind::excluded(),
+            tuned_disposition: FindingKind::excluded().into(),
             ..Default::default()
         });
         let output = render_containerfile(&snap, None, None);
@@ -6972,7 +6945,7 @@ RUN dnf install -y \
         let mut snap = InspectionSnapshot::new();
         snap.kernel_boot = Some(KernelBootSection {
             tuned_active: "my-profile".into(),
-            tuned_disposition: FindingKind::included(),
+            tuned_disposition: FindingKind::included().into(),
             ..Default::default()
         });
         snap.config = Some(ConfigSection {
@@ -6981,7 +6954,7 @@ RUN dnf install -y \
                 path: "/etc/tuned/my-profile/tuned.conf".into(),
                 category: ConfigCategory::Tuned,
                 content: "[main]\nsummary=Custom".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -7011,7 +6984,7 @@ RUN dnf install -y \
         let mut snap = InspectionSnapshot::new();
         snap.kernel_boot = Some(KernelBootSection {
             tuned_active: "my-profile".into(),
-            tuned_disposition: FindingKind::included(),
+            tuned_disposition: FindingKind::included().into(),
             ..Default::default()
         });
         snap.config = Some(ConfigSection {
@@ -7020,7 +6993,7 @@ RUN dnf install -y \
                 path: "/etc/tuned/my-profile/tuned.conf".into(),
                 category: ConfigCategory::Tuned,
                 content: "[main]\nsummary=Custom".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             }],
         });
@@ -7049,15 +7022,21 @@ RUN dnf install -y \
                 FindingKind::advisory(
                     inspectah_core::types::finding::AdvisoryType::Modernization,
                     "test",
-                ),
+                )
+                .into(),
                 false,
             ),
-            ("locked", FindingKind::excluded(), true),
+            ("locked", FindingKind::excluded().into(), true),
         ] {
             let mut snap = snap.clone();
             let entry = &mut snap.config.as_mut().expect("config").files[0];
-            entry.disposition = disposition;
-            entry.locked = locked;
+            entry.disposition = if locked {
+                Disposition::Locked {
+                    reason: inspectah_core::defaults::reasons::LockReason::InspectahOwnRepo,
+                }
+            } else {
+                disposition
+            };
             let output = render_containerfile(&snap, None, None);
             assert!(
                 output.contains(
@@ -7098,8 +7077,7 @@ RUN dnf install -y \
                 unit: "httpd.service".into(),
                 path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
                 content: "[Service]\nLimitNOFILE=65535".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -7129,7 +7107,7 @@ RUN dnf install -y \
                 name: "app.container".into(),
                 path: "/usr/share/containers/systemd/app.container".into(),
                 content: "[Container]\nImage=quay.io/test:latest".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -7152,8 +7130,7 @@ RUN dnf install -y \
                 unit: "httpd.service".into(),
                 path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
                 content: "[Service]\nLimitNOFILE=65535".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -7220,8 +7197,7 @@ RUN dnf install -y \
                 unit: "httpd.service".into(),
                 path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
                 content: "[Service]\nLimitNOFILE=65535".into(),
-                disposition: FindingKind::excluded(),
-                locked: false,
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -7258,8 +7234,7 @@ RUN dnf install -y \
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             leaf_packages: Some(vec!["git.x86_64".into()]),
@@ -7902,7 +7877,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -7910,7 +7885,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::excluded(), // member excluded
+                    disposition: FindingKind::excluded().into(), // member excluded
                     ..Default::default()
                 },
                 PackageEntry {
@@ -7918,7 +7893,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::excluded(), // member excluded
+                    disposition: FindingKind::excluded().into(), // member excluded
                     ..Default::default()
                 },
             ],
@@ -8037,7 +8012,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -8045,7 +8020,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -8053,7 +8028,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -8061,7 +8036,7 @@ RUN dnf install -y \
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -8171,7 +8146,7 @@ RUN dnf install -y \
                                 image: "postgres:16".to_string(),
                             },
                         ],
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     ComposeFile {
@@ -8180,7 +8155,7 @@ RUN dnf install -y \
                             service: "prometheus".to_string(),
                             image: "prom/prometheus".to_string(),
                         }],
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -8224,7 +8199,7 @@ RUN dnf install -y \
             containers: Some(ContainerSection {
                 compose_files: vec![ComposeFile {
                     path: "opt/excluded/docker-compose.yml".to_string(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -8619,7 +8594,7 @@ RUN dnf install -y \
             cron_expr: cron_expr.into(),
             timer_content: "[Timer]".into(),
             service_content: "[Service]".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let mut snap = InspectionSnapshot::new();
@@ -8862,7 +8837,7 @@ RUN dnf install -y \
                     kind: ConfigFileKind::Unowned,
                     category: ConfigCategory::Other,
                     content: "[Unit]\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 })
                 .collect(),
@@ -8886,7 +8861,7 @@ RUN dnf install -y \
             arch: arch.into(),
             state: PackageState::Added,
             source_repo: "baseos".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let mut snap = InspectionSnapshot::new();
@@ -8979,7 +8954,7 @@ RUN dnf install -y \
             .packages_added
         {
             if HOST_UNIT_OWNERS.contains(&format!("{}.{}", pkg.name, pkg.arch).as_str()) {
-                pkg.disposition = FindingKind::excluded();
+                pkg.disposition = FindingKind::excluded().into();
             }
         }
         snap
@@ -9110,7 +9085,7 @@ RUN dnf install -y \
         for pkg in &mut rpm.packages_added {
             let id = canonical_package_id(&pkg.name, &pkg.arch);
             if !leaves.contains(&id) && !HOST_UNIT_OWNERS.contains(&id.as_str()) {
-                pkg.disposition = FindingKind::excluded();
+                pkg.disposition = FindingKind::excluded().into();
             }
         }
 
@@ -9137,7 +9112,7 @@ RUN dnf install -y \
                 arch: arch.into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             });
             rpm.auto_packages
@@ -9264,13 +9239,13 @@ mod account_block_tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "custom".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 repo_files: vec![RepoFile {
                     path: "/etc/yum.repos.d/custom.repo".into(),
                     content: "[custom]\nname=Custom\nbaseurl=https://example.invalid/\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -9303,7 +9278,7 @@ mod account_block_tests {
                 .push(ConfigFileEntry {
                     path: path.into(),
                     content: content.into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             let host = Ownership::Recorded {
@@ -10308,7 +10283,7 @@ mod account_block_tests {
                     .push(UnmanagedFile {
                         path: path.into(),
                         file_type,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
             }
@@ -10556,7 +10531,7 @@ mod account_block_tests {
                 .push(RepoFile {
                     path: "/etc/ssl/vendor.asc".into(),
                     content: "key-data".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             let output = render(&host);
@@ -11057,7 +11032,7 @@ mod account_block_tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "custom".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             let output = render(&host);
@@ -11489,7 +11464,7 @@ mod account_block_tests {
                     .push(RepoFile {
                         path: "/opt/custom/keys/signing-key.asc".into(),
                         content: "key-data".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 let output = render(&host);
@@ -11546,7 +11521,7 @@ mod account_block_tests {
                         .push(RepoFile {
                             path: path.into(),
                             content: "key-data".into(),
-                            disposition: FindingKind::included(),
+                            disposition: FindingKind::included().into(),
                             ..Default::default()
                         });
                 }
@@ -11598,7 +11573,7 @@ mod account_block_tests {
                         .push(RepoFile {
                             path: key.into(),
                             content: "key-data".into(),
-                            disposition: FindingKind::included(),
+                            disposition: FindingKind::included().into(),
                             ..Default::default()
                         });
                 }

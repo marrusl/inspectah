@@ -197,7 +197,7 @@ fn collect_nm_connections(
                 name: stem,
                 method,
                 conn_type,
-                disposition: FindingKind::inventory(),
+                disposition: FindingKind::inventory().into(),
                 ..Default::default()
             });
         }
@@ -398,7 +398,7 @@ fn collect_firewall_zones(
                     services: result.services,
                     ports: result.ports,
                     rich_rules: result.rich_rules,
-                    disposition: FindingKind::inventory(),
+                    disposition: FindingKind::inventory().into(),
                     ..Default::default()
                 });
             }
@@ -434,8 +434,7 @@ fn parse_passthrough_tag(tag_text: &str, content: &str) -> Option<FirewallDirect
         chain,
         priority: "0".to_string(),
         args,
-        disposition: FindingKind::inventory(),
-        ..Default::default()
+        disposition: FindingKind::inventory().into(),
     })
 }
 

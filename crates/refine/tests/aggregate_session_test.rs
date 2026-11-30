@@ -79,22 +79,19 @@ fn multi_variant_path_zone_uses_most_divergent_variant() {
         files: vec![
             ConfigFileEntry {
                 path: "/etc/app/main.conf".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 aggregate: aggregate_prevalence(3, 5),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/app/main.conf".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 aggregate: aggregate_prevalence(1, 5),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/app/main.conf".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 aggregate: aggregate_prevalence(1, 5),
                 ..Default::default()
             },
@@ -122,8 +119,7 @@ fn zone_for_partial_path_is_divergent() {
         withheld: Vec::new(),
         files: vec![ConfigFileEntry {
             path: "/etc/app/rare.conf".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: aggregate_prevalence(2, 5),
             ..Default::default()
         }],
@@ -149,8 +145,7 @@ fn dropin_zone_classified_on_aggregate_init() {
             unit: "httpd.service".into(),
             path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
             content: "test".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: aggregate_prevalence(4, 5),
             ..Default::default()
         }],
@@ -176,8 +171,7 @@ fn quadlet_zone_classified_on_aggregate_init() {
         quadlet_units: vec![QuadletUnit {
             path: "/etc/containers/systemd/myapp.container".into(),
             name: "myapp".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: aggregate_prevalence(5, 5),
             ..Default::default()
         }],
@@ -219,8 +213,7 @@ fn variants_changed_net_zero_is_clean() {
             ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 content: content_a.into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: aggregate_prevalence(3, 5),
                 ..Default::default()
@@ -228,8 +221,7 @@ fn variants_changed_net_zero_is_clean() {
             ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 content: content_b.into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: aggregate_prevalence(2, 5),
                 ..Default::default()
@@ -298,8 +290,7 @@ fn compose_multi_variant_pristine_is_clean() {
                     service: "web".into(),
                     image: "nginx:1.25".into(),
                 }],
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -315,8 +306,7 @@ fn compose_multi_variant_pristine_is_clean() {
                     service: "web".into(),
                     image: "nginx:1.24".into(),
                 }],
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,
@@ -364,8 +354,7 @@ fn compose_select_variant_marks_dirty_then_revert_is_clean() {
             ComposeFile {
                 path: "/opt/app/docker-compose.yml".into(),
                 images: images_a,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -378,8 +367,7 @@ fn compose_select_variant_marks_dirty_then_revert_is_clean() {
             ComposeFile {
                 path: "/opt/app/docker-compose.yml".into(),
                 images: images_b,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,

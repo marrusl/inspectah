@@ -12,7 +12,7 @@ import type {
   TriageTag,
   TriageReason,
 } from "../api/types";
-import { advisoryTypeLabel, isIncluded, isToggleable } from "../api/disposition";
+import { advisoryOf, advisoryTypeLabel, isIncluded, isToggleable } from "../api/disposition";
 import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
   attentionLabelColor,
@@ -70,7 +70,7 @@ function disposition(item: DecisionItemKind): Disposition {
 }
 
 function isLocked(item: DecisionItemKind): boolean {
-  return item.data.entry.locked === true;
+  return item.data.entry.disposition.kind === "locked";
 }
 
 function lockedReason(item: DecisionItemKind): string | null {
@@ -155,6 +155,7 @@ export function DecisionItem({
   // decision the user owns. The session refuses SetInclude on both, so a
   // toggle here would be a control that silently does nothing.
   const toggleable = isToggleable(itemDisposition);
+  const advisory = advisoryOf(itemDisposition);
   const locked = isLocked(item);
   const reasonText = lockedReason(item);
   // Why the export does not write this config row's file, as the server
@@ -297,7 +298,7 @@ export function DecisionItem({
       aria-label={name}
       aria-describedby={
         [
-          itemDisposition.kind === "advisory"
+          advisory !== null
             ? advisoryRationaleId
             : shadowOwner
               ? shadowOwnerExplanationId
@@ -354,18 +355,18 @@ export function DecisionItem({
             {name}
           </span>
         </div>
-        {itemDisposition.kind === "advisory" && (
+        {advisory !== null && (
           <div
             role="gridcell"
             className="inspectah-decision-row__badge"
             data-testid="advisory-badge"
           >
             <Label color="blue" isCompact>
-              Advisory: {advisoryTypeLabel(itemDisposition.advisory_type)}
+              Advisory: {advisoryTypeLabel(advisory.advisory_type)}
             </Label>
           </div>
         )}
-        {itemDisposition.kind === "inventory" &&
+        {itemDisposition.kind === "informational" && advisory === null &&
           (shadowOwner ? (
             <>
               <div
@@ -473,7 +474,7 @@ export function DecisionItem({
         </div>
       </div>
       {/* Advisory rationale below the row — the whole content of the finding */}
-      {itemDisposition.kind === "advisory" && (
+      {advisory !== null && (
         <div
           id={advisoryRationaleId}
           className="inspectah-decision-row__helper-text"
@@ -486,7 +487,7 @@ export function DecisionItem({
             fontStyle: "italic",
           }}
         >
-          {itemDisposition.rationale}
+          {advisory.rationale}
         </div>
       )}
       {/* Where the decision went — the row itself offers no control */}

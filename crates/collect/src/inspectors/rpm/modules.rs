@@ -70,8 +70,7 @@ fn parse_module_file_content(content: &str) -> Option<EnabledModuleStream> {
             module_name,
             stream,
             profiles,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             baseline_match: false,
             aggregate: None,
         })
@@ -136,7 +135,7 @@ fn parse_versionlock_line(line: &str) -> VersionLockEntry {
     });
     let mut entry = VersionLockEntry {
         raw_pattern: line.to_owned(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     };
     if let Some((name, epoch, version, release, arch)) = fields {

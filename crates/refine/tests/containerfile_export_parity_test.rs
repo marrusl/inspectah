@@ -76,7 +76,7 @@ fn containerfile_copy_paths_match_export_layout() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -84,7 +84,7 @@ fn containerfile_copy_paths_match_export_layout() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -101,7 +101,7 @@ fn containerfile_copy_paths_match_export_layout() {
         name: "venv".into(),
         method: METHOD_PYTHON_VENV.into(), // Must match collector's actual output
         confidence: "high".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         manifest_files: pip_manifests,
         packages: vec![LanguagePackage {
             name: "flask".into(),
@@ -128,7 +128,7 @@ fn containerfile_copy_paths_match_export_layout() {
         name: "webapp".into(),
         method: METHOD_NPM_LOCKFILE.into(),
         confidence: "high".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         manifest_files: npm_manifests,
         ..Default::default()
     };

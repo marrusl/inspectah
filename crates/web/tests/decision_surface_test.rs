@@ -394,7 +394,7 @@ fn kernel_and_storage_snapshot() -> InspectionSnapshot {
                 kind: ConfigFileKind::Unowned,
                 category: ConfigCategory::KernelModule,
                 content: "options kvm_intel nested=1\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
@@ -402,14 +402,14 @@ fn kernel_and_storage_snapshot() -> InspectionSnapshot {
                 kind: ConfigFileKind::Unowned,
                 category: ConfigCategory::Tmpfiles,
                 content: format!("{APPONE_D_LINE}\n"),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
     });
     snap.kernel_boot = Some(KernelBootSection {
         tuned_active: TUNED_PROFILE.into(),
-        tuned_disposition: FindingKind::included(),
+        tuned_disposition: FindingKind::included().into(),
         ..Default::default()
     });
     snap.storage = Some(StorageSection {
@@ -440,7 +440,7 @@ fn vendor_package(name: &str) -> PackageEntry {
         arch: "x86_64".into(),
         state: PackageState::Added,
         source_repo: VENDOR_REPO.into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     }
 }
@@ -456,7 +456,7 @@ fn vendor_repo_snapshot() -> InspectionSnapshot {
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -479,7 +479,7 @@ fn container_group_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -487,7 +487,7 @@ fn container_group_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -495,7 +495,7 @@ fn container_group_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],

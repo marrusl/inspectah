@@ -517,7 +517,7 @@ fn named_on_install_line(
     match route_for(rpm, repos, pkg) {
         PackageRoute::Upload(_) | PackageRoute::Repoless | PackageRoute::LostRepo(_) => true,
         PackageRoute::ByName | PackageRoute::DisabledRepo(_) => {
-            pkg.locked
+            pkg.disposition.is_locked()
                 || pkg.source_repo == "anaconda"
                 || (selection.owners.contains(id) && !selection.leaf_pulled_in.contains(id))
                 || selection

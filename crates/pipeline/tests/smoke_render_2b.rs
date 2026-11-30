@@ -35,16 +35,14 @@ fn snapshot_with_firewall() -> InspectionSnapshot {
                 path: "etc/firewalld/zones/public.xml".into(),
                 name: "public".into(),
                 content: "<zone><short>Public</short></zone>".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             FirewallZone {
                 path: "etc/firewalld/zones/internal.xml".into(),
                 name: "internal".into(),
                 content: "<zone><short>Internal</short></zone>".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -80,15 +78,13 @@ fn snapshot_with_quadlets() -> InspectionSnapshot {
             QuadletUnit {
                 name: "webapp.container".into(),
                 content: "[Container]\nImage=quay.io/myorg/webapp:latest\n".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             QuadletUnit {
                 name: "db.volume".into(),
                 content: "[Volume]\nDevice=tmpfs\n".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -102,8 +98,7 @@ fn snapshot_with_compose_only() -> InspectionSnapshot {
     snap.containers = Some(ContainerSection {
         compose_files: vec![ComposeFile {
             path: "/opt/app/docker-compose.yml".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -118,8 +113,7 @@ fn snapshot_with_flatpaks() -> InspectionSnapshot {
             app_id: "org.mozilla.firefox".into(),
             remote: "flathub".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -211,14 +205,12 @@ fn snapshot_with_quadlets_and_compose() -> InspectionSnapshot {
         quadlet_units: vec![QuadletUnit {
             name: "app.container".into(),
             content: "[Container]\nImage=registry.io/app:v1\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         compose_files: vec![ComposeFile {
             path: "/opt/stack/docker-compose.yml".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()

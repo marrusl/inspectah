@@ -30,8 +30,7 @@ fn test_redaction_config_content_password() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/db.conf".into(),
             content: "host=localhost\npassword=cfg_secret_42\nport=5432\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -67,8 +66,7 @@ fn test_redaction_config_content_api_key() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/cloud.conf".into(),
             content: "region=us-east-1\napi_key=AKIAIOSFODNN7EXAMPLE\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -98,8 +96,7 @@ fn test_redaction_env_file_database_url() {
         env_files: vec![ConfigFileEntry {
             path: "/opt/myapp/.env".into(),
             content: "NODE_ENV=production\nDATABASE_URL=postgres://appuser:env_secret_99@db.internal:5432/mydb\nPORT=3000\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -131,8 +128,7 @@ fn test_redaction_cron_command_password() {
             name: "backup.timer".into(),
             command: "/usr/bin/backup --host=db.local --password=cron_secret_88".into(),
             source_path: "/etc/cron.d/backup".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -201,8 +197,7 @@ fn test_redaction_git_url_credentials() {
             name: "myapp".into(),
             method: "git repo".into(),
             git_remote: "https://deploy:git_secret_66@github.com/corp/myapp.git".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -239,8 +234,7 @@ fn test_redaction_service_content_leak() {
             service_content: "[Unit]\nDescription=Backup job\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/app --token=svc_secret_42\n".into(),
             command: "/usr/bin/app --token=svc_secret_42".into(),
             source_path: "/etc/cron.d/backup".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -289,8 +283,7 @@ fn test_redaction_service_content_materialized() {
             timer_content: "[Unit]\nDescription=Deploy timer\n\n[Timer]\nOnCalendar=daily\n".into(),
             command: "/usr/bin/deploy --password=mat_secret_73".into(),
             source_path: "/etc/cron.d/deploy".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -339,8 +332,7 @@ fn test_redaction_username_only_git_token() {
             git_remote:
                 "https://ghp_tokenABC123456789012345678901234567890@github.com/corp/myapp.git"
                     .into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -384,8 +376,7 @@ fn test_redaction_username_only_generic_token() {
             method: "git repo".into(),
             git_remote:
                 "https://a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6@gitlab.com/corp/internal-tool.git".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -430,8 +421,7 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
             ConfigFileEntry {
                 path: "/etc/myapp/db.conf".into(),
                 content: "host=localhost\npassword=cfg_secret_42\nport=5432\n".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             // Audit rules and PAM configs are config entries now (§ 3.6),
@@ -449,16 +439,14 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
                 path: "/etc/audit/rules.d/secret-test.rules".into(),
                 category: ConfigCategory::Audit,
                 content: "-w /etc/shadow -p wa -k password=audit_secret_33".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/pam.d/secret-test".into(),
                 category: ConfigCategory::Pam,
                 content: "auth required pam_exec.so password=pam_secret_11".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -469,8 +457,7 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
         env_files: vec![ConfigFileEntry {
             path: "/opt/myapp/.env".into(),
             content: "DATABASE_URL=postgres://user:env_secret_99@host/db\nPORT=3000\n".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         items: vec![
@@ -479,8 +466,7 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
                 name: "myapp".into(),
                 method: "git repo".into(),
                 git_remote: "https://deploy:git_secret_66@github.com/corp/myapp.git".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             NonRpmItem {
@@ -488,8 +474,7 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
                 name: "tokenapp".into(),
                 method: "git repo".into(),
                 git_remote: "https://ghp_tokenOnlySecret990123456789012345678901@github.com/corp/tokenapp.git".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -502,8 +487,7 @@ fn snapshot_with_all_planted_secrets() -> InspectionSnapshot {
             command: "/usr/bin/backup --password=cron_secret_88".into(),
             service_content: "[Service]\nType=oneshot\nExecStart=/usr/bin/backup --password=svc_content_secret_44\n".into(),
             source_path: "/etc/cron.d/backup".into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         at_jobs: vec![AtJob {

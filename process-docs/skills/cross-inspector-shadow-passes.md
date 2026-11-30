@@ -55,7 +55,7 @@ subtracted now; the rest is configuration. Tested in
 ## The rule
 
 The section that materializes the file owns the decision. Every other
-section's entry for that path is marked `FindingKind::inventory()` with
+section's entry for that path is marked informational with
 `shadowed_by` set, **at collect time**, in
 `pipeline::collect::finalize_cross_inspector`.
 
@@ -193,7 +193,10 @@ refuse:
 ```rust
 let parent_excluded = svc_section.state_changes.iter().any(|s| {
     s.unit == dropin.unit
-        && matches!(s.disposition, FindingKind::Actionable { include: false })
+        && matches!(
+            s.disposition,
+            Disposition::Decided { include: false, .. } | Disposition::Locked { .. }
+        )
 });
 ```
 

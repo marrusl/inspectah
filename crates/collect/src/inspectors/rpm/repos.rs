@@ -107,8 +107,7 @@ pub fn collect_repo_files(exec: &dyn Executor, left_out: &mut Vec<String>) -> Ve
             path: path_str,
             content,
             is_default_repo: is_default,
-            disposition: FindingKind::from_bool(!is_default),
-            locked: false,
+            disposition: FindingKind::from_bool(!is_default).into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -288,8 +287,7 @@ pub fn extract_gpg_keys(repo_content: &str, exec: &dyn Executor, vars: &DnfVars)
                     path: key_path.to_string(),
                     content,
                     is_default_repo: false,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     aggregate: None,
                     gpgkey_references,
                     shipped_by_base: None,
@@ -316,8 +314,7 @@ pub fn extract_gpg_keys(repo_content: &str, exec: &dyn Executor, vars: &DnfVars)
             path: key_path.to_string(),
             content: rejection.placeholder(key_path),
             is_default_repo: false,
-            disposition: FindingKind::excluded(),
-            locked: false,
+            disposition: FindingKind::excluded().into(),
             aggregate: None,
             gpgkey_references,
             shipped_by_base: None,
@@ -366,7 +363,7 @@ pub fn leave_out_keys_the_base_ships(
         if let Some(package) = verified_base_owner(&key.path, file_ownership, rpm_va, base_packages)
         {
             key.shipped_by_base = Some(package.to_string());
-            key.disposition = FindingKind::excluded();
+            key.disposition = FindingKind::excluded().into();
         }
     }
 }

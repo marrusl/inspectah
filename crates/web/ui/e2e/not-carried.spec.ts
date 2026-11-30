@@ -55,7 +55,7 @@ const FIREWALLD_INCLUDED = {
   entry: {
     aggregate: null,
     arch: "noarch",
-    disposition: { include: true, kind: "actionable" },
+    disposition: { include: true, kind: "decided", edited: false },
     epoch: "0",
     name: "firewalld",
     release: "1.el9",

@@ -995,7 +995,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
         .expect("an unmanaged section");
     for item in &mut unmanaged.items {
         if item.file_type == FileType::Symlink {
-            item.disposition = FindingKind::excluded();
+            item.disposition = FindingKind::excluded().into();
         }
     }
 
@@ -1007,7 +1007,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
             entry.path.as_str(),
             "/etc/ssh/sshd_config" | "/etc/sssd/sssd.conf" | "/etc/sssd/conf.d/a.conf"
         ) {
-            entry.disposition = FindingKind::excluded();
+            entry.disposition = FindingKind::excluded().into();
         }
     }
 
@@ -1045,7 +1045,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
         .expect("an unmanaged section");
     for item in &mut fleet_unmanaged.items {
         if item.path == LOCAL_USER_FILE {
-            item.disposition = FindingKind::included();
+            item.disposition = FindingKind::included().into();
         }
     }
 

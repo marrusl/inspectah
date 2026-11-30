@@ -842,7 +842,7 @@ mod tests {
                 .map(|name| crate::types::rpm::PackageEntry {
                     name: (*name).into(),
                     arch: "x86_64".into(),
-                    disposition: crate::types::FindingKind::included(),
+                    disposition: crate::types::FindingKind::included().into(),
                     ..Default::default()
                 })
                 .collect(),

@@ -243,7 +243,7 @@ fn test_no_secrets_in_any_artifact() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/config".to_string(),
             content: secret.to_string(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     };

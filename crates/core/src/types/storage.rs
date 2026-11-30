@@ -1,5 +1,5 @@
-use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
+use super::finding::Disposition;
 use super::ownership::Ownership;
 use serde::{Deserialize, Serialize};
 
@@ -14,15 +14,11 @@ pub struct FstabEntry {
     #[serde(default)]
     pub options: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<AggregatePrevalence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,7 +339,7 @@ pub fn declaring_unit_label(declared_by: &[String]) -> String {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnbackedVarAdvisory {
-    pub disposition: FindingKind,
+    pub disposition: Disposition,
     pub paths: Vec<String>,
 }
 

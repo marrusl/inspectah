@@ -19,11 +19,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::snapshot::InspectionSnapshot;
-use crate::types::FindingKind;
 use crate::types::config::{ConfigShadow, shadow_matching_config_entries};
 use crate::types::destination::Destination;
 use crate::types::repo::{SectionId, parse_repo_sections};
 use crate::types::rpm::{KeyRejection, RepoFile, RpmSection};
+use crate::types::{Disposition, FindingKind};
 
 /// Which inventory an owned entry is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -114,7 +114,7 @@ impl RepoOwnership {
             OwnedKind::RepoFile => entry.is_default_repo,
             OwnedKind::GpgKey => entry.rejected.is_some() || entry.shipped_by_base.is_some(),
         };
-        owned && !uncarriable && !entry.locked
+        owned && !uncarriable && !entry.disposition.is_locked()
     }
 }
 
@@ -179,7 +179,7 @@ pub fn repo_ownership(rpm: &RpmSection) -> RepoOwnership {
 ///    key with no owner.
 /// 2. Marks every config entry at a destination [`repo_ownership`]
 ///    records, every content variant and every path spelling of it, as
-///    `FindingKind::Inventory` with
+///    informational with
 ///    `shadowed_by: Some(ConfigShadow::Repositories)`, an advisory or
 ///    machine-state entry excepted.
 /// 3. Replaces the content of every config entry at a rejected key's
@@ -203,7 +203,7 @@ pub fn settle_repo_ownership(snapshot: &mut InspectionSnapshot) {
                 continue;
             }
             if entry.disposition.is_included() {
-                entry.disposition = FindingKind::excluded();
+                entry.disposition = FindingKind::excluded().into();
             }
         }
     }
@@ -258,7 +258,7 @@ fn uncarried_by_rule(ownership: &RepoOwnership, kind: OwnedKind, entry: &RepoFil
 
 /// An advisory entry is never materialized, and shadowing it would erase
 /// its warning; a machine-state entry is decided in its own list.
-fn exempt_from_shadow(kind: &FindingKind) -> bool {
+fn exempt_from_shadow(kind: &Disposition) -> bool {
     kind.is_advisory() || kind.is_machine_state()
 }
 
@@ -398,7 +398,7 @@ mod tests {
         RepoFile {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }
     }
@@ -406,7 +406,7 @@ mod tests {
     fn config(path: &str) -> ConfigFileEntry {
         ConfigFileEntry {
             path: path.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }
     }
@@ -485,7 +485,7 @@ mod tests {
         let mut unshadowed = snap.clone();
         let row = &mut unshadowed.config.as_mut().unwrap().files[1];
         row.shadowed_by = None;
-        row.disposition = FindingKind::included();
+        row.disposition = FindingKind::included().into();
         assert_eq!(
             check_repo_ownership(&unshadowed),
             Err(RepoOwnershipViolation::UnshadowedConfig {
@@ -496,7 +496,7 @@ mod tests {
         let mut stray = snap.clone();
         let row = &mut stray.config.as_mut().unwrap().files[2];
         row.shadowed_by = Some(ConfigShadow::Repositories);
-        row.disposition = FindingKind::inventory();
+        row.disposition = FindingKind::inventory().into();
         assert_eq!(
             check_repo_ownership(&stray),
             Err(RepoOwnershipViolation::ShadowWithoutOwner {
@@ -505,7 +505,7 @@ mod tests {
         );
 
         let mut included = snap.clone();
-        included.rpm.as_mut().unwrap().gpg_keys[1].disposition = FindingKind::included();
+        included.rpm.as_mut().unwrap().gpg_keys[1].disposition = FindingKind::included().into();
         assert_eq!(
             check_repo_ownership(&included),
             Err(RepoOwnershipViolation::UncarriableIncluded {
@@ -587,7 +587,7 @@ mod tests {
         let entry = &mut snap.rpm.as_mut().unwrap().gpg_keys[0];
         entry.rejected = Some(KeyRejection::PrivateKeyMaterial);
         entry.content = placeholder.clone();
-        entry.disposition = FindingKind::excluded();
+        entry.disposition = FindingKind::excluded().into();
         let files = &mut snap.config.as_mut().unwrap().files;
         files[1].content = PRIVATE.into();
         files[1].diff_against_rpm = Some(format!("+{PRIVATE}"));

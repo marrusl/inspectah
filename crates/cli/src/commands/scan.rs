@@ -2463,7 +2463,7 @@ VARIANT_ID="workstation"
         let file = |path: &str, uid: u32, redaction: PayloadRedaction| {
             let item = UnmanagedFile {
                 path: path.into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 payload_redaction: redaction,
                 ..Default::default()
             };

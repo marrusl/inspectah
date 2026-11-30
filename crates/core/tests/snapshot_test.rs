@@ -73,7 +73,7 @@ fn schema_25_is_rejected() {
         "preflight": {"status": "ok"}, "warnings": [], "redactions": [],
         "config": {"files": [{"path": "/etc/httpd/conf.d/ssl.conf",
             "kind": "rpm_owned_modified", "category": "other", "content": "",
-            "disposition": {"kind": "actionable", "include": true}}]}}"#;
+            "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
     match InspectionSnapshot::load(json) {
         Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 25),
         other => panic!("expected UnsupportedVersion(25), got {other:?}"),
@@ -149,6 +149,7 @@ fn schema_30_snapshot_is_refused() {
     // its keytab is a config entry with content.
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_30_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
+    crate::current_dispositions::current_dispositions(&mut current);
     match InspectionSnapshot::load(&current.to_string()) {
         Err(SnapshotError::MachineState { path, .. }) => assert_eq!(path, "/etc/krb5.keytab"),
         other => panic!("expected a machine-state refusal, got {other:?}"),
@@ -176,6 +177,7 @@ fn schema_31_refused() {
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_31_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
+    crate::current_dispositions::current_dispositions(&mut current);
     let loaded = InspectionSnapshot::load(&current.to_string())
         .expect("the same payload loads at the current version");
     assert_eq!(
@@ -205,6 +207,7 @@ fn schema_33_refused() {
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_33_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
+    crate::current_dispositions::current_dispositions(&mut current);
     let loaded = InspectionSnapshot::load(&current.to_string())
         .expect("the same payload loads at the current version");
     let items = loaded.unmanaged_files.expect("unmanaged files").items;
@@ -213,6 +216,33 @@ fn schema_33_refused() {
         items.iter().all(|f| f.content_hash.len() == 64),
         "the host-file digests survive a load: {items:#?}"
     );
+}
+
+/// A schema-34 snapshot: its dispositions use the `FindingKind` names
+/// (`actionable`, `machine_state`), a locked package says so beside its
+/// disposition with no reason, and `kernel_boot` holds `grub_defaults`. The
+/// other production loaders' refusal tests read the same fixture file
+/// with `include_str!`.
+const SCHEMA_34_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-34-finding-kind-dispositions.json");
+
+/// Schema 34 is the last version before the `Disposition` format. Its
+/// payload does not deserialize at the current version either (an
+/// `actionable` disposition is no variant), so the version gate, read
+/// first, is what names the refusal.
+#[test]
+fn schema_34_refused() {
+    match InspectionSnapshot::load(SCHEMA_34_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 34),
+        other => panic!("expected UnsupportedVersion(34), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_34_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    match InspectionSnapshot::load(&current.to_string()) {
+        Err(SnapshotError::Json(e)) => assert!(e.to_string().contains("unknown variant"), "{e}"),
+        other => panic!("expected a field error at the current version, got {other:?}"),
+    }
 }
 
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
@@ -277,6 +307,7 @@ fn schema_27_payload_as_current() -> serde_json::Value {
     });
     object.insert("units".into(), section);
     object.insert("schema_version".into(), SCHEMA_VERSION.into());
+    crate::current_dispositions::current_dispositions(&mut value);
     value
 }
 
@@ -324,6 +355,7 @@ fn schema_28_snapshot_is_refused() {
         "python3-firewall.noarch": []
     });
     current["schema_version"] = SCHEMA_VERSION.into();
+    crate::current_dispositions::current_dispositions(&mut current);
     let loaded = InspectionSnapshot::load(&current.to_string())
         .expect("the same payload with the closures loads at the current version");
     let closures = loaded
@@ -839,7 +871,6 @@ const PACKAGE_ENTRY_KEYS: &[&str] = &[
     "cache_path",
     "disposition",
     "epoch",
-    "locked",
     "name",
     "release",
     "repo_attribution",
@@ -911,18 +942,17 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 34 and the key sets of the package
+/// The snapshot format guard: schema 35 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_34_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 34);
+fn schema_35_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 35);
 
     let package = PackageEntry {
-        locked: true,
         acknowledged: true,
         repo_enabling_from: vec![RepoId::new("appstream")],
         repoless_annotation: "annotated".into(),
@@ -966,7 +996,7 @@ fn a_default_target_naming_a_socket_fails_to_load() {
         .expect("the payload is JSON");
         payload["units"]["default_target"] = serde_json::json!({
             "target": subject(name, "vendor", Some("systemd")),
-            "disposition": {"kind": "actionable", "include": true},
+            "disposition": {"kind": "decided", "include": true, "edited": false},
             "aggregate": null,
         });
         payload.to_string()

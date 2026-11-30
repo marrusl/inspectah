@@ -945,7 +945,7 @@ fn a_withheld_flatpak_service_is_no_copy_source_on_either_path() {
             path: "/etc/systemd/system/flatpak-provision.service/extra.conf".into(),
             category: ConfigCategory::Other,
             content: "[Service]\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
 

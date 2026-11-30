@@ -1,13 +1,13 @@
 use crate::types::{RefineError, RefinedConfig, RefinedPackage, TriageBucket, TriageReason};
 use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
+use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::render::language_packages::is_language_env;
 use inspectah_pipeline::render::not_carried::default_carried_unit_owners;
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
-use serde_json::Value;
 
 fn is_anaconda_classified(reason: &TriageReason) -> bool {
     matches!(
@@ -25,60 +25,20 @@ fn canonical_package_id(name: &str, arch: &str) -> String {
     format!("{name}.{arch}")
 }
 
-/// Load a raw JSON snapshot for refine, applying presence-aware defaulting.
+/// Load a raw JSON snapshot for refine.
 ///
-/// Before typed deserialization, walks raw JSON arrays and patches any
-/// entry lacking a `disposition` field by inserting
-/// `{"kind": "actionable", "include": true}`. Entries that already carry
-/// a `disposition` are untouched, whatever it says. This resolves the
-/// `serde(default)` ambiguity where an absent disposition and an
-/// explicit exclusion would otherwise collapse to the same value.
-///
-/// Enforces the same schema version gate as `InspectionSnapshot::load()`
-/// (current SCHEMA_VERSION only) by round-tripping through the patched
-/// JSON string and calling `load()`.
+/// Loads through `InspectionSnapshot::load()`, so the schema version gate,
+/// machine-state validation and the repo ownership check are the same as
+/// every other loader's. A row whose `disposition` is absent takes its
+/// field's named serde default, as on every other load path.
 pub fn load_for_refine(raw_json: &str) -> Result<InspectionSnapshot, RefineError> {
-    let mut value: Value =
-        serde_json::from_str(raw_json).map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
-
-    patch_missing_includes(&mut value);
-
-    // Serialize patched Value back to string and use InspectionSnapshot::load()
-    // which enforces schema_version == SCHEMA_VERSION.
-    let patched_json =
-        serde_json::to_string(&value).map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
-    let mut snap = InspectionSnapshot::load(&patched_json)
-        .map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
+    let mut snap =
+        InspectionSnapshot::load(raw_json).map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
 
     normalize_incompatible_services(&mut snap);
     normalize_merge_hostile_configs(&mut snap);
 
     Ok(snap)
-}
-
-fn patch_missing_includes(value: &mut Value) {
-    if let Some(rpm) = value.get_mut("rpm") {
-        patch_array_includes(rpm, "packages_added");
-        patch_array_includes(rpm, "base_image_only");
-    }
-    if let Some(config) = value.get_mut("config") {
-        patch_array_includes(config, "files");
-    }
-}
-
-fn patch_array_includes(parent: &mut Value, array_key: &str) {
-    if let Some(Value::Array(entries)) = parent.get_mut(array_key) {
-        for entry in entries {
-            if let Value::Object(map) = entry
-                && !map.contains_key("disposition")
-            {
-                map.insert(
-                    "disposition".into(),
-                    serde_json::json!({"kind": "actionable", "include": true}),
-                );
-            }
-        }
-    }
 }
 
 /// Collect canonical package identities from a leaf_dep_tree JSON value,
@@ -148,16 +108,22 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
             break;
         }
 
+        // A locked or informational row offers no decision: no default
+        // rule here applies to it, so its disposition, an advisory
+        // included, is kept.
+        if !rpm.packages_added[i].disposition.is_decided() {
+            continue;
+        }
+
         // Anaconda classifier already made tier-specific include/locked
         // decisions — respect them instead of applying generic bucket defaults.
         if is_anaconda_classified(&refined.triage.primary_reason) {
             rpm.packages_added[i].disposition = refined.entry.disposition.clone();
-            rpm.packages_added[i].locked = refined.entry.locked;
         } else {
             let bucket = refined.triage.bucket();
             match bucket {
                 TriageBucket::Baseline => {
-                    rpm.packages_added[i].disposition = FindingKind::included();
+                    rpm.packages_added[i].disposition = FindingKind::included().into();
                 }
                 TriageBucket::Site => {
                     site.push(i);
@@ -169,12 +135,17 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
                         Some(set) => set.contains(package_id.as_str()),
                         None => true,
                     };
-                    rpm.packages_added[i].disposition = FindingKind::from_bool(is_leaf);
+                    rpm.packages_added[i].disposition = FindingKind::from_bool(is_leaf).into();
                 }
                 TriageBucket::Investigate => {
-                    rpm.packages_added[i].disposition = FindingKind::excluded();
+                    rpm.packages_added[i].disposition = FindingKind::excluded().into();
                 }
             }
+        }
+
+        // A lock is final: no later rule here changes a locked row.
+        if rpm.packages_added[i].disposition.is_locked() {
+            continue;
         }
 
         // Aggregate prevalence gate: items not present on 100% of hosts
@@ -183,7 +154,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
         if let Some(ref agg) = rpm.packages_added[i].aggregate
             && agg.count < agg.total
         {
-            rpm.packages_added[i].disposition = FindingKind::excluded();
+            rpm.packages_added[i].disposition = FindingKind::excluded().into();
         }
 
         // Repo-less RPMs are pre-excluded — user must explicitly include.
@@ -206,7 +177,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
             route_for(rpm, &repos, &rpm.packages_added[i]),
             PackageRoute::ByName | PackageRoute::DisabledRepo(_) | PackageRoute::LostRepo(_)
         ) {
-            rpm.packages_added[i].disposition = FindingKind::excluded();
+            rpm.packages_added[i].disposition = FindingKind::excluded().into();
         }
     }
 
@@ -220,7 +191,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
         for i in site {
             let pkg = &mut rpm.packages_added[i];
             if unit_owners.contains(&canonical_package_id(&pkg.name, &pkg.arch)) {
-                pkg.disposition = FindingKind::included();
+                pkg.disposition = FindingKind::included().into();
             }
         }
     }
@@ -236,26 +207,24 @@ const MERGE_HOSTILE_PATHS: &[&str] = &["/etc/fstab", "/etc/crypttab"];
 /// Config files matching `MERGE_HOSTILE_PATHS` fight bootc's /etc 3-way
 /// merge and must not be included in a Containerfile.
 pub fn normalize_merge_hostile_configs(snapshot: &mut InspectionSnapshot) {
-    // Lock ALL fstab entries — host state, not image-portable
+    // Every fstab entry is host state, never image-portable: it offers no
+    // decision.
     if let Some(ref mut storage) = snapshot.storage {
         for entry in &mut storage.fstab_entries {
-            entry.disposition = FindingKind::excluded();
-            entry.locked = true;
-            entry.attention_reason = Some("host state — not image-portable".into());
+            entry.disposition = Disposition::informational();
         }
     }
-    // Lock /etc/crypttab (and any future merge-hostile paths) in config
-    // files. `with_include`, not `excluded()`: a lock holds the file out of
-    // the image but says nothing about its content, and rewriting a
-    // `ContentNotCaptured` advisory as an ordinary exclusion would let a
-    // later aggregate of this export count the empty content as the file's.
+    // /etc/crypttab (and any future merge-hostile path) in config files
+    // offers no decision either. No lock reason names it, and an
+    // informational row ships nothing. An informational row is kept as it
+    // is: rewriting a `ContentNotCaptured` advisory would let a later
+    // aggregate of this export count the empty content as the file's.
     if let Some(ref mut config) = snapshot.config {
         for file in &mut config.files {
-            if MERGE_HOSTILE_PATHS.contains(&file.path.as_str()) {
-                file.disposition = file.disposition.with_include(false);
-                file.locked = true;
-                file.attention_reason =
-                    Some("merge-hostile — fights bootc /etc 3-way merge".into());
+            if MERGE_HOSTILE_PATHS.contains(&file.path.as_str())
+                && !file.disposition.is_informational()
+            {
+                file.disposition = Disposition::informational();
             }
         }
     }
@@ -263,10 +232,10 @@ pub fn normalize_merge_hostile_configs(snapshot: &mut InspectionSnapshot) {
 
 /// Exclude systemd services incompatible with immutable /usr.
 ///
-/// Walks `units.state_changes` and sets `include = false`, `locked = true`
-/// on units listed in `INCOMPATIBLE_SERVICES`. Also locks any drop-ins
-/// belonging to those units and removes their enabled entries from
-/// `units.inventory`.
+/// Walks `units.state_changes` and locks the units listed in
+/// `INCOMPATIBLE_SERVICES` as `incompatible_service`. Also locks any
+/// drop-ins belonging to those units and removes their enabled entries
+/// from `units.inventory`.
 pub fn normalize_incompatible_services(snapshot: &mut InspectionSnapshot) {
     let services = match snapshot.units.as_mut() {
         Some(s) => s,
@@ -278,18 +247,18 @@ pub fn normalize_incompatible_services(snapshot: &mut InspectionSnapshot) {
     // Lock incompatible services
     for sc in &mut services.state_changes {
         if incompatible_units.contains(&sc.unit().name().as_str()) {
-            sc.disposition = FindingKind::excluded();
-            sc.locked = true;
-            sc.attention_reason = Some("service-image-mode-incompatible".to_string());
+            sc.disposition = Disposition::Locked {
+                reason: LockReason::IncompatibleService,
+            };
         }
     }
 
     // Lock drop-ins owned by incompatible services
     for di in &mut services.drop_ins {
         if incompatible_units.contains(&di.unit.as_str()) {
-            di.disposition = FindingKind::excluded();
-            di.locked = true;
-            di.attention_reason = Some("parent service image-mode incompatible".to_string());
+            di.disposition = Disposition::Locked {
+                reason: LockReason::IncompatibleService,
+            };
         }
     }
 
@@ -310,7 +279,7 @@ pub fn normalize_inspectah_repo_files(snapshot: &mut InspectionSnapshot) {
     };
     for rf in &mut rpm.repo_files {
         if is_inspectah_repo_file(&rf.path) {
-            rf.disposition = FindingKind::excluded();
+            rf.disposition = FindingKind::excluded().into();
         }
     }
 }
@@ -334,11 +303,11 @@ pub fn normalize_language_env_defaults(snapshot: &mut InspectionSnapshot) {
                 // Leave include: true (default from serde)
             }
             "medium" | "low" => {
-                item.disposition = FindingKind::excluded();
+                item.disposition = FindingKind::excluded().into();
             }
             _ => {
                 // Unknown/empty confidence — treat as low
-                item.disposition = FindingKind::excluded();
+                item.disposition = FindingKind::excluded().into();
             }
         }
     }
@@ -378,12 +347,17 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
             break;
         }
 
-        // Exclude inspectah's own COPR repo definition — the migration
-        // tool should never carry its own repo into the target image.
-        // `with_include` keeps an advisory, as the merge-hostile lock does.
+        // Lock inspectah's own COPR repo definition: the migration tool
+        // should never carry its own repo into the target image. A row
+        // that already offers no decision is kept as it is, so a capture
+        // failure stays one and a later aggregate of this export never
+        // counts its empty content as the file's.
         if is_inspectah_repo_file(&config.files[i].path) {
-            config.files[i].disposition = config.files[i].disposition.with_include(false);
-            config.files[i].locked = true;
+            if config.files[i].disposition.is_decided() {
+                config.files[i].disposition = Disposition::Locked {
+                    reason: LockReason::InspectahOwnRepo,
+                };
+            }
             continue;
         }
 
@@ -392,7 +366,9 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
         // apply to actionable findings only — assigning one here erases the
         // advisory before any surface can render it, and turns a
         // modernization note into a file the export copies into the image.
-        if !matches!(config.files[i].disposition, FindingKind::Actionable { .. }) {
+        if !matches!(config.files[i].disposition, Disposition::Decided { .. })
+            || config.files[i].disposition.is_machine_state()
+        {
             continue;
         }
 
@@ -400,17 +376,18 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
         match bucket {
             TriageBucket::Baseline => {
                 // Baseline: NOT copied — package manager handles these
-                config.files[i].disposition = FindingKind::excluded();
+                config.files[i].disposition = FindingKind::excluded().into();
             }
             TriageBucket::Site => {
                 config.files[i].disposition = FindingKind::from_bool(!matches!(
                     config.files[i].kind,
                     inspectah_core::types::config::ConfigFileKind::Orphaned
-                ));
+                ))
+                .into();
             }
             TriageBucket::Investigate => {
                 // Investigate: user-customized, include
-                config.files[i].disposition = FindingKind::included();
+                config.files[i].disposition = FindingKind::included().into();
             }
         }
 
@@ -419,7 +396,7 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
         if let Some(ref agg) = config.files[i].aggregate
             && agg.count < agg.total
         {
-            config.files[i].disposition = FindingKind::excluded();
+            config.files[i].disposition = FindingKind::excluded().into();
         }
     }
 }
@@ -489,7 +466,7 @@ mod tests {
                 Some(PresetDefault::Disable),
             )
             .unwrap();
-            change.disposition = FindingKind::from_bool(include);
+            change.disposition = FindingKind::from_bool(include).into();
             change
         }
     }
@@ -511,7 +488,8 @@ mod tests {
                     path: "/etc/init.d/legacy-app".into(),
                     kind: ConfigFileKind::Unowned,
                     category: ConfigCategory::Other,
-                    disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE),
+                    disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE)
+                        .into(),
                     ..Default::default()
                 }],
             }),
@@ -524,7 +502,10 @@ mod tests {
         let entry = &snap.config.as_ref().unwrap().files[0];
         assert_eq!(
             entry.disposition,
-            FindingKind::advisory(AdvisoryType::Modernization, RATIONALE),
+            Disposition::from(FindingKind::advisory(
+                AdvisoryType::Modernization,
+                RATIONALE
+            )),
             "tier-based include defaults must not overwrite an advisory disposition"
         );
     }
@@ -590,7 +571,7 @@ mod tests {
         // A runtime updater is not locked here: the collector excludes it by
         // default, and the operator can include it (§ 10.4).
         assert!(services.state_changes[3].disposition.is_included()); // packagekit-offline-update.service
-        assert!(!services.state_changes[3].locked);
+        assert!(!services.state_changes[3].disposition.is_locked());
         assert!(services.state_changes[4].disposition.is_included()); // httpd.service
         assert!(services.state_changes[5].disposition.is_included()); // sshd.service
 
@@ -629,11 +610,11 @@ mod tests {
         let mut snap = snap_with_services(vec![sc("dnf-makecache.service", true)], vec![]);
         normalize_incompatible_services(&mut snap);
         let svc = &snap.units.as_ref().unwrap().state_changes[0];
-        assert!(!svc.disposition.is_included());
-        assert!(svc.locked);
         assert_eq!(
-            svc.attention_reason.as_deref(),
-            Some("service-image-mode-incompatible")
+            svc.disposition,
+            Disposition::Locked {
+                reason: LockReason::IncompatibleService
+            }
         );
     }
 
@@ -646,7 +627,7 @@ mod tests {
                 drop_ins: vec![SystemdDropIn {
                     unit: "dnf-makecache.service".into(),
                     path: "/etc/systemd/system/dnf-makecache.service.d/override.conf".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -657,13 +638,13 @@ mod tests {
         let services = snap.units.as_ref().unwrap();
         // Service itself locked
         assert!(!services.state_changes[0].disposition.is_included());
-        assert!(services.state_changes[0].locked);
+        assert!(services.state_changes[0].disposition.is_locked());
         // Drop-in also locked
-        assert!(!services.drop_ins[0].disposition.is_included());
-        assert!(services.drop_ins[0].locked);
         assert_eq!(
-            services.drop_ins[0].attention_reason.as_deref(),
-            Some("parent service image-mode incompatible")
+            services.drop_ins[0].disposition,
+            Disposition::Locked {
+                reason: LockReason::IncompatibleService
+            }
         );
     }
 
@@ -676,7 +657,7 @@ mod tests {
                 drop_ins: vec![SystemdDropIn {
                     unit: "httpd.service".into(),
                     path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -686,8 +667,7 @@ mod tests {
         normalize_incompatible_services(&mut snap);
         let services = snap.units.as_ref().unwrap();
         assert!(services.drop_ins[0].disposition.is_included());
-        assert!(!services.drop_ins[0].locked);
-        assert!(services.drop_ins[0].attention_reason.is_none());
+        assert!(!services.drop_ins[0].disposition.is_locked());
     }
 
     #[test]
@@ -754,8 +734,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -763,8 +742,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -772,8 +750,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -845,8 +822,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -854,8 +830,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -863,8 +838,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -942,55 +916,50 @@ mod tests {
     }
 
     #[test]
-    fn merge_hostile_fstab_locked() {
+    fn merge_hostile_fstab_is_informational() {
         use inspectah_core::types::storage::FstabEntry;
         let mut snap = snap_with_fstab(vec![FstabEntry {
             device: "/dev/sda1".into(),
             mount_point: "/boot".into(),
             fstype: "xfs".into(),
             options: "defaults".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }]);
         normalize_merge_hostile_configs(&mut snap);
         let entry = &snap.storage.as_ref().unwrap().fstab_entries[0];
-        assert!(!entry.disposition.is_included());
-        assert!(entry.locked);
-        assert!(entry.attention_reason.is_some());
+        assert_eq!(entry.disposition, Disposition::informational());
     }
 
     #[test]
-    fn merge_hostile_crypttab_locked() {
+    fn merge_hostile_crypttab_is_informational() {
         use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
         let mut snap = snap_with_configs(vec![ConfigFileEntry {
             path: "/etc/crypttab".into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }]);
         normalize_merge_hostile_configs(&mut snap);
         let file = &snap.config.as_ref().unwrap().files[0];
-        assert!(!file.disposition.is_included());
-        assert!(file.locked);
-        assert!(file.attention_reason.is_some());
+        assert_eq!(file.disposition, Disposition::informational());
     }
 
-    /// A lock holds a file out of the image; it says nothing about the
-    /// file's content. Each config lock keeps a disposition that is not
-    /// actionable, so a capture failure stays one and nothing downstream
-    /// reads the empty content as the file's. The lock and its reason are
-    /// set beside it.
+    /// A merge-hostile config row or inspectah's own COPR repo file that is
+    /// already informational keeps its disposition, so a capture failure
+    /// stays one and nothing downstream reads the empty content as the
+    /// file's. A decided COPR row is locked as `inspectah_own_repo`.
     #[test]
-    fn config_locks_keep_a_non_actionable_disposition() {
+    fn config_locks_and_merge_hostile_rows() {
         use crate::classify::classify_configs;
         use inspectah_core::types::AdvisoryType;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
 
         let copr = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
-        let dispositions = [
-            FindingKind::advisory(AdvisoryType::ContentNotCaptured, "permission denied"),
-            FindingKind::advisory(AdvisoryType::Modernization, "port it"),
-            FindingKind::inventory(),
+        let dispositions: [Disposition; 3] = [
+            FindingKind::advisory(AdvisoryType::ContentNotCaptured, "permission denied").into(),
+            FindingKind::advisory(AdvisoryType::Modernization, "port it").into(),
+            FindingKind::inventory().into(),
         ];
         for disposition in dispositions {
             let mut snap = snap_with_configs(vec![
@@ -1014,13 +983,26 @@ mod tests {
             let files = &snap.config.as_ref().unwrap().files;
             for file in files {
                 assert_eq!(file.disposition, disposition, "{}", file.path);
-                assert!(file.locked, "{} is locked", file.path);
             }
-            assert!(
-                files[0].attention_reason.is_some(),
-                "the merge-hostile lock gives its reason"
-            );
         }
+
+        let copr_row = |disposition: Disposition| {
+            let mut snap = snap_with_configs(vec![ConfigFileEntry {
+                path: copr.into(),
+                kind: ConfigFileKind::Unowned,
+                disposition,
+                ..Default::default()
+            }]);
+            let configs = classify_configs(&snap);
+            normalize_config_defaults(&mut snap, &configs);
+            snap.config.unwrap().files[0].disposition.clone()
+        };
+        assert_eq!(
+            copr_row(Disposition::included()),
+            Disposition::Locked {
+                reason: LockReason::InspectahOwnRepo
+            }
+        );
     }
 
     #[test]
@@ -1029,14 +1011,13 @@ mod tests {
         let mut snap = snap_with_configs(vec![ConfigFileEntry {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }]);
         normalize_merge_hostile_configs(&mut snap);
         let file = &snap.config.as_ref().unwrap().files[0];
         assert!(file.disposition.is_included());
-        assert!(!file.locked);
-        assert!(file.attention_reason.is_none());
+        assert!(!file.disposition.is_locked());
     }
 
     #[test]
@@ -1060,7 +1041,7 @@ mod tests {
                 fstab_entries: vec![FstabEntry {
                     device: "/dev/sda1".into(),
                     mount_point: "/boot".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1071,13 +1052,13 @@ mod tests {
                     ConfigFileEntry {
                         path: "/etc/crypttab".into(),
                         kind: ConfigFileKind::Unowned,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     ConfigFileEntry {
                         path: "/etc/httpd/conf/httpd.conf".into(),
                         kind: ConfigFileKind::RpmOwnedModified,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -1086,20 +1067,18 @@ mod tests {
         };
         normalize_merge_hostile_configs(&mut snap);
 
-        // fstab locked
+        // fstab offers no decision
         let fstab = &snap.storage.as_ref().unwrap().fstab_entries[0];
-        assert!(!fstab.disposition.is_included());
-        assert!(fstab.locked);
+        assert_eq!(fstab.disposition, Disposition::informational());
 
-        // crypttab locked
+        // nor does crypttab
         let crypttab = &snap.config.as_ref().unwrap().files[0];
-        assert!(!crypttab.disposition.is_included());
-        assert!(crypttab.locked);
+        assert_eq!(crypttab.disposition, Disposition::informational());
 
         // httpd.conf untouched
         let httpd = &snap.config.as_ref().unwrap().files[1];
         assert!(httpd.disposition.is_included());
-        assert!(!httpd.locked);
+        assert!(!httpd.disposition.is_locked());
     }
 
     #[test]
@@ -1146,7 +1125,7 @@ mod tests {
         inspectah_core::types::nonrpm::NonRpmItem {
             method: method.to_string(),
             confidence: confidence.to_string(),
-            disposition: FindingKind::from_bool(include),
+            disposition: FindingKind::from_bool(include).into(),
             ..Default::default()
         }
     }
@@ -1263,8 +1242,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         repoless_annotation: String::new(),
                         ..Default::default()
                     },
@@ -1273,8 +1251,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: String::new(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         repoless_cached: true,
                         repoless_annotation: "Empty source_repo — cached RPM bundled (pre-excluded, no GPG verification)".into(),
                         ..Default::default()
@@ -1284,8 +1261,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "disabled-repo".into(),
-                        disposition: FindingKind::included(),
-                        locked: false,
+                        disposition: FindingKind::included().into(),
                         repoless_annotation: "Disabled/removed source_repo — manual resolution needed".into(),
                         ..Default::default()
                     },

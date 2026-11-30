@@ -4,6 +4,7 @@
 use inspectah_core::defaults::reasons::{
     DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
 };
+use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::{ReportAdvisory, ReportAdvisoryType};
 use inspectah_core::types::finding::{Bucket, Disposition, bucket};
 use inspectah_core::types::machine_state::CarriableMember;
@@ -461,4 +462,145 @@ fn carry_advisory_wire_form() {
     );
     let unknown_field = r#"{"key":"minority_winner","winner_hosts":1,"total":3,"extra":0}"#;
     assert!(serde_json::from_str::<CarryAdvisory>(unknown_field).is_err());
+}
+
+/// A snapshot holding `row` as its one package, at the current version.
+fn snapshot_with_package(row: serde_json::Value) -> String {
+    serde_json::json!({
+        "schema_version": inspectah_core::snapshot::SCHEMA_VERSION,
+        "rpm": {"packages_added": [row]},
+    })
+    .to_string()
+}
+
+/// § 3.2 rule 8 through the loader: a locked row that says `include` is
+/// refused, not read as locked.
+#[test]
+fn locked_with_include_is_refused() {
+    let json = snapshot_with_package(serde_json::json!({
+        "name": "grub2-tools", "arch": "x86_64",
+        "disposition": {"kind": "locked", "include": true,
+                        "reason": {"kind": "installer_platform"}},
+    }));
+    assert!(InspectionSnapshot::load(&json).is_err());
+}
+
+/// § 3.2 rule 8 through the loader: a decided row with an advisory is
+/// refused.
+#[test]
+fn decided_with_advisory_is_refused() {
+    let json = snapshot_with_package(serde_json::json!({
+        "name": "httpd", "arch": "x86_64",
+        "disposition": {"kind": "decided", "include": true, "edited": false,
+                        "advisory": {"advisory_type": "modernization", "rationale": "r"}},
+    }));
+    assert!(InspectionSnapshot::load(&json).is_err());
+}
+
+/// § 3.2 rule 9: a row whose `disposition` is absent takes its field's
+/// named default, with no reason and no edit.
+#[test]
+fn absent_disposition_takes_field_default() {
+    let json = absent_dispositions_snapshot();
+    let snap = InspectionSnapshot::load(&json).expect("the snapshot loads");
+    assert_absent_dispositions_defaulted(&snap);
+}
+
+/// The payload `absent_disposition_takes_field_default` loads; refine's copy
+/// of the test holds the same one.
+fn absent_dispositions_snapshot() -> String {
+    serde_json::json!({
+        "schema_version": inspectah_core::snapshot::SCHEMA_VERSION,
+        "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64"}]},
+        "config": {"files": [{"path": "/etc/app.conf", "kind": "unowned", "category": "other", "content": "x\n"}]},
+        "network": {"connections": [{"path": "/etc/NetworkManager/system-connections/eth0.nmconnection",
+                                     "name": "eth0"}]},
+        "kernel_boot": {"tuned_active": "my-profile"},
+    })
+    .to_string()
+}
+
+/// What `absent_dispositions_snapshot` must load as.
+fn assert_absent_dispositions_defaulted(snap: &InspectionSnapshot) {
+    let rpm = snap.rpm.as_ref().expect("rpm");
+    assert_eq!(rpm.packages_added[0].disposition, Disposition::included());
+    let config = snap.config.as_ref().expect("config");
+    assert_eq!(config.files[0].disposition, Disposition::included());
+    let network = snap.network.as_ref().expect("network");
+    assert_eq!(
+        network.connections[0].disposition,
+        Disposition::Informational { advisory: None }
+    );
+    let kb = snap.kernel_boot.as_ref().expect("kernel_boot");
+    assert_eq!(kb.tuned_disposition, Disposition::excluded());
+    for d in [
+        &rpm.packages_added[0].disposition,
+        &config.files[0].disposition,
+        &kb.tuned_disposition,
+    ] {
+        assert!(
+            matches!(
+                d,
+                Disposition::Decided {
+                    reason: None,
+                    edited: false,
+                    ..
+                }
+            ),
+            "{d:?}"
+        );
+    }
+}
+
+/// `kernel_boot.grub_defaults` is gone: a snapshot that still holds it is
+/// refused as an unknown field, not read with the text dropped.
+#[test]
+fn grub_defaults_is_gone() {
+    let json = serde_json::json!({
+        "schema_version": inspectah_core::snapshot::SCHEMA_VERSION,
+        "kernel_boot": {"cmdline": "quiet", "grub_defaults": "GRUB_TIMEOUT=5"},
+    })
+    .to_string();
+    let err = InspectionSnapshot::load(&json).expect_err("the field is refused");
+    assert!(err.to_string().contains("grub_defaults"), "{err}");
+}
+
+/// The internal conversion constructors use until they are rewritten: one
+/// case per `FindingKind` variant. Deleted with the conversion.
+#[test]
+fn finding_kind_conversion_table() {
+    use inspectah_core::types::FindingKind;
+    let cases = [
+        (FindingKind::included(), Disposition::included()),
+        (FindingKind::excluded(), Disposition::excluded()),
+        (
+            FindingKind::advisory(ReportAdvisoryType::Modernization, "r"),
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory {
+                    advisory_type: ReportAdvisoryType::Modernization,
+                    rationale: "r".into(),
+                }),
+            },
+        ),
+        (
+            FindingKind::inventory(),
+            Disposition::Informational { advisory: None },
+        ),
+        (
+            FindingKind::MachineState {
+                member: CarriableMember::Hostname,
+                include: true,
+            },
+            Disposition::Decided {
+                include: true,
+                reason: Some(DefaultReason::MachineState {
+                    member: CarriableMember::Hostname,
+                }),
+                edited: false,
+            },
+        ),
+    ];
+    for (kind, want) in cases {
+        assert_eq!(Disposition::from(kind.clone()), want, "{kind:?}");
+    }
 }

@@ -1,5 +1,5 @@
 use inspectah_core::types::symlink_allowlist::{crosses_tree_boundary, is_allowlisted};
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, FindingKind, ReportAdvisory};
 pub(crate) mod admit;
 mod audit_rules;
 pub mod classify;
@@ -277,7 +277,8 @@ impl Inspector for ConfigInspector {
                                     FindingKind::advisory(
                                         AdvisoryType::CrossTreeSymlink,
                                         "Broken cross-tree symlink",
-                                    ),
+                                    )
+                                    .into(),
                                 );
                                 continue;
                             }
@@ -296,7 +297,8 @@ impl Inspector for ConfigInspector {
                                         FindingKind::advisory(
                                             AdvisoryType::CrossTreeSymlink,
                                             rationale,
-                                        ),
+                                        )
+                                        .into(),
                                     );
                                     continue;
                                 }
@@ -312,7 +314,8 @@ impl Inspector for ConfigInspector {
                             FindingKind::advisory(
                                 AdvisoryType::CrossTreeSymlink,
                                 LINK_LEAVES_ETC_RATIONALE,
-                            ),
+                            )
+                            .into(),
                         ),
                         // The target is collected, or excluded, under its
                         // own path.
@@ -824,7 +827,7 @@ fn authselect_edit_advisories(
         return;
     }
     let advisory =
-        || FindingKind::advisory(AdvisoryType::Modernization, AUTHSELECT_EDITED_RATIONALE);
+        || FindingKind::advisory(AdvisoryType::Modernization, AUTHSELECT_EDITED_RATIONALE).into();
     for path in edited {
         if collector.is_withheld(&path) {
             continue;
@@ -1077,22 +1080,29 @@ pub(super) fn read_config_content(
 /// The type is what tells every later stage that the entry has no content:
 /// the fleet merge keeps it out of the content variants on that basis.
 /// Any other disposition is replaced by the modernization advisory.
-fn with_modernization(existing: &FindingKind, modernization: FindingKind) -> FindingKind {
+fn with_modernization(existing: &Disposition, modernization: Disposition) -> Disposition {
     match (existing, &modernization) {
         // The class decides a member; modernization never replaces it.
-        (FindingKind::MachineState { .. }, _) => existing.clone(),
+        (class, _) if class.is_machine_state() => existing.clone(),
         (
-            FindingKind::Advisory {
-                advisory_type: AdvisoryType::ContentNotCaptured,
-                rationale: failure,
+            Disposition::Informational {
+                advisory:
+                    Some(ReportAdvisory {
+                        advisory_type: AdvisoryType::ContentNotCaptured,
+                        rationale: failure,
+                    }),
             },
-            FindingKind::Advisory {
-                rationale: advice, ..
+            Disposition::Informational {
+                advisory:
+                    Some(ReportAdvisory {
+                        rationale: advice, ..
+                    }),
             },
         ) => FindingKind::advisory(
             AdvisoryType::ContentNotCaptured,
             format!("{failure} Modernization: {advice}"),
-        ),
+        )
+        .into(),
         _ => modernization,
     }
 }
@@ -1698,11 +1708,12 @@ mod tests {
     /// disposition.
     #[test]
     fn modernization_does_not_replace_the_class() {
-        let class = FindingKind::MachineState {
+        let class: Disposition = FindingKind::MachineState {
             member: inspectah_core::types::machine_state::CarriableMember::Hostname,
             include: false,
-        };
-        let advice = FindingKind::advisory(AdvisoryType::Modernization, "use x instead");
+        }
+        .into();
+        let advice = FindingKind::advisory(AdvisoryType::Modernization, "use x instead").into();
         assert_eq!(with_modernization(&class, advice), class);
     }
 
@@ -2542,9 +2553,12 @@ mod tests {
                 "cross-tree symlink should be advisory"
             );
             match &entry.disposition {
-                FindingKind::Advisory {
-                    advisory_type,
-                    rationale,
+                Disposition::Informational {
+                    advisory:
+                        Some(ReportAdvisory {
+                            advisory_type,
+                            rationale,
+                        }),
                 } => {
                     assert_eq!(*advisory_type, AdvisoryType::CrossTreeSymlink);
                     assert!(
@@ -2640,7 +2654,9 @@ mod tests {
                 "broken symlink should be advisory"
             );
             match &entry.disposition {
-                FindingKind::Advisory { rationale, .. } => {
+                Disposition::Informational {
+                    advisory: Some(ReportAdvisory { rationale, .. }),
+                } => {
                     assert!(
                         rationale.contains("Broken"),
                         "rationale should mention broken, got: {rationale}"

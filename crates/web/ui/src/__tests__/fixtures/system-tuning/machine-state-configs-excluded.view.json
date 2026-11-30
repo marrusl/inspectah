@@ -8,8 +8,9 @@
         "content": "vm.swappiness = 10\n",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": true,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "unowned",
         "package": null,
@@ -186,8 +187,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "bash",

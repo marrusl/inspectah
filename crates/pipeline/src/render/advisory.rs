@@ -9,7 +9,7 @@
 //! renderer presents them as advisories rather than losing them.
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 
 /// A config-borne advisory finding, borrowed from the snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,9 +37,12 @@ pub fn config_advisories(snap: &InspectionSnapshot) -> Vec<ConfigAdvisory<'_>> {
         .files
         .iter()
         .filter_map(|f| match &f.disposition {
-            FindingKind::Advisory {
-                advisory_type,
-                rationale,
+            Disposition::Informational {
+                advisory:
+                    Some(ReportAdvisory {
+                        advisory_type,
+                        rationale,
+                    }),
             } => Some(ConfigAdvisory {
                 path: &f.path,
                 advisory_type,
@@ -65,6 +68,7 @@ pub fn advisory_type_str(advisory_type: &AdvisoryType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use inspectah_core::types::FindingKind;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 
     fn snap_with_configs(files: Vec<ConfigFileEntry>) -> InspectionSnapshot {
@@ -84,7 +88,8 @@ mod tests {
                 disposition: FindingKind::advisory(
                     AdvisoryType::Modernization,
                     "sysvinit script — port to a systemd unit",
-                ),
+                )
+                .into(),
                 ..Default::default()
             },
             ConfigFileEntry {
@@ -92,22 +97,23 @@ mod tests {
                 disposition: FindingKind::advisory(
                     AdvisoryType::CrossTreeSymlink,
                     "symlink crosses into /usr",
-                ),
+                )
+                .into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/motd".into(),
-                disposition: FindingKind::excluded(),
+                disposition: FindingKind::excluded().into(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/hosts".into(),
-                disposition: FindingKind::inventory(),
+                disposition: FindingKind::inventory().into(),
                 ..Default::default()
             },
         ]);

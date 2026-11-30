@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use inspectah_core::defaults::reasons::LockReason;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChange;
 use inspectah_core::types::users::UserGroupDecision;
@@ -172,13 +174,13 @@ fn generated_timer_views(snap: &InspectionSnapshot) -> Vec<GeneratedTimerView> {
     {
         if let Some(view) = views.iter_mut().find(|v| v.name == unit.name) {
             view.include |= unit.disposition.is_included();
-            view.locked |= unit.locked;
+            view.locked |= unit.disposition.is_locked();
             continue;
         }
         views.push(GeneratedTimerView {
             name: unit.name.clone(),
             include: unit.disposition.is_included(),
-            locked: unit.locked,
+            locked: unit.disposition.is_locked(),
         });
     }
     views
@@ -210,7 +212,7 @@ fn default_target_view(snap: &InspectionSnapshot, plan: &UnitPlan) -> Option<Def
     Some(DefaultTargetView {
         target: target.target.name().as_unit_name().clone(),
         include: target.disposition.is_included(),
-        locked: target.locked,
+        locked: target.disposition.is_locked(),
         declined: plan
             .default_target_declined
             .as_ref()
@@ -302,12 +304,13 @@ fn unit_state_views(
                 required_config: entry.required_config.clone(),
                 data_paths: entry.data_paths.clone(),
                 include: entry.disposition.is_included(),
-                locked: entry.locked,
+                locked: entry.disposition.is_locked(),
                 triage,
                 attention_reason: {
                     let sentences: Vec<&str> = entry
                         .attention_reason
                         .as_deref()
+                        .or(unit_lock_slug(&entry.disposition))
                         .into_iter()
                         .chain(notes.get(name).into_iter().flatten().copied())
                         .collect();
@@ -319,6 +322,18 @@ fn unit_state_views(
             }
         })
         .collect()
+}
+
+/// The slug the web UI labels a locked unit state row with, read from the
+/// row's lock reason. A key the UI maps to its words, never a sentence.
+pub fn unit_lock_slug(disposition: &Disposition) -> Option<&'static str> {
+    matches!(
+        disposition,
+        Disposition::Locked {
+            reason: LockReason::IncompatibleService
+        }
+    )
+    .then_some("service-image-mode-incompatible")
 }
 
 /// The stager's withheld and refused offers, keyed as a row finds its own:
@@ -731,7 +746,7 @@ mod tests {
                     PackageEntry {
                         name: "grub2-tools".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         source_repo: "anaconda".into(),
                         ..Default::default()
                     },
@@ -739,7 +754,7 @@ mod tests {
                     PackageEntry {
                         name: "cronie".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         source_repo: "anaconda".into(),
                         ..Default::default()
                     },
@@ -803,14 +818,14 @@ mod tests {
                 packages_added: vec![PackageEntry {
                     name: "some-pkg".into(),
                     arch: "x86_64".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     source_repo: "EPEL_10_Everything_x86_64".into(),
                     ..Default::default()
                 }],
                 repo_files: vec![RepoFile {
                     path: "/etc/yum.repos.d/epel.repo".into(),
                     content: "[EPEL_10_Everything_x86_64]\nname=EPEL\nbaseurl=http://example.invalid/epel10\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()

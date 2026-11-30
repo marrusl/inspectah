@@ -1233,7 +1233,7 @@ mod tests {
                         release: "1.el9".into(),
                         arch: "x86_64".into(),
                         state: PackageState::Added,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     })
                     .collect(),
@@ -1269,7 +1269,7 @@ mod tests {
                 .to_string(),
             method: METHOD_PYTHON_VENV.into(),
             confidence: confidence.into(),
-            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE),
+            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE).into(),
             packages: packages
                 .iter()
                 .map(|(n, v)| LanguagePackage {
@@ -1300,7 +1300,7 @@ mod tests {
                 .to_string(),
             method: METHOD_NPM_LOCKFILE.into(),
             confidence: confidence.into(),
-            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE),
+            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE).into(),
             manifest_files,
             ..Default::default()
         }
@@ -1322,7 +1322,7 @@ mod tests {
                 .to_string(),
             method: METHOD_GEM_LOCKFILE.into(),
             confidence: confidence.into(),
-            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE),
+            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE).into(),
             manifest_files,
             ..Default::default()
         }
@@ -1365,7 +1365,7 @@ mod tests {
             name: "webapp".into(),
             method: METHOD_NPM_LOCKFILE.into(),
             confidence: HIGH_CONFIDENCE.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             manifest_files,
             ..Default::default()
         };
@@ -1560,7 +1560,7 @@ mod tests {
             false,
             vec![("flask", "2.3.3")],
         );
-        item.disposition = FindingKind::excluded();
+        item.disposition = FindingKind::excluded().into();
 
         let snap = test_snap(vec![item], &["python3"]);
         let lines = language_package_lines(&snap);
@@ -1587,7 +1587,7 @@ mod tests {
             name: "venv".into(),
             method: METHOD_PYTHON_VENV.into(),
             confidence: "low".into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             ..Default::default()
         };
         let snap = test_snap(vec![item], &["python3"]);
@@ -1619,7 +1619,7 @@ mod tests {
                 name: "myapp".into(),
                 method: "binary".into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             &[],
@@ -1638,7 +1638,7 @@ mod tests {
             name: "system-pip".into(),
             method: METHOD_PIP_DIST_INFO.into(),
             confidence: MEDIUM_CONFIDENCE.into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             packages: vec![
                 LanguagePackage {
                     name: "flask".into(),
@@ -1704,7 +1704,7 @@ mod tests {
             true,
             vec![("flask", "2.3.3")],
         );
-        item.disposition = FindingKind::excluded();
+        item.disposition = FindingKind::excluded().into();
 
         let snap = test_snap(vec![item], &["python3"]);
         let lines = language_package_lines(&snap);
@@ -1803,7 +1803,7 @@ mod tests {
     #[test]
     fn high_confidence_excluded_npm_renders_commented_out() {
         let mut item = npm_item("/opt/webapp", HIGH_CONFIDENCE);
-        item.disposition = FindingKind::excluded();
+        item.disposition = FindingKind::excluded().into();
 
         let snap = test_snap(vec![item], &["nodejs"]);
         let lines = language_package_lines(&snap);
@@ -1951,7 +1951,7 @@ mod tests {
             name: "npm-global".into(),
             method: METHOD_NPM_GLOBAL.into(),
             confidence: confidence.into(),
-            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE),
+            disposition: FindingKind::from_bool(confidence == HIGH_CONFIDENCE).into(),
             packages: packages
                 .iter()
                 .map(|(n, v, pinned)| LanguagePackage {
@@ -2059,7 +2059,7 @@ mod tests {
             HIGH_CONFIDENCE,
             vec![("pm2", "5.3.0", false)],
         );
-        item.disposition = FindingKind::excluded();
+        item.disposition = FindingKind::excluded().into();
 
         let snap = test_snap(vec![item], &["nodejs"]);
         let lines = language_package_lines(&snap);
@@ -2107,7 +2107,7 @@ mod tests {
             name: "system-pip".into(),
             method: METHOD_PIP_DIST_INFO.into(),
             confidence: MEDIUM_CONFIDENCE.into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             packages: vec![
                 LanguagePackage {
                     name: "flask".into(),
@@ -2375,7 +2375,7 @@ mod tests {
                     name: "venv".into(),
                     method: METHOD_PYTHON_VENV.into(),
                     confidence: HIGH_CONFIDENCE.into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     manifest_files,
                     ..Default::default()
                 }],
@@ -2423,7 +2423,7 @@ mod tests {
                 confidence,
                 vec![("pm2", "5.3.0", false), ("--prefix=/x", "1.0.0", false)],
             );
-            item.disposition = FindingKind::included();
+            item.disposition = FindingKind::included().into();
             let snap = test_snap(vec![item], &["nodejs"]);
             let output = language_package_lines(&snap).join("\n");
             assert!(
@@ -2778,7 +2778,7 @@ mod tests {
             name: "system-pip".into(),
             method: METHOD_PIP_DIST_INFO.into(),
             confidence: MEDIUM_CONFIDENCE.into(),
-            disposition: FindingKind::excluded(),
+            disposition: FindingKind::excluded().into(),
             packages: vec![LanguagePackage {
                 name: evil_name.clone(),
                 version: "2.3.3".into(),

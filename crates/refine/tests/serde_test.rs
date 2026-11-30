@@ -133,3 +133,103 @@ fn item_id_systemd_timer_kind_is_refused() {
     }))
     .expect("the same key under the `GeneratedTimer` kind must be accepted");
 }
+
+/// The disposition wire format through refine's loader (§ 3.2 rules 8 and
+/// 9 of the aggregate contract convergence spec). `InspectionSnapshot::load`
+/// has the same tests in core's `disposition_test`.
+mod disposition_through_load_for_refine {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::machine_state::CarriableMember;
+    use inspectah_refine::normalize::load_for_refine;
+
+    fn snapshot_with_package(row: serde_json::Value) -> String {
+        serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "rpm": {"packages_added": [row]},
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn locked_with_include_is_refused() {
+        let json = snapshot_with_package(serde_json::json!({
+            "name": "grub2-tools", "arch": "x86_64",
+            "disposition": {"kind": "locked", "include": true,
+                            "reason": {"kind": "installer_platform"}},
+        }));
+        assert!(load_for_refine(&json).is_err());
+    }
+
+    #[test]
+    fn decided_with_advisory_is_refused() {
+        let json = snapshot_with_package(serde_json::json!({
+            "name": "httpd", "arch": "x86_64",
+            "disposition": {"kind": "decided", "include": true, "edited": false,
+                            "advisory": {"advisory_type": "modernization", "rationale": "r"}},
+        }));
+        assert!(load_for_refine(&json).is_err());
+    }
+
+    /// No patch: an absent disposition takes its field's named default.
+    #[test]
+    fn absent_disposition_takes_field_default() {
+        let json = serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64"}]},
+            "config": {"files": [{"path": "/etc/app.conf", "kind": "unowned", "category": "other", "content": "x\n"}]},
+            "network": {"connections": [{"path": "/etc/NetworkManager/system-connections/eth0.nmconnection",
+                                         "name": "eth0"}]},
+            "kernel_boot": {"tuned_active": "my-profile"},
+        })
+        .to_string();
+        let snap = load_for_refine(&json).expect("the snapshot loads");
+        assert_eq!(
+            snap.rpm.as_ref().unwrap().packages_added[0].disposition,
+            Disposition::included()
+        );
+        assert_eq!(
+            snap.config.as_ref().unwrap().files[0].disposition,
+            Disposition::included()
+        );
+        assert_eq!(
+            snap.network.as_ref().unwrap().connections[0].disposition,
+            Disposition::Informational { advisory: None }
+        );
+        assert_eq!(
+            snap.kernel_boot.as_ref().unwrap().tuned_disposition,
+            Disposition::excluded()
+        );
+    }
+
+    /// An included machine-state row keeps its member and passes rule 2
+    /// when refine loads it.
+    #[test]
+    fn included_machine_state_row_round_trips_with_member() {
+        let disposition = Disposition::decided(
+            false,
+            Some(DefaultReason::MachineState {
+                member: CarriableMember::IscsiInitiatorName,
+            }),
+        )
+        .with_edit(true);
+        let snap = InspectionSnapshot {
+            schema_version: SCHEMA_VERSION,
+            config: Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![ConfigFileEntry {
+                    path: "/etc/iscsi/initiatorname.iscsi".into(),
+                    content: "InitiatorName=iqn.1994-05.com.redhat:host\n".into(),
+                    disposition: disposition.clone(),
+                    ..Default::default()
+                }],
+            }),
+            ..Default::default()
+        };
+        let json = snap.to_validated_json().expect("rule 2 passes at write");
+        let loaded = load_for_refine(&json).expect("rule 2 passes at load");
+        assert_eq!(loaded.config.unwrap().files[0].disposition, disposition);
+    }
+}

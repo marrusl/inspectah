@@ -29,7 +29,7 @@ fn advisory_snapshot() -> InspectionSnapshot {
         files: vec![ConfigFileEntry {
             path: ADVISORY_PATH.into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE),
+            disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE).into(),
             ..Default::default()
         }],
     });
@@ -133,14 +133,17 @@ fn resumed_stale_toggle_does_not_downgrade_a_config_advisory() {
         .expect("the advisory entry reaches the client");
 
     assert_eq!(
-        entry["entry"]["disposition"]["kind"], "advisory",
+        entry["entry"]["disposition"]["kind"], "informational",
         "a replayed stale toggle must not turn a modernization finding into a \
          file the user chose to include: {}",
         entry["entry"]["disposition"]
     );
     assert_eq!(
-        entry["entry"]["disposition"]["advisory_type"],
+        entry["entry"]["disposition"]["advisory"]["advisory_type"],
         "modernization"
     );
-    assert_eq!(entry["entry"]["disposition"]["rationale"], RATIONALE);
+    assert_eq!(
+        entry["entry"]["disposition"]["advisory"]["rationale"],
+        RATIONALE
+    );
 }

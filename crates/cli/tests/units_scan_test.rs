@@ -14,12 +14,12 @@ use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::units::{
     AdminStorageFragment, CarriedUnit, InstallUnknown, LinkRelation, ManualLink, ManualLinkCause,
     MountUnitFinding, PresetDefault, UnitFragment, UnitName, UnitState,
 };
+use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::safety::shell_word;
 use inspectah_refine::session::RefineSession;
@@ -403,7 +403,7 @@ fn a_service_owned_config_entry_is_inventory_shadowed_by_services() {
             "{path} is carried by units.drop_ins, got {entry}"
         );
         assert_eq!(
-            entry["disposition"]["kind"], "inventory",
+            entry["disposition"]["kind"], "informational",
             "a shadowed entry is inventory, got {entry}"
         );
     }
@@ -414,7 +414,7 @@ fn a_service_owned_config_entry_is_inventory_shadowed_by_services() {
         "a file no other section owns is not shadowed, got {plain}"
     );
     assert_eq!(
-        plain["disposition"]["kind"], "actionable",
+        plain["disposition"]["kind"], "decided",
         "an unshadowed entry stays actionable, got {plain}"
     );
 }
@@ -440,7 +440,7 @@ fn the_view_response_names_the_owner_of_a_shadowed_config_row() {
         row["entry"]["shadowed_by"], "units",
         "the config row must name its owner, got {row}"
     );
-    assert_eq!(row["entry"]["disposition"]["kind"], "inventory");
+    assert_eq!(row["entry"]["disposition"]["kind"], "informational");
 
     // `unit_dropins[].path` is the same string, which is what makes
     // the owner row reachable from the shadowed row.
@@ -987,7 +987,7 @@ fn t5_a_local_unit_and_an_unowned_vendor_unit_render_differently() {
             path: ORPHAN_UNIT.into(),
             category: inspectah_core::types::config::ConfigCategory::Other,
             content: "[Service]\nExecStart=/usr/local/bin/other\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     let staged = containerfile_in(&export_session(&session(&imported)));
@@ -1908,7 +1908,7 @@ fn t12_a_zero_length_protected_unit_file_is_neither_a_mask_nor_a_file() {
                         unit: unit_field,
                         path: spelling.clone(),
                         content: String::new(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
             } else {
@@ -1921,7 +1921,7 @@ fn t12_a_zero_length_protected_unit_file_is_neither_a_mask_nor_a_file() {
                         path: spelling.clone(),
                         category: inspectah_core::types::config::ConfigCategory::Other,
                         content: String::new(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
             }
@@ -2023,7 +2023,7 @@ fn with_config_entry(snap: &InspectionSnapshot, path: &str, content: &str) -> In
             path: path.into(),
             category: inspectah_core::types::config::ConfigCategory::Other,
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     imported
@@ -3337,7 +3337,7 @@ fn t17_a_runtime_updater_is_excluded_by_default_and_can_be_included() {
     for (unit, _) in UPDATERS {
         let row = change(&snap, unit);
         assert!(!row.disposition.is_included(), "{unit}");
-        assert!(!row.locked, "{unit}");
+        assert!(!row.disposition.is_locked(), "{unit}");
         assert_eq!(
             row.attention_reason.as_deref(),
             Some(inspectah_core::baseline::RUNTIME_UPDATER_REASON),
@@ -3371,7 +3371,7 @@ fn t17_a_runtime_updater_is_excluded_by_default_and_can_be_included() {
     for (unit, _) in UPDATERS {
         let row = change(session.snapshot(), unit);
         assert!(
-            !row.locked && !row.disposition.is_included(),
+            !row.disposition.is_locked() && !row.disposition.is_included(),
             "{unit} through the loader: {row:?}"
         );
         session
@@ -3451,7 +3451,10 @@ fn t18_b_a_runtime_updater_merges_excluded_and_can_be_included() {
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     let row = change(&merged, UNIT);
-    assert!(!row.disposition.is_included() && !row.locked, "{row:?}");
+    assert!(
+        !row.disposition.is_included() && !row.disposition.is_locked(),
+        "{row:?}"
+    );
     assert_eq!(
         row.attention_reason.as_deref(),
         Some(inspectah_core::baseline::RUNTIME_UPDATER_REASON)
@@ -4049,7 +4052,7 @@ fn a_merged_mount_finding_describes_one_hosts_file_whatever_variant_is_staged() 
             .iter_mut()
             .filter(|f| f.path == path)
         {
-            file.disposition = FindingKind::from_bool(file.content == *selected);
+            file.disposition = FindingKind::from_bool(file.content == *selected).into();
         }
         let tree = render_export(&snap);
         let step = format!("variant with nofail {has_nofail}");
@@ -4845,7 +4848,7 @@ fn with_flatpak_app(mut snap: InspectionSnapshot) -> InspectionSnapshot {
             remote: "flathub".into(),
             remote_url: "https://dl.flathub.org/repo/".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -5015,7 +5018,7 @@ fn tuned_host(state: &str) -> UnitHost {
 fn with_tuned_activation(mut snap: InspectionSnapshot) -> InspectionSnapshot {
     snap.kernel_boot = Some(inspectah_core::types::kernelboot::KernelBootSection {
         tuned_active: TUNED_PROFILE.into(),
-        tuned_disposition: FindingKind::included(),
+        tuned_disposition: FindingKind::included().into(),
         ..Default::default()
     });
     snap
@@ -5838,7 +5841,7 @@ fn t38_snapshot() -> InspectionSnapshot {
             path: (*path).into(),
             size: content.len() as u64,
             file_type: FileType::Config,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         })
         .collect();
@@ -5846,7 +5849,7 @@ fn t38_snapshot() -> InspectionSnapshot {
         path: T38_LINK.into(),
         file_type: FileType::Symlink,
         link_target: "/etc/systemd/system/x.service".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     });
     snap.unmanaged_files = Some(UnmanagedFileSection {
@@ -7182,7 +7185,7 @@ fn offering(
                     unit: "sshd.service".into(),
                     path: p.into(),
                     content: content.clone(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }),
         }
@@ -7351,7 +7354,7 @@ fn t33_an_unmanaged_machine_id_is_withheld() {
                 path: (*path).into(),
                 size: 14,
                 file_type: FileType::Config,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             })
             .collect(),
@@ -7486,7 +7489,11 @@ fn two_records_of_one_name(locked_at: Option<usize>) -> InspectionSnapshot {
     second.source_path = "/var/spool/cron/backup".into();
     units.push(second);
     for (i, unit) in units.iter_mut().enumerate() {
-        unit.locked = Some(i) == locked_at;
+        if Some(i) == locked_at {
+            unit.disposition = Disposition::Locked {
+                reason: inspectah_core::defaults::reasons::LockReason::IncompatibleService,
+            };
+        }
     }
     snap
 }
@@ -8054,7 +8061,7 @@ fn hiding_host(dir: &str) -> UnitHost {
 fn with_config_disposition(
     snap: &InspectionSnapshot,
     path: &str,
-    disposition: FindingKind,
+    disposition: Disposition,
 ) -> InspectionSnapshot {
     let mut decided = snap.clone();
     let entries: Vec<_> = decided
@@ -8132,7 +8139,7 @@ fn a_persistent_drop_in_hiding_an_etc_install_drop_in_is_carried_only_when_stage
     let hiding = hiding_path("/etc/systemd/system.control");
     let snap = scan(hiding_host("/etc/systemd/system.control"));
     assert_hiding_withholds(
-        &with_config_disposition(&snap, &hiding, FindingKind::excluded()),
+        &with_config_disposition(&snap, &hiding, FindingKind::excluded().into()),
         &[(config_item(&hiding), false)],
         &hiding,
     );
@@ -8176,7 +8183,7 @@ fn a_fleet_row_needs_every_hosts_hiding_drop_in_staged() {
         named(hiding_host("/etc/systemd/system.control"), "host-a"),
         named(hiding_host("/run/systemd/system.control"), "host-b"),
     );
-    let included = with_config_disposition(&mixed, &persistent, FindingKind::included());
+    let included = with_config_disposition(&mixed, &persistent, FindingKind::included().into());
     let tree = render_export(&included);
     assert!(
         staged_at(&tree, &persistent),
@@ -13905,7 +13912,7 @@ fn with_row_included(snap: &InspectionSnapshot, unit: &str) -> InspectionSnapsho
         .iter_mut()
         .find(|c| c.unit().name().as_str() == unit)
         .unwrap_or_else(|| panic!("no state change for {unit}"));
-    row.disposition = inspectah_core::types::FindingKind::included();
+    row.disposition = inspectah_core::types::FindingKind::included().into();
     snap
 }
 
@@ -14355,7 +14362,7 @@ fn t26_a_shadowed_default_target_whose_shadow_is_excluded_names_it() {
         .iter_mut()
         .find(|d| d.path == SHADOW)
         .expect("the shadow's drop-in row")
-        .disposition = FindingKind::excluded();
+        .disposition = FindingKind::excluded().into();
     for (route, containerfile) in [
         ("scan", containerfile_in(&render_export(&excluded_snap))),
         ("refine", containerfile_in(&export_session(&refine))),
@@ -14427,7 +14434,7 @@ fn t26_a_shadowed_default_target_with_shadow_and_package_excluded_claims_no_file
             .iter_mut()
             .find(|d| d.path == SHADOW)
             .expect("the shadow's drop-in row")
-            .disposition = FindingKind::excluded();
+            .disposition = FindingKind::excluded().into();
         if !package_kept {
             excluded_snap
                 .rpm
@@ -14437,7 +14444,7 @@ fn t26_a_shadowed_default_target_with_shadow_and_package_excluded_claims_no_file
                 .iter_mut()
                 .find(|p| p.name == PACKAGE)
                 .expect("the target's package")
-                .disposition = FindingKind::excluded();
+                .disposition = FindingKind::excluded().into();
         }
         for (route, containerfile) in [
             ("scan", containerfile_in(&render_export(&excluded_snap))),
@@ -14472,7 +14479,7 @@ fn with_first_drop_in_included(snap: &InspectionSnapshot, path: &str) -> Inspect
         .iter_mut()
         .find(|d| d.path == path)
         .unwrap_or_else(|| panic!("no drop-in row at {path}"))
-        .disposition = FindingKind::included();
+        .disposition = FindingKind::included().into();
     snap
 }
 

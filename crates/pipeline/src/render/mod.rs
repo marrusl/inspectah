@@ -252,7 +252,7 @@ mod tests {
                 release: "5.el9".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -362,10 +362,8 @@ mod tests {
             package: _,           // owning package name
             diff_against_rpm: _,  // exempt: always None, deferred to Phase 3
             disposition: _,       // decision
-            locked: _,            // decision
             variant_selection: _, // decision
             aggregate: _,         // fleet counts
-            attention_reason: _,  // generated prose
             shadowed_by: _,       // cross-inspector link
         } = ConfigFileEntry::default();
 
@@ -375,7 +373,6 @@ mod tests {
             path: _,
             is_default_repo: _,
             disposition: _,
-            locked: _,
             aggregate: _,
             gpgkey_references: _,   // identifier: the literal spelling of `path`
             shipped_by_base: _,     // identifier: an rpm package name
@@ -390,10 +387,8 @@ mod tests {
             unit: _,
             path: _,
             disposition: _,
-            locked: _,
             variant_selection: _,
             aggregate: _,
-            attention_reason: _,
             shadow_type: _,
             shadow_rationale: _,
         } = SystemdDropIn::default();
@@ -476,7 +471,6 @@ mod tests {
             let DefaultTarget {
                 target: _,      // exempt: a proved target name and its fragment
                 disposition: _, // exempt: the toggle
-                locked: _,      // exempt: a flag
                 aggregate: _,   // fleet counts
             } = target;
         }
@@ -490,7 +484,6 @@ mod tests {
             cron_expr: _, // schedule expression, no value field
             source_path: _,
             disposition: _,
-            locked: _,
             aggregate: _,
         } = GeneratedTimerUnit::default();
 
@@ -516,7 +509,6 @@ mod tests {
             user: _,
             working_dir: _,
             disposition: _,
-            locked: _,
             aggregate: _,
         } = AtJob::default();
 
@@ -528,7 +520,6 @@ mod tests {
             image: _, // image reference; a registry credential would be
             // in the pull secret, not here
             disposition: _,
-            locked: _,
             variant_selection: _,
             aggregate: _,
             ports: _,
@@ -542,7 +533,6 @@ mod tests {
             path: _,
             images: _, // service/image names, parsed structure
             disposition: _,
-            locked: _,
             variant_selection: _,
             aggregate: _,
         } = ComposeFile::default();
@@ -560,7 +550,6 @@ mod tests {
             // scrubbed: the URL pass; a `log prefix` is free text
             rich_rules: _,
             disposition: _,
-            locked: _,
             aggregate: _,
         } = FirewallZone::default();
 
@@ -584,7 +573,6 @@ mod tests {
             priority: _,
             args: _, // scrubbed: the URL pass; `--comment` is free text
             disposition: _,
-            locked: _,
         } = FirewallDirectRule::default();
         let ProxyEntry {
             source: _, // identifier: the file path
@@ -598,10 +586,8 @@ mod tests {
             mount_point: _, // identifier: a path
             fstype: _,
             disposition: _,
-            locked: _,
             acknowledged: _,
             aggregate: _,
-            attention_reason: _, // generated prose
         } = FstabEntry::default();
         let MountPoint {
             source: _,  // scrubbed: the URL pass
@@ -618,7 +604,6 @@ mod tests {
             branch: _,
             remote: _,
             disposition: _,
-            locked: _,
             aggregate: _,
         } = FlatpakApp::default();
 
@@ -626,8 +611,6 @@ mod tests {
         let KernelBootSection {
             // scrubbed: patterns and URL credentials, argument by argument
             cmdline: _,
-            // scrubbed: the content pass; no collector writes it today
-            grub_defaults: _,
             sysctl: _,         // classified below
             loaded_modules: _, // `lsmod`: names, sizes, users
             tuned_active: _,   // a profile name
@@ -706,7 +689,6 @@ mod tests {
             port: _,       // exempt: a port or range
             label_type: _, // exempt: a type name
             disposition: _,
-            locked: _,
             aggregate: _,
         } = SelinuxPortLabel::default();
 
@@ -723,7 +705,6 @@ mod tests {
             method: _,
             confidence: _,
             disposition: _,
-            locked: _,
             acknowledged: _,
             lang: _,
             r#static: _, // ELF linkage, not content
@@ -865,7 +846,6 @@ mod tests {
             ports: _,    // `podman inspect` port bindings
             inspect_data: _,
             disposition: _,
-            locked: _,
             acknowledged: _,
             aggregate: _,
         } = RunningContainer::default();
@@ -898,7 +878,6 @@ mod tests {
             file_type: _,
             provenance: _, // owner, mode and times
             disposition: _,
-            locked: _,
             acknowledged: _,
             under_var: _,
             // scrubbed: the content pass, after the unmanaged walk, which
@@ -1025,7 +1004,6 @@ mod tests {
             "SENTINEL-URL-ENVFILE",
             "SENTINEL-URL-COMPOSE",
             "SENTINEL-URL-CMDLINE",
-            "SENTINEL-URL-GRUB",
             "SENTINEL-URL-FSTAB-DEVICE",
             "SENTINEL-URL-FSTAB-OPTIONS",
             "SENTINEL-URL-MOUNT-SOURCE",
@@ -1083,7 +1061,7 @@ mod tests {
                     content: "password=SENTINEL-CONFIG\n\
                               HTTPS_PROXY=https://u:SENTINEL-URL-CONFIG@proxy.example:3128\n"
                         .into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
@@ -1093,7 +1071,7 @@ mod tests {
                         "[Mount]\nWhat=https://files.example/volume?token=SENTINEL-MOUNT-WHAT\n\
                               Where=/srv/data\n"
                             .into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -1130,7 +1108,7 @@ mod tests {
                 content: "[Service]\nEnvironment=DB_PASSWORD=SENTINEL-DROPIN\n\
                           Environment=HTTPS_PROXY=https://u:SENTINEL-URL-DROPIN@p.example\n"
                     .into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             mount_findings: vec![MountUnitFinding {
@@ -1163,7 +1141,7 @@ mod tests {
                     "[Timer]\nOnCalendar=daily\nDescription=sync api_key=SENTINEL-GENTIMER-TIMER \
                      from https://u:SENTINEL-URL-GENTIMER-TIMER@m.example\n"
                         .into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             systemd_timers: vec![SystemdTimer {
@@ -1183,7 +1161,7 @@ mod tests {
                 command: "/usr/bin/sync --password=SENTINEL-ATJOB \
                           https://u:SENTINEL-URL-ATJOB@s.example"
                     .into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1197,7 +1175,7 @@ mod tests {
                           Environment=DB_PASSWORD=SENTINEL-QUADLET\n\
                           Environment=HTTPS_PROXY=https://u:SENTINEL-URL-QUADLET@p.example\n"
                     .into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             running_containers: vec![inspectah_core::types::containers::RunningContainer {
@@ -1213,7 +1191,7 @@ mod tests {
                      MIRROR: https://u:SENTINEL-URL-COMPOSE@m.example\n"
                         .into(),
                 ),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             flatpak_apps: vec![inspectah_core::types::containers::FlatpakApp {
@@ -1222,7 +1200,7 @@ mod tests {
                 branch: "stable".into(),
                 remote: "corp".into(),
                 remote_url: "https://u:SENTINEL-URL-FLATPAK@flatpak.example/repo/".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -1341,13 +1319,13 @@ mod tests {
                             type_: "httpd_sys_content_t".into(),
                             level: Some("s0".into()),
                         },
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         aggregate: None,
                     },
                     FcontextRule::Equivalence {
                         subject: "https://u:SENTINEL-URL-FCEQUIV@h.example/".into(),
                         labeled_like: "/var/www".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         aggregate: None,
                     },
                     FcontextRule::Unparsed {
@@ -1365,9 +1343,6 @@ mod tests {
         snap.kernel_boot = Some(KernelBootSection {
             cmdline: "root=/dev/vda1 ro inst.repo=https://u:SENTINEL-URL-CMDLINE@repo.example/os/"
                 .into(),
-            grub_defaults:
-                "GRUB_CMDLINE_LINUX=\"inst.repo=https://u:SENTINEL-URL-GRUB@repo.example/\"\n"
-                    .into(),
             sysctl: Some(SysctlSection {
                 files: vec![
                     SysctlFile {
@@ -1576,13 +1551,13 @@ mod tests {
                 ConfigFileEntry {
                     path: "/etc/httpd/conf/httpd.conf".into(),
                     content: "ServerRoot /etc/httpd".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
                     path: "/usr/lib/sysctl.d/99-custom.conf".into(),
                     content: "net.ipv4.ip_forward = 1".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],

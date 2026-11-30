@@ -217,7 +217,7 @@ fn audit_host_paths_render_literally() {
             files: vec![ConfigFileEntry {
                 path: host(),
                 kind,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         }),
@@ -288,7 +288,7 @@ fn audit_host_paths_render_literally() {
                             type_: "etc_t".into(),
                             level: None,
                         },
-                        disposition: FindingKind::excluded(),
+                        disposition: FindingKind::excluded().into(),
                         aggregate: None,
                     }],
                     ..Default::default()

@@ -10,8 +10,9 @@ expression: section
       "fstype": "xfs",
       "options": "defaults",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     },
     {
@@ -20,8 +21,9 @@ expression: section
       "fstype": "xfs",
       "options": "defaults",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     },
     {
@@ -30,8 +32,9 @@ expression: section
       "fstype": "vfat",
       "options": "umask=0077,shortname=winnt",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     },
     {
@@ -40,8 +43,9 @@ expression: section
       "fstype": "tmpfs",
       "options": "defaults",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     },
     {
@@ -50,8 +54,9 @@ expression: section
       "fstype": "cifs",
       "options": "credentials=/etc/cifs-creds,uid=1000",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     },
     {
@@ -60,8 +65,9 @@ expression: section
       "fstype": "nfs",
       "options": "defaults",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     },
     {
@@ -70,8 +76,9 @@ expression: section
       "fstype": "xfs",
       "options": "defaults",
       "disposition": {
-        "kind": "actionable",
-        "include": true
+        "kind": "decided",
+        "include": true,
+        "edited": false
       }
     }
   ],

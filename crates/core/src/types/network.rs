@@ -1,5 +1,6 @@
 use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
+use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -12,13 +13,11 @@ pub struct NMConnection {
     pub method: String,
     #[serde(default, rename = "type")]
     pub conn_type: String,
-    // Field-level `serde(default)` uses `FindingKind::default()` (actionable,
+    // Field-level `serde(default)` uses `FindingKind::default().into()` (actionable,
     // included), not the `Default for NMConnection` impl below. Network
     // findings are inventory, so the default must be named explicitly.
     #[serde(default = "crate::types::finding::default_finding_inventory")]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -28,12 +27,11 @@ pub struct NMConnection {
 impl Default for NMConnection {
     fn default() -> Self {
         Self {
-            disposition: FindingKind::inventory(),
+            disposition: FindingKind::inventory().into(),
             path: Default::default(),
             name: Default::default(),
             method: Default::default(),
             conn_type: Default::default(),
-            locked: Default::default(),
             acknowledged: Default::default(),
             aggregate: Default::default(),
         }
@@ -55,9 +53,7 @@ pub struct FirewallZone {
     #[serde(default)]
     pub rich_rules: Vec<String>,
     #[serde(default = "crate::types::finding::default_finding_inventory")]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -74,9 +70,7 @@ pub struct FirewallDirectRule {
     #[serde(default)]
     pub args: String,
     #[serde(default = "crate::types::finding::default_finding_inventory")]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +131,7 @@ impl NetworkSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn test_network_section_roundtrip() {
@@ -173,7 +168,7 @@ mod tests {
         }"#;
         let section: NetworkSection = serde_json::from_str(json).unwrap();
 
-        let cases: [(&str, &FindingKind); 3] = [
+        let cases: [(&str, &Disposition); 3] = [
             ("NMConnection", &section.connections[0].disposition),
             ("FirewallZone", &section.firewall_zones[0].disposition),
             (
@@ -184,7 +179,7 @@ mod tests {
         for (name, disposition) in cases {
             assert_eq!(
                 *disposition,
-                FindingKind::inventory(),
+                Disposition::from(FindingKind::inventory()),
                 "{name}: absent disposition must deserialize as inventory"
             );
             assert!(

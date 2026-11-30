@@ -2,8 +2,8 @@
 //! machine rather than to the image.
 //!
 //! A *carriable* member is a host identity or generated file whose content
-//! is safe to hold: it is an ordinary config entry with the disposition
-//! [`FindingKind::MachineState`](super::FindingKind::MachineState),
+//! is safe to hold: it is an ordinary config entry decided with the reason
+//! [`DefaultReason::MachineState`](crate::defaults::reasons::DefaultReason::MachineState),
 //! excluded by default and overridable. A *withheld* member (every host
 //! credential, and the identity files a copy always breaks) is a
 //! [`WithheldConfigEntry`], which has no content field and no include
@@ -30,7 +30,7 @@ pub enum MachineStateReason {
 }
 
 /// A class member whose content the snapshot may hold. Only these can
-/// appear in `FindingKind::MachineState`.
+/// appear in a machine-state reason or lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CarriableMember {

@@ -71,7 +71,7 @@ fn shared_files(
     let attributed: BTreeSet<&str> = rpm
         .packages_added
         .iter()
-        .filter(|p| p.disposition.is_included() && !p.locked)
+        .filter(|p| p.disposition.is_included() && !p.disposition.is_locked())
         .filter_map(|p| section_spelling(spellings.iter().map(String::as_str), &p.source_repo))
         .collect();
     let mut out = Vec::new();

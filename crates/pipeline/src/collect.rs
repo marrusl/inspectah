@@ -2899,10 +2899,10 @@ mod tests {
 mod finalize_tests {
     use super::*;
     use inspectah_core::types::AdvisoryType;
-    use inspectah_core::types::FindingKind;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::finding::ShadowType;
     use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+    use inspectah_core::types::{Disposition, FindingKind};
 
     fn only_entry(snap: &InspectionSnapshot) -> &ConfigFileEntry {
         &snap.config.as_ref().expect("config section").files[0]
@@ -2911,7 +2911,7 @@ mod finalize_tests {
     const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/limits.conf";
 
     /// A service-owned config path with the given disposition.
-    fn service_owned_snapshot(disposition: FindingKind) -> InspectionSnapshot {
+    fn service_owned_snapshot(disposition: Disposition) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
         snap.units = Some(UnitSection {
             drop_ins: vec![SystemdDropIn {
@@ -2934,7 +2934,7 @@ mod finalize_tests {
 
     #[test]
     fn an_actionable_service_owned_path_becomes_inventory() {
-        let mut snap = service_owned_snapshot(FindingKind::included());
+        let mut snap = service_owned_snapshot(FindingKind::included().into());
         finalize_cross_inspector(&mut snap);
         let entry = only_entry(&snap);
         assert_eq!(entry.shadowed_by, Some(ConfigShadow::Units));
@@ -2947,10 +2947,10 @@ mod finalize_tests {
     /// never materialized, and would cost the operator the warning.
     #[test]
     fn an_advisory_service_owned_path_keeps_its_advisory() {
-        let mut snap = service_owned_snapshot(FindingKind::advisory(
-            AdvisoryType::CrossTreeSymlink,
-            "symlink crosses into /var",
-        ));
+        let mut snap = service_owned_snapshot(
+            FindingKind::advisory(AdvisoryType::CrossTreeSymlink, "symlink crosses into /var")
+                .into(),
+        );
         finalize_cross_inspector(&mut snap);
         let entry = only_entry(&snap);
         assert!(
@@ -2984,7 +2984,7 @@ mod finalize_tests {
             withheld: Vec::new(),
             files: vec![ConfigFileEntry {
                 path: FULL_SHADOW.into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -3014,7 +3014,7 @@ mod finalize_tests {
                 withheld: Vec::new(),
                 files: vec![ConfigFileEntry {
                     path,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
             });
@@ -3040,7 +3040,7 @@ mod finalize_tests {
             repo_files: vec![inspectah_core::types::rpm::RepoFile {
                 path: REPO.into(),
                 content: "[custom]\nbaseurl=https://custom.example/\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3050,7 +3050,7 @@ mod finalize_tests {
             files: vec![ConfigFileEntry {
                 // An ostree scan's relative spelling of the same file.
                 path: REPO[1..].into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -3069,7 +3069,7 @@ mod finalize_tests {
 
     #[test]
     fn the_units_pass_runs_where_the_repo_pass_returns_early() {
-        let mut snap = service_owned_snapshot(FindingKind::included());
+        let mut snap = service_owned_snapshot(FindingKind::included().into());
         assert!(snap.rpm.is_none());
         finalize_cross_inspector(&mut snap);
         assert_eq!(only_entry(&snap).shadowed_by, Some(ConfigShadow::Units));
@@ -3089,7 +3089,7 @@ mod finalize_tests {
             withheld: Vec::new(),
             files: vec![ConfigFileEntry {
                 path: String::new(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -3192,7 +3192,7 @@ d /run/refused 0750 machine$ - -
         ConfigFileEntry {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::inventory(),
+            disposition: FindingKind::inventory().into(),
             ..Default::default()
         }
     }

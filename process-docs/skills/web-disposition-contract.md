@@ -1,11 +1,12 @@
 ---
 name: web-disposition-contract
-description: The refine web API sends `FindingKind` as a three-variant tagged union, not a bool — the TypeScript layer must branch on `kind`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/advisory, where `excluded` means a decision the user made.
+description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool — the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/advisory.
 ---
 
 # Finding Dispositions Across the Web API
 
-`FindingKind` reaches the single-host refine web UI two different ways,
+`Disposition` (`crates/core/src/types/finding.rs`) reaches the
+single-host refine web UI two different ways,
 and the two have different failure modes.
 
 ## 1. `PackageEntry` / `ConfigFileEntry` — the enum crosses intact
@@ -15,17 +16,25 @@ and the two have different failure modes.
 serialize the core enum directly:
 
 ```json
-{"kind": "actionable", "include": true}
-{"kind": "advisory", "advisory_type": "modernization", "rationale": "…"}
-{"kind": "inventory"}
+{"kind": "decided", "include": true, "edited": false}
+{"kind": "decided", "include": false, "reason": {"kind": "machine_state", "member": "hostname"}, "edited": true}
+{"kind": "locked", "reason": {"kind": "incompatible_service"}}
+{"kind": "informational", "advisory": {"advisory_type": "modernization", "rationale": "…"}}
+{"kind": "informational"}
 ```
 
-**Only `actionable` has an `include` key.** The TypeScript type is a
-discriminated union (`Disposition` in `api/types.ts`) and the predicates
-live in `api/disposition.ts`:
+**Only `decided` has an `include` key.** A locked row never ships and
+offers no decision; an informational row offers no decision either. The
+TypeScript type is a discriminated union (`Disposition` in
+`api/types.ts`) and the predicates live in `api/disposition.ts`:
 
-- `isIncluded(d)` — mirrors `FindingKind::is_included()`
-- `isToggleable(d)` — false for advisory and inventory
+- `isIncluded(d)` — mirrors `Disposition::is_included()`
+- `isToggleable(d)` — `kind === "decided"`
+- `advisoryOf(d)` — the advisory an informational row carries
+
+`DecisionItem` reads a row's lock from `disposition.kind === "locked"`:
+core rows no longer carry a `locked` field. The hand-built DTOs below
+still send `locked`, set from the `Locked` variant.
 
 Never read `.include` directly and never fall back to `?? true`. That
 fallback is what shipped advisories to the browser as items the user had
@@ -56,9 +65,10 @@ pre-phase-0 shape — this is the only byte-identity guarantee the
 design makes.
 
 `adapter::context_decision()` is the single place that fills `decision`:
-it returns `Some` only for `FindingKind::Actionable`, `None` for
-`Advisory` and `Inventory`, so a row backed by either of the
-non-actionable variants renders with no control to offer.
+it returns `Some` for a decided row that is not a machine-state row and
+for a locked one (`include: false`, `locked: true`), and `None` for an
+informational row, so a row that offers no decision renders with no
+control to offer.
 
 ## 1b. Scheduled Tasks rows: identity, and the generated-timer exception
 
@@ -256,20 +266,25 @@ own toggle. The fleet view shows none of these rows and still calls its section 
 
 `ServiceDecisionDto`, `DropInDecisionDto`, `QuadletDecisionDto`,
 `FlatpakDecisionDto`, `TunedDecisionDto`,
-`LanguagePackageEnvDto`, and `UnmanagedFileItemDto` collapse the
-disposition with `.is_included()`. `UnmanagedFileItemDto` also carries
+`LanguagePackageEnvDto`, `UnmanagedFileItemDto` and the aggregate
+`AggregateItem` collapse the disposition: `include` from
+`.is_included()`, `locked` from the `Locked` variant, and
+`attention_reason` `None`, except on a unit state row, which keeps its
+own. A unit state row locked as `incompatible_service` sends the slug
+`service-image-mode-incompatible` there (`projection::unit_lock_slug`),
+a key the UI maps to its words. `UnmanagedFileItemDto` also carries
 `withheld`, as a config row does, found by the row's recorded `path` and
 present only on an included row: a file under `/etc/systemd/system/` is
 withheld there (`UnmanagedUnitPath`).
 
 That is currently sound: as of v0.9.0-beta.2 the only producers of
-non-actionable dispositions are the config inspector (modernization,
+informational dispositions are the config inspector (modernization,
 cross-tree symlink), the storage inspector (unbacked `/var`, which reaches
 renderers through a dedicated field, not these DTOs), and the network
 inspector (inventory, which renders as reference sections). **None of
-these DTOs can carry a non-actionable disposition today.**
+these DTOs can carry an informational disposition today.**
 
-If you ever make one of those entry types advisory or inventory, the
+If you ever make one of those entry types informational, the
 collapse becomes the same bug: convert the DTO to carry the disposition
 rather than teaching the frontend to guess.
 
@@ -280,7 +295,7 @@ Each `/etc` sysctl file is decided by its Configuration Files row, which
 the panel names by path. `tuned` stays on `ViewResponse` as decision
 rows.
 
-## 3. The projection preserves finding semantics — `with_include`, not `from_bool`
+## 3. Every operator write goes through `with_edit`
 
 `RefinedView.config_files` is `classify_configs(&projected)`, where
 `projected = project_snapshot()`.
@@ -290,19 +305,24 @@ not re-validate** — it restores an autosaved timeline directly, on the
 grounds that the ops were validated when first applied. A session saved
 before that guard shipped can replay a toggle on an advisory config path.
 
-`project_snapshot` therefore applies a config `SetInclude` with
-`entry.disposition.with_include(*include)`, the same merge-safe setter
-`aggregate/merge.rs` uses at 22 sites. **Do not reintroduce
-`FindingKind::from_bool` here.** `from_bool` overwrites an advisory
-wholesale, and the consequence is not cosmetic: `render_refine_export`
-renders from `snapshot_projected()`, so a downgraded advisory means the
-modernization-flagged file is copied into the image. The web view alone
-being correct is not enough — the export is the other consumer, and it is
-the one that changes what ships.
-
-The remaining ten `from_bool` sites in `project_snapshot` cover item kinds
-no collector makes advisory or inventory today. Config is the exception
-because the config inspector folds advisories onto the entry disposition.
+`project_ops` therefore applies every operator write through
+`session::edit_include`: a decided row whose include differs takes
+`Disposition::with_edit(include)`, which keeps the row's reason and sets
+`edited`; a row already at `include` is left as it is, so an op sets
+`edited` only on rows it changes; a locked or informational row is never
+changed. That covers every `SetInclude` arm, the unit's drop-in cascade,
+the group switch, the cron job's generated units, the repo cascade and
+the repo's owned files and keys. **Do not write `from_bool` or a
+constructor for an operator op.** It overwrites an advisory wholesale,
+loses a machine-state row's member and its level, and clears `edited`,
+and the consequence is not cosmetic: `render_refine_export` renders from
+`snapshot_projected()`, so a downgraded advisory means the
+modernization-flagged file is copied into the image. Undo, redo, reset
+and resume replay the ops over the opened snapshot, so each gives the
+opened row back, `edited: false` included. The merge and refine's
+normalizers are rules, not edits: they write `decided` (the merge keeps
+the row's reason) and never set `edited`. Tests: the
+`session_test::operator_writes` module.
 
 `adapter::build_web_view` also calls `restore_config_advisories`, which
 takes both the set of advisory paths and their content from a single
@@ -315,18 +335,22 @@ snapshot.** Reading advisories from the original while filtering rows
 against the projection lets an entry render twice — once as an advisory
 and once as a config row.
 
-`normalize.rs` guarantees non-actionable dispositions survive
-normalization, so the original is safe to read.
+`normalize.rs` guarantees informational dispositions survive
+normalization (no default rule touches a row that is not decided), so the
+original is safe to read.
 
-**Config locks use `with_include(false)` too, never `excluded()`.** That
-covers the merge-hostile lock (`normalize_merge_hostile_configs`), the
-inspectah COPR repo lock (`normalize_config_defaults`) and the config arm
-of `clamp_locked_items`. A lock is about inclusion, not content: rewriting
-a `content_not_captured` advisory as an ordinary exclusion makes the refine
-export carry empty content as if it were the file's, and `inspectah
-aggregate` over two such exports included it and staged an empty
-`/etc/crypttab`. `a_locked_uncaptured_config_survives_refine_export_and_aggregation`
-in `crates/cli/tests/not_carried_parity_test.rs` holds this.
+**A config hold never rewrites an informational row.** The merge-hostile
+pass (`normalize_merge_hostile_configs`) makes a decided `/etc/crypttab`
+row informational, and the inspectah COPR repo rule
+(`normalize_config_defaults`) locks a decided COPR row as
+`inspectah_own_repo`; either keeps a row that is already informational
+as it is. Rewriting a `content_not_captured` advisory as an ordinary
+exclusion makes the refine export carry empty content as if it were the
+file's, and `inspectah aggregate` over two such exports included it and
+staged an empty `/etc/crypttab`.
+`a_locked_uncaptured_config_survives_refine_export_and_aggregation`
+in `crates/cli/tests/not_carried_parity_test.rs` holds this. A locked row
+cannot be included, so there is no clamp pass.
 
 ## 4. `SectionStats` — three buckets, and `excluded` means a decision
 
@@ -338,24 +362,26 @@ included + excluded + advisory === total
 ```
 
 `SectionStats::from_dispositions` asserts that in Rust by matching
-exhaustively on `FindingKind` rather than counting off `is_included()`.
+exhaustively on `Disposition` rather than counting off `is_included()`.
+A locked row counts as `excluded`; an informational row, and a
+machine-state row outside the Configuration section, as `advisory`.
 Counting both buckets off that predicate is what filed every advisory
 under `excluded`, because it is false for an advisory as well as for a
 file the user turned off.
 
-**`excluded` now means strictly "the user excluded this actionable
-finding."** It is a decision, not a state. Anything display-only is in
+**`excluded` means a decided or locked row that does not ship.** It is a
+decision, not a state. Anything display-only is in
 `advisory`, and no consumer should derive one bucket from the others.
 The bug that proved it: a group badge that derived advisories as
 `total - (included + excluded)` read `0 adv` for the whole time
 advisories were mis-bucketed, and said nothing.
 
-**The Inventory caveat:** `FindingKind::Inventory` is counted in the
+**The informational caveat:** an informational row is counted in the
 `advisory` bucket, on the grounds that it is the other display-only
 disposition. It is not purely a network-findings caveat: a config file
 whose path is also a Service Drop-ins entry is given
 `shadowed_by: Some(ConfigShadow::Units)` and
-`disposition: FindingKind::Inventory` (`ConfigFileEntry`,
+`disposition: Informational { advisory: None }` (`ConfigFileEntry`,
 `crates/core/src/types/config.rs`), and because it is still a member of
 `config.files`, it is counted into the Config section's `advisory`
 bucket through the same `from_dispositions` call network findings never
@@ -364,7 +390,7 @@ entry's `ItemId::Config` with `InventoryNotToggleable`, regardless of
 the requested direction — `entry.disposition.is_inventory()` is checked
 before `*include` is ever read.
 
-`loaded_modules[].disposition` also defaults to `FindingKind::Inventory`
+`loaded_modules[].disposition` also defaults to informational
 (`KernelModule`, `crates/core/src/types/kernelboot.rs`), but this is a
 narrower case than it looks: `ItemId::KernelModule` was removed in phase
 0, so there is no `ItemId` a client could even construct to target a

@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 34;
+pub const SCHEMA_VERSION: u32 = 35;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
@@ -137,7 +137,7 @@ impl InspectionSnapshot {
     /// 30 also adds `selinux.disabled_modules` and, for a fleet aggregate,
     /// `selinux.boolean_conflicts`.
     ///
-    /// Schema 31 adds the machine-state class: `FindingKind::MachineState`,
+    /// Schema 31 adds the machine-state class: a machine-state disposition,
     /// `config.withheld`, `unmanaged_files.withheld` and the sysctl body
     /// `withheld`. An older payload parses, but its host keytab, SSH host
     /// keys or IQN are ordinary config entries the export copies into the
@@ -171,7 +171,15 @@ impl InspectionSnapshot {
     /// the rest of the file can test guesses of the secret against it, and
     /// refine and aggregate would carry it on. Nothing in the payload tells
     /// that digest from a shipped one. Only a re-scan records it.
-    const MIN_SCHEMA: u32 = 34;
+    ///
+    /// Schema 35 replaces every row's disposition with the `Disposition`
+    /// format (`decided` with its reason and `edited`, `locked` with its
+    /// reason, `informational`), and removes the rows' `locked` and
+    /// `attention_reason` fields (a unit state row keeps the latter) and
+    /// `kernel_boot.grub_defaults`. An older payload's dispositions use
+    /// the old `kind` names, which nothing reads, and a lock it records
+    /// has no reason. Only a re-scan writes the new format.
+    const MIN_SCHEMA: u32 = 35;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -265,7 +273,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "httpd".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -345,7 +353,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 35, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 36, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

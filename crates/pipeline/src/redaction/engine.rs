@@ -2563,8 +2563,6 @@ const SYSCTL_RUNTIME_PATH: &str = "/proc/sys";
 const FSTAB_PATH: &str = "/etc/fstab";
 /// `storage.mount_points`, which `findmnt` reads from the mount table.
 const MOUNT_TABLE_PATH: &str = "/proc/self/mountinfo";
-/// `kernel_boot.grub_defaults`.
-const GRUB_DEFAULTS_PATH: &str = "/etc/default/grub";
 /// `network.firewall_direct_rules`.
 const FIREWALL_DIRECT_PATH: &str = "/etc/firewalld/direct.xml";
 /// `network.hosts_additions`.
@@ -2861,16 +2859,6 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
         if !cmdline_findings.is_empty() {
             kernelboot.cmdline = redact_kernel_cmdline(&kernelboot.cmdline, &mut registry);
             all_findings.extend(cmdline_findings);
-        }
-
-        // `/etc/default/grub`, which no collector writes today: its
-        // `GRUB_CMDLINE_LINUX` holds kernel arguments.
-        if !kernelboot.grub_defaults.is_empty() {
-            all_findings.extend(scan_and_redact_field(
-                &mut kernelboot.grub_defaults,
-                GRUB_DEFAULTS_PATH,
-                &mut registry,
-            ));
         }
 
         // The sysctl section: vendor, runtime and link-read files and
@@ -4654,7 +4642,7 @@ baseurl = https://cdn.redhat.com
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/custom.repo".into(),
                 content: "password = s3cretP@ss\nbaseurl=https://repo.example.com/\n".into(),
-                disposition: SnapshotFindingKind::included(),
+                disposition: SnapshotFindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -4706,7 +4694,7 @@ baseurl = https://cdn.redhat.com
                     repo_files: vec![RepoFile {
                         path: path.into(),
                         content: content.clone(),
-                        disposition: SnapshotFindingKind::included(),
+                        disposition: SnapshotFindingKind::included().into(),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -4809,7 +4797,7 @@ baseurl = https://cdn.redhat.com
                 repo_files: vec![RepoFile {
                     path: "/etc/yum.repos.d/a.repo".into(),
                     content: content.clone(),
-                    disposition: SnapshotFindingKind::included(),
+                    disposition: SnapshotFindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -4866,7 +4854,7 @@ baseurl = https://cdn.redhat.com
             repo_files: vec![RepoFile {
                 path: PATH.into(),
                 content: content.into(),
-                disposition: SnapshotFindingKind::included(),
+                disposition: SnapshotFindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -4914,7 +4902,7 @@ baseurl = https://cdn.redhat.com
                 content: "[custom]\nmirrorlist=https://build:orchid,92@repo.example.invalid/list\n\
                           baseurl=https://a.example.invalid/r,https://u:tulip,17@b.example.invalid/r\n"
                     .into(),
-                disposition: SnapshotFindingKind::included(),
+                disposition: SnapshotFindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -4948,7 +4936,7 @@ baseurl = https://cdn.redhat.com
             gpg_keys: vec![RepoFile {
                 path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-custom".into(),
                 content: "password = hunter2\n".into(),
-                disposition: SnapshotFindingKind::included(),
+                disposition: SnapshotFindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6563,7 +6551,7 @@ baseurl = https://cdn.redhat.com
             repo_files: vec![RepoFile {
                 path: REPO.into(),
                 content: repo.into(),
-                disposition: SnapshotFindingKind::included(),
+                disposition: SnapshotFindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()

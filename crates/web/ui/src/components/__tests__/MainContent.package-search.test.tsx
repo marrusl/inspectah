@@ -34,7 +34,7 @@ function viewWithPackages(names: string[]): ViewResponse {
       entry: {
         name: nameArch.slice(0, dot),
         arch: nameArch.slice(dot + 1),
-        disposition: { kind: "actionable", include: true },
+        disposition: { kind: "decided", include: true, edited: false },
         source_repo: "baseos",
       },
       triage: {},

@@ -22,7 +22,7 @@ function config(path: string, withheld?: WithheldView): RefinedConfig {
       rpm_va_flags: null,
       package: null,
       diff_against_rpm: null,
-      disposition: { kind: "actionable", include: true },
+      disposition: { kind: "decided", include: true, edited: false },
       tie: false,
       tie_winner: false,
       aggregate: null,
@@ -110,7 +110,7 @@ describe("DecisionItem: a withheld config row", () => {
   it("ties a locked row's reason and its withheld reason to a path with a space", () => {
     const path = "/etc/app/my conf";
     const cfg = config(path, { outcome: "withheld", why: "Conflict", text: CONFLICT });
-    cfg.entry.locked = true;
+    cfg.entry.disposition = { kind: "locked", reason: { kind: "inspectah_own_repo" } };
     cfg.entry.attention_reason = "held by the base image";
     renderRow(cfg);
     const row = screen.getByTestId(`decision-item-configs:${path}`);

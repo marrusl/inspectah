@@ -1,5 +1,5 @@
-use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
+use super::finding::Disposition;
 use super::units::UnitName;
 use serde::{Deserialize, Serialize};
 
@@ -12,9 +12,7 @@ pub struct CronJob {
     #[serde(default)]
     pub rpm_owned: bool,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -79,9 +77,7 @@ pub struct AtJob {
     #[serde(default)]
     pub working_dir: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<AggregatePrevalence>,
 }
@@ -101,9 +97,7 @@ pub struct GeneratedTimerUnit {
     #[serde(default)]
     pub command: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -132,6 +126,7 @@ pub struct ScheduledTaskSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn test_scheduled_section_roundtrip() {
@@ -139,13 +134,13 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             generated_timer_units: vec![GeneratedTimerUnit {
                 name: "backup.timer".into(),
                 cron_expr: "0 2 * * *".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()

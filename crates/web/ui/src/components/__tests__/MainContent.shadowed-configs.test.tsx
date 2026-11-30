@@ -30,7 +30,7 @@ function shadowedConfig(path: string, shadow: ConfigShadow): RefinedConfig {
       rpm_va_flags: null,
       package: null,
       diff_against_rpm: null,
-      disposition: { kind: "inventory" },
+      disposition: { kind: "informational" },
       tie: false,
       tie_winner: false,
       aggregate: null,
@@ -158,7 +158,7 @@ describe("shadowed config rows in the configs section", () => {
 
   it("leaves an unshadowed config row untouched", () => {
     const plain = shadowedConfig("/etc/hosts", "units");
-    plain.entry.disposition = { kind: "actionable", include: true };
+    plain.entry.disposition = { kind: "decided", include: true, edited: false };
     delete plain.entry.shadowed_by;
     render(
       <MainContent {...props} viewData={view({ config_files: [plain] })} />,

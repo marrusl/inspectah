@@ -1,4 +1,4 @@
-use super::FindingKind;
+use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
 /// Where the export creates the host's local users. The kickstart and
@@ -38,7 +38,7 @@ pub struct UserGroupDecision {
     pub shell: String,
     pub home: String,
     #[serde(default)]
-    pub disposition: FindingKind,
+    pub disposition: Disposition,
     pub classification: String,
     pub password_choice: UserPasswordChoice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +90,7 @@ pub struct UserGroupSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn local_user_delivery_wire_form() {
@@ -162,7 +163,7 @@ mod tests {
             gid: 1000,
             shell: "/bin/bash".to_string(),
             home: "/home/alice".to_string(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             classification: "interactive".to_string(),
             password_choice: UserPasswordChoice::Preserve,
             password_hash: Some("$6$rounds=...".to_string()),
@@ -189,7 +190,7 @@ mod tests {
             "gid": 1001,
             "shell": "/sbin/nologin",
             "home": "/home/bob",
-            "disposition": {"kind": "actionable", "include": true},
+            "disposition": {"kind": "decided", "include": true, "edited": false},
             "classification": "non-interactive",
             "password_choice": "none"
         });

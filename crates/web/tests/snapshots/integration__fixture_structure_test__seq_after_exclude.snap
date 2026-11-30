@@ -19,8 +19,9 @@ expression: value
         "content": "NETWORKING=yes\nHOSTNAME=test-host-01.example.com\n",
         "diff_against_rpm": "--- /etc/sysconfig/network.rpmorig\n+++ /etc/sysconfig/network\n@@ -1 +1,2 @@\n NETWORKING=yes\n+HOSTNAME=test-host-01.example.com\n",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "modified",
         "package": "initscripts",
@@ -45,8 +46,9 @@ expression: value
         "content": "# Use internal NTP servers\nserver ntp1.example.com iburst\nserver ntp2.example.com iburst\ndriftfile /var/lib/chrony/drift\nmakestep 1.0 3\nrtcsync\n",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "modified",
         "package": "chrony",
@@ -92,8 +94,9 @@ expression: value
         "content": "# Custom sysctl overrides\nnet.core.somaxconn = 4096\nvm.swappiness = 10\n",
         "diff_against_rpm": null,
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "kind": "unowned",
         "package": null,
@@ -135,8 +138,9 @@ expression: value
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "bash",
@@ -159,8 +163,9 @@ expression: value
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "httpd",
@@ -183,8 +188,9 @@ expression: value
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "1",
         "name": "openssl",
@@ -207,8 +213,9 @@ expression: value
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "2",
         "name": "vim-enhanced",
@@ -231,8 +238,9 @@ expression: value
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "custom-agent",

@@ -1,5 +1,5 @@
-use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
+use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
 /// The `-f` flag of `semanage fcontext`; `All` emits no flag.
@@ -66,7 +66,7 @@ pub enum FcontextRule {
         file_type: FcontextFileType,
         context: SelinuxContext,
         #[serde(default)]
-        disposition: FindingKind,
+        disposition: Disposition,
         aggregate: Option<AggregatePrevalence>,
     },
     /// `<<None>>` in the context column: do not relabel.
@@ -74,7 +74,7 @@ pub enum FcontextRule {
         spec: String,
         file_type: FcontextFileType,
         #[serde(default)]
-        disposition: FindingKind,
+        disposition: Disposition,
         aggregate: Option<AggregatePrevalence>,
     },
     /// `subject = labeled_like` in the equivalence section; renders as
@@ -83,7 +83,7 @@ pub enum FcontextRule {
         subject: String,
         labeled_like: String,
         #[serde(default)]
-        disposition: FindingKind,
+        disposition: Disposition,
         aggregate: Option<AggregatePrevalence>,
     },
     /// A line the parser could not place. Display-only; the renderer prints
@@ -114,9 +114,7 @@ pub struct SelinuxPortLabel {
     #[serde(default, rename = "type")]
     pub label_type: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -264,6 +262,7 @@ pub struct SelinuxSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     /// Every variant's `semanage fcontext -f` letter.
     ///
@@ -327,7 +326,7 @@ mod tests {
                     type_: "httpd_sys_content_t".to_string(),
                     level: Some("s0".to_string()),
                 },
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 aggregate: None,
             }],
             fcontext_source: FcontextSource::PolicyStore,
@@ -336,8 +335,7 @@ mod tests {
                 protocol: "tcp".to_string(),
                 port: "8080".to_string(),
                 label_type: "http_port_t".to_string(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 aggregate: None,
             }],
         };

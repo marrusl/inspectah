@@ -224,7 +224,7 @@ pub fn selinux_equivalences(snap: &InspectionSnapshot) -> Vec<Equivalence> {
         let synthesized = FcontextRule::Equivalence {
             subject: (*target).to_string(),
             labeled_like: (*link).to_string(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             aggregate: None,
         };
 

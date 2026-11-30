@@ -9,7 +9,6 @@
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::finding::ShadowType;
 use inspectah_core::types::ownership::Ownership;
@@ -19,6 +18,7 @@ use inspectah_core::types::sysctl::{
 };
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_core::types::{Disposition, ReportAdvisory};
 use minijinja::{Environment, Value, context};
 
 use super::advisory::{advisory_type_str, config_advisories};
@@ -457,9 +457,12 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                     // An advisory config entry is not an include decision:
                     // it renders in the advisory list, not the table.
                     let (advisory_type_str, rationale_str) = match &f.disposition {
-                        FindingKind::Advisory {
-                            advisory_type,
-                            rationale,
+                        Disposition::Informational {
+                            advisory:
+                                Some(ReportAdvisory {
+                                    advisory_type,
+                                    rationale,
+                                }),
                         } => (advisory_type_str(advisory_type), rationale.clone()),
                         _ => (String::new(), String::new()),
                     };
@@ -545,9 +548,12 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         .unwrap_or_else(|| "n/a".to_string());
                     let is_advisory = s.disposition.is_advisory();
                     let (advisory_type_str, rationale_str) = match &s.disposition {
-                        FindingKind::Advisory {
-                            advisory_type,
-                            rationale,
+                        Disposition::Informational {
+                            advisory:
+                                Some(ReportAdvisory {
+                                    advisory_type,
+                                    rationale,
+                                }),
                         } => {
                             let type_str = serde_json::to_string(advisory_type)
                                 .unwrap_or_default()
@@ -1765,7 +1771,7 @@ mod tests {
                 release: "5.el9".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -1840,12 +1846,13 @@ mod tests {
             files: vec![
                 ConfigFileEntry {
                     path: ADVISORY_PATH.into(),
-                    disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE),
+                    disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE)
+                        .into(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
                     path: ACTIONABLE_PATH.into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -2347,7 +2354,7 @@ mod tests {
             files: vec![inspectah_core::types::config::ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 kind: inspectah_core::types::config::ConfigFileKind::RpmOwnedModified,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -2371,7 +2378,7 @@ mod tests {
                 path: "/etc/sysctl.conf".into(),
                 kind: inspectah_core::types::config::ConfigFileKind::Unowned,
                 category: inspectah_core::types::config::ConfigCategory::Sysctl,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -2403,7 +2410,7 @@ mod tests {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 kind: inspectah_core::types::config::ConfigFileKind::RpmOwnedModified,
                 package: Some("httpd".into()),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -2512,7 +2519,7 @@ mod tests {
                     Some(inspectah_core::types::units::PresetDefault::Enable),
                 )
                 .unwrap();
-                change.disposition = FindingKind::excluded();
+                change.disposition = FindingKind::excluded().into();
                 change
             }],
             inventory: vec![UnitInventoryEntry {
@@ -2837,7 +2844,7 @@ mod tests {
                     type_: "httpd_sys_content_t".into(),
                     level: Some("s0".into()),
                 },
-                disposition: inspectah_core::types::FindingKind::included(),
+                disposition: inspectah_core::types::FindingKind::included().into(),
                 aggregate: None,
             }],
             fips_mode: false,
@@ -3031,7 +3038,7 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             systemd_timers: vec![SystemdTimer {
@@ -3085,7 +3092,7 @@ mod tests {
                 confidence: "high".into(),
                 lang: "c".into(),
                 version: "1.0.0".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3260,7 +3267,7 @@ mod tests {
                 "gid": 1000,
                 "shell": "/bin/bash",
                 "home": "/home/alice",
-                "disposition": {"kind": "actionable", "include": true},
+                "disposition": {"kind": "decided", "include": true, "edited": false},
                 "classification": "interactive",
                 "password_choice": "preserve",
                 "has_sudo": true,
@@ -3282,7 +3289,7 @@ mod tests {
                 "gid": 1000,
                 "shell": "/bin/bash",
                 "home": "/home/alice",
-                "disposition": {"kind": "actionable", "include": true},
+                "disposition": {"kind": "decided", "include": true, "edited": false},
                 "classification": "interactive",
                 "password_choice": "preserve",
                 "password_hash": "$6$secret_hash_value",
@@ -3376,7 +3383,7 @@ mod tests {
                     "name": "included_user",
                     "uid": 1000, "gid": 1000,
                     "shell": "/bin/bash", "home": "/home/included",
-                    "disposition": {"kind": "actionable", "include": true},
+                    "disposition": {"kind": "decided", "include": true, "edited": false},
                     "classification": "interactive",
                     "password_choice": "none"
                 }),
@@ -3384,7 +3391,7 @@ mod tests {
                     "name": "excluded_user",
                     "uid": 1001, "gid": 1001,
                     "shell": "/sbin/nologin", "home": "/home/excluded",
-                    "disposition": {"kind": "actionable", "include": false},
+                    "disposition": {"kind": "decided", "include": false, "edited": false},
                     "classification": "system",
                     "password_choice": "none"
                 }),
@@ -3640,7 +3647,7 @@ mod tests {
                 release: "5.el9".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -3652,7 +3659,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/sysconfig/network".into(),
                 content: "NETWORKING=yes".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
         });
@@ -3690,7 +3697,7 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3701,7 +3708,7 @@ mod tests {
                 path: "/usr/local/bin/node".into(),
                 name: "node".into(),
                 method: "path".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3714,7 +3721,7 @@ mod tests {
                 "gid": 1000,
                 "shell": "/bin/bash",
                 "home": "/home/testuser",
-                "disposition": {"kind": "actionable", "include": true},
+                "disposition": {"kind": "decided", "include": true, "edited": false},
                 "classification": "interactive",
                 "password_choice": "preserve"
             })],

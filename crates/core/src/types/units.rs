@@ -10,6 +10,7 @@
 
 use super::FindingKind;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
+use super::finding::Disposition;
 use super::finding::ShadowType;
 use serde::{Deserialize, Serialize};
 
@@ -975,9 +976,7 @@ pub struct UnitStateChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_unknown: Option<InstanceNeedsUnknown>,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attention_reason: Option<String>,
@@ -1003,9 +1002,7 @@ struct UnitStateChangeWire {
     #[serde(default)]
     needs_unknown: Option<InstanceNeedsUnknown>,
     #[serde(default)]
-    disposition: FindingKind,
-    #[serde(default)]
-    locked: bool,
+    disposition: Disposition,
     aggregate: Option<AggregatePrevalence>,
     #[serde(default)]
     attention_reason: Option<String>,
@@ -1045,7 +1042,6 @@ impl TryFrom<UnitStateChangeWire> for UnitStateChange {
         change.data_paths = wire.data_paths;
         change.needs_unknown = wire.needs_unknown;
         change.disposition = wire.disposition;
-        change.locked = wire.locked;
         change.aggregate = wire.aggregate;
         change.attention_reason = wire.attention_reason;
         Ok(change)
@@ -1314,8 +1310,7 @@ impl UnitStateChange {
             required_config: Vec::new(),
             data_paths: Vec::new(),
             needs_unknown: None,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: None,
             attention_reason: None,
         })
@@ -1360,14 +1355,10 @@ pub struct SystemdDropIn {
     #[serde(default)]
     pub content: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default)]
     pub variant_selection: VariantSelection,
     pub aggregate: Option<AggregatePrevalence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_type: Option<ShadowType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1452,9 +1443,7 @@ pub struct UnitSection {
 pub struct DefaultTarget {
     pub target: TargetUnit,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
 }
 
@@ -1551,7 +1540,6 @@ mod tests {
                 data_paths: _,       // identifiers: paths under /var, no content
                 needs_unknown: _,    // identifiers: a key, a path and a line, never the value
                 disposition: _,      // decision
-                locked: _,           // decision
                 aggregate: _,        // fleet counts
                 attention_reason: _, // generated prose, never file content
             } = change;
@@ -2025,7 +2013,7 @@ mod tests {
 
     #[test]
     fn service_state_change_without_shadow_deserializes() {
-        let json = r#"{"unit":{"name":"sshd.service","fragment":"vendor","file":"sshd.service","owning_package":null},"current_state":"enabled","default_state":null,"disposition":{"kind":"actionable","include":true}}"#;
+        let json = r#"{"unit":{"name":"sshd.service","fragment":"vendor","file":"sshd.service","owning_package":null},"current_state":"enabled","default_state":null,"disposition":{"kind":"decided","include":true,"edited":false}}"#;
         let ssc: UnitStateChange = serde_json::from_str(json).unwrap();
         assert_eq!(ssc.current_state, UnitState::Enabled);
     }

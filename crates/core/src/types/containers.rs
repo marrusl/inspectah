@@ -1,5 +1,5 @@
-use super::FindingKind;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
+use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -27,9 +27,7 @@ pub struct QuadletUnit {
     #[serde(default)]
     pub image: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default)]
     pub variant_selection: VariantSelection,
     pub aggregate: Option<AggregatePrevalence>,
@@ -56,9 +54,7 @@ pub struct ComposeFile {
     #[serde(default)]
     pub images: Vec<ComposeService>,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default)]
     pub variant_selection: VariantSelection,
     pub aggregate: Option<AggregatePrevalence>,
@@ -93,9 +89,7 @@ pub struct RunningContainer {
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub inspect_data: bool,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(default, skip_serializing_if = "crate::is_false")]
     pub acknowledged: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,9 +105,7 @@ pub struct FlatpakApp {
     #[serde(default)]
     pub branch: String,
     #[serde(default)]
-    pub disposition: FindingKind,
-    #[serde(default, skip_serializing_if = "crate::is_false")]
-    pub locked: bool,
+    pub disposition: Disposition,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aggregate: Option<AggregatePrevalence>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -137,6 +129,7 @@ pub struct ContainerSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::FindingKind;
 
     #[test]
     fn test_container_section_roundtrip() {
@@ -144,13 +137,13 @@ mod tests {
             quadlet_units: vec![QuadletUnit {
                 name: "myapp.container".into(),
                 image: "quay.io/myorg/myapp:latest".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             compose_files: vec![ComposeFile {
                 path: "opt/myapp/docker-compose.yml".to_string(),
                 images: vec![],
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 raw_content: Some(
                     "version: '3'\nservices:\n  web:\n    image: nginx\n".to_string(),
                 ),

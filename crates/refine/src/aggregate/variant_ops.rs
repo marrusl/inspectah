@@ -10,7 +10,7 @@
 //! so that DiscardVariant can distinguish user-created from host-sourced
 //! variants. It is built up during the projection replay and is NOT
 //! persisted -- it is derived state.
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::{Disposition, FindingKind};
 
 use std::collections::{HashMap, HashSet};
 
@@ -543,7 +543,7 @@ fn materialize_config_variants(
             }
             let mut entry = template.clone().unwrap_or_else(|| ConfigFileEntry {
                 path: path.clone(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             });
             entry.content = content.clone();
@@ -629,7 +629,7 @@ fn materialize_dropin_variants(
             }
             let mut entry = template.clone().unwrap_or_else(|| SystemdDropIn {
                 path: path.clone(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             });
             entry.content = content.clone();
@@ -720,7 +720,7 @@ fn materialize_quadlet_variants(
             }
             let mut entry = template.clone().unwrap_or_else(|| QuadletUnit {
                 path: path.clone(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             });
             entry.content = content.clone();
@@ -875,11 +875,50 @@ fn materialize_language_env_variants(
             }),
             None => variants.first().copied(),
         };
-        for &idx in &variants {
-            let item = &mut nrs.items[idx];
-            item.disposition = item
-                .disposition
-                .with_include(*include && Some(idx) == carrier);
+        let mut dispositions: Vec<&mut Disposition> = nrs
+            .items
+            .iter_mut()
+            .enumerate()
+            .filter(|(idx, _)| variants.contains(idx))
+            .map(|(_, item)| &mut item.disposition)
+            .collect();
+        let carrier = carrier.and_then(|c| variants.iter().position(|&idx| idx == c));
+        move_path_disposition(&mut dispositions, *include, carrier);
+    }
+}
+
+/// Moves one path's disposition onto its carrier: the carrier takes
+/// `include`, every other decided entry at the path is excluded, and each
+/// keeps the path's reason and `edited` (set when an operator op set any
+/// entry there). The path's reason is the included entry's, or the first
+/// decided entry's when none is. A locked or informational entry offers no
+/// decision and is left as it is.
+fn move_path_disposition(entries: &mut [&mut Disposition], include: bool, carrier: Option<usize>) {
+    let decided = || {
+        entries.iter().filter_map(|d| match &**d {
+            Disposition::Decided {
+                include,
+                reason,
+                edited,
+            } => Some((*include, reason, *edited)),
+            Disposition::Locked { .. } | Disposition::Informational { .. } => None,
+        })
+    };
+    let Some(reason) = decided()
+        .find(|(included, _, _)| *included)
+        .or_else(|| decided().next())
+        .map(|(_, reason, _)| reason.clone())
+    else {
+        return;
+    };
+    let edited = decided().any(|(_, _, edited)| edited);
+    for (i, d) in entries.iter_mut().enumerate() {
+        if d.is_decided() {
+            **d = Disposition::Decided {
+                include: include && Some(i) == carrier,
+                reason: reason.clone(),
+                edited,
+            };
         }
     }
 }
@@ -930,7 +969,8 @@ fn materialize_unmanaged_file_variants(
 }
 
 /// Give each multi-variant path one disposition, carried by its selected
-/// variant.
+/// variant, with the path's reason and `edited` (see
+/// `move_path_disposition`).
 ///
 /// A path's include is a decision about the path: `SetInclude` sets it on
 /// every variant there, and a unit toggle cascades to every drop-in
@@ -993,7 +1033,7 @@ fn carry_include<T>(
     rows: &mut [T],
     path: fn(&T) -> &str,
     selection: fn(&T) -> VariantSelection,
-    disposition: fn(&mut T) -> &mut FindingKind,
+    disposition: fn(&mut T) -> &mut Disposition,
 ) {
     let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
     for (idx, row) in rows.iter().enumerate() {
@@ -1013,10 +1053,14 @@ fn carry_include<T>(
         let path_included = idxs
             .iter()
             .any(|&i| disposition(&mut rows[i]).is_included());
-        for &i in &idxs {
-            let d = disposition(&mut rows[i]);
-            *d = d.with_include(path_included && i == selected);
-        }
+        let carrier = idxs.iter().position(|&i| i == selected);
+        let mut entries: Vec<&mut Disposition> = rows
+            .iter_mut()
+            .enumerate()
+            .filter(|(i, _)| idxs.contains(i))
+            .map(|(_, row)| disposition(row))
+            .collect();
+        move_path_disposition(&mut entries, path_included, carrier);
     }
 }
 
@@ -1037,7 +1081,7 @@ mod tests {
         let item_a = NonRpmItem {
             path: "/opt/app/venv".into(),
             method: inspectah_core::util::METHOD_PIP_DIST_INFO.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),
                 version: "2.28.0".into(),
@@ -1048,7 +1092,7 @@ mod tests {
         let item_b = NonRpmItem {
             path: "/opt/app/venv".into(),
             method: inspectah_core::util::METHOD_PIP_DIST_INFO.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),
                 version: "2.31.0".into(),
@@ -1110,7 +1154,7 @@ mod tests {
         let env = |method: &str, version: &str, included: bool| NonRpmItem {
             path: "opt/app".into(),
             method: method.into(),
-            disposition: FindingKind::from_bool(included),
+            disposition: FindingKind::from_bool(included).into(),
             packages: vec![LanguagePackage {
                 name: "example".into(),
                 version: version.into(),
@@ -1178,14 +1222,14 @@ mod tests {
         let file_a = UnmanagedFile {
             path: "/opt/app/config.yaml".into(),
             content_hash: hash_a.as_str().to_string(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             variant_selection: VariantSelection::default(),
             ..Default::default()
         };
         let file_b = UnmanagedFile {
             path: "/opt/app/config.yaml".into(),
             content_hash: hash_b.as_str().to_string(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             variant_selection: VariantSelection::default(),
             ..Default::default()
         };

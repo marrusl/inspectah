@@ -20,9 +20,10 @@ const RATIONALE = "sysvinit script — port to a systemd unit";
 const PLAIN_PATH = "/etc/httpd/conf/httpd.conf";
 
 const ADVISORY: Disposition = {
-  kind: "advisory",
-  advisory_type: "modernization",
+  kind: "informational",
+  advisory: { advisory_type: "modernization",
   rationale: RATIONALE,
+}
 };
 
 function makeConfig(path: string, disposition: Disposition): RefinedConfig {
@@ -106,7 +107,7 @@ describe("config advisories in the refine web UI", () => {
       <MainContent {...props} viewData={view([makeConfig(ADVISORY_PATH, ADVISORY)])} />,
     );
     const row = screen.getByTestId(`decision-item-configs:${ADVISORY_PATH}`);
-    expect(row.getAttribute("data-disposition")).toBe("advisory");
+    expect(row.getAttribute("data-disposition")).toBe("informational");
     expect(screen.getByText(RATIONALE)).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
@@ -131,7 +132,7 @@ describe("config advisories in the refine web UI", () => {
         {...props}
         viewData={view([
           makeConfig(ADVISORY_PATH, ADVISORY),
-          makeConfig(PLAIN_PATH, { kind: "actionable", include: false }),
+          makeConfig(PLAIN_PATH, { kind: "decided", include: false, edited: false }),
         ])}
       />,
     );
@@ -143,7 +144,7 @@ describe("config advisories in the refine web UI", () => {
     render(
       <MainContent
         {...props}
-        viewData={view([makeConfig(PLAIN_PATH, { kind: "actionable", include: false })])}
+        viewData={view([makeConfig(PLAIN_PATH, { kind: "decided", include: false, edited: false })])}
       />,
     );
     expect(screen.getByTestId("config-all-excluded")).toBeInTheDocument();

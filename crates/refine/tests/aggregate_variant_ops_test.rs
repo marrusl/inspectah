@@ -47,8 +47,7 @@ fn make_variant_snapshot(
             ConfigFileEntry {
                 path: path.into(),
                 content: content_a.into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: count_a,
@@ -61,8 +60,7 @@ fn make_variant_snapshot(
             ConfigFileEntry {
                 path: path.into(),
                 content: content_b.into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: count_b,
@@ -101,8 +99,7 @@ fn make_single_variant_snapshot(
         files: vec![ConfigFileEntry {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             variant_selection: VariantSelection::Only,
             aggregate: Some(AggregatePrevalence {
                 count: host_count as i32,
@@ -690,9 +687,7 @@ fn make_dropin_variant_snapshot(
                 unit: "test.service".into(),
                 path: path.into(),
                 content: content_a.into(),
-                disposition: FindingKind::included(),
-                locked: false,
-                attention_reason: None,
+                disposition: FindingKind::included().into(),
                 shadow_type: None,
                 shadow_rationale: None,
                 variant_selection: VariantSelection::Selected,
@@ -707,9 +702,7 @@ fn make_dropin_variant_snapshot(
                 unit: "test.service".into(),
                 path: path.into(),
                 content: content_b.into(),
-                disposition: FindingKind::included(),
-                locked: false,
-                attention_reason: None,
+                disposition: FindingKind::included().into(),
                 shadow_type: None,
                 shadow_rationale: None,
                 variant_selection: VariantSelection::Alternative,
@@ -755,8 +748,7 @@ fn make_quadlet_variant_snapshot(
                 name: "test.container".into(),
                 content: content_a.into(),
                 image: "quay.io/test:latest".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: count_a,
@@ -771,8 +763,7 @@ fn make_quadlet_variant_snapshot(
                 name: "test.container".into(),
                 content: content_b.into(),
                 image: "quay.io/test:latest".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: count_b,
@@ -812,8 +803,7 @@ fn make_compose_variant_snapshot(path: &str) -> InspectionSnapshot {
                     service: "web".into(),
                     image: "nginx:1.24".into(),
                 }],
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -829,8 +819,7 @@ fn make_compose_variant_snapshot(path: &str) -> InspectionSnapshot {
                     service: "web".into(),
                     image: "nginx:1.25".into(),
                 }],
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,
@@ -1167,8 +1156,7 @@ fn edit_variant_based_on_hash_from_different_item_rejected() {
             ConfigFileEntry {
                 path: "/etc/path-a.conf".into(),
                 content: "path-a-content".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -1181,8 +1169,7 @@ fn edit_variant_based_on_hash_from_different_item_rejected() {
             ConfigFileEntry {
                 path: "/etc/path-a.conf".into(),
                 content: "path-a-variant-2".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,
@@ -1196,8 +1183,7 @@ fn edit_variant_based_on_hash_from_different_item_rejected() {
             ConfigFileEntry {
                 path: "/etc/path-b.conf".into(),
                 content: "path-b-content".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 4,
@@ -1215,8 +1201,7 @@ fn edit_variant_based_on_hash_from_different_item_rejected() {
             ConfigFileEntry {
                 path: "/etc/path-b.conf".into(),
                 content: "path-b-variant-2".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,

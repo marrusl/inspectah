@@ -8,7 +8,7 @@
         "content": "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBFtest\n-----END PGP PUBLIC KEY BLOCK-----\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -47,7 +47,7 @@
         "content": "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBFtest\n-----END PGP PUBLIC KEY BLOCK-----\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -86,7 +86,7 @@
         "content": "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBFtest\n-----END PGP PUBLIC KEY BLOCK-----\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -125,7 +125,7 @@
         "content": "# REDACTED: file did not contain a PGP public key block (source: /etc/pki/rpm-gpg/RPM-GPG-KEY-notpgp)",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -164,7 +164,7 @@
         "content": "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBFtest\n-----END PGP PUBLIC KEY BLOCK-----\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -203,7 +203,7 @@
         "content": "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENBFtest\n-----END PGP PUBLIC KEY BLOCK-----\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -242,7 +242,7 @@
         "content": "[a]\nname=a\nbaseurl=https://a.example/repo\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-shared\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -281,7 +281,7 @@
         "content": "[b]\nname=b\nbaseurl=https://b.example/repo\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg//RPM-GPG-KEY-shared\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -320,7 +320,7 @@
         "content": "[baseos]\nname=BaseOS mirror\nbaseurl=https://mirror.corp.example/baseos/\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-company\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -359,7 +359,7 @@
         "content": "[custom]\nname=custom\nbaseurl=https://custom.example/repo\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-custom\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -398,7 +398,7 @@
         "content": "[dis]\nname=dis\nbaseurl=https://dis.example/repo\nenabled=0\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-dis\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -437,7 +437,7 @@
         "content": "[epel]\nname=EPEL\nmetalink=https://mirrors.example/epel\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9\n\n[epel-debuginfo]\nname=EPEL debug\nmetalink=https://mirrors.example/epel-debug\nenabled=0\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "rpm_owned_modified",
         "package": "epel-release",
@@ -476,7 +476,7 @@
         "content": "[rhel-9-for-x86_64-baseos-rpms]\nname=RHEL 9 BaseOS\nbaseurl=https://cdn.redhat.example/baseos\nenabled=1\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -515,7 +515,7 @@
         "content": "[rej]\nname=rej\nbaseurl=https://rej.example/repo\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-notpgp\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -554,7 +554,7 @@
         "content": "[vend]\nname=vend\nbaseurl=https://vend.example/repo\nenabled=1\ngpgkey=file:///etc/pki/rpm-gpg/token=REDACTED_PASSWORD_1\n",
         "diff_against_rpm": null,
         "disposition": {
-          "kind": "inventory"
+          "kind": "informational"
         },
         "kind": "unowned",
         "package": null,
@@ -608,8 +608,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "epel-release",
@@ -635,8 +636,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": true,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "tool-a",
@@ -662,8 +664,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": true,
           "include": false,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "tool-b",
@@ -689,8 +692,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "bat",
@@ -716,8 +720,9 @@
         "aggregate": null,
         "arch": "x86_64",
         "disposition": {
+          "edited": false,
           "include": true,
-          "kind": "actionable"
+          "kind": "decided"
         },
         "epoch": "0",
         "name": "site-tool",

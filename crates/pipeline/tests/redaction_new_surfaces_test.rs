@@ -24,8 +24,7 @@ fn test_dropin_env_secret_redacted() {
             unit: "myapp.service".into(),
             path: "/etc/systemd/system/myapp.service.d/override.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=secret123\n".into(),
-            disposition: SnapshotFindingKind::included(),
-            locked: false,
+            disposition: SnapshotFindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -298,8 +297,7 @@ fn test_secrets_review_reports_all_findings() {
             unit: "db.service".into(),
             path: "/etc/systemd/system/db.service.d/env.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=pass1\n".into(),
-            disposition: SnapshotFindingKind::included(),
-            locked: false,
+            disposition: SnapshotFindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -373,8 +371,7 @@ fn test_clean_surfaces_no_false_positives() {
             unit: "httpd.service".into(),
             path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
             content: "[Service]\nLimitNOFILE=65535\n".into(),
-            disposition: SnapshotFindingKind::included(),
-            locked: false,
+            disposition: SnapshotFindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -454,7 +451,7 @@ fn test_mount_unit_source_scrubbed_in_its_config_entry_only() {
             content: format!(
                 "[Mount]\nWhat=https://files.example/volume?token={TOKEN}\nWhere=/srv/data\n"
             ),
-            disposition: SnapshotFindingKind::included(),
+            disposition: SnapshotFindingKind::included().into(),
             ..Default::default()
         }],
     });

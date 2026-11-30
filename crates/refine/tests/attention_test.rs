@@ -29,7 +29,7 @@ fn make_snap_with_package(
             arch: "x86_64".into(),
             state,
             source_repo: source_repo.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -239,7 +239,7 @@ fn config_modified_gets_site() {
         files: vec![ConfigFileEntry {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -259,7 +259,7 @@ fn config_rpm_default_gets_baseline() {
         files: vec![ConfigFileEntry {
             path: "/etc/logrotate.conf".into(),
             kind: ConfigFileKind::RpmOwnedDefault,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -275,7 +275,7 @@ fn sensitive_path_adds_annotation() {
         files: vec![ConfigFileEntry {
             path: "/etc/ssh/custom_config".into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -296,7 +296,7 @@ fn sensitive_path_annotation_on_modified_too() {
         files: vec![ConfigFileEntry {
             path: "/etc/ssh/sshd_config".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -324,7 +324,7 @@ fn unresolved_hints_surface_as_investigate() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/config".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -355,7 +355,7 @@ fn fully_redacted_snapshot_no_hint_tags() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/config".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });
@@ -376,7 +376,7 @@ fn make_snap_with_config(path: &str, kind: ConfigFileKind) -> InspectionSnapshot
         files: vec![ConfigFileEntry {
             path: path.into(),
             kind,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
     });

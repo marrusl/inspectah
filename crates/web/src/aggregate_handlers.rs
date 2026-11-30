@@ -620,7 +620,7 @@ fn build_aggregate_sections(
                 AggregateItem {
                     item_id,
                     include: pkg.entry.disposition.is_included(),
-                    locked: pkg.entry.locked,
+                    locked: pkg.entry.disposition.is_locked(),
                     attention_reason: None,
                     triage: build_triage_dto(&pkg.triage, fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -697,8 +697,8 @@ fn build_aggregate_sections(
                 AggregateItem {
                     item_id,
                     include: cfg.entry.disposition.is_included(),
-                    locked: cfg.entry.locked,
-                    attention_reason: cfg.entry.attention_reason.clone(),
+                    locked: cfg.entry.disposition.is_locked(),
+                    attention_reason: None,
                     triage: build_triage_dto(&cfg.triage, fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
@@ -740,8 +740,11 @@ fn build_aggregate_sections(
                 AggregateItem {
                     item_id,
                     include: s.entry.disposition.is_included(),
-                    locked: s.entry.locked,
-                    attention_reason: s.entry.attention_reason.clone(),
+                    locked: s.entry.disposition.is_locked(),
+                    attention_reason: s.entry.attention_reason.clone().or_else(|| {
+                        inspectah_refine::projection::unit_lock_slug(&s.entry.disposition)
+                            .map(str::to_owned)
+                    }),
                     triage: build_triage_dto(&s.triage, fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants: None,
@@ -800,8 +803,8 @@ fn build_aggregate_sections(
                 items.push(AggregateItem {
                     item_id,
                     include: d.entry.disposition.is_included(),
-                    locked: d.entry.locked,
-                    attention_reason: d.entry.attention_reason.clone(),
+                    locked: d.entry.disposition.is_locked(),
+                    attention_reason: None,
                     triage: build_triage_dto(&d.triage, fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
@@ -871,7 +874,7 @@ fn build_aggregate_sections(
                 items.push(AggregateItem {
                     item_id,
                     include: q.entry.disposition.is_included(),
-                    locked: q.entry.locked,
+                    locked: q.entry.disposition.is_locked(),
                     attention_reason: None,
                     triage: build_triage_dto(&q.triage, fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -896,7 +899,7 @@ fn build_aggregate_sections(
             items.push(AggregateItem {
                 item_id,
                 include: f.entry.disposition.is_included(),
-                locked: f.entry.locked,
+                locked: f.entry.disposition.is_locked(),
                 attention_reason: None,
                 triage: build_triage_dto(&f.triage, None, ctx),
                 prevalence: aggregate_prevalence_dto(f.entry.aggregate.as_ref(), ctx),
@@ -1081,7 +1084,7 @@ fn build_reference_sections(
                 items.push(AggregateItem {
                     item_id,
                     include: c.disposition.is_included(),
-                    locked: c.locked,
+                    locked: c.disposition.is_locked(),
                     attention_reason: None,
                     triage: default_context_triage(fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1117,7 +1120,7 @@ fn build_reference_sections(
             items.push(AggregateItem {
                 item_id,
                 include: conn.disposition.is_included(),
-                locked: conn.locked,
+                locked: conn.disposition.is_locked(),
                 attention_reason: None,
                 triage: default_context_triage(fp, ctx),
                 prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1137,7 +1140,7 @@ fn build_reference_sections(
             items.push(AggregateItem {
                 item_id,
                 include: zone.disposition.is_included(),
-                locked: zone.locked,
+                locked: zone.disposition.is_locked(),
                 attention_reason: None,
                 triage: default_context_triage(fp, ctx),
                 prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1167,8 +1170,8 @@ fn build_reference_sections(
                 AggregateItem {
                     item_id,
                     include: entry.disposition.is_included(),
-                    locked: entry.locked,
-                    attention_reason: entry.attention_reason.clone(),
+                    locked: entry.disposition.is_locked(),
+                    attention_reason: None,
                     triage: default_context_triage(fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants: None,
@@ -1196,7 +1199,7 @@ fn build_reference_sections(
             items.push(AggregateItem {
                 item_id,
                 include: cron.disposition.is_included(),
-                locked: cron.locked,
+                locked: cron.disposition.is_locked(),
                 attention_reason: None,
                 triage: default_context_triage(fp, ctx),
                 prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1232,7 +1235,7 @@ fn build_reference_sections(
                 AggregateItem {
                     item_id,
                     include: port.disposition.is_included(),
-                    locked: port.locked,
+                    locked: port.disposition.is_locked(),
                     attention_reason: None,
                     triage: default_context_triage(fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1267,7 +1270,7 @@ fn build_reference_sections(
                 AggregateItem {
                     item_id,
                     include: entry.disposition.is_included(),
-                    locked: entry.locked,
+                    locked: entry.disposition.is_locked(),
                     attention_reason: None,
                     triage: default_context_triage(fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1324,7 +1327,7 @@ fn build_reference_sections(
                     AggregateItem {
                         item_id: item_id.clone(),
                         include: entry.disposition.is_included(),
-                        locked: entry.locked,
+                        locked: entry.disposition.is_locked(),
                         attention_reason: None,
                         triage: default_context_triage(fp, ctx),
                         prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1386,7 +1389,7 @@ fn build_reference_sections(
                 AggregateItem {
                     item_id,
                     include: f.disposition.is_included(),
-                    locked: f.locked,
+                    locked: f.disposition.is_locked(),
                     attention_reason: None,
                     triage: default_context_triage(fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
@@ -1981,7 +1984,7 @@ mod tests {
         // Build a snapshot with one NMConnection: include=true, prevalence=2/5.
         let conn = NMConnection {
             path: "/etc/NetworkManager/test.nmconnection".to_string(),
-            disposition: FindingKind::included(), // stored value — should pass through
+            disposition: FindingKind::included().into(), // stored value — should pass through
             aggregate: Some(AggregatePrevalence {
                 count: 2,
                 total: 5,
@@ -2058,7 +2061,7 @@ mod tests {
             app_id: "org.gnome.Calculator".into(),
             origin: "flathub".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             remote: "flathub".into(),
             aggregate: Some(AggregatePrevalence {
                 count: 2,
@@ -2130,7 +2133,7 @@ mod tests {
             schema_version: 1,
             kernel_boot: Some(KernelBootSection {
                 tuned_active: "my-custom-profile".into(),
-                tuned_disposition: FindingKind::included(),
+                tuned_disposition: FindingKind::included().into(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2177,7 +2180,7 @@ mod tests {
             schema_version: 1,
             kernel_boot: Some(KernelBootSection {
                 tuned_active: "my-custom-profile".into(),
-                tuned_disposition: FindingKind::excluded(),
+                tuned_disposition: FindingKind::excluded().into(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2221,7 +2224,7 @@ mod tests {
                     path: "/opt/myapp/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2277,7 +2280,7 @@ mod tests {
                     path: "/opt/myapp/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2339,7 +2342,7 @@ mod tests {
                     path: "/opt/stale/venv".to_string(),
                     method: "pip list".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 1,
                         total: 3,
@@ -2401,7 +2404,7 @@ mod tests {
                     path: "/usr/local/bin/custom".to_string(),
                     method: "binary".to_string(),
                     confidence: "medium".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2452,7 +2455,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/splunk/bin/splunkd".to_string(),
                     size: 52_000_000,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 2,
                         total: 3,
@@ -2507,7 +2510,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".to_string(),
                     size: 10_000,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 2,
                         total: 2,
@@ -2577,7 +2580,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".to_string(),
                     size: 10_000,
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 1,
                         total: 3,
@@ -2652,7 +2655,7 @@ mod tests {
                     path: "/opt/myapp/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     packages: vec![
                         LanguagePackage {
                             name: "flask".to_string(),
@@ -2749,7 +2752,7 @@ mod tests {
                         writable_mount: true,
                         service_working_dir: false,
                     },
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2849,7 +2852,7 @@ mod tests {
                     path: "/opt/tool".to_string(),
                     method: "binary-detection".to_string(),
                     confidence: "medium".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     aggregate: Some(AggregatePrevalence {
                         count: 2,
                         total: 2,
@@ -2916,7 +2919,7 @@ mod tests {
                         path: "/opt/app/venv".to_string(),
                         method: "venv".to_string(),
                         confidence: "high".to_string(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         packages: vec![
                             LanguagePackage {
                                 name: "flask".to_string(),
@@ -2948,7 +2951,7 @@ mod tests {
                         path: "/opt/app/venv".to_string(),
                         method: "venv".to_string(),
                         confidence: "high".to_string(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         packages: vec![
                             LanguagePackage {
                                 name: "flask".to_string(),
@@ -3062,7 +3065,7 @@ mod tests {
                     path: "/opt/app/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     packages: vec![LanguagePackage {
                         name: "flask".to_string(),
                         version: "2.3.0".to_string(),
@@ -3128,7 +3131,7 @@ mod tests {
                     UnmanagedFile {
                         path: "/opt/app/server".to_string(),
                         size: 1_000_000,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         content_hash: "aaa111".to_string(),
                         aggregate: Some(AggregatePrevalence {
                             count: 2,
@@ -3147,7 +3150,7 @@ mod tests {
                     UnmanagedFile {
                         path: "/opt/app/server".to_string(),
                         size: 1_200_000,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         content_hash: "bbb222".to_string(),
                         aggregate: Some(AggregatePrevalence {
                             count: 1,
@@ -3251,7 +3254,7 @@ mod tests {
         let shipped = |content: &str| UnmanagedFile {
             path: PATH.to_string(),
             file_type: FileType::Config,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             content_hash: ContentHash::from_content(content.as_bytes())
                 .as_str()
                 .to_string(),
@@ -3260,7 +3263,7 @@ mod tests {
         let withheld = UnmanagedFile {
             path: PATH.to_string(),
             file_type: FileType::Config,
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::NotUtf8),
             ..Default::default()
         };
@@ -3373,7 +3376,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".to_string(),
                     size: 1_000_000,
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     content_hash: "aaa111".to_string(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
@@ -3439,7 +3442,7 @@ mod tests {
                     path: "/usr/lib/python3.9/site-packages".to_string(),
                     method: "pip dist-info".to_string(),
                     confidence: "medium".to_string(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     packages: vec![LanguagePackage {
                         name: "setuptools".to_string(),
                         version: "53.0.0".to_string(),

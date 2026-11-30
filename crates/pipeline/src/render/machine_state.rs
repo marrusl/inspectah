@@ -14,7 +14,6 @@
 use std::collections::BTreeMap;
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::machine_state::{
     BaseRelease, MachineStateMember, OverrideLevel, ProvisioningNotice, ProvisioningStep,
 };
@@ -51,12 +50,12 @@ pub fn class_rows(snap: &InspectionSnapshot) -> Vec<ClassRow<'_>> {
     let mut rows = Vec::new();
     if let Some(config) = &snap.config {
         for entry in &config.files {
-            if let FindingKind::MachineState { member, include } = &entry.disposition {
+            if let Some(member) = entry.disposition.machine_state_member() {
                 rows.push(ClassRow {
                     path: &entry.path,
-                    member: MachineStateMember::Carriable(*member),
+                    member: MachineStateMember::Carriable(member),
                     content_captured: true,
-                    included: *include,
+                    included: entry.disposition.is_included(),
                     mode: None,
                     size: None,
                 });
@@ -376,6 +375,7 @@ mod tests {
     use super::*;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
     use inspectah_core::types::machine_state::{CarriableMember, WithheldConfigEntry};
+    use inspectah_core::types::{Disposition, FindingKind};
 
     fn withheld(path: &str, member: MachineStateMember) -> WithheldConfigEntry {
         WithheldConfigEntry {
@@ -394,10 +394,10 @@ mod tests {
             config: Some(ConfigSection {
                 files: vec![ConfigFileEntry {
                     path: "/etc/iscsi/initiatorname.iscsi".into(),
-                    disposition: FindingKind::MachineState {
+                    disposition: Disposition::from(FindingKind::MachineState {
                         member: CarriableMember::IscsiInitiatorName,
                         include: false,
-                    },
+                    }),
                     ..Default::default()
                 }],
                 withheld: vec![
@@ -452,7 +452,7 @@ mod tests {
     fn an_overridden_warn_row_owes_nothing_and_says_so() {
         let mut snap = snap();
         let entry = &mut snap.config.as_mut().unwrap().files[0];
-        entry.disposition = entry.disposition.with_include(true);
+        entry.disposition = entry.disposition.with_edit(true);
         assert_eq!(left_out_count(&snap), 4);
         let notices = warn_override_notices(&snap);
         assert_eq!(notices.len(), 1);
@@ -530,10 +530,10 @@ mod tests {
         });
         snap.config.as_mut().unwrap().files.push(ConfigFileEntry {
             path: "/etc/nvme/hostnqn".into(),
-            disposition: FindingKind::MachineState {
+            disposition: Disposition::from(FindingKind::MachineState {
                 member: CarriableMember::NvmeHostId,
                 include: false,
-            },
+            }),
             ..Default::default()
         });
         snap

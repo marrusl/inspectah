@@ -400,6 +400,7 @@ fn schema_32_refused() {
 
     let mut current: serde_json::Value = serde_json::from_str(SCHEMA_32_SNAPSHOT).unwrap();
     current["schema_version"] = SCHEMA_VERSION.into();
+    crate::current_dispositions::current_dispositions(&mut current);
     let loaded = InspectionSnapshot::load(&current.to_string())
         .expect("the same payload loads at the current version");
     assert_eq!(loaded.ownership, None);

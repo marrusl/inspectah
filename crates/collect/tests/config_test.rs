@@ -8,9 +8,10 @@ use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::rpm::modules::parse_rpm_va;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
+use inspectah_core::types::ReportAdvisory;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind, ConfigSection};
-use inspectah_core::types::finding::{AdvisoryType, FindingKind};
+use inspectah_core::types::finding::{AdvisoryType, Disposition, FindingKind};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::RpmVaEntry;
 use inspectah_core::types::system::SourceSystem;
@@ -392,7 +393,7 @@ fn a_content_changed_rpm_config_is_included_at_collect() {
         assert_eq!(entry.kind, ConfigFileKind::RpmOwnedModified, "{path}");
         assert_eq!(
             entry.disposition,
-            FindingKind::included(),
+            Disposition::from(FindingKind::included()),
             "{path}: a user-modified RPM config is included by default"
         );
     }
@@ -438,7 +439,10 @@ fn an_edited_anacrontab_is_carried() {
         .find(|f| f.path == "/etc/anacrontab")
         .unwrap_or_else(|| panic!("/etc/anacrontab is collected: {:?}", section.files));
     assert_eq!(entry.kind, ConfigFileKind::RpmOwnedModified);
-    assert_eq!(entry.disposition, FindingKind::included());
+    assert_eq!(
+        entry.disposition,
+        Disposition::from(FindingKind::included())
+    );
     assert_eq!(entry.content, ANACRONTAB);
 }
 
@@ -581,9 +585,12 @@ fn a_config_whose_content_was_not_captured_is_an_advisory() {
         let e = entry(path);
         assert_eq!(e.kind, kind, "{path}");
         match &e.disposition {
-            FindingKind::Advisory {
-                advisory_type: AdvisoryType::ContentNotCaptured,
-                rationale,
+            Disposition::Informational {
+                advisory:
+                    Some(ReportAdvisory {
+                        advisory_type: AdvisoryType::ContentNotCaptured,
+                        rationale,
+                    }),
             } => assert!(
                 rationale.contains(cause),
                 "{path}: the rationale says why: {rationale}"
@@ -601,7 +608,7 @@ fn a_config_whose_content_was_not_captured_is_an_advisory() {
         assert_eq!(e.content, "", "{path}");
         assert_eq!(
             e.disposition,
-            FindingKind::included(),
+            Disposition::from(FindingKind::included()),
             "{path}: a file that is really empty was captured and stays included"
         );
     }
@@ -655,9 +662,12 @@ fn a_modernization_match_keeps_the_capture_failure() {
 
     let unreadable = entry(UNREADABLE);
     match &unreadable.disposition {
-        FindingKind::Advisory {
-            advisory_type: AdvisoryType::ContentNotCaptured,
-            rationale,
+        Disposition::Informational {
+            advisory:
+                Some(ReportAdvisory {
+                    advisory_type: AdvisoryType::ContentNotCaptured,
+                    rationale,
+                }),
         } => {
             assert!(
                 rationale.contains("could not be read"),
@@ -674,9 +684,12 @@ fn a_modernization_match_keeps_the_capture_failure() {
     assert!(!unreadable.content_captured());
 
     match &entry(READABLE).disposition {
-        FindingKind::Advisory {
-            advisory_type: AdvisoryType::Modernization,
-            rationale,
+        Disposition::Informational {
+            advisory:
+                Some(ReportAdvisory {
+                    advisory_type: AdvisoryType::Modernization,
+                    rationale,
+                }),
         } => assert!(rationale.contains("xinetd is deprecated"), "{rationale}"),
         other => panic!("{READABLE}: a modernization advisory, got {other:?}"),
     }
@@ -1410,10 +1423,10 @@ fn a_ghost_config_on_the_host_is_collected_and_host_identity_is_not() {
     // withheld rows, never opened.
     assert_eq!(
         section.files[0].disposition,
-        FindingKind::MachineState {
+        Disposition::from(FindingKind::MachineState {
             member: inspectah_core::types::machine_state::CarriableMember::Hostname,
             include: false,
-        }
+        })
     );
     let withheld: Vec<(&str, &str)> = section
         .withheld

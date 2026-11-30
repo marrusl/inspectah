@@ -10,6 +10,9 @@ mod helpers;
 #[path = "../../core/tests/support/test_files_declared.rs"]
 mod test_files_declared;
 
+#[path = "../../core/tests/support/current_dispositions.rs"]
+mod current_dispositions;
+
 mod aggregate_diff_test;
 mod aggregate_e2e_test;
 mod aggregate_export_test;

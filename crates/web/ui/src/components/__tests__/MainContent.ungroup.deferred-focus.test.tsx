@@ -35,7 +35,7 @@ function makeViewDataWithPackages(
       entry: {
         name: dotIdx > 0 ? nameArch.slice(0, dotIdx) : nameArch,
         arch: dotIdx > 0 ? nameArch.slice(dotIdx + 1) : "x86_64",
-        disposition: { kind: "actionable", include: true },
+        disposition: { kind: "decided", include: true, edited: false },
         source_repo: "baseos",
       },
       triage: {},

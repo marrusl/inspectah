@@ -524,6 +524,10 @@ fn format_validation_errors(errors: &[AggregateValidationError]) -> anyhow::Erro
 
 #[cfg(test)]
 mod tests {
+    mod current_dispositions {
+        include!("../../../core/tests/support/current_dispositions.rs");
+    }
+
     use super::*;
 
     /// The unreadable-dates warning names the hosts and says the stale
@@ -642,7 +646,7 @@ mod tests {
                 "kind": "rpm_owned_modified",
                 "category": "other",
                 "content": "",
-                "disposition": {"kind": "actionable", "include": true}
+                "disposition": {"kind": "decided", "include": true, "edited": false}
             }]}
         });
         let tarball = make_test_tarball(dir.path(), "host-a.tar.gz", &json);
@@ -750,6 +754,24 @@ mod tests {
         );
     }
 
+    /// A schema-34 host tarball writes its dispositions in the old format.
+    /// The aggregate loader refuses it by version, not with a field error.
+    #[test]
+    fn schema_34_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let json: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../testdata/fixtures/snapshot/schema-34-finding-kind-dispositions.json"
+        ))
+        .unwrap();
+        let tarball = make_test_tarball(dir.path(), "host-a.tar.gz", &json);
+
+        let err = load_snapshot_from_tarball(&tarball).expect_err("schema 34 is refused");
+        assert!(
+            format!("{err:#}").contains("unsupported schema version: 34"),
+            "expected the schema refusal, got: {err:#}"
+        );
+    }
+
     /// A schema-31 host tarball sets a per-user Containerfile strategy
     /// nothing reads any more. The aggregate loader refuses it by version,
     /// not with a field error.
@@ -811,6 +833,7 @@ mod tests {
             "schema_version".into(),
             inspectah_core::snapshot::SCHEMA_VERSION.into(),
         );
+        current_dispositions::current_dispositions(&mut current);
         let dir = tempfile::tempdir().unwrap();
         let tarball = make_test_tarball(dir.path(), "host-a.tar.gz", &current);
         let loaded = load_snapshot_from_tarball(&tarball)
@@ -848,6 +871,7 @@ mod tests {
             "python3-firewall.noarch": []
         });
         current["schema_version"] = inspectah_core::snapshot::SCHEMA_VERSION.into();
+        current_dispositions::current_dispositions(&mut current);
         let dir = tempfile::tempdir().unwrap();
         let tarball = make_test_tarball(dir.path(), "host-a.tar.gz", &current);
         let loaded = load_snapshot_from_tarball(&tarball)
@@ -874,13 +898,13 @@ mod tests {
     /// distinct hostnames to avoid the duplicate-hostname error.
     fn make_aggregate_pair(dir: &Path) -> (PathBuf, PathBuf) {
         let json_a = serde_json::json!({
-            "schema_version": 34,
+            "schema_version": 35,
             "meta": {"hostname": "host-a.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"}
         });
         let json_b = serde_json::json!({
-            "schema_version": 34,
+            "schema_version": 35,
             "meta": {"hostname": "host-b.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"}
@@ -964,7 +988,7 @@ mod tests {
 
         // Create one normal snapshot and one sensitive snapshot
         let json_normal = serde_json::json!({
-            "schema_version": 34,
+            "schema_version": 35,
             "meta": {"hostname": "host-normal.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -972,7 +996,7 @@ mod tests {
         });
 
         let json_sensitive = serde_json::json!({
-            "schema_version": 34,
+            "schema_version": 35,
             "meta": {"hostname": "host-sensitive.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1022,7 +1046,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let json_sensitive = serde_json::json!({
-            "schema_version": 34,
+            "schema_version": 35,
             "meta": {"hostname": "host-a.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1033,7 +1057,7 @@ mod tests {
         });
 
         let json_b = serde_json::json!({
-            "schema_version": 34,
+            "schema_version": 35,
             "meta": {"hostname": "host-b.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},

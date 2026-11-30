@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use inspectah_core::types::rpm::{InstalledGroup, PackageEntry};
 
@@ -32,7 +32,10 @@ pub struct GroupEvalContext<'a> {
 /// attributed to it" distinction needs to count present, actionable members
 /// *without* excluding locked ones.
 pub fn is_actionable(p: &PackageEntry) -> bool {
-    matches!(p.disposition, FindingKind::Actionable { .. })
+    matches!(
+        p.disposition,
+        Disposition::Decided { .. } | Disposition::Locked { .. }
+    )
 }
 
 /// Whether a package counts as an effective member: actionable and not
@@ -40,7 +43,7 @@ pub fn is_actionable(p: &PackageEntry) -> bool {
 /// combines this with a name filter; `RefineSession`'s render-state pool
 /// (`recompute_view`) applies it globally before narrowing per group.
 pub fn is_effective_member(p: &PackageEntry) -> bool {
-    is_actionable(p) && !p.locked
+    is_actionable(p) && !p.disposition.is_locked()
 }
 
 /// The effective member set for a group op: declared members present in
@@ -102,7 +105,7 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
         let pkg = &matching[0];
 
         // Locked packages are invisible to group state logic.
-        if pkg.locked {
+        if pkg.disposition.is_locked() {
             continue;
         }
 
@@ -148,6 +151,7 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use inspectah_core::types::FindingKind;
 
     fn group(name: &str, members: &[&str]) -> InstalledGroup {
         InstalledGroup {
@@ -161,8 +165,13 @@ mod tests {
         PackageEntry {
             name: name.into(),
             arch: arch.into(),
-            disposition: FindingKind::from_bool(include),
-            locked,
+            disposition: if locked {
+                Disposition::Locked {
+                    reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                }
+            } else {
+                FindingKind::from_bool(include).into()
+            },
             ..PackageEntry::default()
         }
     }

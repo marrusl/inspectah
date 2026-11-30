@@ -218,7 +218,7 @@ fn reject_schema_25_with_its_empty_failed_capture() {
         "redaction_state": {"state": "fully_redacted", "redacted_by": "t", "config_hash": "h"},
         "config": {"files": [{"path": "/etc/httpd/conf.d/ssl.conf",
             "kind": "rpm_owned_modified", "category": "other", "content": "",
-            "disposition": {"kind": "actionable", "include": true}}]}}"#;
+            "disposition": {"kind": "decided", "include": true, "edited": false}}]}}"#;
     let tarball = write_flat_tarball(dir.path(), snap_json);
 
     match inspectah_refine::tarball::from_tarball(&tarball) {
@@ -348,6 +348,26 @@ fn schema_33_refused() {
     }
 }
 
+/// A schema-34 snapshot writes its dispositions in the old format, which
+/// nothing reads. Refine refuses to open it by version.
+#[test]
+fn schema_34_refused() {
+    let dir = tempdir().unwrap();
+    let snap_json = include_str!(
+        "../../../testdata/fixtures/snapshot/schema-34-finding-kind-dispositions.json"
+    );
+    let tarball = write_flat_tarball(dir.path(), snap_json);
+
+    match inspectah_refine::tarball::from_tarball(&tarball) {
+        Err(RefineError::SnapshotLoad(msg)) => assert!(
+            msg.contains("unsupported schema version: 34"),
+            "expected the schema refusal, got: {msg}"
+        ),
+        Err(other) => panic!("expected SnapshotLoad, got: {other:?}"),
+        Ok(_) => panic!("a schema-34 snapshot must not open in refine"),
+    }
+}
+
 /// A schema-27 snapshot holds services only, under `services`: every
 /// socket and timer state the host had is absent from it with nothing to
 /// say so. Refine refuses to open it. The same section under `units` at
@@ -387,6 +407,7 @@ fn schema_27_snapshot_is_refused() {
         "schema_version".into(),
         inspectah_core::snapshot::SCHEMA_VERSION.into(),
     );
+    crate::current_dispositions::current_dispositions(&mut current);
     let dir = tempdir().unwrap();
     let tarball = write_flat_tarball(dir.path(), &current.to_string());
     let session = inspectah_refine::tarball::from_tarball(&tarball)
@@ -429,6 +450,7 @@ fn schema_28_snapshot_is_refused() {
         "python3-firewall.noarch": []
     });
     current["schema_version"] = inspectah_core::snapshot::SCHEMA_VERSION.into();
+    crate::current_dispositions::current_dispositions(&mut current);
     let dir = tempdir().unwrap();
     let tarball = write_flat_tarball(dir.path(), &current.to_string());
     let session = inspectah_refine::tarball::from_tarball(&tarball)

@@ -75,7 +75,7 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::units::UnitState;
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, FindingKind, ReportAdvisory};
 use inspectah_pipeline::collect::collect;
 use inspectah_pipeline::export_warning::{ExportWarning, ExportWarningKind};
 use inspectah_pipeline::redaction::{RedactOptions, redact};
@@ -942,7 +942,7 @@ fn the_notice_leads_a_failure_from_the_same_export() {
             .find(|p| p.name == REPOLESS_PACKAGE)
             .expect("the repo-less package");
         agent.uploaded = true;
-        agent.disposition = FindingKind::included();
+        agent.disposition = FindingKind::included().into();
 
         let dir = tempfile::tempdir().expect("tempdir");
         let warnings = render_refine_export(
@@ -1396,7 +1396,7 @@ fn the_scan_prints_no_notice_when_it_carries_every_unit_owner() {
         .packages_added
     {
         if UNIT_OWNERS.contains(&(pkg.name.as_str(), pkg.arch.as_str())) {
-            pkg.disposition = FindingKind::excluded();
+            pkg.disposition = FindingKind::excluded().into();
         }
     }
     assert_eq!(
@@ -1639,9 +1639,11 @@ fn an_uncaptured_config_is_never_staged_on_either_path() {
         assert!(
             matches!(
                 entry.disposition,
-                FindingKind::Advisory {
-                    advisory_type: AdvisoryType::ContentNotCaptured,
-                    ..
+                Disposition::Informational {
+                    advisory: Some(ReportAdvisory {
+                        advisory_type: AdvisoryType::ContentNotCaptured,
+                        ..
+                    })
                 }
             ),
             "{path} is still content_not_captured after the JSON round trip: {:?}",
@@ -1867,9 +1869,12 @@ fn assert_not_staged(label: &str, root: &Path, paths: &[&str]) {
 /// one.
 fn capture_failure(entry: &ConfigFileEntry) -> Option<&str> {
     match &entry.disposition {
-        FindingKind::Advisory {
-            advisory_type: AdvisoryType::ContentNotCaptured,
-            rationale,
+        Disposition::Informational {
+            advisory:
+                Some(ReportAdvisory {
+                    advisory_type: AdvisoryType::ContentNotCaptured,
+                    rationale,
+                }),
         } => Some(rationale),
         _ => None,
     }
@@ -1963,8 +1968,8 @@ const CRYPTTAB: &str = "/etc/crypttab";
 /// it sets its config defaults.
 const INSPECTAH_COPR_REPO: &str =
     "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
-/// Both of the above. Each is locked by a different refine pass, and both
-/// meet the final locked-item clamp every projection runs.
+/// Both of the above. Each is held out by a different refine pass, as a row
+/// that offers no decision.
 const LOCKED_CONFIGS: &[&str] = &[CRYPTTAB, INSPECTAH_COPR_REPO];
 
 /// The host from [`host_mock`], named `hostname`, with unowned copies of
@@ -2022,9 +2027,9 @@ fn config_entries<'a>(snapshot: &'a InspectionSnapshot, path: &str) -> Vec<&'a C
         .collect()
 }
 
-/// Refine locks [`LOCKED_CONFIGS`], and the lock keeps a capture failure:
-/// it holds the file out of the image without claiming the file's
-/// content is known. A refine export that rewrote the failure as an
+/// Refine holds [`LOCKED_CONFIGS`] out of the image as rows that offer no
+/// decision, and keeps a capture failure: it holds the file out without
+/// claiming the file's content is known. A refine export that rewrote the failure as an
 /// ordinary exclusion would carry an empty entry indistinguishable from
 /// an empty file, and aggregating two such exports would include it and
 /// stage an empty file over a config no host could read.
@@ -2045,7 +2050,10 @@ fn a_locked_uncaptured_config_survives_refine_export_and_aggregation() {
             let entries = config_entries(&exported, path);
             assert_eq!(entries.len(), 1, "{hostname}: {entries:?}");
             let entry = entries[0];
-            assert!(entry.locked, "{hostname}: refine locks {path}");
+            assert!(
+                !entry.disposition.is_decided(),
+                "{hostname}: refine offers no decision on {path}"
+            );
             let reason = capture_failure(entry).unwrap_or_else(|| {
                 panic!(
                     "{hostname}: {path} is still content_not_captured in the refine export: {:?}",
@@ -2076,8 +2084,8 @@ fn a_locked_uncaptured_config_survives_refine_export_and_aggregation() {
 }
 
 /// When one host read [`LOCKED_CONFIGS`] and another could not, refine of
-/// the aggregate locks both entries on load. The lock keeps the refused
-/// read a capture failure, so the export writes no empty `.content` file
+/// the aggregate holds both entries out on load, offering no decision on
+/// either. The refused read stays a capture failure, so the export writes no empty `.content` file
 /// for it. Run with the hosts swapped, since the first host of a variant
 /// is the one its merged entry is built from.
 #[test]
@@ -2098,8 +2106,8 @@ fn a_locked_config_one_host_could_not_read_leaves_no_empty_variant() {
             assert!(
                 entries
                     .iter()
-                    .all(|e| e.locked && !e.disposition.is_included()),
-                "{label}: refine locks both entries for {path}: {entries:?}"
+                    .all(|e| !e.disposition.is_decided() && !e.disposition.is_included()),
+                "{label}: refine holds both entries for {path} out: {entries:?}"
             );
             let uncaptured = entries
                 .iter()

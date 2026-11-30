@@ -2182,8 +2182,7 @@ fn default_target(exec: &dyn Executor, warnings: &mut Vec<Warning>) -> Option<De
     match target {
         Ok(target) => Some(DefaultTarget {
             target,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: None,
         }),
         Err(detail) => {
@@ -2549,7 +2548,7 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
                 unit: unit.to_string(),
                 path: path_str,
                 content,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 shadow_type,
                 shadow_rationale,
                 ..Default::default()
@@ -2623,7 +2622,7 @@ fn full_shadow(exec: &dyn Executor, entry: &str) -> Result<Option<SystemdDropIn>
         unit: entry.to_owned(),
         path,
         content,
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         shadow_type: Some(ShadowType::FullShadow),
         shadow_rationale: Some(FULL_SHADOW_RATIONALE.to_string()),
         ..Default::default()

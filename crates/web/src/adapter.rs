@@ -19,7 +19,7 @@ use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
 use inspectah_core::types::units::{PresetDefault, UnitState};
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
 use inspectah_pipeline::render::advisory::config_advisories;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
@@ -51,12 +51,11 @@ use crate::web_types::{
 /// Restore the advisory disposition on every config entry the collector
 /// flagged, overwriting whatever the projection left there.
 ///
-/// The view's config entries are classified from the *projected* snapshot,
-/// and `project_snapshot` rewrites a config disposition with
-/// `FindingKind::from_bool` for any `SetInclude` in the timeline. A session
-/// autosaved before advisory toggles were refused can still replay one, and
-/// `resume_from` restores that timeline without per-op validation — so the
-/// projection can report an advisory as an ordinary included file.
+/// The view's config entries are classified from the *projected* snapshot.
+/// A session autosaved before advisory toggles were refused can still
+/// replay one, and `resume_from` restores that timeline without per-op
+/// validation. The projection's operator write leaves an informational row
+/// as it is, so this restore is defense in depth.
 ///
 /// The original snapshot is authoritative here: a modernization or
 /// cross-tree symlink finding is a fact about the host, not a decision the
@@ -73,7 +72,7 @@ fn restore_config_advisories(
             .find(|c| c.entry.path == advisory.path)
         {
             refined.entry.disposition =
-                FindingKind::advisory(advisory.advisory_type.clone(), advisory.rationale);
+                FindingKind::advisory(advisory.advisory_type.clone(), advisory.rationale).into();
         }
     }
 }
@@ -169,8 +168,8 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             path: d.entry.path.clone(),
             triage: d.triage.clone(),
             include: d.entry.disposition.is_included(),
-            locked: d.entry.locked,
-            attention_reason: d.entry.attention_reason.clone(),
+            locked: d.entry.disposition.is_locked(),
+            attention_reason: None,
             shadow_type: d
                 .entry
                 .shadow_type
@@ -205,7 +204,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 image: q.entry.image.clone(),
                 triage: q.triage.clone(),
                 include: q.entry.disposition.is_included(),
-                locked: q.entry.locked,
+                locked: q.entry.disposition.is_locked(),
                 content,
             }
         })
@@ -220,7 +219,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             branch: f.entry.branch.clone(),
             triage: f.triage.clone(),
             include: f.entry.disposition.is_included(),
-            locked: f.entry.locked,
+            locked: f.entry.disposition.is_locked(),
             lifecycle: "first_boot".to_string(),
         })
         .collect();
@@ -283,7 +282,11 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             let locked_count = group
                 .members
                 .iter()
-                .filter(|m| projected_pkgs.iter().any(|p| p.name == **m && p.locked))
+                .filter(|m| {
+                    projected_pkgs
+                        .iter()
+                        .any(|p| p.name == **m && p.disposition.is_locked())
+                })
                 .count();
 
             // The effective set this group's op acts on: present, actionable,
@@ -328,7 +331,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 .map(|member_name| {
                     let locked = projected_pkgs
                         .iter()
-                        .any(|p| p.name == *member_name && p.locked);
+                        .any(|p| p.name == *member_name && p.disposition.is_locked());
                     let in_base_image = baseline_suppressed_names.contains(member_name.as_str())
                         || base_image_only_names.contains(member_name.as_str());
                     let overlap_groups: Vec<String> = installed_groups
@@ -760,25 +763,29 @@ fn file_type_str(ft: &FileType) -> String {
 /// The decision a reference row carries, or `None` when the row is not
 /// where the decision is made.
 ///
-/// Only an `Actionable` finding is decided on its row. `Advisory` and
-/// `Inventory` findings are non-toggleable (§ 3.5), and a row that
-/// rendered a decision for one would offer a control the server refuses.
+/// Only a decided or locked row is decided on its row. An informational
+/// row is non-toggleable (§ 3.5), and a row that rendered a decision for
+/// one would offer a control the server refuses.
 fn context_decision(
     item_id: ItemId,
-    disposition: &FindingKind,
+    disposition: &Disposition,
     locked: bool,
 ) -> Option<ContextDecision> {
     match disposition {
-        FindingKind::Actionable { include } => Some(ContextDecision {
+        // A machine-state row is decided in the view's own
+        // `machine_state` list, never on a reference row.
+        Disposition::Decided { .. } if disposition.is_machine_state() => None,
+        Disposition::Decided { include, .. } => Some(ContextDecision {
             item_id,
             include: *include,
             locked,
         }),
-        // A machine-state row is decided in the view's own
-        // `machine_state` list, never on a reference row.
-        FindingKind::Advisory { .. }
-        | FindingKind::Inventory
-        | FindingKind::MachineState { .. } => None,
+        Disposition::Locked { .. } => Some(ContextDecision {
+            item_id,
+            include: false,
+            locked,
+        }),
+        Disposition::Informational { .. } => None,
     }
 }
 
@@ -1291,18 +1298,6 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
             subtitle,
             detail: Some(cmdline.clone()),
             searchable_text: cmdline.clone(),
-            ..Default::default()
-        });
-    }
-
-    // grub_defaults → defaults_context
-    if let Some(grub) = &data.grub_defaults {
-        default_items.push(ContextItem {
-            id: "grub_defaults".to_string(),
-            title: "GRUB defaults".to_string(),
-            subtitle: None,
-            detail: Some(grub.clone()),
-            searchable_text: grub.clone(),
             ..Default::default()
         });
     }
@@ -2015,7 +2010,7 @@ const EMPTY_DATA_UNAVAILABLE: &str = "data_unavailable";
 mod tests {
     use super::*;
     use inspectah_core::snapshot::InspectionSnapshot;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::{Disposition, FindingKind};
 
     mod var_directory_rows {
         use super::*;
@@ -2206,7 +2201,7 @@ mod tests {
         const PLAIN_PATH: &str = "/etc/httpd/conf/httpd.conf";
 
         fn snapshot_with_advisories() -> InspectionSnapshot {
-            let entry = |path: &str, disposition: FindingKind| ConfigFileEntry {
+            let entry = |path: &str, disposition: Disposition| ConfigFileEntry {
                 path: path.into(),
                 disposition,
                 ..Default::default()
@@ -2217,16 +2212,17 @@ mod tests {
                 files: vec![
                     entry(
                         ADVISORY_PATH,
-                        FindingKind::advisory(AdvisoryType::Modernization, RATIONALE),
+                        FindingKind::advisory(AdvisoryType::Modernization, RATIONALE).into(),
                     ),
                     entry(
                         SYMLINK_PATH,
                         FindingKind::advisory(
                             AdvisoryType::CrossTreeSymlink,
                             "symlink crosses into read-only /usr",
-                        ),
+                        )
+                        .into(),
                     ),
-                    entry(PLAIN_PATH, FindingKind::included()),
+                    entry(PLAIN_PATH, FindingKind::included().into()),
                 ],
             });
             snap
@@ -2245,19 +2241,22 @@ mod tests {
                 .iter()
                 .find(|f| f["entry"]["path"] == ADVISORY_PATH)
                 .expect("the advisory entry reaches the client");
-            assert_eq!(advisory["entry"]["disposition"]["kind"], "advisory");
+            assert_eq!(advisory["entry"]["disposition"]["kind"], "informational");
             assert_eq!(
-                advisory["entry"]["disposition"]["advisory_type"],
+                advisory["entry"]["disposition"]["advisory"]["advisory_type"],
                 "modernization"
             );
-            assert_eq!(advisory["entry"]["disposition"]["rationale"], RATIONALE);
+            assert_eq!(
+                advisory["entry"]["disposition"]["advisory"]["rationale"],
+                RATIONALE
+            );
 
             let symlink = files
                 .iter()
                 .find(|f| f["entry"]["path"] == SYMLINK_PATH)
                 .expect("every advisory variant reaches the client");
             assert_eq!(
-                symlink["entry"]["disposition"]["advisory_type"],
+                symlink["entry"]["disposition"]["advisory"]["advisory_type"],
                 "cross_tree_symlink"
             );
 
@@ -2265,7 +2264,7 @@ mod tests {
                 .iter()
                 .find(|f| f["entry"]["path"] == PLAIN_PATH)
                 .expect("actionable entries are unaffected");
-            assert_eq!(plain["entry"]["disposition"]["kind"], "actionable");
+            assert_eq!(plain["entry"]["disposition"]["kind"], "decided");
             assert_eq!(plain["entry"]["disposition"]["include"], true);
         }
 
@@ -2306,18 +2305,21 @@ mod tests {
                 })
                 .collect();
             // What a replayed stale SetInclude leaves behind.
-            projected[0].entry.disposition = FindingKind::included();
+            projected[0].entry.disposition = FindingKind::included().into();
 
             restore_config_advisories(&mut projected, &original);
 
             assert_eq!(
                 projected[0].entry.disposition,
-                FindingKind::advisory(AdvisoryType::Modernization, RATIONALE),
+                Disposition::from(FindingKind::advisory(
+                    AdvisoryType::Modernization,
+                    RATIONALE
+                )),
                 "a stale op must not turn an advisory into an included file"
             );
             assert_eq!(
                 projected[2].entry.disposition,
-                FindingKind::included(),
+                Disposition::from(FindingKind::included()),
                 "actionable entries keep whatever the projection decided"
             );
         }
@@ -2350,8 +2352,7 @@ mod tests {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             version_changes: vec![VersionChange {
@@ -2435,8 +2436,7 @@ mod tests {
                     name: "gcc".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2444,8 +2444,7 @@ mod tests {
                     name: "make".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2499,8 +2498,7 @@ mod tests {
             name: name.into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             source_repo: "appstream".into(),
             ..Default::default()
         };
@@ -2549,8 +2547,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2558,8 +2555,7 @@ mod tests {
                     name: "mod_ssl".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2645,8 +2641,7 @@ mod tests {
                     name: "buildah".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2654,8 +2649,7 @@ mod tests {
                     name: "containernetworking-plugins".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2735,8 +2729,7 @@ mod tests {
                 name: "gcc".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -2879,7 +2872,7 @@ mod tests {
                 name: "app-venv".into(),
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 packages: vec![LanguagePackage {
                     name: "flask".into(),
                     version: "2.0".into(),
@@ -2928,7 +2921,7 @@ mod tests {
                         writable_mount: false,
                         service_working_dir: false,
                     },
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     under_var: false,
                     ..Default::default()
                 },
@@ -2943,7 +2936,7 @@ mod tests {
                         writable_mount: false,
                         service_working_dir: false,
                     },
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     under_var: false,
                     ..Default::default()
                 },
@@ -2999,7 +2992,7 @@ mod tests {
                 path: LINK.into(),
                 file_type: FileType::Symlink,
                 link_target: "v2".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3185,7 +3178,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -3193,7 +3186,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     ..Default::default()
                 },
             ],
@@ -3201,7 +3194,7 @@ mod tests {
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/vendor.repo".into(),
                 content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3258,7 +3251,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -3266,14 +3259,14 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/vendor.repo".into(),
                 content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3395,7 +3388,7 @@ mod tests {
                 path: CONFIG.0.into(),
                 kind: ConfigFileKind::Unowned,
                 content: "x\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3404,7 +3397,7 @@ mod tests {
             repo_files: vec![RepoFile {
                 path: REPO.0.into(),
                 content: "[site]\nbaseurl=https://repo.example.com/\nenabled=1\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3423,7 +3416,7 @@ mod tests {
                 unit: "sshd.service".into(),
                 path: DROP_IN.0.into(),
                 content: "[Service]\nNice=5\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3432,7 +3425,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: UNMANAGED.0.into(),
                 file_type: FileType::Config,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()

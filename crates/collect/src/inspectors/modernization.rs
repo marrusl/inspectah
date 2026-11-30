@@ -8,7 +8,7 @@
 
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
 use std::path::Path;
 
 /// A modernization pattern defines a legacy system artifact and its
@@ -117,7 +117,7 @@ pub fn os_major_version(source: &SourceSystem) -> Option<u32> {
 pub fn check_modernization_patterns(
     exec: &dyn Executor,
     os_major: u32,
-) -> Vec<(String, FindingKind)> {
+) -> Vec<(String, Disposition)> {
     let mut advisories = Vec::new();
 
     for pattern in MODERNIZATION_PATTERNS {
@@ -134,7 +134,8 @@ pub fn check_modernization_patterns(
                         let path = format!("{dir}/{name}");
                         advisories.push((
                             path,
-                            FindingKind::advisory(AdvisoryType::Modernization, pattern.rationale),
+                            FindingKind::advisory(AdvisoryType::Modernization, pattern.rationale)
+                                .into(),
                         ));
                     }
                 }
@@ -153,7 +154,8 @@ pub fn check_modernization_patterns(
                                 FindingKind::advisory(
                                     AdvisoryType::Modernization,
                                     pattern.rationale,
-                                ),
+                                )
+                                .into(),
                             ));
                         }
                     }
@@ -163,7 +165,8 @@ pub fn check_modernization_patterns(
                 if exec.file_exists(Path::new(path)) {
                     advisories.push((
                         path.to_string(),
-                        FindingKind::advisory(AdvisoryType::Modernization, pattern.rationale),
+                        FindingKind::advisory(AdvisoryType::Modernization, pattern.rationale)
+                            .into(),
                     ));
                 }
             }
@@ -177,6 +180,7 @@ pub fn check_modernization_patterns(
 mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
+    use inspectah_core::types::ReportAdvisory;
     use inspectah_core::types::os::OsRelease;
 
     // -- GRUB defaults ---------------------------------------------------------
@@ -347,9 +351,12 @@ mod tests {
         let advisories = check_modernization_patterns(&exec, 9);
         assert_eq!(advisories.len(), 1);
         match &advisories[0].1 {
-            FindingKind::Advisory {
-                advisory_type,
-                rationale,
+            Disposition::Informational {
+                advisory:
+                    Some(ReportAdvisory {
+                        advisory_type,
+                        rationale,
+                    }),
             } => {
                 assert_eq!(*advisory_type, AdvisoryType::Modernization);
                 assert!(

@@ -30,7 +30,7 @@ function shadowedConfig(): RefinedConfig {
       rpm_va_flags: null,
       package: null,
       diff_against_rpm: null,
-      disposition: { kind: "inventory" },
+      disposition: { kind: "informational" },
       tie: false,
       tie_winner: false,
       aggregate: null,

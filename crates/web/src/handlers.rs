@@ -2,7 +2,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::users::LocalUserDelivery;
@@ -815,7 +815,7 @@ pub async fn batch_toggle_group(
         SectionGroup::Packages => {
             if let Some(ref rpm) = snap.rpm {
                 for pkg in &rpm.packages_added {
-                    if pkg.disposition.is_advisory() || pkg.locked {
+                    if pkg.disposition.is_advisory() || pkg.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -840,7 +840,7 @@ pub async fn batch_toggle_group(
             // Config files
             if include_config && let Some(ref config) = snap.config {
                 for file in &config.files {
-                    if file.disposition.is_advisory() || file.locked {
+                    if file.disposition.is_advisory() || file.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -869,7 +869,7 @@ pub async fn batch_toggle_group(
             // SELinux ports
             if include_selinux && let Some(ref selinux) = snap.selinux {
                 for port in &selinux.port_labels {
-                    if port.disposition.is_advisory() || port.locked {
+                    if port.disposition.is_advisory() || port.disposition.is_locked() {
                         continue;
                     }
                     let protocol_port = format!("{}/{}", port.protocol, port.port);
@@ -884,7 +884,7 @@ pub async fn batch_toggle_group(
             // Service state changes
             if let Some(ref svc) = snap.units {
                 for sc in &svc.state_changes {
-                    if sc.disposition.is_advisory() || sc.locked {
+                    if sc.disposition.is_advisory() || sc.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -896,7 +896,7 @@ pub async fn batch_toggle_group(
                 }
                 // Drop-ins
                 for di in &svc.drop_ins {
-                    if di.disposition.is_advisory() || di.locked {
+                    if di.disposition.is_advisory() || di.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -910,7 +910,7 @@ pub async fn batch_toggle_group(
             // Containers (quadlets, flatpaks)
             if let Some(ref containers) = snap.containers {
                 for quadlet in &containers.quadlet_units {
-                    if quadlet.disposition.is_advisory() || quadlet.locked {
+                    if quadlet.disposition.is_advisory() || quadlet.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -921,7 +921,7 @@ pub async fn batch_toggle_group(
                     });
                 }
                 for flatpak in &containers.flatpak_apps {
-                    if flatpak.disposition.is_advisory() || flatpak.locked {
+                    if flatpak.disposition.is_advisory() || flatpak.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -941,7 +941,7 @@ pub async fn batch_toggle_group(
                 // (§ 8) and the toggle leaves them out.
                 for cron in &sched.cron_jobs {
                     if cron.disposition.is_advisory()
-                        || cron.locked
+                        || cron.disposition.is_locked()
                         || !sched
                             .generated_timer_units
                             .iter()
@@ -957,7 +957,7 @@ pub async fn batch_toggle_group(
                     });
                 }
                 for gen_timer in &sched.generated_timer_units {
-                    if gen_timer.disposition.is_advisory() || gen_timer.locked {
+                    if gen_timer.disposition.is_advisory() || gen_timer.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -975,8 +975,8 @@ pub async fn batch_toggle_group(
                 for user in &ug.users {
                     let disp = user
                         .get("disposition")
-                        .and_then(|v| serde_json::from_value::<FindingKind>(v.clone()).ok())
-                        .unwrap_or_else(FindingKind::included);
+                        .and_then(|v| serde_json::from_value::<Disposition>(v.clone()).ok())
+                        .unwrap_or_else(Disposition::included);
                     let locked = user
                         .get("locked")
                         .and_then(|v| v.as_bool())
@@ -995,8 +995,8 @@ pub async fn batch_toggle_group(
                         .to_string();
                     let disp = group
                         .get("disposition")
-                        .and_then(|v| serde_json::from_value::<FindingKind>(v.clone()).ok())
-                        .unwrap_or_else(FindingKind::included);
+                        .and_then(|v| serde_json::from_value::<Disposition>(v.clone()).ok())
+                        .unwrap_or_else(Disposition::included);
                     let locked = group
                         .get("locked")
                         .and_then(|v| v.as_bool())
@@ -1015,7 +1015,7 @@ pub async fn batch_toggle_group(
             // Non-RPM software (includes language packages)
             if let Some(ref nonrpm) = snap.non_rpm_software {
                 for item in &nonrpm.items {
-                    if item.disposition.is_advisory() || item.locked {
+                    if item.disposition.is_advisory() || item.disposition.is_locked() {
                         continue;
                     }
                     // Language environments by the identity their rows use
@@ -1042,7 +1042,7 @@ pub async fn batch_toggle_group(
             // Unmanaged files
             if let Some(ref unmanaged) = snap.unmanaged_files {
                 for file in &unmanaged.items {
-                    if file.disposition.is_advisory() || file.locked {
+                    if file.disposition.is_advisory() || file.disposition.is_locked() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -1238,8 +1238,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -1247,8 +1246,7 @@ mod tests {
                     name: "kernel".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "baseos".into(),
                     ..Default::default()
                 },
@@ -1256,8 +1254,7 @@ mod tests {
                     name: "custom-tool".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "epel".into(),
                     ..Default::default()
                 },
@@ -1317,8 +1314,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -1326,8 +1322,7 @@ mod tests {
                     name: "zsh".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     source_repo: "epel".into(),
                     ..Default::default()
                 },
@@ -1375,8 +1370,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -1384,8 +1378,7 @@ mod tests {
                     arch: "noarch".into(),
                     state: PackageState::Added,
                     source_repo: "epel".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -1394,15 +1387,13 @@ mod tests {
                     path: "/etc/yum.repos.d/centos.repo".into(),
                     content: "[baseos]\nname=CentOS BaseOS\n\n[appstream]\nname=CentOS AppStream\n"
                         .into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
                 RepoFile {
                     path: "/etc/yum.repos.d/epel.repo".into(),
                     content: "[epel]\nname=EPEL 9\n".into(),
-                    disposition: FindingKind::included(),
-                    locked: false,
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 },
             ],
@@ -1732,27 +1723,34 @@ mod tests {
         use inspectah_refine::session::should_include_in_containerfile;
 
         // Actionable included → true
-        assert!(should_include_in_containerfile(&FindingKind::included()));
+        assert!(should_include_in_containerfile(
+            &FindingKind::included().into()
+        ));
 
         // Actionable excluded → false
-        assert!(!should_include_in_containerfile(&FindingKind::excluded()));
+        assert!(!should_include_in_containerfile(
+            &FindingKind::excluded().into()
+        ));
 
         // Advisory → false (regardless of type)
-        assert!(!should_include_in_containerfile(&FindingKind::advisory(
-            AdvisoryType::UnbackedVarDir,
-            "no tmpfiles.d backing"
-        )));
-        assert!(!should_include_in_containerfile(&FindingKind::advisory(
-            AdvisoryType::CrossTreeSymlink,
-            "symlink crosses tree boundary"
-        )));
-        assert!(!should_include_in_containerfile(&FindingKind::advisory(
-            AdvisoryType::Modernization,
-            "xinetd is deprecated"
-        )));
+        assert!(!should_include_in_containerfile(
+            &FindingKind::advisory(AdvisoryType::UnbackedVarDir, "no tmpfiles.d backing").into()
+        ));
+        assert!(!should_include_in_containerfile(
+            &FindingKind::advisory(
+                AdvisoryType::CrossTreeSymlink,
+                "symlink crosses tree boundary"
+            )
+            .into()
+        ));
+        assert!(!should_include_in_containerfile(
+            &FindingKind::advisory(AdvisoryType::Modernization, "xinetd is deprecated").into()
+        ));
 
         // Inventory → false (network items are informational only)
-        assert!(!should_include_in_containerfile(&FindingKind::inventory()));
+        assert!(!should_include_in_containerfile(
+            &FindingKind::inventory().into()
+        ));
     }
 
     /// Verify the view response reports a full shadow on its drop-in row,
@@ -1781,8 +1779,7 @@ mod tests {
                 unit: "sshd.service".into(),
                 path: "/etc/systemd/system/sshd.service".into(),
                 content: "[Service]\nExecStart=...".into(),
-                disposition: FindingKind::included(),
-                locked: false,
+                disposition: FindingKind::included().into(),
                 shadow_type: Some(ShadowType::FullShadow),
                 shadow_rationale: Some("Full unit override replaces vendor sshd.service".into()),
                 ..Default::default()
@@ -2009,7 +2006,7 @@ mod tests {
                 name: "app-venv".into(),
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 lang: "pip".into(),
                 packages: vec![
                     LanguagePackage {
@@ -2075,7 +2072,7 @@ mod tests {
                 name: "global-npm".into(),
                 method: inspectah_core::util::METHOD_NPM_GLOBAL.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 lang: "npm".into(),
                 packages: vec![
                     LanguagePackage {
@@ -2139,7 +2136,7 @@ mod tests {
                 name: "app-venv".into(),
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 lang: "pip".into(),
                 packages: vec![LanguagePackage {
                     name: "django".into(),

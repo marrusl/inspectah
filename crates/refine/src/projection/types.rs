@@ -5,7 +5,7 @@ use crate::types::{
     ItemId, RefinedFlatpak, RefinedQuadlet, RefinedTunedSelection, RepoProvenance, RepoTier,
     TriageTag,
 };
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
 use inspectah_core::types::ownership::{Ownership, PathRecord};
@@ -534,11 +534,10 @@ pub struct RefFlatpakRefItem {
 #[derive(Debug, Clone, Default)]
 pub struct RefKernelBoot {
     pub cmdline: Option<String>,
-    pub grub_defaults: Option<String>,
     pub tuned_active: Option<String>,
     /// The decision the active tuned profile travels under, so the row
     /// that shows it is the row that decides it (§ 3.8).
-    pub tuned_disposition: FindingKind,
+    pub tuned_disposition: Disposition,
     pub locale: Option<String>,
     pub timezone: Option<String>,
     /// Pointers at the `config.files` entries this section's subject
@@ -555,7 +554,7 @@ pub struct RefKernelBoot {
 pub struct RefConfigRef {
     pub path: String,
     pub category: ConfigCategory,
-    pub disposition: FindingKind,
+    pub disposition: Disposition,
     /// A locked entry's `SetInclude` is refused as a silent no-op, so a
     /// pointer row that dropped this would render a live control whose
     /// activation does nothing and says nothing.

@@ -76,7 +76,7 @@ function makeMemberPackage(
       release: "1",
       arch: "x86_64",
       state: "added",
-      disposition: { kind: "actionable", include },
+      disposition: { kind: "decided", include, edited: false },
       source_repo: "vendor",
       aggregate: null,
     },
@@ -127,10 +127,10 @@ function makeFakeApi(initialView: ViewResponse) {
       for (const pkg of view.packages) {
         if (
           pkg.entry.source_repo === repo.section_id &&
-          pkg.entry.disposition.kind === "actionable" &&
+          pkg.entry.disposition.kind === "decided" &&
           !pkg.entry.locked
         ) {
-          pkg.entry.disposition = { kind: "actionable", include };
+          pkg.entry.disposition = { kind: "decided", include, edited: true };
         }
       }
       repo.effective_included = include ? repo.effective_member_count : 0;
@@ -146,9 +146,9 @@ function makeFakeApi(initialView: ViewResponse) {
       );
       if (!pkg) throw new Error(`unknown package: ${item_id.key.name}`);
       const wasIncluded =
-        pkg.entry.disposition.kind === "actionable" &&
+        pkg.entry.disposition.kind === "decided" &&
         pkg.entry.disposition.include;
-      pkg.entry.disposition = { kind: "actionable", include };
+      pkg.entry.disposition = { kind: "decided", include, edited: true };
       const repo = findRepo(pkg.entry.source_repo);
       if (repo && wasIncluded !== include) {
         repo.effective_included += include ? 1 : -1;

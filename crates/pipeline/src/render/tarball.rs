@@ -488,9 +488,9 @@ mod tests {
                 shadowed_by: Option<ConfigShadow>,
             ) -> Self {
                 let disposition = if shadowed_by.is_some() {
-                    FindingKind::excluded()
+                    FindingKind::excluded().into()
                 } else {
-                    FindingKind::included()
+                    FindingKind::included().into()
                 };
                 self.snap
                     .config
@@ -521,7 +521,7 @@ mod tests {
                     .push(RepoFile {
                         path: path.into(),
                         content: "[custom]\nbaseurl=https://repo.example.com/\n".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 self.owned(path, &root(), bits, None)
@@ -537,7 +537,7 @@ mod tests {
                         unit: "httpd.service".into(),
                         path: path.into(),
                         content: "[Service]\nLimitNOFILE=65536\n".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 self.owned(path, &root(), bits, None)
@@ -552,7 +552,7 @@ mod tests {
                     .push(UnmanagedFile {
                         path: path.into(),
                         file_type: FileType::DataFile,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 self.owned(path, &root(), bits, None)
@@ -570,7 +570,7 @@ mod tests {
                         path: path.into(),
                         name: name.into(),
                         content: "[Container]\nImage=registry.example.com/app:1\n".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 self.owned(path, &root(), bits, None)
@@ -747,7 +747,7 @@ mod tests {
                     name: "backup".into(),
                     timer_content: "[Timer]\nOnCalendar=daily\n".into(),
                     service_content: "[Service]\nExecStart=/usr/bin/true\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()

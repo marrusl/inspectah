@@ -90,9 +90,9 @@ fn config_file(path: &str, kind: ConfigFileKind, included: bool) -> ConfigFileEn
         category: ConfigCategory::Tmpfiles,
         content: "# fixture\n".into(),
         disposition: if included {
-            FindingKind::included()
+            FindingKind::included().into()
         } else {
-            FindingKind::excluded()
+            FindingKind::excluded().into()
         },
         ..Default::default()
     }
@@ -105,9 +105,9 @@ fn package(name: &str, included: bool) -> PackageEntry {
         state: PackageState::Added,
         source_repo: "appstream".into(),
         disposition: if included {
-            FindingKind::included()
+            FindingKind::included().into()
         } else {
-            FindingKind::excluded()
+            FindingKind::excluded().into()
         },
         ..Default::default()
     }
@@ -245,9 +245,9 @@ fn set_config_included(snap: &mut InspectionSnapshot, path: &str, included: bool
         .find(|f| f.path == path)
         .expect("config entry");
     entry.disposition = if included {
-        FindingKind::included()
+        FindingKind::included().into()
     } else {
-        FindingKind::excluded()
+        FindingKind::excluded().into()
     };
 }
 
@@ -779,9 +779,9 @@ fn crond_full_shadow_snapshot(shadow_included: bool) -> InspectionSnapshot {
             path: "/etc/systemd/system/crond.service".into(),
             content: CROND_SHADOW_CONTENT.into(),
             disposition: if shadow_included {
-                FindingKind::included()
+                FindingKind::included().into()
             } else {
-                FindingKind::excluded()
+                FindingKind::excluded().into()
             },
             shadow_type: Some(ShadowType::FullShadow),
             shadow_rationale: Some(FULL_SHADOW_RATIONALE.into()),
@@ -794,7 +794,7 @@ fn crond_full_shadow_snapshot(shadow_included: bool) -> InspectionSnapshot {
         ConfigFileKind::Unowned,
         false,
     );
-    shadow_row.disposition = FindingKind::inventory();
+    shadow_row.disposition = FindingKind::inventory().into();
     shadow_row.shadowed_by = Some(ConfigShadow::Units);
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
@@ -999,8 +999,7 @@ fn a_disabled_repo_package_is_installed_only_while_its_repo_ships() {
             content: "[epel-cisco-openh264]\nmetalink=https://example.invalid/m\nenabled=0\n"
                 .into(),
             is_default_repo: false,
-            disposition: FindingKind::included(),
-            locked: false,
+            disposition: FindingKind::included().into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -1021,7 +1020,7 @@ fn a_disabled_repo_package_is_installed_only_while_its_repo_ships() {
         "it installs from its repo"
     );
 
-    snap.rpm.as_mut().expect("rpm").repo_files[0].disposition = FindingKind::excluded();
+    snap.rpm.as_mut().expect("rpm").repo_files[0].disposition = FindingKind::excluded().into();
     assert_eq!(
         outcome_for(
             &effective_var_backing(&snap, &Default::default()),
@@ -1237,7 +1236,7 @@ fn provisioned_not_unresolved_and_carried_cases() {
     // appone included and installable: carried, with and without a baseline.
     for baseline in [Some(vec!["filesystem".to_string()]), None] {
         let rpm = snap.rpm.as_mut().expect("rpm");
-        rpm.packages_added[0].disposition = FindingKind::included();
+        rpm.packages_added[0].disposition = FindingKind::included().into();
         rpm.baseline_package_names = baseline.clone();
         assert_eq!(
             outcome_for(
@@ -1263,9 +1262,9 @@ fn etc_fragments_follow_the_config_decision_never_the_provider() {
                 set_config_included(&mut snap, "/etc/tmpfiles.d/appone.conf", included);
                 let rpm = snap.rpm.as_mut().expect("rpm");
                 rpm.packages_added[0].disposition = if provider_included {
-                    FindingKind::included()
+                    FindingKind::included().into()
                 } else {
-                    FindingKind::excluded()
+                    FindingKind::excluded().into()
                 };
                 rpm.baseline_package_names = baseline.clone();
 
@@ -1650,7 +1649,7 @@ fn refine_path(mut snap: InspectionSnapshot) -> InspectionSnapshot {
     let rpm = snap.rpm.as_mut().expect("rpm");
     for pkg in &mut rpm.packages_added {
         if pkg.name != "nginx" {
-            pkg.disposition = FindingKind::excluded();
+            pkg.disposition = FindingKind::excluded().into();
         }
     }
     snap

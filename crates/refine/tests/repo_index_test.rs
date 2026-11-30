@@ -18,7 +18,7 @@ pub fn make_snap_with_repos() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -26,7 +26,7 @@ pub fn make_snap_with_repos() -> InspectionSnapshot {
                 arch: "noarch".into(),
                 state: PackageState::Added,
                 source_repo: "epel".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -34,13 +34,13 @@ pub fn make_snap_with_repos() -> InspectionSnapshot {
             RepoFile {
                 path: "/etc/yum.repos.d/centos.repo".into(),
                 content: "[baseos]\nname=CentOS BaseOS\nbaseurl=http://example.invalid/baseos\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial\n\n[appstream]\nname=CentOS AppStream\nbaseurl=http://example.invalid/appstream\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             RepoFile {
                 path: "/etc/yum.repos.d/epel.repo".into(),
                 content: "[epel]\nname=EPEL 9\nbaseurl=http://example.invalid/epel\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9\n".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -48,13 +48,13 @@ pub fn make_snap_with_repos() -> InspectionSnapshot {
             RepoFile {
                 path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-centosofficial".into(),
                 content: "key-data".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             RepoFile {
                 path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-9".into(),
                 content: "key-data".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -75,14 +75,14 @@ fn index_with(content: &str, packages: &[(&str, &str, &str)]) -> RepoIndex {
                 arch: (*arch).into(),
                 state: PackageState::Added,
                 source_repo: (*source_repo).into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             })
             .collect(),
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/test.repo".into(),
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -145,13 +145,13 @@ fn a_key_named_literally_and_with_a_variable_is_one_shared_key() {
                       [other]\nbaseurl=http://example.invalid/other\n\
                       gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-$nosuchvar\n"
                 .into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         gpg_keys: vec![RepoFile {
             path: KEY.into(),
             content: "key-data".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             gpgkey_references: ["/etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$releasever_major".into()]
                 .into(),
             ..Default::default()
@@ -219,7 +219,7 @@ fn test_repo_index_provenance_stale_when_referenced_without_section() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "custom-internal".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         });
     let index = RepoIndex::build(&snap);
@@ -320,7 +320,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "incomplete-repo".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -328,7 +328,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "disabled-repo".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
             PackageEntry {
@@ -336,7 +336,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "stale-repo".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             },
         ],
@@ -346,7 +346,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
             // disabled-repo: present, has a source, but enabled = 0.
             // stale-repo has no section here at all.
             content: "[incomplete-repo]\nname=Incomplete\n\n[disabled-repo]\nname=Disabled\nenabled=0\nbaseurl=http://example.invalid/disabled\n".into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()
@@ -434,7 +434,7 @@ fn only_host_enabled_sections_keep_a_file_or_key_carried() {
     let repo = |path: &str, content: &str| RepoFile {
         path: path.into(),
         content: content.into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     };
     let mut snap = InspectionSnapshot::new();
@@ -562,7 +562,7 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
         let file = |name: &str, content: &str| RepoFile {
             path: format!("/etc/yum.repos.d/{name}"),
             content: content.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let forward = vec![file("a.repo", a), file("b.repo", b)];
@@ -576,14 +576,14 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "r".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 repo_files,
                 gpg_keys: vec![RepoFile {
                     path: KEY.into(),
                     content: "key-data".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -630,7 +630,7 @@ fn case_variant_repo_ids_keep_their_own_provenance() {
                       [AB]\nbaseurl=http://example.invalid/u\nenabled=1\n\
                       [Solo]\nbaseurl=http://example.invalid/s\nenabled=0\n"
                 .into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         }],
         ..Default::default()

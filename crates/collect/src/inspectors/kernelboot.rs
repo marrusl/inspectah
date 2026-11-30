@@ -127,10 +127,9 @@ impl Inspector for KernelbootInspector {
         // Build section with what we have
         let section = KernelBootSection {
             cmdline,
-            grub_defaults: String::new(),
             sysctl,
             loaded_modules,
-            tuned_disposition: FindingKind::from_bool(!tuned_active.is_empty()),
+            tuned_disposition: FindingKind::from_bool(!tuned_active.is_empty()).into(),
             tuned_active,
             locale,
             timezone,
@@ -196,8 +195,7 @@ fn parse_lsmod(stdout: &str) -> Vec<KernelModule> {
                 name: parts[0].to_string(),
                 size: parts[1].to_string(),
                 used_by,
-                disposition: FindingKind::inventory(),
-                locked: false,
+                disposition: FindingKind::inventory().into(),
                 aggregate: None,
             });
         }

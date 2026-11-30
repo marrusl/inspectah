@@ -178,7 +178,7 @@ pub fn is_runtime_updater(unit: &str) -> bool {
 /// refine's loader, so an operator's include survives export and reload.
 pub fn apply_runtime_updater_default(change: &mut crate::types::units::UnitStateChange) {
     if is_runtime_updater(change.unit().name().as_str()) {
-        change.disposition = crate::types::FindingKind::excluded();
+        change.disposition = crate::types::FindingKind::excluded().into();
         change.attention_reason = Some(RUNTIME_UPDATER_REASON.to_owned());
     }
 }
@@ -810,7 +810,7 @@ mod tests {
             let mut updater = change("dnf-automatic-notifyonly.timer", state);
             apply_runtime_updater_default(&mut updater);
             assert!(!updater.disposition.is_included(), "{state}");
-            assert!(!updater.locked, "{state}");
+            assert!(!updater.disposition.is_locked(), "{state}");
             assert_eq!(
                 updater.attention_reason.as_deref(),
                 Some(RUNTIME_UPDATER_REASON),

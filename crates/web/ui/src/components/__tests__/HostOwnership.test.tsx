@@ -67,7 +67,7 @@ function config(ownership?: PathRecord): RefinedConfig {
       rpm_va_flags: null,
       package: null,
       diff_against_rpm: null,
-      disposition: { kind: "actionable", include: true },
+      disposition: { kind: "decided", include: true, edited: false },
       tie: false,
       tie_winner: false,
       aggregate: null,

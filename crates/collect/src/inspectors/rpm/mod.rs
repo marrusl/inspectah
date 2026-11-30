@@ -159,7 +159,7 @@ impl RpmInspector {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     ..Default::default()
                 };
                 (key, pkg)
@@ -365,7 +365,7 @@ impl Inspector for RpmInspector {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: FindingKind::excluded(),
+                    disposition: FindingKind::excluded().into(),
                     ..Default::default()
                 })
                 .collect(),

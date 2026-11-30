@@ -88,8 +88,9 @@ fn collect_group_advisories(snap: &InspectionSnapshot, group: SectionGroup) -> V
             // Unbacked /var advisory
             if let Some(storage) = &snap.storage
                 && let Some(ref unbacked) = storage.unbacked_var_advisory
-                && let inspectah_core::types::FindingKind::Advisory { rationale, .. } =
-                    &unbacked.disposition
+                && let inspectah_core::types::Disposition::Informational {
+                    advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }),
+                } = &unbacked.disposition
             {
                 for path in &unbacked.paths {
                     advisories.push(Advisory {
@@ -1672,7 +1673,8 @@ mod tests {
                     disposition: FindingKind::advisory(
                         AdvisoryType::Modernization,
                         SYSVINIT_RATIONALE,
-                    ),
+                    )
+                    .into(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
@@ -1680,7 +1682,8 @@ mod tests {
                     disposition: FindingKind::advisory(
                         AdvisoryType::CrossTreeSymlink,
                         SYMLINK_RATIONALE,
-                    ),
+                    )
+                    .into(),
                     ..Default::default()
                 },
             ],
@@ -1750,7 +1753,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "httpd".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1769,8 +1772,7 @@ mod tests {
             path: "/etc/yum.repos.d/epel.repo".into(),
             content: "[epel]\nbaseurl=https://example.invalid/epel\nenabled=1\n".into(),
             is_default_repo: false,
-            disposition: FindingKind::from_bool(included),
-            locked: false,
+            disposition: FindingKind::from_bool(included).into(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -1785,7 +1787,7 @@ mod tests {
                     name: "epel-release".into(),
                     state: PackageState::Added,
                     source_repo: "@commandline".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     repo_enabling_from: vec![RepoId::new("epel")],
                     ..Default::default()
                 }],
@@ -2011,17 +2013,17 @@ mod tests {
                 items: vec![
                     UnmanagedFile {
                         path: "/srv/www/index.html".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                     UnmanagedFile {
                         path: "/srv/www/excluded.html".into(),
-                        disposition: FindingKind::excluded(),
+                        disposition: FindingKind::excluded().into(),
                         ..Default::default()
                     },
                     UnmanagedFile {
                         path: "/opt/app/server".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     },
                 ],
@@ -2046,7 +2048,7 @@ mod tests {
             unmanaged_files: Some(UnmanagedFileSection {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -2068,7 +2070,7 @@ mod tests {
                 "gid": 1000,
                 "shell": "/bin/bash",
                 "home": "/home/alice",
-                "disposition": {"kind": "actionable", "include": true},
+                "disposition": {"kind": "decided", "include": true, "edited": false},
                 "classification": "interactive",
                 "password_choice": "preserve",
                 "has_sudo": true,
@@ -2103,7 +2105,7 @@ mod tests {
                 "gid": 1001,
                 "shell": "/bin/bash",
                 "home": "/home/bob",
-                "disposition": {"kind": "actionable", "include": true},
+                "disposition": {"kind": "decided", "include": true, "edited": false},
                 "classification": "interactive",
                 "password_choice": "preserve",
                 "password_hash": "$6$rounds=656000$secret$hash",
@@ -2181,7 +2183,7 @@ mod tests {
                 "gid": 9999,
                 "shell": "/sbin/nologin",
                 "home": "/dev/null",
-                "disposition": {"kind": "actionable", "include": false},
+                "disposition": {"kind": "decided", "include": false, "edited": false},
                 "classification": "system",
                 "password_choice": "none"
             })],
@@ -2204,7 +2206,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "httpd".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             installed_groups: Some(vec![
@@ -2265,7 +2267,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "httpd".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             installed_groups: Some(vec![
@@ -2306,7 +2308,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "httpd".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 ..Default::default()
             }],
             installed_groups: Some(vec![InstalledGroup {
@@ -2323,7 +2325,8 @@ mod tests {
                 disposition: FindingKind::advisory(
                     AdvisoryType::UnbackedVarDir,
                     "No tmpfiles.d backing for ephemeral directories",
-                ),
+                )
+                .into(),
                 paths: vec!["/var/lib/foo".into(), "/var/cache/bar".into()],
             }),
             ..Default::default()
@@ -2333,7 +2336,7 @@ mod tests {
         snap.units = Some(UnitSection {
             drop_ins: vec![SystemdDropIn {
                 path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
-                disposition: FindingKind::included(),
+                disposition: FindingKind::included().into(),
                 shadow_type: Some(ShadowType::FullShadow),
                 shadow_rationale: Some(
                     "Full shadow replaces base unit; review for conflicts".into(),
@@ -2401,7 +2404,7 @@ mod tests {
             arch: arch.into(),
             state: PackageState::Added,
             source_repo: repo.into(),
-            disposition: FindingKind::included(),
+            disposition: FindingKind::included().into(),
             ..Default::default()
         };
         let owns = |package: &str, units: &[&str]| FileOwnershipEntry {
@@ -2495,7 +2498,7 @@ mod tests {
             .packages_added
         {
             if HOST_UNIT_OWNERS.contains(&format!("{}.{}", pkg.name, pkg.arch).as_str()) {
-                pkg.disposition = FindingKind::excluded();
+                pkg.disposition = FindingKind::excluded().into();
             }
         }
         snap
@@ -2613,7 +2616,7 @@ mod tests {
         for pkg in &mut rpm.packages_added {
             let id = format!("{}.{}", pkg.name, pkg.arch);
             if !leaves.contains(&id) && !HOST_UNIT_OWNERS.contains(&id.as_str()) {
-                pkg.disposition = FindingKind::excluded();
+                pkg.disposition = FindingKind::excluded().into();
             }
         }
 
@@ -2716,7 +2719,7 @@ mod tests {
                     .push(ConfigFileEntry {
                         path: path.into(),
                         content: "x = 1\n".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 let clamp = clamp.map(|bits| ModeClamp {
@@ -2739,7 +2742,7 @@ mod tests {
                     .push(UnmanagedFile {
                         path: path.into(),
                         file_type: FileType::DataFile,
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 self.section().paths.insert(
@@ -3172,7 +3175,7 @@ mod tests {
                     .push(ConfigFileEntry {
                         path: "/etc/tmpfiles.d/app.conf".into(),
                         content: "d /var/lib/app 0750 appuser appuser -\n".into(),
-                        disposition: FindingKind::included(),
+                        disposition: FindingKind::included().into(),
                         ..Default::default()
                     });
                 host.section().paths.insert(
@@ -3284,7 +3287,7 @@ mod tests {
                 .push(ConfigFileEntry {
                     path: "/etc/tmpfiles.d/app.conf".into(),
                     content: "d /run/a 0750 unrecorded - -\nd /run/b 0750 ghost - -\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             host.section().paths.insert(
@@ -3321,7 +3324,7 @@ mod tests {
                 .push(ConfigFileEntry {
                     path: "/etc/tmpfiles.d/app.conf".into(),
                     content: "d /run/b 0750 ghost - -\n".into(),
-                    disposition: FindingKind::included(),
+                    disposition: FindingKind::included().into(),
                     ..Default::default()
                 });
             host.section().paths.insert(

@@ -32,7 +32,7 @@ fn package(name: &str) -> PackageEntry {
         arch: "x86_64".into(),
         state: PackageState::Added,
         source_repo: "appstream".into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     }
 }
@@ -209,7 +209,7 @@ fn an_excluded_parent_omits_the_dependency_unit_alike_on_both_paths() {
         .iter_mut()
         .find(|p| p.name == "cockpit")
         .expect("cockpit")
-        .disposition = FindingKind::excluded();
+        .disposition = FindingKind::excluded().into();
     render::not_carried::apply_scan_package_defaults(&mut scan_snap);
     let scan = scan_containerfile(&scan_snap);
 

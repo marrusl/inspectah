@@ -128,7 +128,7 @@ fn package(name: &str, source_repo: &str) -> PackageEntry {
         release: "1.el9".into(),
         arch: "noarch".into(),
         source_repo: source_repo.into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     }
 }
@@ -137,7 +137,7 @@ fn repo_file(path: &str, content: &str) -> RepoFile {
     RepoFile {
         path: path.into(),
         content: content.into(),
-        disposition: FindingKind::included(),
+        disposition: FindingKind::included().into(),
         ..Default::default()
     }
 }
