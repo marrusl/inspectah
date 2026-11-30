@@ -2984,7 +2984,8 @@ fn account_command(account: &SystemAccount) -> ShellCommand {
 }
 
 /// The accounts block: every system account the plan creates, groups
-/// first, at the source host's ids, before any package can allocate one.
+/// first and fixed ids before unpinned ones in each namespace, at the
+/// source host's ids, before any package can allocate one.
 /// Every account line comes from the plan.
 fn accounts_section_lines(plan: &OwnershipPlan) -> Vec<String> {
     if plan.create.is_empty() {

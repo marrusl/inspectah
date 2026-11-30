@@ -780,26 +780,31 @@ impl OwnershipPlan {
         plan.var_lines = resolver.var_lines(snap, uploads);
         plan.directories = resolver.directory_block(snap, &plan.paths, uploads);
 
-        plan.create = resolver
+        // Groups before users; within each, fixed ids before the ones the
+        // image numbers itself, so an unpinned account cannot take an id
+        // a later name is pinned to. Each sort is stable over name order.
+        let mut groups: Vec<SystemAccount> = resolver
             .create_groups
             .iter()
             .map(|(name, gid)| SystemAccount::Group {
                 name: name.clone(),
                 gid: *gid,
             })
-            .chain(
-                resolver
-                    .create_users
-                    .into_iter()
-                    .map(|(name, u)| SystemAccount::User {
-                        name,
-                        uid: u.uid,
-                        primary_group: u.primary_group,
-                        home: u.home,
-                        shell: u.shell,
-                    }),
-            )
             .collect();
+        groups.sort_by_key(|g| matches!(g, SystemAccount::Group { gid: None, .. }));
+        let mut users: Vec<SystemAccount> = resolver
+            .create_users
+            .into_iter()
+            .map(|(name, u)| SystemAccount::User {
+                name,
+                uid: u.uid,
+                primary_group: u.primary_group,
+                home: u.home,
+                shell: u.shell,
+            })
+            .collect();
+        users.sort_by_key(|u| matches!(u, SystemAccount::User { uid: None, .. }));
+        plan.create = groups.into_iter().chain(users).collect();
         plan.guards = resolver.guards.into_iter().collect();
         plan.overrides = resolver.overrides.into_values().collect();
         plan.rows = resolver.rows;
@@ -3748,6 +3753,63 @@ mod tests {
         );
         assert_eq!(dirdup.group, Subject::Root);
         assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
+    }
+
+    /// Within each namespace, fixed-id accounts are created before the
+    /// ones the image numbers itself, so an unpinned `app` cannot take
+    /// the 999 pinned to `zzz`, which sorts after it. Groups still come
+    /// before users.
+    #[test]
+    fn aggregate_fixed_ids_created_before_unpinned() {
+        use inspectah_core::types::advisory::{IdHosts, SourceHosts};
+        use inspectah_core::types::ownership::AccountTally;
+        let unpinned = || AccountTally {
+            ids: vec![IdHosts {
+                id: 999,
+                hosts: vec!["a".into()],
+            }],
+            pinned: None,
+            sources: vec![SourceHosts {
+                source: AccountSource::LocalFiles,
+                hosts: vec!["a".into()],
+            }],
+        };
+        let mut host = Host::new()
+            .aggregate()
+            .system_group("app", 999)
+            .system_user("app", 999, named("app", 999))
+            .system_group("zzz", 999)
+            .system_user("zzz", 999, named("zzz", 999))
+            .config(
+                "/etc/app.conf",
+                recorded(named("app", 999), named("app", 999), 0o640),
+            )
+            .config(
+                "/etc/zzz.conf",
+                recorded(named("zzz", 999), named("zzz", 999), 0o640),
+            );
+        let fleet = &mut host.section().fleet;
+        fleet.users.insert(name("app"), unpinned());
+        fleet.groups.insert(name("app"), unpinned());
+        let plan = host.plan();
+
+        let order: Vec<(String, Option<u32>)> = plan
+            .create
+            .iter()
+            .map(|a| match a {
+                SystemAccount::Group { name, gid } => (format!("g {}", name.as_str()), *gid),
+                SystemAccount::User { name, uid, .. } => (format!("u {}", name.as_str()), *uid),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("g zzz".to_string(), Some(999)),
+                ("g app".to_string(), None),
+                ("u zzz".to_string(), Some(999)),
+                ("u app".to_string(), None),
+            ]
+        );
     }
 
     /// § 5.6 (plan half): `/var` line fields come from the subjects, and
