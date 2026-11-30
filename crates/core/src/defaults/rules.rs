@@ -9,12 +9,14 @@
 //! disposition, and the `decide_*` functions run every rule that applies
 //! to one kind of row.
 
+use crate::aggregate::{Contribution, HostContribution};
 use crate::defaults::reasons::{DefaultReason, LockReason, NeedsReviewCause, OwnerHold};
 use crate::defaults::tables::{is_incompatible_service, is_platform_plumbing, is_runtime_updater};
 use crate::machine_state::{RuleTarget, classify_path};
 use crate::repo_ownership::is_inspectah_own_repo_path;
 use crate::types::Disposition;
 use crate::types::config::ConfigFileKind;
+use crate::types::kernelboot::is_stock_tuned_profile;
 use crate::types::machine_state::OverrideLevel;
 use crate::types::units::{UnitState, UnitStateChange};
 
@@ -395,6 +397,82 @@ pub fn decide_language_env(f: &LanguageEnvFacts) -> Disposition {
 pub fn fleet_installer_platform(name: &str, anaconda_on: u32) -> Option<Candidate> {
     (anaconda_on > 0 && is_platform_plumbing(name))
         .then_some(Candidate::Lock(LockReason::InstallerPlatform))
+}
+
+/// The fewest hosts at which § 6.2's per-host content rule applies: with
+/// two, a path held one way on each host is a tie, not per-host content.
+pub const PER_HOST_MIN_HOSTS: u32 = 3;
+
+/// The facts § 4.6 step 5 reads about one fleet item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentFacts {
+    /// A file-context rule whose hosts hold more than one value (§ 6.8).
+    pub values_differ: bool,
+    /// How many hosts have the item (§ 6.1).
+    pub present: u32,
+    /// How many hosts the fleet has.
+    pub total: u32,
+    /// An unmanaged path where some entries are offered and others not
+    /// (§ 6.2).
+    pub entry_kinds_differ: bool,
+    /// Whether § 6.2's per-host rule applies to the item's kind.
+    pub per_host_rule: bool,
+    /// How many hosts hold the winning variant or payload.
+    pub winner_hosts: u32,
+}
+
+/// § 4.6 step 5, the first that applies: differing file-context values,
+/// then presence, then mixed unmanaged entry kinds, then per-host content.
+/// Final: no later step includes a row this excludes.
+pub fn content_and_presence(f: &ContentFacts) -> Option<DefaultReason> {
+    if f.values_differ {
+        return Some(DefaultReason::ValueDiffersAcrossHosts);
+    }
+    if f.present < f.total {
+        return Some(DefaultReason::NotOnEveryHost);
+    }
+    if f.entry_kinds_differ {
+        return Some(DefaultReason::EntryKindsDiffer);
+    }
+    if f.per_host_rule && f.total >= PER_HOST_MIN_HOSTS && f.winner_hosts == 1 {
+        return Some(DefaultReason::PerHostContent);
+    }
+    None
+}
+
+/// § 4.6 step 6, host agreement (§ 4.4): included when every host with a
+/// decision included it. Otherwise excluded, with the reason every
+/// excluding host gave when they all gave the same one, and
+/// `not_included_on_every_host` when they did not (an edited exclusion
+/// gives no reason). A host with no decision, or whose row was final on
+/// the host, neither includes nor vetoes.
+pub fn host_agreement(contributions: &[HostContribution]) -> Disposition {
+    let mut reasons: Vec<Option<&DefaultReason>> = Vec::new();
+    for c in contributions {
+        match &c.contribution {
+            Contribution::Excluded { reason } => reasons.push(Some(reason)),
+            Contribution::Edited { include: false } => reasons.push(None),
+            Contribution::Included
+            | Contribution::Edited { include: true }
+            | Contribution::NoDecision
+            | Contribution::Final => {}
+        }
+    }
+    let Some(first) = reasons.first() else {
+        return Disposition::included();
+    };
+    let reason = match first {
+        Some(reason) if reasons.iter().all(|r| r == first) => (*reason).clone(),
+        _ => DefaultReason::NotIncludedOnEveryHost,
+    };
+    Disposition::decided(false, Some(reason))
+}
+
+/// The fleet-only default of § 6.13: a fleet's winning tuned profile that
+/// is a stock one is excluded. A single host keeps including its active
+/// profile.
+pub fn stock_tuned_profile(profile: &str) -> Option<Candidate> {
+    is_stock_tuned_profile(profile).then_some(Candidate::Reason(DefaultReason::StockTunedProfile))
 }
 
 #[cfg(test)]

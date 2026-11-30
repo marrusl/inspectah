@@ -6,6 +6,10 @@
 //! and a step that marks an item final (1, 3, 4 and 5) is never changed
 //! by a later one; only step 7's `unknown_provenance` replaces a step 5
 //! reason, as § 4.6 says. Steps 7 to 9 read the decided snapshot.
+//!
+//! The rules themselves are pure functions in
+//! `inspectah_core::defaults::rules`; this module keeps their order,
+//! builds the facts each reads, and writes the result.
 
 use std::collections::BTreeMap;
 
@@ -16,8 +20,9 @@ use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, I
 use inspectah_core::aggregate::{MergedFacts, MergedRows};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
-    Candidate, ConfigFacts, PackageFacts, RepoFileFacts, UnitFacts, fleet_installer_platform,
-    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, not_needed,
+    Candidate, ConfigFacts, ContentFacts, PackageFacts, RepoFileFacts, UnitFacts,
+    content_and_presence, fleet_installer_platform, host_agreement, incompatible_service,
+    inspectah_own_repo_config, inspectah_own_repo_file, not_needed, stock_tuned_profile,
     unknown_provenance,
 };
 use inspectah_core::defaults::tables::is_incompatible_service;
@@ -25,16 +30,11 @@ use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
-use inspectah_core::types::kernelboot::is_stock_tuned_profile;
 use inspectah_core::types::selinux::FcontextRule;
 use inspectah_core::types::units::UnitState;
 
 use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
-
-/// The fewest hosts at which § 6.2's per-host content rule applies: with
-/// two, a path held one way on each host is a tie, not per-host content.
-const PER_HOST_MIN_HOSTS: u32 = 3;
 
 /// Decide a fleet's defaults on the merge's facts, and return the
 /// aggregate snapshot. This is the merge's one conversion to an
@@ -189,7 +189,14 @@ fn decide_item(f: &ItemFacts<'_>) -> Verdict {
     if machine_state(f) {
         return Verdict::Keep;
     }
-    if let Some(reason) = content_and_presence(f) {
+    if let Some(reason) = content_and_presence(&ContentFacts {
+        values_differ: f.values_differ,
+        present: f.tally.present,
+        total: f.tally.total,
+        entry_kinds_differ: f.entry_kinds_differ,
+        per_host_rule: f.per_host_rule,
+        winner_hosts: f.tally.winner_count(),
+    }) {
         return Verdict::Exclude(reason);
     }
     host_agreement_or_unit_step(f)
@@ -207,25 +214,6 @@ fn nothing_to_carry(f: &ItemFacts<'_>) -> bool {
 /// machine-state rules are written with the class-path merge.
 fn machine_state(f: &ItemFacts<'_>) -> bool {
     f.carried.is_machine_state()
-}
-
-/// Step 5, the first that applies: differing file-context values, then
-/// presence, then mixed unmanaged entry kinds, then per-host content.
-fn content_and_presence(f: &ItemFacts<'_>) -> Option<DefaultReason> {
-    let t = f.tally;
-    if f.values_differ {
-        return Some(DefaultReason::ValueDiffersAcrossHosts);
-    }
-    if t.present < t.total {
-        return Some(DefaultReason::NotOnEveryHost);
-    }
-    if f.entry_kinds_differ {
-        return Some(DefaultReason::EntryKindsDiffer);
-    }
-    if f.per_host_rule && t.total >= PER_HOST_MIN_HOSTS && t.winner_count() == 1 {
-        return Some(DefaultReason::PerHostContent);
-    }
-    None
 }
 
 /// Step 6, or the hand-off to step 8: a unit state row takes host
@@ -250,33 +238,6 @@ fn host_agreement_or_unit_step(f: &ItemFacts<'_>) -> Verdict {
         disposition: host_agreement(f.contributions),
         edited,
     }
-}
-
-/// Step 6 (§ 4.4): included when every host with a decision included it.
-/// Otherwise excluded, with the reason every excluding host gave when they
-/// all gave the same one, and `not_included_on_every_host` when they did
-/// not (an edited exclusion gives no reason). A host with no decision, or
-/// whose row was final on the host, neither includes nor vetoes.
-fn host_agreement(contributions: &[HostContribution]) -> Disposition {
-    let mut reasons: Vec<Option<&DefaultReason>> = Vec::new();
-    for c in contributions {
-        match &c.contribution {
-            Contribution::Excluded { reason } => reasons.push(Some(reason)),
-            Contribution::Edited { include: false } => reasons.push(None),
-            Contribution::Included
-            | Contribution::Edited { include: true }
-            | Contribution::NoDecision
-            | Contribution::Final => {}
-        }
-    }
-    let Some(first) = reasons.first() else {
-        return Disposition::included();
-    };
-    let reason = match first {
-        Some(reason) if reasons.iter().all(|r| r == first) => (*reason).clone(),
-        _ => DefaultReason::NotIncludedOnEveryHost,
-    };
-    Disposition::decided(false, Some(reason))
 }
 
 /// Step 3's locks on the generic lists, by item, judged on each item's
@@ -588,10 +549,9 @@ fn context_rules(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, S
     if let Some(kernel) = snapshot.kernel_boot.as_mut()
         && untouched
         && kernel.tuned_disposition.is_included()
-        && is_stock_tuned_profile(&kernel.tuned_active)
+        && let Some(Candidate::Reason(reason)) = stock_tuned_profile(&kernel.tuned_active)
     {
-        kernel.tuned_disposition =
-            Disposition::decided(false, Some(DefaultReason::StockTunedProfile));
+        kernel.tuned_disposition = Disposition::decided(false, Some(reason));
     }
 }
 
