@@ -1,0 +1,785 @@
+---
+source: crates/refine/tests/classifier_move_test.rs
+expression: rows(&full_fixture())
+---
+{
+  "packages": [
+    {
+      "entry": {
+        "name": "bash",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_baseline_match"
+      }
+    },
+    {
+      "entry": {
+        "name": "suppressed",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_baseline_match"
+      }
+    },
+    {
+      "entry": {
+        "name": "htop",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "epel",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "package_user_added"
+      }
+    },
+    {
+      "entry": {
+        "name": "openssl",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "modified",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "package_version_changed"
+      }
+    },
+    {
+      "entry": {
+        "name": "glibc",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "modified",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_version_changed"
+      }
+    },
+    {
+      "entry": {
+        "name": "local-tool",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "local_install",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_local_install"
+      }
+    },
+    {
+      "entry": {
+        "name": "orphan-tool",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "no_repo",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "gone",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_no_repo_source"
+      }
+    },
+    {
+      "entry": {
+        "name": "blank-repo",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_no_repo_source"
+      }
+    },
+    {
+      "entry": {
+        "name": "cmdline-conf",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": false,
+          "edited": false
+        },
+        "source_repo": "@commandline",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "package_config_captured"
+      }
+    },
+    {
+      "entry": {
+        "name": "cmdline-bin",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "@commandline",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_no_repo_source"
+      }
+    },
+    {
+      "entry": {
+        "name": "grub2-tools",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "locked",
+          "reason": {
+            "kind": "installer_platform"
+          }
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_platform_plumbing"
+      }
+    },
+    {
+      "entry": {
+        "name": "firewalld",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "package_installer_promoted_service"
+      }
+    },
+    {
+      "entry": {
+        "name": "sudo",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "package_installer_promoted_config"
+      }
+    },
+    {
+      "entry": {
+        "name": "lshw",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": false,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_installer_default"
+      }
+    },
+    {
+      "entry": {
+        "name": "tmux",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_installer_ambiguous"
+      }
+    },
+    {
+      "entry": {
+        "name": "chrony",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_installer_ambiguous"
+      }
+    }
+  ],
+  "configs": [
+    {
+      "entry": {
+        "path": "/etc/cmdline-conf/app.conf",
+        "kind": "unowned",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "config_unowned"
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/firewalld/zones/custom.xml",
+        "kind": "rpm_owned_modified",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "config_modified"
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/sudoers",
+        "kind": "rpm_owned_modified",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "config_modified"
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/ssh/sshd_config",
+        "kind": "rpm_owned_modified",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "config_modified",
+        "annotations": [
+          "sensitive_path"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/ssh/ssh_config",
+        "kind": "rpm_owned_default",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "config_default"
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/motd",
+        "kind": "baseline_match",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "config_baseline_match"
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/old-app.conf",
+        "kind": "orphaned",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "config_orphaned"
+      }
+    },
+    {
+      "entry": {
+        "path": "/etc/httpd/conf/httpd.conf",
+        "kind": "unowned",
+        "category": "other",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "unresolved_redaction_hint"
+      }
+    }
+  ],
+  "services": [
+    {
+      "entry": {
+        "unit": {
+          "name": "firewalld.service",
+          "fragment": "vendor",
+          "file": "firewalld.service",
+          "owning_package": "firewalld"
+        },
+        "current_state": "enabled",
+        "default_state": "disable",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "service_non_default_state"
+      }
+    }
+  ],
+  "drop_ins": [
+    {
+      "entry": {
+        "unit": "sshd.service",
+        "path": "/etc/systemd/system/sshd.service.d/override.conf",
+        "content": "[Service]\nRestart=always\n",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "service_drop_in_present"
+      }
+    }
+  ],
+  "quadlets": [
+    {
+      "entry": {
+        "path": "/etc/containers/systemd/web.container",
+        "name": "web.container",
+        "content": "",
+        "image": "quay.io/example/web:latest",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "quadlet_user_deployed"
+      }
+    }
+  ],
+  "flatpaks": [
+    {
+      "entry": {
+        "app_id": "org.example.Full",
+        "origin": "",
+        "branch": "stable",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "remote": "flathub"
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "flatpak_provisioned_on_first_boot",
+        "annotations": [
+          "first_boot_provisioned"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "app_id": "org.example.Partial",
+        "origin": "",
+        "branch": "stable",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        }
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "flatpak_incomplete_provenance"
+      }
+    }
+  ],
+  "tuned": [
+    {
+      "active_profile": "throughput-performance",
+      "custom_profiles": [],
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "tuned_unusual_state",
+        "annotations": [
+          {
+            "requires_projected_package": {
+              "name": "tuned"
+            }
+          }
+        ]
+      },
+      "include": true
+    }
+  ]
+}

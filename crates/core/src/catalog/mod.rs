@@ -7,7 +7,8 @@
 //! [`LockReason`](crate::defaults::reasons::LockReason),
 //! [`ReportAdvisoryType`](crate::types::advisory::ReportAdvisoryType) and
 //! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory), one entry
-//! each.
+//! each, and the one triage reason with a key,
+//! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
 //!
 //! `en.json` has a byte-equal copy at `crates/web/ui/src/catalog/en.json`,
 //! so each build reads only its own tree; a test holds the two equal, and

@@ -2194,9 +2194,8 @@ mod tests {
         use super::*;
         use inspectah_core::types::AdvisoryType;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
-        use inspectah_refine::types::{
-            RefinedConfig, Triage, TriageBucket, TriageReason, TriageTag,
-        };
+        use inspectah_pipeline::classify::{Triage, TriageBucket, TriageReason, TriageTag};
+        use inspectah_refine::types::RefinedConfig;
 
         const ADVISORY_PATH: &str = "/etc/init.d/legacy-app";
         const RATIONALE: &str = "sysvinit script — port to a systemd unit";

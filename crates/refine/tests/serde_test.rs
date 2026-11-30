@@ -1,12 +1,5 @@
-use inspectah_refine::types::{ItemId, RefinementOp, RepoProvenance, TriageReason};
-
-#[test]
-fn triage_reason_custom_serialization() {
-    let reason = TriageReason::Custom("detail".to_string());
-    let json = serde_json::to_string(&reason).unwrap();
-    println!("Custom variant JSON: {}", json);
-    assert!(json.contains("custom"));
-}
+use inspectah_pipeline::classify::TriageReason;
+use inspectah_refine::types::{ItemId, RefinementOp, RepoProvenance};
 
 #[test]
 fn test_set_include_repo_op_roundtrip() {

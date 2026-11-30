@@ -1,0 +1,189 @@
+---
+source: crates/refine/tests/classifier_move_test.rs
+expression: rows(&degraded_fixture())
+---
+{
+  "packages": [
+    {
+      "entry": {
+        "name": "tuned",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_provenance_unavailable"
+      }
+    },
+    {
+      "entry": {
+        "name": "openssl",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "modified",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_provenance_unavailable"
+      }
+    },
+    {
+      "entry": {
+        "name": "lshw",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_installer_evidence_unavailable"
+      }
+    },
+    {
+      "entry": {
+        "name": "tmux",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "anaconda",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_installer_ambiguous"
+      }
+    }
+  ],
+  "configs": [
+    {
+      "entry": {
+        "path": "/etc/tuned/site/tuned.conf",
+        "kind": "unowned",
+        "category": "tuned",
+        "content": "",
+        "rpm_va_flags": null,
+        "package": null,
+        "diff_against_rpm": null,
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "variant_selection": "Only",
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "config_unowned"
+      }
+    }
+  ],
+  "services": [
+    {
+      "entry": {
+        "unit": {
+          "name": "mystery.service",
+          "fragment": "vendor",
+          "file": "mystery.service",
+          "owning_package": null
+        },
+        "current_state": "enabled",
+        "default_state": "disable",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "service_unknown_origin"
+      }
+    }
+  ],
+  "drop_ins": [],
+  "quadlets": [],
+  "flatpaks": [],
+  "tuned": [
+    {
+      "active_profile": "site",
+      "custom_profiles": [
+        "/etc/tuned/site/tuned.conf"
+      ],
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "tuned_custom_profile"
+      },
+      "include": false
+    }
+  ]
+}

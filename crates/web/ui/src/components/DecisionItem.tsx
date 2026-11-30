@@ -264,8 +264,6 @@ export function DecisionItem({
   const badgeText = (() => {
     if (triageTag) {
       const reason = triageTag.primary_reason;
-      if (typeof reason === "object" && "custom" in reason)
-        return reason.custom;
       if (reason === "package_provenance_unavailable")
         return "Baseline Unavailable";
       if (reason === "package_user_added" && item.type === "package") {

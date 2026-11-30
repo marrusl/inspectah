@@ -34,12 +34,13 @@ use crate::repo_index::RepoIndex;
 use crate::types::{
     AggregateContext, AnnotatedOp, AnnotatedTimelineEntry, ChangesSummary, ContentHash, ItemId,
     RefineError, RefineMode, RefineStats, RefinedView, RefinementOp, RepoControl, RepoEffective,
-    RepoState, SectionChangeSummary, SectionKind, SectionStats, TimelineEntry, TriageBucket,
-    TriageReason, UserPasswordOp, ViewDirective,
+    RepoState, SectionChangeSummary, SectionKind, SectionStats, TimelineEntry, UserPasswordOp,
+    ViewDirective,
 };
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
+use inspectah_pipeline::classify::{TriageBucket, TriageReason};
 
 pub struct RefineSession {
     original: InspectionSnapshot,

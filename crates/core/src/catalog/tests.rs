@@ -30,6 +30,12 @@ const CORE_CATALOG: &str = include_str!("en.json");
 const RENDER_FIXTURE: &str =
     include_str!("../../../web/ui/src/__tests__/fixtures/contract/catalog-render.json");
 
+/// Catalog keys that are wire names of enums outside core, which core
+/// cannot name. The test that owns each enum holds its key equal to its
+/// wire name: `unresolved_redaction_hint` is
+/// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
+const KEYS_OUTSIDE_CORE: &[&str] = &["unresolved_redaction_hint"];
+
 /// Every unit variant of a field enum. The inner exhaustive match fails to
 /// compile when the enum gains a variant this list does not name.
 macro_rules! every_unit_variant {
@@ -438,7 +444,8 @@ fn sentence_forms(entry: &Entry) -> Vec<&str> {
 }
 
 /// Every variant has an example, and every wire name is unique across the
-/// four sets, since one catalog is keyed by them all.
+/// four sets and the keys outside core, since one catalog is keyed by
+/// them all.
 fn every_wire_name() -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     let mut names = Vec::new();
@@ -467,7 +474,10 @@ fn every_wire_name() -> BTreeSet<String> {
     }
     let mut unique: BTreeSet<String> = names.into_iter().collect();
     let report: Vec<String> = every_report_advisory_type().iter().map(wire_name).collect();
-    for name in report {
+    for name in report
+        .into_iter()
+        .chain(KEYS_OUTSIDE_CORE.iter().map(|k| k.to_string()))
+    {
         assert!(
             unique.insert(name.clone()),
             "wire name {name} is in two sets"

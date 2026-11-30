@@ -4,11 +4,12 @@ use axum::response::IntoResponse;
 use axum::response::Json;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::{AggregatePrevalence, PrevalenceZone, VariantSelection};
+use inspectah_pipeline::classify::{
+    Triage, TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
+};
 use inspectah_refine::classify::{classify_containers, classify_services, classify_tuned};
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::{
-    AggregateContext, ContentHash, ItemId, Triage, TriageBucket, TriageReason, TriageTag,
-};
+use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -1747,10 +1748,18 @@ fn build_triage_dto(
         Triage::Aggregate(ft) => {
             // Derive zone from aggregate bucket for wire compat
             Some(match ft.bucket {
-                inspectah_refine::types::AggregateBucket::Investigate => PrevalenceZone::Divergent,
-                inspectah_refine::types::AggregateBucket::Divergent => PrevalenceZone::Divergent,
-                inspectah_refine::types::AggregateBucket::Partial => PrevalenceZone::NearConsensus,
-                inspectah_refine::types::AggregateBucket::Universal => PrevalenceZone::Consensus,
+                inspectah_pipeline::classify::AggregateBucket::Investigate => {
+                    PrevalenceZone::Divergent
+                }
+                inspectah_pipeline::classify::AggregateBucket::Divergent => {
+                    PrevalenceZone::Divergent
+                }
+                inspectah_pipeline::classify::AggregateBucket::Partial => {
+                    PrevalenceZone::NearConsensus
+                }
+                inspectah_pipeline::classify::AggregateBucket::Universal => {
+                    PrevalenceZone::Consensus
+                }
             })
         }
         Triage::SingleHost(_) => {
@@ -1829,7 +1838,7 @@ fn triage_reason_to_string(reason: &TriageReason) -> String {
         TriageReason::PackageInstallerEvidenceUnavailable => {
             "package_installer_evidence_unavailable".to_string()
         }
-        TriageReason::Custom(s) => s.clone(),
+        TriageReason::UnresolvedRedactionHint => UNRESOLVED_REDACTION_HINT.to_string(),
         // All remaining reasons get a snake_case string from the variant name
         other => format!("{:?}", other).to_lowercase(),
     }

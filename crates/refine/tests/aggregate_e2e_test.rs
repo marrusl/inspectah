@@ -12,13 +12,12 @@ use inspectah_core::types::aggregate::{
     AggregatePrevalence, AggregateSnapshotMeta, PrevalenceZone, VariantSelection,
 };
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+use inspectah_pipeline::classify::{AggregateBucket, Triage, TriageBucket, TriageReason};
 use inspectah_refine::aggregate::classify::classify_aggregate_bucket;
 use inspectah_refine::aggregate::diff::compute_diff;
 use inspectah_refine::aggregate::variant_summary;
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::{
-    AggregateBucket, ContentHash, ItemId, RefinementOp, Triage, TriageBucket, TriageReason,
-};
+use inspectah_refine::types::{ContentHash, ItemId, RefinementOp};
 
 // ---------------------------------------------------------------------------
 // Helpers

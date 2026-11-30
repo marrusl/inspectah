@@ -6,10 +6,10 @@ use inspectah_core::types::redaction::{Confidence, RedactionHint, RedactionState
 use inspectah_core::types::rpm::{
     PackageEntry, PackageState, RpmSection, VersionChange, VersionChangeDirection,
 };
+use inspectah_pipeline::classify::{Triage, TriageAnnotation, TriageBucket, TriageReason};
 use inspectah_refine::classify::classify_configs;
-use inspectah_refine::types::{Triage, TriageAnnotation, TriageBucket, TriageReason};
 
-fn assert_bucket(tag: &inspectah_refine::types::TriageTag, expected: TriageBucket) {
+fn assert_bucket(tag: &inspectah_pipeline::classify::TriageTag, expected: TriageBucket) {
     match &tag.triage {
         Triage::SingleHost(b) => assert_eq!(*b, expected),
         Triage::Aggregate(_) => panic!("expected SingleHost"),
@@ -343,7 +343,7 @@ fn unresolved_hints_surface_as_investigate() {
     assert_bucket(&configs[0].triage, TriageBucket::Investigate);
     assert!(matches!(
         configs[0].triage.primary_reason,
-        TriageReason::Custom(_)
+        TriageReason::UnresolvedRedactionHint
     ));
 }
 

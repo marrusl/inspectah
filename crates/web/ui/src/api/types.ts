@@ -335,7 +335,7 @@ export type TriageReason =
   | "package_installer_promoted_config"
   | "package_installer_ambiguous"
   | "package_installer_evidence_unavailable"
-  | { custom: string };
+  | "unresolved_redaction_hint";
 
 export interface TriageTag {
   triage: Triage;

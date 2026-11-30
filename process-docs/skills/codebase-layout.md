@@ -167,6 +167,8 @@ Artifact generators invoked after triage decisions finalized:
 
 **Pipeline orchestration:** `crates/pipeline/src/orchestrate.rs`: `run_pipeline` chains collect, validate, redact, render and tarball. `finish_scan` is the scan's last snapshot change after redaction (repo-less cache annotation, package defaults, repo ownership), called by both `run_pipeline` and the scan command. Inspector execution itself is `crates/pipeline/src/collect.rs`.
 
+**Classifier:** `crates/pipeline/src/classify/`: `classify_packages`, `classify_configs`, `classify_services`, `classify_containers` and `classify_tuned`, each returning one `Classified { key, tag }` per row in the snapshot's row order, keyed by the row's natural key (`name.arch`, path, unit name, app id, active profile); the triage types (`TriageTag`, `TriageBucket`, `TriageReason`, `TriageAnnotation`, `Triage` and the aggregate bucket types) in `types.rs`; `package_disposition`, the disposition a package's reason sets (the anaconda tiers and an `@commandline` package whose files the config section captured)
+
 **Build execution:** `crates/pipeline/src/build/` — tarball extraction, RHEL pass-through detection, podman command construction
 
 **Redaction engine:** `crates/pipeline/src/redaction/` — secret scrubbing patterns
@@ -208,7 +210,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 
 **Location:** `crates/refine/src/`
 
-- `classify.rs` — Automatic triage classification (include/exclude/review)
+- `classify.rs`: builds the `Refined*` display rows from the pipeline classifier's result, adding ownership; decides nothing
 - `session.rs` — Session state persistence and loading
 - `aggregate/` — Aggregate-specific logic (classify, diff, variant operations)
 - `normalize.rs` — Data normalization for comparison

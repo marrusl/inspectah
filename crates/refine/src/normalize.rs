@@ -1,4 +1,4 @@
-use crate::types::{RefineError, RefinedConfig, RefinedPackage, TriageBucket, TriageReason};
+use crate::types::{RefineError, RefinedConfig, RefinedPackage};
 use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::repo_ownership::is_inspectah_own_repo_path;
@@ -6,6 +6,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_pipeline::classify::{TriageBucket, TriageReason};
 use inspectah_pipeline::render::language_packages::is_language_env;
 use inspectah_pipeline::render::not_carried::default_carried_unit_owners;
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
@@ -695,8 +696,9 @@ mod tests {
 
     #[test]
     fn leaf_set_excludes_transitive_deps() {
-        use crate::types::{RefinedPackage, Triage, TriageBucket, TriageReason, TriageTag};
+        use crate::types::RefinedPackage;
         use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+        use inspectah_pipeline::classify::{Triage, TriageBucket, TriageReason, TriageTag};
 
         fn site_package(entry: &PackageEntry) -> RefinedPackage {
             RefinedPackage {
@@ -783,8 +785,9 @@ mod tests {
 
     #[test]
     fn aggregate_leaf_also_dep_of_another_leaf_stays_included() {
-        use crate::types::{RefinedPackage, Triage, TriageBucket, TriageReason, TriageTag};
+        use crate::types::RefinedPackage;
         use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+        use inspectah_pipeline::classify::{Triage, TriageBucket, TriageReason, TriageTag};
 
         fn site_package(entry: &PackageEntry) -> RefinedPackage {
             RefinedPackage {
@@ -1217,8 +1220,9 @@ mod tests {
 
     #[test]
     fn repoless_rpms_pre_excluded_by_normalizer() {
-        use crate::types::{RefinedPackage, Triage, TriageBucket, TriageReason, TriageTag};
+        use crate::types::RefinedPackage;
         use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+        use inspectah_pipeline::classify::{Triage, TriageBucket, TriageReason, TriageTag};
 
         // Build a snapshot with three packages:
         // 1. Normal package with repo

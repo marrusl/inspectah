@@ -8,8 +8,11 @@ shows up in the migration scope, creating enormous noise.
 
 ## How It Works
 
-The classifier runs during `RefineSession::new()` — before any user ops
-are replayed. It examines each package's `source_repo` field:
+The classifier (`inspectah_pipeline::classify::classify_packages`) returns
+each package's triage tag; `package_disposition` gives the disposition the
+tag's reason sets, and refine's normalization applies it during
+`RefineSession::new()`, before any user ops are replayed. The classifier
+examines each package's `source_repo` field:
 
 1. **`source_repo == "anaconda"`** triggers classification
 2. Packages with active services or modified configs are **promoted**
@@ -34,10 +37,13 @@ are replayed. It examines each package's `source_repo` field:
 
 ## Where to Find It
 
-- Classification logic: `crates/refine/src/session.rs` (search for
-  `PackagePlatformPlumbing`)
-- Triage reason enum: `crates/refine/src/types.rs`
+- Classification logic: `crates/pipeline/src/classify/mod.rs`
+  (`apply_anaconda_classification`, `package_disposition`)
+- Triage reason enum: `crates/pipeline/src/classify/types.rs`
+- Where refine applies it: `normalize_package_defaults` in
+  `crates/refine/src/normalize.rs`
 - Web handler mapping: `crates/web/src/aggregate_handlers.rs` (search
   for `package_platform_plumbing`)
-- Tests: `crates/web/tests/api_test.rs:1507`,
+- Tests: `crates/pipeline/src/classify/tests.rs` (`anaconda_classification`),
+  `crates/web/tests/api_test.rs:1507`,
   `crates/refine/src/session.rs:4255`

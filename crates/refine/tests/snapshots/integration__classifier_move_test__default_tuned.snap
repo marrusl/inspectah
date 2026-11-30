@@ -1,0 +1,54 @@
+---
+source: crates/refine/tests/classifier_move_test.rs
+expression: rows(&default_tuned_fixture())
+---
+{
+  "packages": [
+    {
+      "entry": {
+        "name": "tuned",
+        "epoch": "",
+        "version": "",
+        "release": "",
+        "arch": "x86_64",
+        "state": "added",
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "source_repo": "baseos",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "aggregate": null
+      },
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "investigate": null
+        },
+        "primary_reason": "package_provenance_unavailable"
+      }
+    }
+  ],
+  "configs": [],
+  "services": [],
+  "drop_ins": [],
+  "quadlets": [],
+  "flatpaks": [],
+  "tuned": [
+    {
+      "active_profile": "virtual-guest",
+      "custom_profiles": [],
+      "triage": {
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        },
+        "primary_reason": "tuned_non_default_profile"
+      },
+      "include": true
+    }
+  ]
+}

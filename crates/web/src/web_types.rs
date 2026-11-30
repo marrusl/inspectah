@@ -15,6 +15,7 @@ use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::sysctl::SysctlDir;
 use inspectah_core::types::units::UnitName;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
+use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_refine::baseline_summary::BaselineSummary;
@@ -24,7 +25,7 @@ use inspectah_refine::projection::{
 };
 use inspectah_refine::types::{
     ItemId, RefineStats, RefinedConfig, RefinedPackage, RepoControl, RepoOwnedEntry,
-    RepoProvenance, RepoTier, TriageTag,
+    RepoProvenance, RepoTier,
 };
 use serde::Serialize;
 

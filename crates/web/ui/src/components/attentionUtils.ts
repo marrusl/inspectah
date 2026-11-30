@@ -4,6 +4,7 @@ import type {
   TriageTag,
   TriageReason,
 } from "../api/types";
+import { catalogLabel, isCatalogKey } from "../catalog/catalog";
 
 /** Map attention level to PatternFly Label color prop. */
 export function attentionLabelColor(
@@ -146,10 +147,10 @@ export function lockedReasonLabel(reason: string | null | undefined): string {
     : reason;
 }
 
-/** Format a TriageReason for display. */
+/** Format a TriageReason for display. A reason with a catalog key takes its catalog label. */
 export function formatTriageReason(reason: TriageReason): string {
-  if (typeof reason === "object" && "custom" in reason) {
-    return reason.custom;
+  if (isCatalogKey(reason)) {
+    return catalogLabel(reason, "reason");
   }
   const map: Record<string, string> = {
     package_baseline_match: "Baseline",

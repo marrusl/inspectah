@@ -2,8 +2,8 @@ use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+use inspectah_pipeline::classify::TriageBucket;
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::TriageBucket;
 
 #[test]
 fn test_source_repo_proof_rust_collector_path() {

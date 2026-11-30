@@ -1073,6 +1073,7 @@ dependencies = [
  "inspectah-collect",
  "inspectah-core",
  "inspectah-pipeline",
+ "insta",
  "rustix",
  "serde",
  "serde_json",

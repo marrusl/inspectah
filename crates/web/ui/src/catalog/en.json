@@ -292,5 +292,9 @@
     "items": {
       "ids": "{id} ({hosts})"
     }
+  },
+  "unresolved_redaction_hint": {
+    "label": "Unresolved redaction hint",
+    "sentence": "Redaction flagged a possible secret in this file that it could not resolve. Review the file before you include it."
   }
 }

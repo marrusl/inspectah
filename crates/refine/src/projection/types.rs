@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::baseline_summary::BaselineSummary;
 use crate::types::{
     ItemId, RefinedFlatpak, RefinedQuadlet, RefinedTunedSelection, RepoProvenance, RepoTier,
-    TriageTag,
 };
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
@@ -17,6 +16,7 @@ use inspectah_core::types::units::{
     UnitName, UnitState,
 };
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
+use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_pipeline::render::unit_plan::{AdvisoryReason, OmissionReason};

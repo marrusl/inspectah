@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use inspectah_core::snapshot::InspectionSnapshot;
 
-use crate::types::{RefinedPackage, TriageBucket, TriageReason};
+use crate::types::RefinedPackage;
+use inspectah_pipeline::classify::{TriageBucket, TriageReason};
 
 /// Summary of baseline resolution for the web UI.
 ///

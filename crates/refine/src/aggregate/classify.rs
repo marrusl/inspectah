@@ -1,8 +1,8 @@
-use crate::types::{
-    AggregateBucket, AggregateContext, AggregateTriage, ItemId, Prevalence, Triage, TriageBucket,
-    TriageReason, TriageTag,
-};
+use crate::types::{AggregateContext, ItemId};
 use inspectah_core::types::aggregate::PrevalenceZone;
+use inspectah_pipeline::classify::{
+    AggregateBucket, AggregateTriage, Prevalence, Triage, TriageBucket, TriageReason, TriageTag,
+};
 
 /// Compute an aggregate-aware triage classification for an item.
 ///

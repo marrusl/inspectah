@@ -37,6 +37,13 @@ A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType` or
 4. A case in the fixture for each example. The expected sentence is
    written by hand and read, not generated and trusted.
 
+A key whose enum lives outside core, which core cannot name, is listed in
+`KEYS_OUTSIDE_CORE` in `crates/core/src/catalog/tests.rs`, and the enum's
+own crate tests that its wire name equals the key and has a label. One
+does today: `unresolved_redaction_hint`, the
+`inspectah_pipeline::classify::TriageReason` variant
+(`unresolved_redaction_hint_is_a_catalog_key`).
+
 ## Rendering rules
 
 The Rust and the TypeScript lookups follow the same rules. Change both

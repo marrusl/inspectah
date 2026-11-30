@@ -24,6 +24,7 @@ rustix = { version = "1", features = ["process"] }
 [dev-dependencies]
 # The ownership parity test scans mock hosts with the real inspectors.
 inspectah-collect = { path = "../collect" }
+insta.workspace = true
 tempfile = "3"
 tar = "0.4"
 flate2 = "1"

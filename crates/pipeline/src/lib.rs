@@ -1,4 +1,5 @@
 pub mod build;
+pub mod classify;
 pub mod collect;
 mod default_grub;
 pub mod export_warning;

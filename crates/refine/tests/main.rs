@@ -22,6 +22,7 @@ mod aggregate_variant_ops_test;
 mod attention_test;
 mod autosave_integration_test;
 mod autosave_test;
+mod classifier_move_test;
 mod containerfile_export_parity_test;
 mod cross_crate_integration_test;
 mod dependency_presence_test;
