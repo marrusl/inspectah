@@ -797,4 +797,40 @@ uid                  Red Hat, Inc. (release key 2) <security@redhat.com>
             assert_eq!(KeyRejection::of_content(content), expected, "{content:?}");
         }
     }
+
+    /// A repo file `rpm -Va` reports is not the base image's copy,
+    /// whatever marker or state rpm prints beside its path: the path is
+    /// read from the raw line through the production parser.
+    #[test]
+    fn a_reported_repo_file_is_not_verified_whatever_its_marker() {
+        const FEDORA: &str = "/etc/yum.repos.d/fedora.repo";
+        let ownership = [FileOwnershipEntry {
+            package_name: "fedora-repos".into(),
+            paths: vec![FEDORA.into()],
+        }];
+        let base: HashSet<&str> = HashSet::from(["fedora-repos"]);
+        let cases: &[(&str, Option<&str>)] = &[
+            ("", Some("fedora-repos")),
+            ("S.5....T.  c /etc/yum.repos.d/fedora.repo\n", None),
+            ("S.5....T.  d /etc/yum.repos.d/fedora.repo\n", None),
+            (".M.......  g /etc/yum.repos.d/fedora.repo\n", None),
+            (
+                ".........    /etc/yum.repos.d/fedora.repo (replaced)\n",
+                None,
+            ),
+        ];
+        for (rpm_va, expected) in cases {
+            let mut files = [RepoFile {
+                path: FEDORA.into(),
+                ..Default::default()
+            }];
+            let rpm_va = super::super::modules::parse_rpm_va(rpm_va);
+            mark_repo_files_the_base_ships(&mut files, &ownership, &rpm_va, &base);
+            assert_eq!(
+                files[0].verified_base_owner.as_deref(),
+                *expected,
+                "{rpm_va:?}"
+            );
+        }
+    }
 }

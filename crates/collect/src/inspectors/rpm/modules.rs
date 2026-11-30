@@ -146,40 +146,81 @@ fn parse_versionlock_line(line: &str) -> VersionLockEntry {
     entry
 }
 
-/// Parse rpm -Va output
+/// The `flags` of an entry for a file `rpm -Va` reports missing.
+pub const RPM_VA_MISSING: &str = "missing";
+
+/// How a line for a missing file starts: `missing` and 3 spaces, then the
+/// attribute marker.
+const RPM_VA_MISSING_PREFIX: &str = "missing   ";
+
+/// The width of the verify flags (`S.5....T.`) that start any other line.
+const RPM_VA_FLAGS_WIDTH: usize = 9;
+
+/// What separates the verify flags from the attribute marker.
+const RPM_VA_FLAGS_SEPARATOR: &str = "  ";
+
+/// The states rpm prints after the path of a file whose state is not
+/// normal (`stateStr` in rpm's `lib/verify.c`), as ` (<state>)`.
+const RPM_VA_STATE_SUFFIXES: &[&str] = &[
+    " (replaced)",
+    " (net shared)",
+    " (not installed)",
+    " (no state)",
+    " (wrong color)",
+];
+
+/// Parse `rpm -Va` output into one entry per file it reports.
+///
+/// A line is a fixed-width prefix, the path, and an optional state suffix
+/// (`process-docs/skills/rpm-output-field-parsing.md`):
+///
+/// ```text
+/// S.5....T.  c /etc/acme.conf      9 flags, 2 spaces, marker, space, path
+/// missing   d /etc/acme/doc        "missing", 3 spaces, marker, space, path
+/// .........    /etc/acme/old (replaced)
+/// ```
+///
+/// The marker column (`c`, `d`, `g`, `l`, `r`, or a space) is one
+/// character, skipped whatever it holds, so no marker reaches the path.
+/// The path is the rest of the line, spaces included: rpm quotes nothing,
+/// so nothing is trimmed. A state suffix is removed only from a missing
+/// line or one whose flags are all dots: for a file in such a state rpm
+/// checks at most that it exists (`rpmfilesVerify` in `lib/verify.c`), so
+/// a modified file named `x (replaced)` keeps its name. A line in neither
+/// layout is skipped.
 pub fn parse_rpm_va(output: &str) -> Vec<RpmVaEntry> {
-    let mut entries = Vec::new();
+    output.split('\n').filter_map(parse_rpm_va_line).collect()
+}
 
-    for line in output.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+/// One `rpm -Va` line, without its newline; see [`parse_rpm_va`].
+fn parse_rpm_va_line(line: &str) -> Option<RpmVaEntry> {
+    let (flags, rest) = match line.strip_prefix(RPM_VA_MISSING_PREFIX) {
+        Some(rest) => (RPM_VA_MISSING, rest),
+        None => {
+            let flags = line.get(..RPM_VA_FLAGS_WIDTH)?;
+            let rest = line[RPM_VA_FLAGS_WIDTH..].strip_prefix(RPM_VA_FLAGS_SEPARATOR)?;
+            (flags, rest)
         }
-
-        // Format: "S.5....T.  c /path/to/file"
-        // First 9 chars are flags, then optional 'c' for config file, then path
-        if line.len() < 11 {
-            continue;
-        }
-
-        let flags = &line[0..9];
-        let rest = &line[9..].trim();
-
-        // Check for optional 'c' marker
-        let path = if let Some(stripped) = rest.strip_prefix("c ") {
-            stripped.trim()
-        } else {
-            rest
-        };
-
-        entries.push(RpmVaEntry {
-            path: path.to_string(),
-            flags: flags.to_string(),
-            package: None,
-        });
+    };
+    let mut after_marker = rest.chars();
+    after_marker.next()?;
+    let path = after_marker.as_str().strip_prefix(' ')?;
+    if !path.starts_with('/') {
+        return None;
     }
-
-    entries
+    let path = if flags == RPM_VA_MISSING || flags.bytes().all(|b| b == b'.') {
+        RPM_VA_STATE_SUFFIXES
+            .iter()
+            .find_map(|suffix| path.strip_suffix(suffix))
+            .unwrap_or(path)
+    } else {
+        path
+    };
+    Some(RpmVaEntry {
+        path: path.to_string(),
+        flags: flags.to_string(),
+        package: None,
+    })
 }
 
 #[cfg(test)]
@@ -276,14 +317,137 @@ mod tests {
         assert_eq!(entries[1].flags, "..5....T.");
     }
 
-    #[test]
-    fn test_parse_rpm_va_without_config_marker() {
-        let output = "S.5....T.  /etc/some/file\n";
-        let entries = parse_rpm_va(output);
+    /// `rpm -V` of a probe package with every file modified, then with
+    /// every file removed, then with one file taken over by a second
+    /// package (`--replacefiles`), and `rpm -Vv` of a package with
+    /// `_netsharedpath` and `--excludedocs` paths. Byte-exact captures from
+    /// RHEL 9.8 (rpm 4.16.1.3) and RHEL 10.2 (rpm 4.19.1.1), identical on
+    /// both.
+    const MODIFIED: &str = include_str!("../../../../../testdata/fixtures/rpm-va/modified-V.out");
+    const MISSING: &str = include_str!("../../../../../testdata/fixtures/rpm-va/missing-V.out");
+    const REPLACED: &str = include_str!("../../../../../testdata/fixtures/rpm-va/replaced-V.out");
+    const STATES: &str = include_str!("../../../../../testdata/fixtures/rpm-va/states-Vv.out");
 
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].path, "/etc/some/file");
-        assert_eq!(entries[0].flags, "S.5....T.");
+    /// Every line of the captures parses to its path, whatever its
+    /// attribute marker, with spaces in the path kept and a state suffix
+    /// removed.
+    #[test]
+    fn every_measured_line_parses_to_its_path() {
+        /// One parsed entry, as `(flags, path)`.
+        type Entry = (String, String);
+        let parsed = |output: &str| -> Vec<Entry> {
+            parse_rpm_va(output)
+                .into_iter()
+                .map(|e| (e.flags, e.path))
+                .collect()
+        };
+        let modified = |flags: &str, path: &str| (flags.to_string(), path.to_string());
+        let cases: Vec<(&str, &str, Vec<Entry>)> = vec![
+            (
+                "every marker and the no-marker space",
+                MODIFIED,
+                vec![
+                    modified("S.5....T.", "/etc/rpmva-probe/ lead-space"),
+                    modified("S.5....T.", "/etc/rpmva-probe/config"),
+                    modified("S.5....T.", "/etc/rpmva-probe/config-doc"),
+                    modified("S.5....T.", "/etc/rpmva-probe/config-missingok"),
+                    modified("S.5....T.", "/etc/rpmva-probe/config-noreplace"),
+                    modified("S.5....T.", "/etc/rpmva-probe/config-noreplace-missingok"),
+                    modified("S.5....T.", "/etc/rpmva-probe/doc"),
+                    modified("S.5....T.", "/etc/rpmva-probe/embedded space"),
+                    modified(".M.......", "/etc/rpmva-probe/ghost"),
+                    modified(".M.......", "/etc/rpmva-probe/ghost-config"),
+                    modified("S.5....T.", "/etc/rpmva-probe/license"),
+                    modified("SM5....T.", "/etc/rpmva-probe/plain"),
+                    modified("S.5....T.", "/etc/rpmva-probe/readme"),
+                    modified("S.5....T.", "/etc/rpmva-probe/trail-space "),
+                    modified("S.5....T.", "/usr/share/rpmva-probe/usrdoc"),
+                ],
+            ),
+            (
+                "missing lines",
+                MISSING,
+                [
+                    "/etc/rpmva-probe/ lead-space",
+                    "/etc/rpmva-probe/config",
+                    "/etc/rpmva-probe/config-doc",
+                    "/etc/rpmva-probe/config-noreplace",
+                    "/etc/rpmva-probe/doc",
+                    "/etc/rpmva-probe/embedded space",
+                    "/etc/rpmva-probe/license",
+                    "/etc/rpmva-probe/plain",
+                    "/etc/rpmva-probe/readme",
+                    "/etc/rpmva-probe/trail-space ",
+                ]
+                .into_iter()
+                .map(|path| modified(RPM_VA_MISSING, path))
+                .collect(),
+            ),
+            (
+                "net shared and not installed, printed with -v",
+                STATES,
+                vec![
+                    modified(".........", "/etc/rpmva-netshared/shared"),
+                    modified(".........", "/etc/rpmva-netshared/shared-config"),
+                    modified("S.5....T.", "/etc/rpmva-states/config"),
+                    modified(".........", "/etc/rpmva-states/config-doc"),
+                    modified(".........", "/etc/rpmva-states/doc"),
+                    modified("S.5....T.", "/etc/rpmva-states/plain"),
+                ],
+            ),
+        ];
+        for (name, output, expected) in cases {
+            assert_eq!(parsed(output), expected, "{name}");
+        }
+
+        let replaced = parse_rpm_va(REPLACED);
+        assert_eq!(replaced.len(), 15);
+        let plain: Vec<_> = replaced
+            .iter()
+            .filter(|e| e.path.starts_with("/etc/rpmva-probe/plain"))
+            .map(|e| (e.flags.as_str(), e.path.as_str()))
+            .collect();
+        assert_eq!(
+            plain,
+            [(".........", "/etc/rpmva-probe/plain")],
+            "(replaced)"
+        );
+    }
+
+    /// The marker column is read as one character, whatever it holds, so
+    /// a marker rpm has not been seen to print cannot shift the path. A
+    /// state-like suffix on a file rpm did verify is part of its name, and
+    /// a line in neither layout is skipped.
+    #[test]
+    fn the_marker_column_and_suffix_never_reach_the_path() {
+        let cases: &[(&str, Option<(&str, &str)>)] = &[
+            ("S.5....T.  x /etc/x", Some(("S.5....T.", "/etc/x"))),
+            ("S.5....T.  \u{e9} /etc/x", Some(("S.5....T.", "/etc/x"))),
+            ("missing   x /etc/x", Some((RPM_VA_MISSING, "/etc/x"))),
+            (
+                "missing     /etc/x (replaced)",
+                Some((RPM_VA_MISSING, "/etc/x")),
+            ),
+            ("S.5....T.  c /etc/x\r", Some(("S.5....T.", "/etc/x\r"))),
+            (
+                "S.5....T.    /etc/x (replaced)",
+                Some(("S.5....T.", "/etc/x (replaced)")),
+            ),
+            (
+                ".........    /etc/x (other)",
+                Some((".........", "/etc/x (other)")),
+            ),
+            ("S.5....T.  /etc/x", None),
+            ("S.5....T.  c etc/x", None),
+            ("error: something", None),
+            ("", None),
+        ];
+        for (line, expected) in cases {
+            let entries = parse_rpm_va(&format!("{line}\n"));
+            let got = entries.first().map(|e| (e.flags.as_str(), e.path.as_str()));
+            assert_eq!(got, *expected, "{line:?}");
+            assert!(entries.len() <= 1, "{line:?}");
+        }
     }
 
     #[test]

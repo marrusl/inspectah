@@ -1,0 +1,6 @@
+.........    /etc/rpmva-netshared/shared (net shared)
+.........  c /etc/rpmva-netshared/shared-config (net shared)
+S.5....T.  c /etc/rpmva-states/config
+.........  d /etc/rpmva-states/config-doc (not installed)
+.........  d /etc/rpmva-states/doc (not installed)
+S.5....T.    /etc/rpmva-states/plain

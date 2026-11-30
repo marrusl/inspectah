@@ -453,14 +453,23 @@ take the rest of the line as the path, and remove a recognised
 these two line kinds; no `%verifyscript` output or dependency message
 appeared.
 
-As of `cf5acd1a`, `parse_rpm_va` in `inspectors/rpm/modules.rs` strips
-only `c ` and trims the path. A scan at
-`cf5acd1a` of a host with every probe file modified stored the paths as
-`d /etc/...`, `l /etc/...`, `r /etc/...`, `g /etc/...`,
+`parse_rpm_va` in `inspectors/rpm/modules.rs` reads lines this way. It
+skips the marker column whatever it holds and does not keep it, since no
+reader needs it, and removes a state suffix only from a `missing` line or
+one whose flags are all dots: rpm checks at most that a file in such a
+state exists, so a modified file named `x (replaced)` keeps its name. A
+`(replaced)` entry stays in `rpm_va` at its plain path. The config section
+drops it, since its flags carry no content change, and the readers that
+ask whether a path is unchanged (`verified_base_owner`, the audit loader
+check) read it as changed. Its fixtures under `testdata/fixtures/rpm-va/`
+are the byte-exact captures above.
+
+Before that fix the parser stripped only a `c ` prefix and trimmed the
+path. A scan of a host with every probe file modified then stored the
+paths as `d /etc/...`, `l /etc/...`, `r /etc/...`, `g /etc/...`,
 `/etc/... (replaced)`, and the trailing-space path without its space, and
 the config section, which takes verify paths that start with `/etc`,
-carried none of the `d`, `l`, `r` or trailing-space files. The ghost file
-reached it by another route, with no verify flags.
+carried none of the `d`, `l`, `r` or trailing-space files.
 
 ## Where this applies
 

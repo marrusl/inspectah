@@ -342,6 +342,14 @@ mod tests {
                 Source::Carried(Reason::ChangedPackagedUnit(EL9_AUDITD.into())),
             ),
             (
+                "a packaged unit another package replaced, read from the raw line",
+                el9().0,
+                Some(crate::inspectors::rpm::modules::parse_rpm_va(&format!(
+                    ".........    {EL9_AUDITD} (replaced)\n"
+                ))),
+                Source::Carried(Reason::ChangedPackagedUnit(EL9_AUDITD.into())),
+            ),
+            (
                 "verification that did not complete",
                 el9().0,
                 None,

@@ -1,0 +1,15 @@
+S.5....T.    /etc/rpmva-probe/ lead-space
+S.5....T.  c /etc/rpmva-probe/config
+S.5....T.  d /etc/rpmva-probe/config-doc
+S.5....T.  c /etc/rpmva-probe/config-missingok
+S.5....T.  c /etc/rpmva-probe/config-noreplace
+S.5....T.  c /etc/rpmva-probe/config-noreplace-missingok
+S.5....T.  d /etc/rpmva-probe/doc
+S.5....T.    /etc/rpmva-probe/embedded space
+.M.......  g /etc/rpmva-probe/ghost
+.M.......  c /etc/rpmva-probe/ghost-config
+S.5....T.  l /etc/rpmva-probe/license
+SM5....T.    /etc/rpmva-probe/plain
+S.5....T.  r /etc/rpmva-probe/readme
+S.5....T.    /etc/rpmva-probe/trail-space 
+S.5....T.  d /usr/share/rpmva-probe/usrdoc

@@ -2379,3 +2379,98 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
     assert_staged_everywhere(&snap, "/etc/other.conf", OTHER);
     assert_staged_everywhere(&snap, "/etc/other-copy.conf", OTHER);
 }
+
+/// `rpm -V` of a probe package with every file under `/etc` modified, as
+/// RHEL 9.8 (rpm 4.16.1.3) and RHEL 10.2 (rpm 4.19.1.1) print it,
+/// byte-identical on both: each attribute marker rpm prints (`c`, `d`,
+/// `g`, `l`, `r`, and a space for none), and paths with a leading,
+/// embedded and trailing space.
+const PROBE_RPM_VA: &str = include_str!("../../../testdata/fixtures/rpm-va/modified-V.out");
+
+/// The probe package's files, with the `fflags` rpm lists for each.
+const PROBE_FILES: &[(&str, &str)] = &[
+    ("/etc/rpmva-probe/ lead-space", ""),
+    ("/etc/rpmva-probe/config", "c"),
+    ("/etc/rpmva-probe/config-doc", "dc"),
+    ("/etc/rpmva-probe/config-missingok", "cm"),
+    ("/etc/rpmva-probe/config-noreplace", "cn"),
+    ("/etc/rpmva-probe/config-noreplace-missingok", "cmn"),
+    ("/etc/rpmva-probe/doc", "d"),
+    ("/etc/rpmva-probe/embedded space", ""),
+    ("/etc/rpmva-probe/ghost", "g"),
+    ("/etc/rpmva-probe/ghost-config", "cg"),
+    ("/etc/rpmva-probe/license", "l"),
+    ("/etc/rpmva-probe/plain", ""),
+    ("/etc/rpmva-probe/readme", "r"),
+    ("/etc/rpmva-probe/trail-space ", ""),
+];
+
+/// A modified packaged file under `/etc` is a config row whatever
+/// attribute marker `rpm -Va` prints beside it, at its own path, spaces
+/// included, with the verify flags. A `%ghost` file rpm reports for its
+/// mode is one row, from the ghost branch, with no verify flags: rpm does
+/// not verify a ghost's content.
+#[test]
+fn a_modified_package_file_is_carried_whatever_its_marker() {
+    let mut host = SysctlHost::new().command("rpm -Va", 1, PROBE_RPM_VA, "");
+    for (path, fflags) in PROBE_FILES {
+        host = host
+            .ghost("rpmva-probe", fflags, path)
+            .file(path, "edited on the host\n");
+    }
+    let snap = scan(host);
+
+    let ghosts = ["/etc/rpmva-probe/ghost", "/etc/rpmva-probe/ghost-config"];
+    for (path, _) in PROBE_FILES {
+        let rows = snap
+            .config
+            .as_ref()
+            .expect("the config section is present")
+            .files
+            .iter()
+            .filter(|f| f.path == *path)
+            .collect::<Vec<_>>();
+        assert_eq!(rows.len(), 1, "{path:?}: {rows:?}");
+        let row = rows[0];
+        assert_eq!(row.kind, ConfigFileKind::RpmOwnedModified, "{path:?}");
+        assert_eq!(row.package.as_deref(), Some("rpmva-probe"), "{path:?}");
+        assert_eq!(row.content, "edited on the host\n", "{path:?}");
+        let flags = if ghosts.contains(path) {
+            None
+        } else if *path == "/etc/rpmva-probe/plain" {
+            Some("SM5....T.")
+        } else {
+            Some("S.5....T.")
+        };
+        assert_eq!(row.rpm_va_flags.as_deref(), flags, "{path:?}");
+    }
+    let config = snap.config.as_ref().expect("the config section is present");
+    assert!(
+        !config
+            .files
+            .iter()
+            .any(|f| !f.path.starts_with('/') || f.path.contains("(")),
+        "{:?}",
+        config.files.iter().map(|f| &f.path).collect::<Vec<_>>()
+    );
+}
+
+/// A repointed package link `rpm -Va` prints with a marker other than `c`
+/// (here a `%ghost` link) is named at its own path, with the host's
+/// target.
+#[test]
+fn a_repointed_package_link_with_a_marker_is_named_at_its_path() {
+    let snap = scan(
+        sssd_host()
+            .file("/etc/alternatives-site/backend", "")
+            .link("/etc/app/backend.config", "/etc/alternatives-site/backend")
+            .rpm_owned("/etc/app/backend.config", "app")
+            .command("rpm -Va", 1, "....L....  g /etc/app/backend.config\n", ""),
+    );
+    assert_link_notice(
+        &snap,
+        "/etc/app/backend.config is a link a package ships, and its target was changed on the \
+         host, to /etc/alternatives-site/backend. The image gets the package's link target: \
+         recreate the host's link in the image if it is needed.",
+    );
+}

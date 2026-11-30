@@ -1,0 +1,10 @@
+missing     /etc/rpmva-probe/ lead-space
+missing   c /etc/rpmva-probe/config
+missing   d /etc/rpmva-probe/config-doc
+missing   c /etc/rpmva-probe/config-noreplace
+missing   d /etc/rpmva-probe/doc
+missing     /etc/rpmva-probe/embedded space
+missing   l /etc/rpmva-probe/license
+missing     /etc/rpmva-probe/plain
+missing   r /etc/rpmva-probe/readme
+missing     /etc/rpmva-probe/trail-space 
