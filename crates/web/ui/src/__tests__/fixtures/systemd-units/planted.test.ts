@@ -1,9 +1,10 @@
 /**
- * The planted units fixture (§ 10.1): the kitchen-sink recording plus one
- * hand-made record per case the scan lacks. Each `it` finds its record and
- * asserts the fields that make it that case, so a later edit that drops
- * or blurs a case fails here before it silently weakens the tests that
- * load it. Where each string came from is in `load.ts`'s header.
+ * The planted units fixture (§ 10.1): the kitchen-sink records plus one
+ * record per case the scan lacks, recorded from the real router. Each `it`
+ * finds its record and asserts the fields that make it that case, so a
+ * later change that drops or blurs a case fails here before it silently
+ * weakens the tests that load it. How it is recorded is in `load.ts`'s
+ * header.
  */
 import { describe, it, expect } from "vitest";
 import { loadPlantedAfterInclude, loadUnitFields } from "./load";

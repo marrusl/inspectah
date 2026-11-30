@@ -1,18 +1,18 @@
 {
   "default_target": {
+    "advisories": [],
     "declined": {
       "reason": "DefaultTargetFileNotStaged",
       "renders": "omitted",
       "text": "graphical.target (the replacement file recorded for it, /etc/systemd/system/graphical.target, is not in the export, so the image cannot set that file as the default target)"
     },
-    "target": "graphical.target",
     "disposition": {
-      "kind": "decided",
+      "edited": false,
       "include": true,
-      "edited": false
+      "kind": "decided"
     },
     "level": "plain",
-    "advisories": []
+    "target": "graphical.target"
   },
   "manual_links": [
     {
@@ -151,19 +151,19 @@
   ],
   "u8_after_include": {
     "default_target": {
+      "advisories": [],
       "declined": {
         "reason": "DefaultTargetFileNotStaged",
         "renders": "omitted",
         "text": "graphical.target (the replacement file recorded for it, /etc/systemd/system/graphical.target, is not in the export, so the image cannot set that file as the default target)"
       },
-      "target": "graphical.target",
       "disposition": {
-        "kind": "decided",
+        "edited": false,
         "include": true,
-        "edited": false
+        "kind": "decided"
       },
       "level": "plain",
-      "advisories": []
+      "target": "graphical.target"
     },
     "manual_links": [
       {
@@ -337,7 +337,15 @@
     ],
     "unit_dropins": [
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/nginx.service.d/override.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -347,17 +355,18 @@
             "site": null
           }
         },
-        "unit": "nginx.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "nginx.service"
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/httpd.service.d/override.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -367,17 +376,18 @@
             "site": null
           }
         },
-        "unit": "httpd.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "httpd.service"
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/httpd.service.d/limits.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -387,17 +397,22 @@
             "site": null
           }
         },
-        "unit": "httpd.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "httpd.service"
       },
       {
+        "advisories": [
+          {
+            "key": "full_shadow"
+          }
+        ],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/sshd.service",
         "shadow_type": "full_shadow",
         "triage": {
@@ -407,21 +422,18 @@
             "site": null
           }
         },
-        "unit": "sshd.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": [
-          {
-            "key": "full_shadow"
-          }
-        ]
+        "unit": "sshd.service"
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "slice",
+        "level": "plain",
         "path": "/etc/systemd/system/limits-demo.slice.d/override.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -434,18 +446,19 @@
         "unit": "limits-demo.slice",
         "withheld": {
           "outcome": "withheld",
-          "text": "another offer at this path has different content; exclude one of the two",
+          "text": "/etc/systemd/system/limits-demo.slice.d is also staged, and one of the two paths is a directory of the other; exclude one of the two",
           "why": "Conflict"
-        },
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        }
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "level": "plain",
         "path": "/etc/systemd/system/orphan-demo.d/override.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -455,17 +468,18 @@
             "site": null
           }
         },
-        "unit": "orphan-demo",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "orphan-demo"
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": true,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/install-dropin-demo.service.d/install.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -475,17 +489,18 @@
             "site": null
           }
         },
-        "unit": "install-dropin-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "install-dropin-demo.service"
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/dup-state-demo.service.d/override.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -495,17 +510,18 @@
             "site": null
           }
         },
-        "unit": "dup-state-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "dup-state-demo.service"
       },
       {
+        "advisories": [],
+        "config_paths": [],
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "kind": "service",
+        "level": "plain",
         "path": "/etc/systemd/system/dup-state-demo.service.d/override.conf",
         "shadow_type": "drop_in",
         "triage": {
@@ -515,18 +531,17 @@
             "site": null
           }
         },
-        "unit": "dup-state-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "dup-state-demo.service"
       }
     ],
     "unit_states": [
       {
+        "advisories": [
+          {
+            "action": "mask",
+            "key": "target_needs_unit"
+          }
+        ],
         "current_state": "masked",
         "data_paths": [],
         "declined": {
@@ -535,8 +550,14 @@
           "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
         },
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "mount",
+        "level": "plain",
         "owning_package": "systemd",
         "required_config": [],
         "triage": {
@@ -546,26 +567,21 @@
             "site": null
           }
         },
-        "unit": "tmp.mount",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": [
-          {
-            "key": "target_needs_unit",
-            "action": "mask"
-          }
-        ]
+        "unit": "tmp.mount"
       },
       {
+        "advisories": [],
         "current_state": "masked",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "bluez",
         "required_config": [],
         "triage": {
@@ -575,16 +591,14 @@
             "site": null
           }
         },
-        "unit": "bluetooth.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "bluetooth.service"
       },
       {
+        "advisories": [
+          {
+            "key": "also_member_off"
+          }
+        ],
         "also": [
           {
             "links": "unlinked",
@@ -603,8 +617,14 @@
           "text": "cups.service is enabled on the source host. Not carried: systemctl enable on it also enables cups.socket (named by Also=), which is not enabled there."
         },
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "cups",
         "required_config": [],
         "triage": {
@@ -614,20 +634,10 @@
             "site": null
           }
         },
-        "unit": "cups.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": [
-          {
-            "key": "also_member_off"
-          }
-        ]
+        "unit": "cups.service"
       },
       {
+        "advisories": [],
         "also": [
           {
             "links": "installed",
@@ -642,8 +652,14 @@
           "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
         },
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "service",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -653,21 +669,21 @@
           }
         },
         "unit": "driftify-also-main.service",
-        "unit_file_path": "/etc/systemd/system/driftify-also-main.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/driftify-also-main.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "service",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -677,21 +693,21 @@
           }
         },
         "unit": "driftify-also-member.service",
-        "unit_file_path": "/etc/systemd/system/driftify-also-member.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/driftify-also-member.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "httpd",
         "required_config": [],
         "triage": {
@@ -701,16 +717,10 @@
             "site": null
           }
         },
-        "unit": "httpd.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "httpd.service"
       },
       {
+        "advisories": [],
         "also": [
           {
             "links": "unlinked",
@@ -725,8 +735,14 @@
           "text": "iscsid.service is enabled on the source host. Not carried: systemctl enable on it also enables iscsid.socket (named by Also=), which is not enabled there."
         },
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "iscsi-initiator-utils",
         "required_config": [],
         "triage": {
@@ -736,21 +752,21 @@
             "site": null
           }
         },
-        "unit": "iscsid.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "iscsid.service"
       },
       {
+        "advisories": [],
         "current_state": "masked",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "kdump-utils",
         "required_config": [],
         "triage": {
@@ -760,21 +776,21 @@
             "site": null
           }
         },
-        "unit": "kdump.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "kdump.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "nginx",
         "required_config": [],
         "triage": {
@@ -784,16 +800,10 @@
             "site": null
           }
         },
-        "unit": "nginx.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "nginx.service"
       },
       {
+        "advisories": [],
         "also": [
           {
             "links": "unlinked",
@@ -816,8 +826,14 @@
           "text": "virtnetworkd.service is enabled on the source host. Not carried: systemctl enable on it also enables virtnetworkd.socket, virtnetworkd-ro.socket and virtnetworkd-admin.socket (named by Also=), which are not enabled there."
         },
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "libvirt-daemon-driver-network",
         "required_config": [],
         "triage": {
@@ -827,21 +843,21 @@
             "site": null
           }
         },
-        "unit": "virtnetworkd.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "virtnetworkd.service"
       },
       {
+        "advisories": [],
         "current_state": "disabled",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "socket",
+        "level": "plain",
         "owning_package": "cockpit-ws",
         "required_config": [],
         "triage": {
@@ -851,21 +867,21 @@
             "site": null
           }
         },
-        "unit": "cockpit.socket",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "cockpit.socket"
       },
       {
+        "advisories": [],
         "current_state": "disabled",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "socket",
+        "level": "plain",
         "owning_package": "cups",
         "required_config": [],
         "triage": {
@@ -875,21 +891,21 @@
             "site": null
           }
         },
-        "unit": "cups.socket",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "cups.socket"
       },
       {
+        "advisories": [],
         "current_state": "disabled",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "socket",
+        "level": "plain",
         "owning_package": "iscsi-initiator-utils",
         "required_config": [],
         "triage": {
@@ -899,16 +915,10 @@
             "site": null
           }
         },
-        "unit": "iscsid.socket",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "iscsid.socket"
       },
       {
+        "advisories": [],
         "also": [
           {
             "links": "unlinked",
@@ -922,8 +932,14 @@
         "current_state": "disabled",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "socket",
+        "level": "plain",
         "owning_package": "libvirt-daemon-driver-network",
         "required_config": [],
         "triage": {
@@ -933,16 +949,10 @@
             "site": null
           }
         },
-        "unit": "virtnetworkd-admin.socket",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "virtnetworkd-admin.socket"
       },
       {
+        "advisories": [],
         "also": [
           {
             "links": "unlinked",
@@ -956,8 +966,14 @@
         "current_state": "disabled",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "socket",
+        "level": "plain",
         "owning_package": "libvirt-daemon-driver-network",
         "required_config": [],
         "triage": {
@@ -967,16 +983,10 @@
             "site": null
           }
         },
-        "unit": "virtnetworkd-ro.socket",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "virtnetworkd-ro.socket"
       },
       {
+        "advisories": [],
         "also": [
           {
             "links": "unlinked",
@@ -990,8 +1000,14 @@
         "current_state": "disabled",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "socket",
+        "level": "plain",
         "owning_package": "libvirt-daemon-driver-network",
         "required_config": [],
         "triage": {
@@ -1001,21 +1017,21 @@
             "site": null
           }
         },
-        "unit": "virtnetworkd.socket",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "virtnetworkd.socket"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "timer",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1025,22 +1041,29 @@
           }
         },
         "unit": "myapp-report.timer",
-        "unit_file_path": "/etc/systemd/system/myapp-report.timer",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/myapp-report.timer"
       },
       {
+        "advisories": [
+          {
+            "key": "instance_reads_unknown"
+          },
+          {
+            "key": "instance_carried_alone"
+          }
+        ],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "instance_of": "getty@.service",
         "kind": "service",
+        "level": "plain",
         "owning_package": "systemd",
         "required_config": [],
         "triage": {
@@ -1050,20 +1073,10 @@
             "site": null
           }
         },
-        "unit": "getty@tty2.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": [
-          {
-            "key": "instance_reads_unknown"
-          }
-        ]
+        "unit": "getty@tty2.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "declined": {
@@ -1072,9 +1085,15 @@
           "text": "wg-quick@wg0.service (its configuration /etc/wireguard/wg0.conf holds a redacted value; provision the secret on the deployed host and enable the unit there)"
         },
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "instance_of": "wg-quick@.service",
         "kind": "service",
+        "level": "plain",
         "owning_package": "wireguard-tools",
         "required_config": [
           "/etc/wireguard/wg0.conf"
@@ -1086,21 +1105,22 @@
             "site": null
           }
         },
-        "unit": "wg-quick@wg0.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "wg-quick@wg0.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "kind": "locked",
+          "reason": {
+            "kind": "incompatible_service"
+          }
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "locked",
         "owning_package": "PackageKit",
         "required_config": [],
         "triage": {
@@ -1110,22 +1130,24 @@
             "site": null
           }
         },
-        "unit": "packagekit.service",
-        "disposition": {
-          "kind": "locked",
-          "reason": {
-            "kind": "incompatible_service"
-          }
-        },
-        "level": "locked",
-        "advisories": []
+        "unit": "packagekit.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided",
+          "reason": {
+            "kind": "runtime_updater"
+          }
+        },
         "fragment": "vendor",
         "kind": "timer",
+        "level": "plain",
         "owning_package": "dnf-automatic",
         "required_config": [],
         "triage": {
@@ -1135,24 +1157,21 @@
             "site": null
           }
         },
-        "unit": "dnf-automatic.timer",
-        "disposition": {
-          "kind": "decided",
-          "include": false,
-          "edited": false,
-          "reason": {
-            "kind": "runtime_updater"
-          }
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "dnf-automatic.timer"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "path",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1162,21 +1181,21 @@
           }
         },
         "unit": "watch-demo.path",
-        "unit_file_path": "/etc/systemd/system/watch-demo.path",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/watch-demo.path"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "slice",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1186,45 +1205,21 @@
           }
         },
         "unit": "limits-demo.slice",
-        "unit_file_path": "/etc/systemd/system/limits-demo.slice",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/limits-demo.slice"
       },
       {
-        "current_state": "enabled",
-        "data_paths": [],
-        "default_state": "disable",
-        "fragment": "local",
-        "kind": "mount",
-        "required_config": [],
-        "triage": {
-          "primary_reason": "service_unknown_origin",
-          "triage": {
-            "investigate": null,
-            "mode": "single_host"
-          }
-        },
-        "unit": "data-demo.mount",
-        "unit_file_path": "/etc/systemd/system/data-demo.mount",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
-      },
-      {
+        "advisories": [],
         "current_state": "masked",
         "data_paths": [],
         "default_state": "enable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "kind": "service",
+        "level": "plain",
         "owning_package": "systemd",
         "required_config": [],
         "triage": {
@@ -1234,22 +1229,22 @@
             "site": null
           }
         },
-        "unit": "getty@.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "getty@.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "instance_of": "wg-quick@.service",
         "kind": "service",
+        "level": "plain",
         "owning_package": "wireguard-tools",
         "required_config": [
           "/etc/wireguard/demo-a.conf"
@@ -1261,22 +1256,22 @@
             "site": null
           }
         },
-        "unit": "wg-quick@demo-a.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "wg-quick@demo-a.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "vendor",
         "instance_of": "wg-quick@.service",
         "kind": "service",
+        "level": "plain",
         "owning_package": "wireguard-tools",
         "required_config": [
           "/etc/wireguard/demo-b.conf"
@@ -1288,24 +1283,24 @@
             "site": null
           }
         },
-        "unit": "wg-quick@demo-b.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit": "wg-quick@demo-b.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "install_drop_ins": [
           "/etc/systemd/system/install-dropin-demo.service.d/install.conf"
         ],
         "kind": "service",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1315,21 +1310,21 @@
           }
         },
         "unit": "install-dropin-demo.service",
-        "unit_file_path": "/etc/systemd/system/install-dropin-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/install-dropin-demo.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "service",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1339,21 +1334,21 @@
           }
         },
         "unit": "undetermined-install-demo.service",
-        "unit_file_path": "/etc/systemd/system/undetermined-install-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/undetermined-install-demo.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "service",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1363,21 +1358,21 @@
           }
         },
         "unit": "dup-state-demo.service",
-        "unit_file_path": "/etc/systemd/system/dup-state-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/dup-state-demo.service"
       },
       {
+        "advisories": [],
         "current_state": "enabled",
         "data_paths": [],
         "default_state": "disable",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
         "fragment": "local",
         "kind": "service",
+        "level": "plain",
         "required_config": [],
         "triage": {
           "primary_reason": "service_unknown_origin",
@@ -1387,14 +1382,7 @@
           }
         },
         "unit": "dup-state-demo.service",
-        "unit_file_path": "/etc/systemd/system/dup-state-demo.service",
-        "disposition": {
-          "kind": "decided",
-          "include": true,
-          "edited": false
-        },
-        "level": "plain",
-        "advisories": []
+        "unit_file_path": "/etc/systemd/system/dup-state-demo.service"
       }
     ]
   },
@@ -1435,7 +1423,15 @@
   ],
   "unit_dropins": [
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/nginx.service.d/override.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1445,17 +1441,18 @@
           "site": null
         }
       },
-      "unit": "nginx.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "nginx.service"
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/httpd.service.d/override.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1465,17 +1462,18 @@
           "site": null
         }
       },
-      "unit": "httpd.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "httpd.service"
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/httpd.service.d/limits.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1485,17 +1483,22 @@
           "site": null
         }
       },
-      "unit": "httpd.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "httpd.service"
     },
     {
+      "advisories": [
+        {
+          "key": "full_shadow"
+        }
+      ],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/sshd.service",
       "shadow_type": "full_shadow",
       "triage": {
@@ -1505,21 +1508,18 @@
           "site": null
         }
       },
-      "unit": "sshd.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": [
-        {
-          "key": "full_shadow"
-        }
-      ]
+      "unit": "sshd.service"
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "slice",
+      "level": "plain",
       "path": "/etc/systemd/system/limits-demo.slice.d/override.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1532,18 +1532,19 @@
       "unit": "limits-demo.slice",
       "withheld": {
         "outcome": "withheld",
-        "text": "another offer at this path has different content; exclude one of the two",
+        "text": "/etc/systemd/system/limits-demo.slice.d is also staged, and one of the two paths is a directory of the other; exclude one of the two",
         "why": "Conflict"
-      },
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      }
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "level": "plain",
       "path": "/etc/systemd/system/orphan-demo.d/override.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1553,17 +1554,18 @@
           "site": null
         }
       },
-      "unit": "orphan-demo",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "orphan-demo"
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/install-dropin-demo.service.d/install.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1573,17 +1575,18 @@
           "site": null
         }
       },
-      "unit": "install-dropin-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": false,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "install-dropin-demo.service"
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/dup-state-demo.service.d/override.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1593,17 +1596,18 @@
           "site": null
         }
       },
-      "unit": "dup-state-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "dup-state-demo.service"
     },
     {
+      "advisories": [],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "kind": "service",
+      "level": "plain",
       "path": "/etc/systemd/system/dup-state-demo.service.d/override.conf",
       "shadow_type": "drop_in",
       "triage": {
@@ -1613,18 +1617,17 @@
           "site": null
         }
       },
-      "unit": "dup-state-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "dup-state-demo.service"
     }
   ],
   "unit_states": [
     {
+      "advisories": [
+        {
+          "action": "mask",
+          "key": "target_needs_unit"
+        }
+      ],
       "current_state": "masked",
       "data_paths": [],
       "declined": {
@@ -1633,8 +1636,14 @@
         "text": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only."
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "mount",
+      "level": "plain",
       "owning_package": "systemd",
       "required_config": [],
       "triage": {
@@ -1644,26 +1653,21 @@
           "site": null
         }
       },
-      "unit": "tmp.mount",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": [
-        {
-          "key": "target_needs_unit",
-          "action": "mask"
-        }
-      ]
+      "unit": "tmp.mount"
     },
     {
+      "advisories": [],
       "current_state": "masked",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "bluez",
       "required_config": [],
       "triage": {
@@ -1673,16 +1677,14 @@
           "site": null
         }
       },
-      "unit": "bluetooth.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "bluetooth.service"
     },
     {
+      "advisories": [
+        {
+          "key": "also_member_off"
+        }
+      ],
       "also": [
         {
           "links": "unlinked",
@@ -1701,8 +1703,14 @@
         "text": "cups.service is enabled on the source host. Not carried: systemctl enable on it also enables cups.socket (named by Also=), which is not enabled there."
       },
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "cups",
       "required_config": [],
       "triage": {
@@ -1712,20 +1720,10 @@
           "site": null
         }
       },
-      "unit": "cups.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": [
-        {
-          "key": "also_member_off"
-        }
-      ]
+      "unit": "cups.service"
     },
     {
+      "advisories": [],
       "also": [
         {
           "links": "installed",
@@ -1740,8 +1738,14 @@
         "text": "driftify-also-main.service is enabled on the source host. Not carried: /etc/systemd/system/driftify-also-main.service sets [Install] for driftify-also-main.service, so the units systemctl enable reaches through Also= in the image may not be the ones recorded."
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "service",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -1751,21 +1755,21 @@
         }
       },
       "unit": "driftify-also-main.service",
-      "unit_file_path": "/etc/systemd/system/driftify-also-main.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/driftify-also-main.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "service",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -1775,21 +1779,21 @@
         }
       },
       "unit": "driftify-also-member.service",
-      "unit_file_path": "/etc/systemd/system/driftify-also-member.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/driftify-also-member.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "httpd",
       "required_config": [],
       "triage": {
@@ -1799,16 +1803,10 @@
           "site": null
         }
       },
-      "unit": "httpd.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "httpd.service"
     },
     {
+      "advisories": [],
       "also": [
         {
           "links": "unlinked",
@@ -1823,8 +1821,14 @@
         "text": "iscsid.service is enabled on the source host. Not carried: systemctl enable on it also enables iscsid.socket (named by Also=), which is not enabled there."
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "iscsi-initiator-utils",
       "required_config": [],
       "triage": {
@@ -1834,21 +1838,21 @@
           "site": null
         }
       },
-      "unit": "iscsid.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "iscsid.service"
     },
     {
+      "advisories": [],
       "current_state": "masked",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "kdump-utils",
       "required_config": [],
       "triage": {
@@ -1858,21 +1862,21 @@
           "site": null
         }
       },
-      "unit": "kdump.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "kdump.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "nginx",
       "required_config": [],
       "triage": {
@@ -1882,16 +1886,10 @@
           "site": null
         }
       },
-      "unit": "nginx.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "nginx.service"
     },
     {
+      "advisories": [],
       "also": [
         {
           "links": "unlinked",
@@ -1914,8 +1912,14 @@
         "text": "virtnetworkd.service is enabled on the source host. Not carried: systemctl enable on it also enables virtnetworkd.socket, virtnetworkd-ro.socket and virtnetworkd-admin.socket (named by Also=), which are not enabled there."
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -1925,21 +1929,21 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "virtnetworkd.service"
     },
     {
+      "advisories": [],
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "socket",
+      "level": "plain",
       "owning_package": "cockpit-ws",
       "required_config": [],
       "triage": {
@@ -1949,21 +1953,21 @@
           "site": null
         }
       },
-      "unit": "cockpit.socket",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "cockpit.socket"
     },
     {
+      "advisories": [],
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "socket",
+      "level": "plain",
       "owning_package": "cups",
       "required_config": [],
       "triage": {
@@ -1973,21 +1977,21 @@
           "site": null
         }
       },
-      "unit": "cups.socket",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "cups.socket"
     },
     {
+      "advisories": [],
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "socket",
+      "level": "plain",
       "owning_package": "iscsi-initiator-utils",
       "required_config": [],
       "triage": {
@@ -1997,16 +2001,10 @@
           "site": null
         }
       },
-      "unit": "iscsid.socket",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "iscsid.socket"
     },
     {
+      "advisories": [],
       "also": [
         {
           "links": "unlinked",
@@ -2020,8 +2018,14 @@
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "socket",
+      "level": "plain",
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -2031,16 +2035,10 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd-admin.socket",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "virtnetworkd-admin.socket"
     },
     {
+      "advisories": [],
       "also": [
         {
           "links": "unlinked",
@@ -2054,8 +2052,14 @@
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "socket",
+      "level": "plain",
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -2065,16 +2069,10 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd-ro.socket",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "virtnetworkd-ro.socket"
     },
     {
+      "advisories": [],
       "also": [
         {
           "links": "unlinked",
@@ -2088,8 +2086,14 @@
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "socket",
+      "level": "plain",
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -2099,21 +2103,21 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd.socket",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "virtnetworkd.socket"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "timer",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2123,22 +2127,29 @@
         }
       },
       "unit": "myapp-report.timer",
-      "unit_file_path": "/etc/systemd/system/myapp-report.timer",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/myapp-report.timer"
     },
     {
+      "advisories": [
+        {
+          "key": "instance_reads_unknown"
+        },
+        {
+          "key": "instance_carried_alone"
+        }
+      ],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "instance_of": "getty@.service",
       "kind": "service",
+      "level": "plain",
       "owning_package": "systemd",
       "required_config": [],
       "triage": {
@@ -2148,20 +2159,10 @@
           "site": null
         }
       },
-      "unit": "getty@tty2.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": [
-        {
-          "key": "instance_reads_unknown"
-        }
-      ]
+      "unit": "getty@tty2.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
@@ -2170,9 +2171,15 @@
         "text": "wg-quick@wg0.service (its configuration /etc/wireguard/wg0.conf holds a redacted value; provision the secret on the deployed host and enable the unit there)"
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "instance_of": "wg-quick@.service",
       "kind": "service",
+      "level": "plain",
       "owning_package": "wireguard-tools",
       "required_config": [
         "/etc/wireguard/wg0.conf"
@@ -2184,21 +2191,22 @@
           "site": null
         }
       },
-      "unit": "wg-quick@wg0.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "wg-quick@wg0.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "incompatible_service"
+        }
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "locked",
       "owning_package": "PackageKit",
       "required_config": [],
       "triage": {
@@ -2208,22 +2216,24 @@
           "site": null
         }
       },
-      "unit": "packagekit.service",
-      "disposition": {
-        "kind": "locked",
-        "reason": {
-          "kind": "incompatible_service"
-        }
-      },
-      "level": "locked",
-      "advisories": []
+      "unit": "packagekit.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "runtime_updater"
+        }
+      },
       "fragment": "vendor",
       "kind": "timer",
+      "level": "plain",
       "owning_package": "dnf-automatic",
       "required_config": [],
       "triage": {
@@ -2233,24 +2243,21 @@
           "site": null
         }
       },
-      "unit": "dnf-automatic.timer",
-      "disposition": {
-        "kind": "decided",
-        "include": false,
-        "edited": false,
-        "reason": {
-          "kind": "runtime_updater"
-        }
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "dnf-automatic.timer"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "path",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2260,21 +2267,21 @@
         }
       },
       "unit": "watch-demo.path",
-      "unit_file_path": "/etc/systemd/system/watch-demo.path",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/watch-demo.path"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "slice",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2284,45 +2291,21 @@
         }
       },
       "unit": "limits-demo.slice",
-      "unit_file_path": "/etc/systemd/system/limits-demo.slice",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/limits-demo.slice"
     },
     {
-      "current_state": "enabled",
-      "data_paths": [],
-      "default_state": "disable",
-      "fragment": "local",
-      "kind": "mount",
-      "required_config": [],
-      "triage": {
-        "primary_reason": "service_unknown_origin",
-        "triage": {
-          "investigate": null,
-          "mode": "single_host"
-        }
-      },
-      "unit": "data-demo.mount",
-      "unit_file_path": "/etc/systemd/system/data-demo.mount",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
-    },
-    {
+      "advisories": [],
       "current_state": "masked",
       "data_paths": [],
       "default_state": "enable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "kind": "service",
+      "level": "plain",
       "owning_package": "systemd",
       "required_config": [],
       "triage": {
@@ -2332,22 +2315,22 @@
           "site": null
         }
       },
-      "unit": "getty@.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "getty@.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "instance_of": "wg-quick@.service",
       "kind": "service",
+      "level": "plain",
       "owning_package": "wireguard-tools",
       "required_config": [
         "/etc/wireguard/demo-a.conf"
@@ -2359,22 +2342,22 @@
           "site": null
         }
       },
-      "unit": "wg-quick@demo-a.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "wg-quick@demo-a.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "vendor",
       "instance_of": "wg-quick@.service",
       "kind": "service",
+      "level": "plain",
       "owning_package": "wireguard-tools",
       "required_config": [
         "/etc/wireguard/demo-b.conf"
@@ -2386,16 +2369,10 @@
           "site": null
         }
       },
-      "unit": "wg-quick@demo-b.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit": "wg-quick@demo-b.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
@@ -2404,11 +2381,17 @@
         "text": "install-dropin-demo.service (the [Install] section in the image would not be the one recorded on the source host (/etc/systemd/system/install-dropin-demo.service.d/install.conf))"
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "install_drop_ins": [
         "/etc/systemd/system/install-dropin-demo.service.d/install.conf"
       ],
       "kind": "service",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2418,21 +2401,21 @@
         }
       },
       "unit": "install-dropin-demo.service",
-      "unit_file_path": "/etc/systemd/system/install-dropin-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/install-dropin-demo.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "service",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2442,21 +2425,21 @@
         }
       },
       "unit": "undetermined-install-demo.service",
-      "unit_file_path": "/etc/systemd/system/undetermined-install-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/undetermined-install-demo.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "service",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2466,21 +2449,21 @@
         }
       },
       "unit": "dup-state-demo.service",
-      "unit_file_path": "/etc/systemd/system/dup-state-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/dup-state-demo.service"
     },
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
       "kind": "service",
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -2490,14 +2473,7 @@
         }
       },
       "unit": "dup-state-demo.service",
-      "unit_file_path": "/etc/systemd/system/dup-state-demo.service",
-      "disposition": {
-        "kind": "decided",
-        "include": true,
-        "edited": false
-      },
-      "level": "plain",
-      "advisories": []
+      "unit_file_path": "/etc/systemd/system/dup-state-demo.service"
     }
   ]
 }

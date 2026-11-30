@@ -8,10 +8,11 @@ import type { UnitFields } from "../src/components/unitOutcome";
 
 // The Systemd units section in a real browser (spec § 10.3, P1 to P8).
 //
-// Every test calls setupUnits (§ 10.1): the view and sections bodies were
-// recorded from one refine session serving a kitchen-sink scan, and
-// `/api/groups` is the preset's, the recorded body `system_tuning_fixtures_test`
-// holds to the real handler. The hand-written preset view is not used: it has
+// Every test calls setupUnits (§ 10.1): the view bodies are recorded from
+// small snapshots by `e2e_fixtures_test` (the kitchen-sink one holds a
+// kitchen-sink scan's units section), the sections body from one refine
+// session serving that scan, and `/api/groups` is the preset's, the recorded
+// body `system_tuning_fixtures_test` holds to the real handler. The hand-written preset view is not used: it has
 // no unit rows.
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

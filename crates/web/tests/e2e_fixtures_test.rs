@@ -27,7 +27,7 @@ use inspectah_web::handlers::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::e2e_presets;
+use crate::{e2e_presets, units_presets};
 
 /// Set to write the presets instead of comparing against them.
 const UPDATE_VAR: &str = "UPDATE_E2E_FIXTURES";
@@ -309,18 +309,28 @@ const UNIT_FIELDS: [&str; 6] = [
     "undetermined_installs",
 ];
 
-/// Compare (or write) the units fields of `view` as
-/// `ui/src/__tests__/fixtures/systemd-units/<name>.units.json`.
-fn record_units(name: &str, view: &Value) {
-    let fields: serde_json::Map<String, Value> = UNIT_FIELDS
+/// The units fields of `view`.
+fn unit_fields(view: &Value) -> serde_json::Map<String, Value> {
+    UNIT_FIELDS
         .iter()
         .filter_map(|key| view.get(*key).map(|v| (key.to_string(), v.clone())))
-        .collect();
+        .collect()
+}
+
+/// Compare (or write) `fields` as
+/// `ui/src/__tests__/fixtures/systemd-units/<name>.units.json`.
+fn record_unit_fields(name: &str, fields: serde_json::Map<String, Value>) {
     record(
         &format!("../../src/__tests__/fixtures/systemd-units/{name}.units.json"),
         Value::Object(fields),
         None,
     );
+}
+
+/// Compare (or write) the units fields of `view` as the units fixture
+/// `name`.
+fn record_units(name: &str, view: &Value) {
+    record_unit_fields(name, unit_fields(view));
 }
 
 /// Stock RHEL 10 and RHEL 9 hosts: a target-only units section, and one
@@ -333,4 +343,49 @@ async fn stock_unit_hosts() {
     record_units("stock10", &stock10);
     let app = self::app(e2e_presets::stock_units(true));
     record_units("stock9", &view(&app).await);
+}
+
+fn unit(name: &str) -> ItemId {
+    ItemId::Unit {
+        unit: name.to_owned().try_into().expect("a unit name"),
+    }
+}
+
+/// The kitchen-sink units scenario: the view, its units fields, and the
+/// view after `tmp.mount` is excluded.
+#[tokio::test]
+async fn kitchen_sink_units() {
+    let app = app(units_presets::kitchen_sink());
+    let before = view(&app).await;
+    record(
+        "single-host/view-units-kitchen-sink.json",
+        before.clone(),
+        None,
+    );
+    record_units("kitchen-sink", &before);
+    op(&app, set_include(unit("tmp.mount"), false)).await;
+    record(
+        "sequences/units-exclude-tmp-mount/01-after-exclude.json",
+        view(&app).await,
+        None,
+    );
+}
+
+/// planted.units.json's extra key: the view after the include.
+const AFTER_INCLUDE_KEY: &str = "u8_after_include";
+
+/// The planted units scenario's units fields, and under
+/// [`AFTER_INCLUDE_KEY`] the same fields after the excluded `[Install]`
+/// drop-in is included.
+#[tokio::test]
+async fn planted_units() {
+    let app = app(units_presets::planted());
+    let mut fields = unit_fields(&view(&app).await);
+    let drop_in = ItemId::DropIn {
+        path: units_presets::INSTALL_DROP_IN.into(),
+    };
+    op(&app, set_include(drop_in, true)).await;
+    let after = unit_fields(&view(&app).await);
+    fields.insert(AFTER_INCLUDE_KEY.to_owned(), Value::Object(after));
+    record_unit_fields("planted", fields);
 }

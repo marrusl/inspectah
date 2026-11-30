@@ -27,6 +27,7 @@ mod fixture_structure_test;
 mod machine_state_api_test;
 mod row_families;
 mod system_tuning_fixtures_test;
+mod units_presets;
 
 /// `snap` as the scan writes it: with the scan's defaults
 /// (`decide_host`), which refine reads and never recomputes on a single

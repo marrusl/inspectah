@@ -3,89 +3,40 @@
  * The units section's Vitest fixtures (spec § 10.1), and where they came
  * from. Every test reads them through this file.
  *
- * kitchen-sink.units.json: recorded, not written. Source:
- * inspectah-rhel10-kitchen-sink-e6591669.tar.gz, a driftify kitchen-sink
- * scan of RHEL 10.2 taken by inspectah e6591669 (schema 28), served by
- * refine built at inspectah 91a1438d with `--open false --fresh`, on a
- * local port other than the default (the port is immaterial to the
- * bodies). Requests sent, without an Origin header: GET /api/health,
- * GET /api/view, GET /api/snapshot/sections, then POST /api/op with
- * {"kind":"Op","op":"SetInclude","target":{"item_id":{"kind":"Unit","key":{"unit":"tmp.mount"}},"include":false}}.
- * The file is the six unit fields of the GET /api/view body (unit_states,
- * unit_dropins, default_target, mount_findings, manual_links,
- * undetermined_installs), copied verbatim by a script kept outside the
- * repository. It holds 19 unit rows, 4 drop-ins, 1 default target, 2
- * manual links, 1 undetermined install and 0 mount findings. The bodies
- * were searched for host names, account names, addresses and credential
- * markers before they were committed; the "redacted" text in them is the
- * scan's own.
+ * Every file here is recorded from the real router by
+ * `crates/web/tests/e2e_fixtures_test.rs`: the six unit fields of a view
+ * (unit_states, unit_dropins, default_target, mount_findings, manual_links,
+ * undetermined_installs), each from a small snapshot built in
+ * `crates/web/tests/units_presets.rs` or `e2e_presets.rs`. Re-record with
+ * `UPDATE_E2E_FIXTURES=1 cargo test -p inspectah-web --test integration
+ * e2e_fixtures_test::` and read the diff.
  *
- * stock10.units.json and stock9.units.json: recorded from the real router
- * by `crates/web/tests/e2e_fixtures_test.rs` (`stock_unit_hosts`), the six
- * unit fields of the view of a small snapshot built from the stock host
- * records of run R4 in process-docs/skills/real-host-validation-runs.md
- * (multi-user.target on both; RHEL 9 adds
- * NetworkManager-wait-online.service, enabled against a disable preset,
- * carried).
+ * kitchen-sink.units.json (`kitchen_sink_units`): the units section of a
+ * driftify kitchen-sink scan of RHEL 10.2, with the `/etc` files its plan
+ * reads. 19 unit rows, 4 drop-ins, 1 default target, 2 manual links, 1
+ * undetermined install and 0 mount findings.
  *
- * planted.units.json: every kitchen-sink record unchanged, plus the
- * hand-made records planted.test.ts names, and in place of the recorded
- * default target a declined one. `u8_after_include` holds the same six
- * fields with the [Install] drop-in of install-dropin-demo.service
- * included and that row's `declined` cleared, the view U8's mocked applyOp
- * returns. Built by a `python3 -I` script kept outside the repository that
- * reads the kitchen-sink file and the Rust source. Planted unit names are
- * synthetic (`*-demo`) except the source's own list entries. Where each
- * string came from:
- * - Field layout and triage of the planted records: the kitchen-sink rows
- *   of the same class (httpd.service for a vendor row,
- *   driftify-also-member.service for a local one, the nginx.service
- *   override.conf drop-in, wg-quick@wg0.service for an instance,
- *   getty@tty2.service for getty@.service, whose masked state and enable
- *   preset are bluetooth.service's).
- * - packagekit.service: the unit from INCOMPATIBLE_SERVICES
- *   (crates/core/src/baseline.rs), its package PackageKit the one
- *   crates/cli/tests/units_scan_test.rs gives packagekit-offline-update.service,
- *   the attention reason the slug
- *   normalize_incompatible_services sets (crates/refine/src/normalize.rs).
- * - dnf-automatic.timer: RUNTIME_UPDATERS and RUNTIME_UPDATER_REASON
- *   (crates/core/src/baseline.rs), its package dnf-automatic from
- *   crates/cli/tests/units_scan_test.rs.
- * - wg-quick@demo-a.service, wg-quick@demo-b.service: required_config from
- *   INSTANCE_CONFIG_TABLE (crates/collect/src/inspectors/units/instance.rs).
- * - install-dropin-demo.service's declined text: OmissionReason
- *   InstallEvidenceChanged's describe() inside omitted_line's format
- *   (crates/pipeline/src/render/unit_plan.rs, § 10.2 rule 5).
- * - The declined default target: DefaultTargetFileNotStaged's describe()
- *   through default_target_line (unit_plan.rs).
- * - The withheld drop-in's text: WithheldWhy::Conflict's describe() for a
- *   conflict at its own path (crates/pipeline/src/render/configtree.rs).
- * - The orphan drop-in's parent, orphan-demo: not a unit name, so the
- *   projection serves no `kind` (crates/refine/src/projection/decisions.rs).
- * - data-demo.mount's mount finding: mount_advisory_lines with
- *   MOUNT_ADVISORY_FACT and MOUNT_FILE_STAGED (unit_plan.rs).
- * - Link advisories: manual_link_lines with LINK_STATIC_UNIT,
- *   LINK_COMMAND_PREFIX, LINK_HOST_INSTALL_ONLY(_REST), ALIAS_FILES_COPIED,
- *   LINK_VENDOR_INSTALL_ONLY(_REST) and LINK_REMOVE_PREFIX (unit_plan.rs).
- *   The script's builder reproduces the kitchen-sink's driftify-static.service
- *   link exactly before it builds the planted ones.
- * - Undetermined installs: undetermined_install_lines with
- *   install_unknown_words and UNDETERMINED_CHECK (unit_plan.rs); the
- *   builder reproduces the kitchen-sink's driftify-upheld.service record
- *   exactly first.
+ * stock10.units.json and stock9.units.json (`stock_unit_hosts`): the stock
+ * host records of run R4 in process-docs/skills/real-host-validation-runs.md
+ * (multi-user.target on both; RHEL 9 adds NetworkManager-wait-online.service,
+ * enabled against a disable preset, carried).
  *
- * `unit_dropins[].config_paths` arrived after every file here was taken, and
- * none of them keeps the view's config rows, so the loader adds it as the
- * empty list: no config row in these fields is shadowed. A test that plants
- * a config row a drop-in shadows sets that drop-in's `config_paths` itself.
+ * planted.units.json (`planted_units`): the kitchen-sink records, one record
+ * per case the scan lacks (`*-demo` names), and a default target whose
+ * replacement file the export does not stage. The `dup-*` records, the
+ * orphan drop-in and the file at limits-demo.slice's drop-in directory are
+ * inputs no single scan writes, planted so the server's answer to them is
+ * recorded. `u8_after_include` holds the same six fields after the POST
+ * /api/op that includes install-dropin-demo.service's [Install] drop-in,
+ * the view U8's mocked applyOp returns.
  *
- * The rows' `include`, `locked` and `attention_reason` were converted by
- * script when the view began sending `disposition`, `level` and
- * `advisories` (convergence spec § 9.2): a locked row with the old slug is
- * `locked` with reason `incompatible_service`, and an unlocked row's note is
- * the typed value that replaced it (`target_needs_unit` with `mask`,
- * `also_member_off`, `instance_reads_unknown`, or the `runtime_updater`
- * reason). Every other row is `decided`, unedited, at `plain`.
+ * One planted row is not recorded, because no host can hold it: the unit
+ * row of data-demo.mount, the name the planted mount finding, undetermined
+ * install and manual link also hold. A host's mount unit is either a
+ * packaged one with a state change or the administrator's, reported as a
+ * mount finding, never both. `withSharedUnitRow` seeds it from the recorded
+ * watch-demo.path row (a local unit enabled against its preset, as the
+ * mount is) and changes only the name, kind and unit file.
  */
 import type { UnitFields } from "../../../components/unitOutcome";
 
@@ -103,25 +54,38 @@ function raw(name: UnitFixtureName): Record<string, unknown> {
   return JSON.parse(JSON.stringify(entry.default)) as Record<string, unknown>;
 }
 
-/** Gives every drop-in the `config_paths` the recordings predate. */
-function withConfigPaths(fields: Record<string, unknown>): UnitFields {
-  const dropins = (fields.unit_dropins ?? []) as Record<string, unknown>[];
-  for (const d of dropins) {
-    if (!("config_paths" in d)) d.config_paths = [];
-  }
-  return fields as unknown as UnitFields;
+/** The name four kinds of planted record share. */
+const SHARED_UNIT = "data-demo.mount";
+/** The recorded row the shared unit row is seeded from, and the row it follows. */
+const SHARED_SEED = "watch-demo.path";
+const SHARED_AFTER = "limits-demo.slice";
+
+/** Adds the unit row of {@link SHARED_UNIT} no host can record (see the header). */
+function withSharedUnitRow(fields: Record<string, unknown>): UnitFields {
+  const units = fields as unknown as UnitFields;
+  const seed = units.unit_states.find((r) => r.unit === SHARED_SEED);
+  const at = units.unit_states.findIndex((r) => r.unit === SHARED_AFTER);
+  if (!seed || at < 0) throw new Error(`planted.units.json has no ${SHARED_SEED} or ${SHARED_AFTER} row`);
+  units.unit_states.splice(at + 1, 0, {
+    ...seed,
+    unit: SHARED_UNIT,
+    kind: "mount",
+    unit_file_path: `/etc/systemd/system/${SHARED_UNIT}`,
+  });
+  return units;
 }
 
 /** The six unit fields of a fixture (`planted` without its U8 after view). */
 export function loadUnitFields(name: UnitFixtureName): UnitFields {
   const fields = raw(name);
+  if (name !== "planted") return fields as unknown as UnitFields;
   delete fields[AFTER_INCLUDE_KEY];
-  return withConfigPaths(fields);
+  return withSharedUnitRow(fields);
 }
 
 /** The six unit fields U8's mocked applyOp returns: planted, drop-in included. */
 export function loadPlantedAfterInclude(): UnitFields {
   const after = raw("planted")[AFTER_INCLUDE_KEY];
   if (!after) throw new Error(`planted.units.json has no ${AFTER_INCLUDE_KEY}`);
-  return withConfigPaths(after as Record<string, unknown>);
+  return withSharedUnitRow(after as Record<string, unknown>);
 }

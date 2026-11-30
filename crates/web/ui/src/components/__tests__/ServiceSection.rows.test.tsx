@@ -200,7 +200,11 @@ describe("U14: one reason per row (§ 6.6 item 4)", () => {
     renderUnits(kitchenSink);
     const getty = kitchenSink.unit_states.find((r) => r.unit === "getty@tty2.service")!;
     expect(getty.declined).toBeUndefined();
-    expect(getty.advisories).toEqual([{ key: "instance_reads_unknown" }]);
+    // The plan carries the instance's enable on its unit file alone, and says so.
+    expect(getty.advisories).toEqual([
+      { key: "instance_reads_unknown" },
+      { key: "instance_carried_alone" },
+    ]);
     expect(screen.getByTestId("attention-service-getty@tty2.service").textContent).toBe(
       advisorySentences(getty.advisories).join(" "),
     );
