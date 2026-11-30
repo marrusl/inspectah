@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, afterEach } from "vitest";
 import type {
   LanguagePackageEnv,
@@ -52,7 +53,7 @@ function makeLangEnv(
         : ecosystem === "npm"
           ? "package-lock.json"
           : "Gemfile.lock",
-    include: true,
+    ...decidedRow(true),
     has_c_extensions: false,
     system_site_packages: false,
     ...overrides,
@@ -67,7 +68,7 @@ function makeUnmanagedFile(
     path,
     size: 1024,
     is_var_path: path.startsWith("/var/"),
-    include: true,
+    ...decidedRow(true),
     provenance: { ...DEFAULT_PROVENANCE },
     ...overrides,
   };
@@ -133,7 +134,7 @@ describe("LanguagePackageList", () => {
     makeLangEnv("pip", "/opt/myapp/venv", makePkgs(["flask", "requests", "gunicorn"])),
     makeLangEnv("npm", "/srv/webapp", makePkgs(["express", "lodash"]), {
       confidence: "medium",
-      include: false,
+      ...decidedRow(false),
     }),
     makeLangEnv("gem", "/opt/rails-app", makePkgs(["rails", "puma"])),
   ];

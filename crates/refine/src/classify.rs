@@ -120,7 +120,7 @@ pub fn classify_tuned(snap: &InspectionSnapshot) -> Vec<RefinedTunedSelection> {
             active_profile: c.key,
             custom_profiles: classify::tuned_custom_profiles(snap),
             triage: c.tag,
-            include: kernel_boot.tuned_disposition.is_included(),
+            disposition: kernel_boot.tuned_disposition.clone(),
         })
         .collect()
 }

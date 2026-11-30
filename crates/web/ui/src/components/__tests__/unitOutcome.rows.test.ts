@@ -3,6 +3,7 @@
  * it (spec § 6.5, § 6.6 items 2 to 7, 9, 10 and 12, § 6.7, § 6.9 rows 1
  * and 2, § 9.3).
  */
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect } from "vitest";
 import { catalogSentence } from "../../catalog/catalog";
 import type {
@@ -109,49 +110,47 @@ describe("a unit row's triage badge (§ 6.6 item 3)", () => {
   it("shows no badge for a routine reason, nor on a locked row", () => {
     expect(unitRowPresentation(unit({ triage: ROUTINE }), ctx()).triageBadge).toBeNull();
     expect(
-      unitRowPresentation(unit({ triage: UNKNOWN_ORIGIN, locked: true }), ctx()).triageBadge,
+      unitRowPresentation(unit({ triage: UNKNOWN_ORIGIN, ...lockedRow() }), ctx()).triageBadge,
     ).toBeNull();
   });
 });
 
+/** Two carry advisories a unit row can send, by wire key. */
+const ALSO_OFF = { key: "also_member_off" };
+const READS_UNKNOWN = { key: "instance_reads_unknown" };
+
 describe("one reason per row (§ 6.6 item 4)", () => {
-  it("shows the declined text and not the attention reason on a declined row", () => {
-    const p = unitRowPresentation(unit({ declined: DECLINED.advisory, attention_reason: "attention" }), ctx());
+  it("shows the declined text and not the advisory on a declined row", () => {
+    const p = unitRowPresentation(unit({ declined: DECLINED.advisory, advisories: [ALSO_OFF] }), ctx());
     expect(p.attentionNote).toBeNull();
   });
 
-  it("shows an unlocked, undeclined row's attention reason", () => {
-    expect(unitRowPresentation(unit({ attention_reason: "attention" }), ctx()).attentionNote).toBe(
-      "attention",
+  it("shows an unlocked, undeclined row's advisory sentences", () => {
+    expect(unitRowPresentation(unit({ advisories: [ALSO_OFF, READS_UNKNOWN] }), ctx()).attentionNote).toBe(
+      `${catalogSentence(ALSO_OFF)} ${catalogSentence(READS_UNKNOWN)}`,
     );
-    expect(unitRowPresentation(unit({ attention_reason: null }), ctx()).attentionNote).toBeNull();
+    expect(unitRowPresentation(unit({ advisories: [] }), ctx()).attentionNote).toBeNull();
   });
 
-  it("keeps a locked row's reason in its badge, not under the row", () => {
-    const p = unitRowPresentation(unit({ locked: true, attention_reason: "a prose reason" }), ctx());
+  it("keeps a locked row's reason in its badge, and no advisory under the row", () => {
+    const p = unitRowPresentation(unit({ ...lockedRow("inspectah_own_repo"), advisories: [ALSO_OFF] }), ctx());
     expect(p.attentionNote).toBeNull();
-    expect(p.lockedLabel).toBe("a prose reason");
+    expect(p.lockedLabel).toBe("inspectah's own repo");
   });
 });
 
 describe("a locked unit row's label (§ 9.3, string 24)", () => {
-  it("maps the slug to its words, in the badge and the checkbox name", () => {
+  it("names the lock reason in the catalog's words, in the badge and the checkbox name", () => {
     const packagekit = planted.unit_states.find((r) => r.unit === "packagekit.service")!;
     const p = unitRowPresentation(packagekit, ctx());
     expect(p.locked).toBe(true);
     expect(p.toggleable).toBe(false);
-    expect(p.lockedLabel).toBe("Incompatible with image mode");
-    expect(p.toggleLabel).toBe("packagekit.service (locked: Incompatible with image mode)");
-  });
-
-  it("shows LOCKED in the badge and cannot toggle in the name with no reason", () => {
-    const p = unitRowPresentation(unit({ locked: true, attention_reason: null }), ctx());
-    expect(p.lockedLabel).toBe("LOCKED");
-    expect(p.toggleLabel).toBe("httpd.service (locked: cannot toggle)");
+    expect(p.lockedLabel).toBe("Incompatible service");
+    expect(p.toggleLabel).toBe("packagekit.service (locked: Incompatible service)");
   });
 
   it("names an unlocked row Toggle <unit>, with no locked label", () => {
-    const p = unitRowPresentation(unit({ locked: false }), ctx());
+    const p = unitRowPresentation(unit(decidedRow(true)), ctx());
     expect(p.locked).toBe(false);
     expect(p.toggleable).toBe(true);
     expect(p.lockedLabel).toBeNull();
@@ -213,10 +212,10 @@ describe("the kind chip (§ 6.6 item 10)", () => {
 });
 
 describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
-  const parent = unit({ include: true, locked: false });
+  const parent = unit(decidedRow(true));
 
   it("shows Unit excluded while its parent is excluded, with no triage badge, and cannot toggle", () => {
-    const p = dropinRowPresentation(dropin({ triage: UNKNOWN_ORIGIN }), unit({ include: false }));
+    const p = dropinRowPresentation(dropin({ triage: UNKNOWN_ORIGIN }), unit({ ...decidedRow(false) }));
     expect(p.parentExcluded).toBe(true);
     expect(p.dimmed).toBe(true);
     expect(p.unitExcluded).toBe(true);
@@ -232,14 +231,14 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
     expect(dropinRowPresentation(dropin({ triage: NON_DEFAULT_STATE }), parent).triageBadge).not.toBeNull();
   });
 
-  it("is locked by its own lock or its parent's, showing its reason as given", () => {
-    const own = dropinRowPresentation(dropin({ locked: true, attention_reason: "a prose reason" }), parent);
+  it("is locked by its own lock or its parent's, showing its own reason in words", () => {
+    const own = dropinRowPresentation(dropin(lockedRow("inspectah_own_repo")), parent);
     expect(own.locked).toBe(true);
     expect(own.dimmed).toBe(true);
     expect(own.toggleable).toBe(false);
-    expect(own.lockedLabel).toBe("a prose reason");
-    expect(own.toggleLabel).toBe(`${httpdDropin.path} (locked: a prose reason)`);
-    const byParent = dropinRowPresentation(dropin({ locked: false, attention_reason: null }), unit({ locked: true }));
+    expect(own.lockedLabel).toBe("inspectah's own repo");
+    expect(own.toggleLabel).toBe(`${httpdDropin.path} (locked: inspectah's own repo)`);
+    const byParent = dropinRowPresentation(dropin(decidedRow(true)), unit(lockedRow()));
     expect(byParent.locked).toBe(true);
     expect(byParent.dimmed).toBe(true);
     expect(byParent.lockedLabel).toBe("LOCKED");
@@ -247,7 +246,7 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
   });
 
   it("shows no Unit excluded and no triage badge on a locked drop-in under an excluded parent", () => {
-    const p = dropinRowPresentation(dropin({ locked: true, triage: UNKNOWN_ORIGIN }), unit({ include: false }));
+    const p = dropinRowPresentation(dropin({ ...lockedRow(), triage: UNKNOWN_ORIGIN }), unit({ ...decidedRow(false) }));
     expect(p.unitExcluded).toBe(false);
     expect(p.triageBadge).toBeNull();
   });
@@ -266,11 +265,17 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
     expect(dropinRowPresentation(dropin({ path }), installParent).installDropIn).toBe(true);
     expect(dropinRowPresentation(dropin({}), installParent).installDropIn).toBe(false);
     const shadow = kitchenSink.unit_dropins.find((d) => d.shadow_type === "full_shadow")!;
+    // The sentence is the one the server's `full_shadow` advisory names.
+    expect(shadow.advisories).toEqual([{ key: "full_shadow" }]);
     const p = dropinRowPresentation(shadow, null);
     expect(p.fullShadow).toBe(true);
     expect(p.shadowRationale).toBe(catalogSentence({ key: "full_shadow" }));
-    expect(dropinRowPresentation(dropin({ shadow_type: "full_shadow" }), parent))
-      .toMatchObject({ fullShadow: true, shadowRationale: catalogSentence({ key: "full_shadow" }) });
+    expect(
+      dropinRowPresentation(
+        dropin({ shadow_type: "full_shadow", advisories: [{ key: "full_shadow" }] }),
+        parent,
+      ),
+    ).toMatchObject({ fullShadow: true, shadowRationale: catalogSentence({ key: "full_shadow" }) });
     expect(dropinRowPresentation(dropin({}), parent)).toMatchObject({ fullShadow: false, shadowRationale: null });
   });
 
@@ -295,7 +300,7 @@ describe("the default target (§ 6.5)", () => {
       toggleable: true,
       locked: false,
     });
-    expect(defaultTargetPresentation({ ...target, locked: true })).toMatchObject({
+    expect(defaultTargetPresentation({ ...target, ...lockedRow() })).toMatchObject({
       toggleLabel: "graphical.target (locked)",
       toggleable: false,
       locked: true,

@@ -2,6 +2,7 @@
   "baseline_summary": null,
   "config_files": [
     {
+      "advisories": [],
       "entry": {
         "aggregate": {
           "aggregate_count": 2,
@@ -29,6 +30,7 @@
         "rpm_va_flags": null,
         "variant_selection": "Selected"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -42,6 +44,7 @@
       }
     },
     {
+      "advisories": [],
       "entry": {
         "aggregate": {
           "aggregate_count": 2,
@@ -69,6 +72,7 @@
         "rpm_va_flags": null,
         "variant_selection": "Alternative"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -92,7 +96,6 @@
   "machine_state": [
     {
       "content_captured": false,
-      "include": false,
       "member": "hostname",
       "mode": null,
       "notice": {

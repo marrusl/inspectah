@@ -48,7 +48,11 @@ expression: rows(&default_tuned_fixture())
         },
         "primary_reason": "tuned_non_default_profile"
       },
-      "include": true
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      }
     }
   ]
 }

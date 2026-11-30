@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 // Rendered with a real pending guard, as its owner supplies one in the app.
@@ -34,8 +35,7 @@ function makeService(
     kind: "service",
     fragment: "vendor",
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     current_state: "enabled",
     required_config: [],
     data_paths: [],
@@ -50,8 +50,7 @@ function makeDropin(
     unit: "sshd.service",
     path: ORPHAN_PATH,
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     config_paths: [overrides.path ?? ORPHAN_PATH],
     ...overrides,
   };

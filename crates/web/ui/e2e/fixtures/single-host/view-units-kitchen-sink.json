@@ -12,15 +12,19 @@
   "declined_generated": [],
   "default_target": {
     "declined": null,
-    "include": true,
-    "locked": false,
-    "target": "graphical.target"
+    "target": "graphical.target",
+    "disposition": {
+      "kind": "decided",
+      "include": true,
+      "edited": false
+    },
+    "level": "plain",
+    "advisories": []
   },
   "flatpaks": [],
   "generated_timers": [],
   "generation": 0,
   "has_unmanaged_scan": false,
-  "language_packages": [],
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],
@@ -783,9 +787,7 @@
   ],
   "unit_dropins": [
     {
-      "include": true,
       "kind": "service",
-      "locked": false,
       "config_paths": [],
       "path": "/etc/systemd/system/nginx.service.d/override.conf",
       "shadow_type": "drop_in",
@@ -796,12 +798,17 @@
           "site": null
         }
       },
-      "unit": "nginx.service"
+      "unit": "nginx.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
-      "include": true,
       "kind": "service",
-      "locked": false,
       "config_paths": [],
       "path": "/etc/systemd/system/httpd.service.d/override.conf",
       "shadow_type": "drop_in",
@@ -812,12 +819,17 @@
           "site": null
         }
       },
-      "unit": "httpd.service"
+      "unit": "httpd.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
-      "include": true,
       "kind": "service",
-      "locked": false,
       "config_paths": [],
       "path": "/etc/systemd/system/httpd.service.d/limits.conf",
       "shadow_type": "drop_in",
@@ -828,12 +840,17 @@
           "site": null
         }
       },
-      "unit": "httpd.service"
+      "unit": "httpd.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
-      "include": true,
       "kind": "service",
-      "locked": false,
       "config_paths": [],
       "path": "/etc/systemd/system/sshd.service",
       "shadow_type": "full_shadow",
@@ -844,12 +861,22 @@
           "site": null
         }
       },
-      "unit": "sshd.service"
+      "unit": "sshd.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": [
+        {
+          "key": "full_shadow"
+        }
+      ]
     }
   ],
   "unit_states": [
     {
-      "attention_reason": "tmp.mount is masked on the source host, where /tmp is then a directory on the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and without it /tmp is read-only.",
       "current_state": "masked",
       "data_paths": [],
       "declined": {
@@ -859,9 +886,7 @@
       },
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "kind": "mount",
-      "locked": false,
       "owning_package": "systemd",
       "required_config": [],
       "triage": {
@@ -871,16 +896,26 @@
           "site": null
         }
       },
-      "unit": "tmp.mount"
+      "unit": "tmp.mount",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": [
+        {
+          "key": "target_needs_unit",
+          "action": "mask"
+        }
+      ]
     },
     {
       "current_state": "masked",
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "bluez",
       "required_config": [],
       "triage": {
@@ -890,7 +925,14 @@
           "site": null
         }
       },
-      "unit": "bluetooth.service"
+      "unit": "bluetooth.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "also": [
@@ -903,7 +945,6 @@
           "unit": "cups.path"
         }
       ],
-      "attention_reason": "A unit it enables through Also= is not enabled alongside it.",
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
@@ -913,9 +954,7 @@
       },
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "cups",
       "required_config": [],
       "triage": {
@@ -925,7 +964,18 @@
           "site": null
         }
       },
-      "unit": "cups.service"
+      "unit": "cups.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": [
+        {
+          "key": "also_member_off"
+        }
+      ]
     },
     {
       "also": [
@@ -943,9 +993,7 @@
       },
       "default_state": "disable",
       "fragment": "local",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -955,16 +1003,21 @@
         }
       },
       "unit": "driftify-also-main.service",
-      "unit_file_path": "/etc/systemd/system/driftify-also-main.service"
+      "unit_file_path": "/etc/systemd/system/driftify-also-main.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
       "fragment": "local",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -974,16 +1027,21 @@
         }
       },
       "unit": "driftify-also-member.service",
-      "unit_file_path": "/etc/systemd/system/driftify-also-member.service"
+      "unit_file_path": "/etc/systemd/system/driftify-also-member.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "httpd",
       "required_config": [],
       "triage": {
@@ -993,7 +1051,14 @@
           "site": null
         }
       },
-      "unit": "httpd.service"
+      "unit": "httpd.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "also": [
@@ -1011,9 +1076,7 @@
       },
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "iscsi-initiator-utils",
       "required_config": [],
       "triage": {
@@ -1023,16 +1086,21 @@
           "site": null
         }
       },
-      "unit": "iscsid.service"
+      "unit": "iscsid.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "masked",
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "kdump-utils",
       "required_config": [],
       "triage": {
@@ -1042,16 +1110,21 @@
           "site": null
         }
       },
-      "unit": "kdump.service"
+      "unit": "kdump.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "nginx",
       "required_config": [],
       "triage": {
@@ -1061,7 +1134,14 @@
           "site": null
         }
       },
-      "unit": "nginx.service"
+      "unit": "nginx.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "also": [
@@ -1087,9 +1167,7 @@
       },
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -1099,16 +1177,21 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd.service"
+      "unit": "virtnetworkd.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "socket",
-      "locked": false,
       "owning_package": "cockpit-ws",
       "required_config": [],
       "triage": {
@@ -1118,16 +1201,21 @@
           "site": null
         }
       },
-      "unit": "cockpit.socket"
+      "unit": "cockpit.socket",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "socket",
-      "locked": false,
       "owning_package": "cups",
       "required_config": [],
       "triage": {
@@ -1137,16 +1225,21 @@
           "site": null
         }
       },
-      "unit": "cups.socket"
+      "unit": "cups.socket",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "disabled",
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "socket",
-      "locked": false,
       "owning_package": "iscsi-initiator-utils",
       "required_config": [],
       "triage": {
@@ -1156,7 +1249,14 @@
           "site": null
         }
       },
-      "unit": "iscsid.socket"
+      "unit": "iscsid.socket",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "also": [
@@ -1173,9 +1273,7 @@
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "socket",
-      "locked": false,
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -1185,7 +1283,14 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd-admin.socket"
+      "unit": "virtnetworkd-admin.socket",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "also": [
@@ -1202,9 +1307,7 @@
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "socket",
-      "locked": false,
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -1214,7 +1317,14 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd-ro.socket"
+      "unit": "virtnetworkd-ro.socket",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "also": [
@@ -1231,9 +1341,7 @@
       "data_paths": [],
       "default_state": "enable",
       "fragment": "vendor",
-      "include": true,
       "kind": "socket",
-      "locked": false,
       "owning_package": "libvirt-daemon-driver-network",
       "required_config": [],
       "triage": {
@@ -1243,16 +1351,21 @@
           "site": null
         }
       },
-      "unit": "virtnetworkd.socket"
+      "unit": "virtnetworkd.socket",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
       "fragment": "local",
-      "include": true,
       "kind": "timer",
-      "locked": false,
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",
@@ -1262,18 +1375,22 @@
         }
       },
       "unit": "myapp-report.timer",
-      "unit_file_path": "/etc/systemd/system/myapp-report.timer"
+      "unit_file_path": "/etc/systemd/system/myapp-report.timer",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
-      "attention_reason": "inspectah does not know what this instance reads: its template is on no list, and its unit file names no path under /etc or /var for it. It is carried on its unit file alone.",
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "instance_of": "getty@.service",
       "kind": "service",
-      "locked": false,
       "owning_package": "systemd",
       "required_config": [],
       "triage": {
@@ -1283,7 +1400,18 @@
           "site": null
         }
       },
-      "unit": "getty@tty2.service"
+      "unit": "getty@tty2.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": [
+        {
+          "key": "instance_reads_unknown"
+        }
+      ]
     },
     {
       "current_state": "enabled",
@@ -1295,10 +1423,8 @@
       },
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "instance_of": "wg-quick@.service",
       "kind": "service",
-      "locked": false,
       "owning_package": "wireguard-tools",
       "required_config": [
         "/etc/wireguard/wg0.conf"
@@ -1310,7 +1436,14 @@
           "site": null
         }
       },
-      "unit": "wg-quick@wg0.service"
+      "unit": "wg-quick@wg0.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
   "local_user_delivery": "provisioning",

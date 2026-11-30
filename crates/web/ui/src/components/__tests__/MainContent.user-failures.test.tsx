@@ -5,6 +5,7 @@
  * record, and a user that leaves the view and comes back is a new record.
  * A failure from before either of those is no longer true of the card.
  */
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   act,
@@ -37,7 +38,7 @@ const ALICE: UserDecision = {
   gid: 1000,
   shell: "/bin/bash",
   home: "/home/alice",
-  include: true,
+  ...decidedRow(true),
   classification: "interactive",
   password_choice: "new",
 };

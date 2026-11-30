@@ -4,8 +4,8 @@
 // Any fixture change (field added, removed, renamed, retyped) breaks the snapshot
 // and requires explicit `cargo insta review` acceptance.
 //
-// This does NOT validate against Rust response types (they lack Deserialize).
-// Rust-type compatibility is proven by Task 8's real-server smoke tests.
+// This does not validate against Rust response types: the single-host
+// body fixtures are held to those by `fixture_round_trip_test.rs`.
 //
 // Run with: INSPECTAH_SKIP_UI=1 cargo test -p inspectah-web --test integration fixture_structure_test::
 

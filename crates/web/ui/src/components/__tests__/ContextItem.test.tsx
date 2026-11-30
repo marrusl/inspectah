@@ -22,6 +22,34 @@ describe("ContextItem", () => {
     searchable_text: "sshd ssh server",
   };
 
+  // The server attaches a report advisory to a `/var` row nothing on the
+  // host declares (`adapter::unbacked_var_row`); the row shows its catalog
+  // label and its stored rationale.
+  it("renders its advisory", () => {
+    const varRow: ContextItemType = {
+      id: "/var/lib/appone",
+      title: "/var/lib/appone",
+      subtitle: "1 unbacked",
+      detail: null,
+      searchable_text: "/var/lib/appone",
+      advisory: {
+        advisory_type: "unbacked_var_dir",
+        rationale: "nothing on the host declares this directory. This export provisions it.",
+      },
+    };
+    render(<ContextItem item={varRow} />);
+    const advisory = screen.getByTestId("context-item-advisory-/var/lib/appone");
+    expect(advisory).toHaveTextContent("Advisory: Unbacked /var directory");
+    expect(advisory).toHaveTextContent(
+      "nothing on the host declares this directory. This export provisions it.",
+    );
+  });
+
+  it("renders no advisory on a row without one", () => {
+    render(<ContextItem item={mockItem} />);
+    expect(screen.queryByTestId("context-item-advisory-svc-1")).not.toBeInTheDocument();
+  });
+
   it("renders title and subtitle", () => {
     render(<ContextItem item={mockItem} />);
     expect(screen.getByText("httpd.service")).toBeInTheDocument();

@@ -113,6 +113,8 @@ function makePkg(
   attention: AttentionTag[] = [],
 ): RefinedPackage {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       name: "test-pkg",
       epoch: "0",

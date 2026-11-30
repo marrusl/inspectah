@@ -3,9 +3,14 @@
   "unit_dropins": [],
   "default_target": {
     "declined": null,
-    "include": true,
-    "locked": false,
-    "target": "multi-user.target"
+    "target": "multi-user.target",
+    "disposition": {
+      "kind": "decided",
+      "include": true,
+      "edited": false
+    },
+    "level": "plain",
+    "advisories": []
   },
   "mount_findings": [],
   "manual_links": [],

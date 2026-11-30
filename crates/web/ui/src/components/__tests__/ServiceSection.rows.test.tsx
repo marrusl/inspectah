@@ -3,6 +3,8 @@
  * 6, 8 to 12, § 7 strings 15 to 18 and 23). U11, U12, U13, U14, U17,
  * U18, U19, U20 (render), U22.
  */
+import { decidedRow } from "../../test-utils/rowDecision";
+import { advisorySentences } from "../../api/disposition";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ServiceSection } from "../ServiceSection";
@@ -182,22 +184,25 @@ describe("U13: no Non-Default State badge (§ 6.6 item 3)", () => {
 });
 
 describe("U14: one reason per row (§ 6.6 item 4)", () => {
-  it("shows cups.service's declined text and not its attention_reason", () => {
+  it("shows cups.service's declined text and not its advisory", () => {
     renderUnits(kitchenSink);
     const cups = kitchenSink.unit_states.find((r) => r.unit === "cups.service")!;
-    expect(cups.attention_reason).not.toBe(cups.declined!.text);
+    const [advisory] = advisorySentences(cups.advisories);
+    expect(advisory).toBeDefined();
+    expect(advisory).not.toBe(cups.declined!.text);
     const row = unitRow("cups.service");
     expect(within(row).getByText(cups.declined!.text)).toBeInTheDocument();
-    expect(within(row).queryByText(cups.attention_reason!)).toBeNull();
+    expect(within(row).queryByText(advisory)).toBeNull();
     expect(screen.queryByTestId("attention-service-cups.service")).toBeNull();
   });
 
-  it("shows an undeclined row's attention_reason", () => {
+  it("shows an undeclined row's advisory sentences", () => {
     renderUnits(kitchenSink);
     const getty = kitchenSink.unit_states.find((r) => r.unit === "getty@tty2.service")!;
     expect(getty.declined).toBeUndefined();
+    expect(getty.advisories).toEqual([{ key: "instance_reads_unknown" }]);
     expect(screen.getByTestId("attention-service-getty@tty2.service").textContent).toBe(
-      getty.attention_reason,
+      advisorySentences(getty.advisories).join(" "),
     );
   });
 });
@@ -349,7 +354,7 @@ describe("U22: Unit excluded (§ 6.6 item 6, string 23)", () => {
     const excluded = {
       ...kitchenSink,
       unit_states: kitchenSink.unit_states.map((r) =>
-        r.unit === "httpd.service" ? { ...r, include: false } : r,
+        r.unit === "httpd.service" ? { ...r, ...decidedRow(false) } : r,
       ),
     };
     renderUnits(excluded);

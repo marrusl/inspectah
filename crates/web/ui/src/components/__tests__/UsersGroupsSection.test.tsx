@@ -7,6 +7,7 @@
  * password choices alone. The user cards have no per-user include or strategy.
  * Rendered through MainContent, the owner of the section's guards.
  */
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MainContent } from "../MainContent";
@@ -32,7 +33,7 @@ const ALICE: UserDecision = {
   gid: 1000,
   shell: "/bin/bash",
   home: "/home/alice",
-  include: true,
+  ...decidedRow(true),
   classification: "interactive",
   password_choice: "none",
 };

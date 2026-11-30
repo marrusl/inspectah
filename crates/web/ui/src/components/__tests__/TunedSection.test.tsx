@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -42,8 +43,7 @@ function makeTuned(
     active_profile: "throughput-performance",
     custom_profiles: [],
     triage: makeTriage("site"),
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     ...overrides,
   };
 }
@@ -141,7 +141,7 @@ describe("TunedSection", () => {
     });
 
     const tuned = [
-      makeTuned({ active_profile: "throughput-performance", include: true }),
+      makeTuned({ active_profile: "throughput-performance", ...decidedRow(true) }),
     ];
     render(
       <TunedSection

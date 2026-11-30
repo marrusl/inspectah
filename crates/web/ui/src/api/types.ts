@@ -55,6 +55,16 @@ export type Disposition =
   /** No decision is offered on this row. */
   | { kind: "informational"; advisory?: ReportAdvisory };
 
+/**
+ * Rust: CarryAdvisory, tagged on `key` (snake_case) with its typed
+ * fields. A warning about a row that has a decision; the label and the
+ * sentence are the catalog's (`catalogSentence`).
+ */
+export interface CarryAdvisory {
+  key: string;
+  [field: string]: unknown;
+}
+
 // --- Machine-state class (inspectah-core/src/types/machine_state.rs) ---
 
 /** Rust: CarriableMember, snake_case. A member whose content may be held. */
@@ -127,8 +137,13 @@ export interface MachineStateRowDto {
   member: MachineStateMember;
   reason: MachineStateReason;
   override: OverrideLevel;
-  /** The current choice; always false for `never`. */
-  include: boolean;
+  /**
+   * The row's decision, on a row that holds content. Absent on a withheld
+   * row, whose `override` is `never`.
+   */
+  disposition?: Disposition;
+  /** The row's carry advisories; absent on a withheld row. */
+  advisories?: CarryAdvisory[];
   /** False for every withheld row. */
   content_captured: boolean;
   /** Permission bits as four octal digits ("0600"), withheld rows only. */
@@ -167,7 +182,6 @@ export interface PackageEntry {
   arch: string;
   state: PackageState;
   disposition: Disposition;
-  locked?: boolean;
   acknowledged?: boolean;
   source_repo: string;
   aggregate: AggregatePrevalence | null;
@@ -215,10 +229,6 @@ export interface ConfigFileEntry {
   package: string | null;
   diff_against_rpm: string | null;
   disposition: Disposition;
-  locked?: boolean;
-  attention_reason?: string | null;
-  tie: boolean;
-  tie_winner: boolean;
   aggregate: AggregatePrevalence | null;
   /**
    * Set when another section's decision carries this file. `disposition`
@@ -349,6 +359,10 @@ export interface RefinedPackage {
   /** @deprecated Legacy attention tags; use triage instead. */
   attention?: AttentionTag[];
   triage: TriageTag;
+  /** `entry.disposition`'s level (Rust: `PackageRowDto`). */
+  level: OverrideLevel;
+  /** The row's carry advisories. */
+  advisories: CarryAdvisory[];
 }
 
 export interface RefinedConfig {
@@ -363,6 +377,10 @@ export interface RefinedConfig {
   withheld?: WithheldView;
   /** The scan's host record at the row's path; absent when none. */
   ownership?: PathRecord;
+  /** `entry.disposition`'s level (Rust: `ConfigFileDto`). */
+  level: OverrideLevel;
+  /** The row's carry advisories. */
+  advisories: CarryAdvisory[];
 }
 
 // --- Carried-file ownership (crates/core/src/types/ownership.rs) ---
@@ -534,12 +552,36 @@ export interface AnnotatedOp {
 
 // --- Web handler types (inspectah-web/src/handlers.rs) ---
 
+/**
+ * The decision a reference row carries (Rust: `ContextDecision`), keyed by
+ * the `ItemId` an op names: the disposition and level of the row it
+ * governs.
+ */
+export interface ContextDecision {
+  item_id: ItemId;
+  disposition: Disposition;
+  level: OverrideLevel;
+}
+
+/**
+ * A finding a reference row states, which the export reports and no one
+ * decides (Rust: `ContextAdvisory`). `rationale` is stored text.
+ */
+export interface ContextAdvisory {
+  advisory_type: AdvisoryType;
+  rationale: string;
+}
+
 export interface ContextItem {
   id: string;
   title: string;
   subtitle: string | null;
   detail: string | null;
   searchable_text: string;
+  /** Present when the row is the place its decision is made. */
+  decision?: ContextDecision;
+  /** Present when the row states something nobody decides. */
+  advisory?: ContextAdvisory;
   /**
    * On a scheduled timer row only: the unit the timer is (`<name>.timer`).
    * The row has no include flag; the timer's state is its unit row's.
@@ -749,11 +791,16 @@ export type GeneratedRowView =
 export interface GeneratedTimerDto {
   /** The `generated_timer_units` name, the `ItemId::GeneratedTimer` key. */
   name: string;
-  include: boolean;
-  locked: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
   /**
-   * The excluded cron job this unit is generated from. While set, the
-   * server refuses including the row.
+   * The excluded cron job this unit is generated from, read from a
+   * `cron_job_excluded` reason. While set, the server refuses including
+   * the row.
    */
   cron_job_excluded?: string;
 }
@@ -864,8 +911,13 @@ export interface UndeterminedInstallView {
  */
 export interface DefaultTargetView {
   target: string;
-  include: boolean;
-  locked: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
+
   /** Present when the export writes no `set-default`. */
   declined: DeclinedView | null;
 }
@@ -883,9 +935,12 @@ export interface ServiceDecisionDto {
   /** Present when the export writes no command for the row. */
   declined?: DeclinedView;
   triage: TriageTag;
-  include: boolean;
-  locked: boolean;
-  attention_reason?: string | null;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
   owning_package?: string | null;
   default_state?: string | null;
   current_state: string;
@@ -910,9 +965,12 @@ export interface DropInDecisionDto {
   unit: string;
   path: string;
   triage: TriageTag;
-  include: boolean;
-  locked: boolean;
-  attention_reason?: string | null;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: `full_shadow` on a full shadow. */
+  advisories: CarryAdvisory[];
   /** Shadow type (e.g. "full_shadow", "drop_in"). */
   shadow_type?: string | null;
   /** The parent unit's kind, lowercase as served. */
@@ -1088,8 +1146,12 @@ export interface TunedDecisionDto {
   active_profile: string;
   custom_profiles: string[];
   triage: TriageTag;
-  include: boolean;
-  locked: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
 }
 
 // --- Container decision types (inspectah-web/src/handlers.rs) ---
@@ -1100,8 +1162,12 @@ export interface QuadletDecisionDto {
   name: string;
   image: string;
   triage: TriageTag;
-  include: boolean;
-  locked: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
   content?: string | null;
 }
 
@@ -1111,8 +1177,12 @@ export interface FlatpakDecisionDto {
   remote: string;
   branch: string;
   triage: TriageTag;
-  include: boolean;
-  locked: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
   lifecycle: string;
 }
 
@@ -1289,7 +1359,12 @@ export interface UserDecision {
   gid: number;
   shell: string;
   home: string;
-  include: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
   classification: "interactive" | "non-interactive";
   password_choice: "none" | "preserve" | "new";
   password_hash?: string;
@@ -1456,8 +1531,13 @@ export interface LanguagePackageEnv {
   confidence: "high" | "medium" | "low";
   /** How the environment was discovered (e.g., "requirements.txt", "dist-info", "package-lock.json", "Gemfile.lock"). */
   manifest_basis: string;
-  /** Whether to include in export. */
-  include: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
+
   /** Whether any package in the environment has C extensions. */
   has_c_extensions: boolean;
   /** Whether the environment inherits system site-packages (pip venvs). */
@@ -1503,8 +1583,13 @@ export interface UnmanagedFileItem {
   size: number;
   /** Whether path is under /var. */
   is_var_path: boolean;
-  /** Whether to include in export. */
-  include: boolean;
+  /** The row's decision. Read it through `api/disposition.ts`. */
+  disposition: Disposition;
+  /** How an include is offered on the row, computed by the server. */
+  level: OverrideLevel;
+  /** The row's carry advisories: wire keys, sentences from the catalog. */
+  advisories: CarryAdvisory[];
+
   /** Provenance signals from Plan 2's backend. */
   provenance: ProvenanceSignals;
   /**

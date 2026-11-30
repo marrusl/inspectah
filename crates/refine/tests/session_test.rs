@@ -2772,7 +2772,7 @@ mod unit_rows {
             ("tmp.mount", UnitAction::Mask, TMP_MOUNT_TEXT.to_owned()),
         ] {
             let r = row(&session, unit);
-            assert_eq!(r.attention_reason, None, "{unit}");
+            assert!(r.disposition.is_decided(), "{unit}");
             assert_eq!(
                 r.advisories,
                 [CarryAdvisory::TargetNeedsUnit { action }],
@@ -2787,7 +2787,7 @@ mod unit_rows {
         let control = row(&session, "systemd-remount-fs.service");
         assert_eq!(control.declined, None);
         assert_eq!(control.advisories, []);
-        assert!(control.include);
+        assert!(control.disposition.is_included());
     }
 
     /// T12's imported zero-length files: a protected unit's mask as a
@@ -2899,7 +2899,7 @@ mod unit_rows {
             vec![],
         ));
         let r = row(&session, "kdump.service");
-        assert_eq!(r.attention_reason, None);
+        assert!(r.disposition.is_decided());
         assert_eq!(r.advisories, []);
         assert_eq!(
             r.declined,
@@ -2938,8 +2938,8 @@ mod unit_rows {
             vec![],
         ));
         let r = row(&session, "dnf-automatic.timer");
-        assert!(!r.include);
-        assert_eq!(r.attention_reason, None);
+        assert!(!r.disposition.is_included());
+        assert!(r.disposition.is_decided());
         assert_eq!(r.advisories, []);
         assert_eq!(r.declined, None);
         assert!(
@@ -3300,14 +3300,13 @@ mod unit_rows {
             view(&session),
             Some(DefaultTargetView {
                 target: name("graphical.target"),
-                include: true,
-                locked: false,
+                disposition: Disposition::included(),
                 declined: None,
             })
         );
         session.apply(toggle(false)).expect("the toggle applies");
         assert_eq!(
-            view(&session).map(|v| (v.include, v.declined)),
+            view(&session).map(|v| (v.disposition.is_included(), v.declined)),
             Some((false, None))
         );
 

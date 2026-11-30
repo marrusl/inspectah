@@ -70,6 +70,7 @@ expression: json
   },
   "packages": [
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "arch": "x86_64",
@@ -92,6 +93,7 @@ expression: json
         "state": "added",
         "version": "2.4.57"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "package_no_repo_source",
         "triage": {
@@ -101,6 +103,7 @@ expression: json
       }
     },
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "arch": "x86_64",
@@ -123,6 +126,7 @@ expression: json
         "state": "added",
         "version": "2.4.57"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "package_no_repo_source",
         "triage": {

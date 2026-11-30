@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect } from "vitest";
 import { resolveShadowOwner, buildShadowOwners } from "../shadowOwner";
 import type {
@@ -24,8 +25,6 @@ function configEntry(overrides: Partial<ConfigFileEntry> = {}): ConfigFileEntry 
     package: null,
     diff_against_rpm: null,
     disposition: { kind: "informational" },
-    tie: false,
-    tie_winner: false,
     aggregate: null,
     ...overrides,
   };
@@ -36,8 +35,7 @@ function dropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionDto {
     unit: "sshd.service",
     path: DROPIN_PATH,
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     config_paths: [overrides.path ?? DROPIN_PATH],
     ...overrides,
   };
@@ -69,13 +67,13 @@ describe("resolveShadowOwner", () => {
   it("reports the drop-in owner's own include state", () => {
     const included = resolveShadowOwner(
       configEntry({ shadowed_by: "units" }),
-      [dropin({ include: true })],
+      [dropin({ ...decidedRow(true) })],
     );
     expect(included!.state).toEqual({ text: "Owner included", included: true });
 
     const excluded = resolveShadowOwner(
       configEntry({ shadowed_by: "units" }),
-      [dropin({ include: false })],
+      [dropin({ ...decidedRow(false) })],
     );
     expect(excluded!.state).toEqual({
       text: "Owner excluded",
@@ -129,8 +127,8 @@ describe("buildShadowOwners", () => {
   it("keys owners by config path and skips unshadowed entries", () => {
     const owners = buildShadowOwners(
       [
-        { entry: configEntry({ shadowed_by: "units" }), triage: TRIAGE },
-        { entry: configEntry({ path: "/etc/hosts" }), triage: TRIAGE },
+        { level: "plain", advisories: [], entry: configEntry({ shadowed_by: "units" }), triage: TRIAGE },
+        { level: "plain", advisories: [], entry: configEntry({ path: "/etc/hosts" }), triage: TRIAGE },
       ],
       [dropin()],
     );

@@ -6,6 +6,8 @@
  * `GeneratedTimer` changes it and returns the new view, whose preview
  * carries the timer's enable only while the row is included.
  */
+import { isIncluded } from "../api/disposition";
+import { decidedRow } from "../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -82,7 +84,7 @@ let failNextOp: Promise<string> | null;
 function view() {
   return emptyView({
     generated_timers: [row],
-    containerfile_preview: row.include ? ENABLE : "",
+    containerfile_preview: isIncluded(row.disposition) ? ENABLE : "",
     // Undo and Redo stay available, so a test can step either way.
     stats: mockStats({ ops_applied: 1, can_undo: true, can_redo: true }),
   });
@@ -92,7 +94,7 @@ function view() {
 let steps: string[];
 
 beforeEach(() => {
-  row = { name: NAME, include: true, locked: false };
+  row = { name: NAME, ...decidedRow(true) };
   ops = [];
   failNextOp = null;
   steps = [];
@@ -108,7 +110,7 @@ beforeEach(() => {
           const error = await failing;
           return { ok: false, status: 409, json: async () => ({ error }) };
         }
-        row = { ...row, include: body.target.include };
+        row = { ...row, ...decidedRow(body.target.include) };
         return { ok: true, status: 200, json: async () => view() };
       }
       // A step through history that changes only the generated row: no
@@ -118,7 +120,7 @@ beforeEach(() => {
         init?.method === "POST"
       ) {
         steps.push(url);
-        row = { ...row, include: !row.include };
+        row = { ...row, ...decidedRow(!isIncluded(row.disposition)) };
         return { ok: true, status: 200, json: async () => view() };
       }
       const routes: Record<string, unknown> = {
@@ -189,8 +191,7 @@ describe("generated timer row control", () => {
   it("offers no toggle while its cron job is excluded, and says why", async () => {
     row = {
       name: NAME,
-      include: false,
-      locked: false,
+      ...decidedRow(false),
       cron_job_excluded: CRON_PATH,
     };
     const rowEl = await generatedRow();
@@ -242,8 +243,7 @@ describe("generated timer row control", () => {
   it("offers exclude while another source of the name is still included", async () => {
     row = {
       name: NAME,
-      include: true,
-      locked: false,
+      ...decidedRow(true),
       cron_job_excluded: CRON_PATH,
     };
     const rowEl = await generatedRow();

@@ -7,6 +7,7 @@
  * Scheduled Tasks, follows the timer's link, and checks the unit row it
  * lands on.
  */
+import { decidedRow } from "../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -31,8 +32,7 @@ const UNIT_ROW: ServiceDecisionDto = {
     primary_reason: "service_non_default_state",
     annotations: [],
   },
-  include: true,
-  locked: false,
+  ...decidedRow(true),
   current_state: "enabled",
   required_config: [],
   data_paths: [],

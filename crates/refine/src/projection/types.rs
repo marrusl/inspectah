@@ -89,8 +89,7 @@ pub struct DecisionProjection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefaultTargetView {
     pub target: UnitName,
-    pub include: bool,
-    pub locked: bool,
+    pub disposition: Disposition,
     pub declined: Option<DeclinedView>,
 }
 
@@ -110,11 +109,15 @@ pub struct GeneratedTimerView {
     /// The `generated_timer_units` name, the row's `ItemId::GeneratedTimer`
     /// key.
     pub name: String,
-    /// Whether the export carries the units of this name. Also false when
-    /// the cron job they were generated from is excluded, which excludes
-    /// them with it.
-    pub include: bool,
-    pub locked: bool,
+    /// The disposition of the name's records as one row: a locked
+    /// record's while any is locked, else an included record's while any
+    /// is included (the export carries the name while one is), else the
+    /// first excluded record's, a `cron_job_excluded` reason first. An
+    /// excluded cron job excludes its units with that reason.
+    pub disposition: Disposition,
+    /// The cron job a `cron_job_excluded` reason on any record of the name
+    /// names: while set, including the name is refused.
+    pub cron_job_excluded: Option<String>,
 }
 
 /// The row a generated unit's request came from (§ 11.1).
@@ -231,14 +234,8 @@ pub struct UnitStateView {
     /// The paths under `/var` that hold a template instance's data, which
     /// the image does not carry (§ 7.5, § 10.8).
     pub data_paths: Vec<String>,
-    pub include: bool,
-    pub locked: bool,
+    pub disposition: Disposition,
     pub triage: TriageTag,
-    /// The slug of a locked row's lock reason ([`unit_lock_slug`]), a key
-    /// the web UI maps to its words. Never a sentence.
-    ///
-    /// [`unit_lock_slug`]: crate::projection::unit_lock_slug
-    pub attention_reason: Option<String>,
     /// Every carry advisory of the row (§ 3.4 rule 4 of the aggregate
     /// contract convergence spec), as
     /// [`unit_row_advisories`](inspectah_pipeline::render::unit_plan::unit_row_advisories)

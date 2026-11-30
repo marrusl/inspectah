@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,7 +29,7 @@ const langPkgFixture: ViewResponse["language_packages"] = [
     ],
     confidence: "high",
     manifest_basis: "requirements.txt",
-    include: true,
+    ...decidedRow(true),
     has_c_extensions: false,
     system_site_packages: false,
   },
@@ -41,7 +42,7 @@ const langPkgFixture: ViewResponse["language_packages"] = [
     ],
     confidence: "high",
     manifest_basis: "package-lock.json",
-    include: true,
+    ...decidedRow(true),
     has_c_extensions: false,
     system_site_packages: false,
   },
@@ -55,7 +56,7 @@ const unmanagedFixture: ViewResponse["unmanaged_files"] = [
         path: "/opt/splunk/bin/splunkd",
         size: 24000000,
         is_var_path: false,
-        include: true,
+        ...decidedRow(true),
         provenance: {
           file_type: "elf_binary",
           last_modified: 1700000000,
@@ -373,8 +374,7 @@ describe("MainContent: unit section", () => {
       kind: "service",
       fragment: "vendor",
       triage,
-      include: true,
-      locked: false,
+      ...decidedRow(true),
       current_state: "disabled",
       default_state: "enable",
       required_config: [],
@@ -390,8 +390,7 @@ describe("MainContent: unit section", () => {
       path: "/etc/systemd/system/sshd.service",
       config_paths: ["/etc/systemd/system/sshd.service"],
       triage,
-      include: true,
-      locked: false,
+      ...decidedRow(true),
       shadow_type: "full_shadow",
     },
     {
@@ -399,8 +398,7 @@ describe("MainContent: unit section", () => {
       path: "/etc/systemd/system/kdump.service.d/override.conf",
       config_paths: ["/etc/systemd/system/kdump.service.d/override.conf"],
       triage,
-      include: true,
-      locked: false,
+      ...decidedRow(true),
       shadow_type: "drop_in",
     },
   ];

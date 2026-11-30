@@ -19,6 +19,8 @@ function makeTriageTag(
 
 function makePkgItem(name: string, triage: TriageTag): DecisionItemKind {
   const pkg: RefinedPackage = {
+    level: "plain",
+    advisories: [],
     entry: {
       name,
       epoch: "0",
@@ -37,6 +39,8 @@ function makePkgItem(name: string, triage: TriageTag): DecisionItemKind {
 
 function makeConfigItem(path: string, triage: TriageTag): DecisionItemKind {
   const config: RefinedConfig = {
+    level: "plain",
+    advisories: [],
     entry: {
       path,
       kind: "rpm_owned_modified",
@@ -46,8 +50,6 @@ function makeConfigItem(path: string, triage: TriageTag): DecisionItemKind {
       package: "httpd",
       diff_against_rpm: null,
       disposition: { kind: "decided", include: true, edited: false },
-      tie: false,
-      tie_winner: false,
       aggregate: null,
     },
     triage,

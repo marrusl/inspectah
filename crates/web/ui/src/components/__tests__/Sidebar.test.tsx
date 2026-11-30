@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   act,
@@ -128,8 +129,7 @@ const MOCK_VIEW_DATA: ViewResponse = {
         primary_reason: "service_baseline_match",
         annotations: [],
       },
-      include: true,
-      locked: false,
+      ...decidedRow(true),
       current_state: "enabled",
       required_config: [],
       data_paths: [],
@@ -288,8 +288,7 @@ describe("Sidebar", () => {
         primary_reason: "tuned_non_default_profile" as const,
         annotations: [],
       },
-      include: true,
-      locked: false,
+      ...decidedRow(true),
     };
     const { rerender } = render(
       <Sidebar
@@ -403,8 +402,7 @@ describe("Sidebar", () => {
         unit_dropins: [],
         default_target: {
           target: "graphical.target",
-          include: true,
-          locked: false,
+          ...decidedRow(true),
           declined: null,
         },
       });
@@ -435,8 +433,7 @@ describe("Sidebar", () => {
             path: "/etc/systemd/system/sshd.service",
             config_paths: ["/etc/systemd/system/sshd.service"],
             triage: TRIAGE,
-            include: true,
-            locked: false,
+            ...decidedRow(true),
             shadow_type: "full_shadow",
           },
         ],
@@ -457,8 +454,7 @@ describe("Sidebar", () => {
             kind: "service",
             fragment: "vendor",
             triage: TRIAGE,
-            include: true,
-            locked: false,
+            ...decidedRow(true),
             current_state: "enabled",
             required_config: [],
             data_paths: [],
@@ -470,8 +466,7 @@ describe("Sidebar", () => {
             path: "/etc/systemd/system/httpd.service.d/override.conf",
             config_paths: ["/etc/systemd/system/httpd.service.d/override.conf"],
             triage: TRIAGE,
-            include: true,
-            locked: false,
+            ...decidedRow(true),
             shadow_type: "drop_in",
           },
         ],
@@ -555,8 +550,7 @@ describe("Sidebar", () => {
 
     const TIMERS = ["cron-a", "cron-b", "cron-c"].map((name) => ({
       name,
-      include: true,
-      locked: false,
+      ...decidedRow(true),
     }));
 
     function renderScheduled(
@@ -584,14 +578,14 @@ describe("Sidebar", () => {
 
     it("leaves out a row excluded with its cron job, which shows a reason in place of a toggle", () => {
       const timers = TIMERS.map((t) =>
-        t.name === "cron-b" ? { ...t, include: false, cron_job_excluded: "cron-b-job" } : t,
+        t.name === "cron-b" ? { ...t, ...decidedRow(false), cron_job_excluded: "cron-b-job" } : t,
       );
       const entry = renderScheduled(SECTIONS, { ...MOCK_VIEW_DATA, generated_timers: timers });
       expect(within(entry).getByLabelText("2 decisions")).toBeInTheDocument();
     });
 
     it("counts an excluded row with no cron job excluded, which keeps its toggle", () => {
-      const timers = TIMERS.map((t) => (t.name === "cron-b" ? { ...t, include: false } : t));
+      const timers = TIMERS.map((t) => (t.name === "cron-b" ? { ...t, ...decidedRow(false) } : t));
       const entry = renderScheduled(SECTIONS, { ...MOCK_VIEW_DATA, generated_timers: timers });
       expect(within(entry).getByLabelText("3 decisions")).toBeInTheDocument();
     });
@@ -1543,8 +1537,7 @@ describe("Sidebar", () => {
         ...MOCK_VIEW_DATA,
         default_target: {
           target: "graphical.target",
-          include: true,
-          locked: false,
+          ...decidedRow(true),
           declined: null,
         },
       };

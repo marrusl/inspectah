@@ -14,6 +14,8 @@ const TRIAGE: TriageTag = {
 
 function config(path: string, withheld?: WithheldView): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path,
       kind: "unowned",
@@ -23,8 +25,6 @@ function config(path: string, withheld?: WithheldView): RefinedConfig {
       package: null,
       diff_against_rpm: null,
       disposition: { kind: "decided", include: true, edited: false },
-      tie: false,
-      tie_winner: false,
       aggregate: null,
     },
     triage: TRIAGE,
@@ -111,10 +111,9 @@ describe("DecisionItem: a withheld config row", () => {
     const path = "/etc/app/my conf";
     const cfg = config(path, { outcome: "withheld", why: "Conflict", text: CONFLICT });
     cfg.entry.disposition = { kind: "locked", reason: { kind: "inspectah_own_repo" } };
-    cfg.entry.attention_reason = "held by the base image";
     renderRow(cfg);
     const row = screen.getByTestId(`decision-item-configs:${path}`);
-    expect(describedBy(row)).toEqual(["held by the base image", CONFLICT]);
+    expect(describedBy(row)).toEqual(["inspectah's own repo", CONFLICT]);
   });
 
   it("shows markup characters in the reason literally", () => {

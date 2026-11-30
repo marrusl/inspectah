@@ -1627,7 +1627,7 @@ fn a_carriable_override_ships_the_file_on_both_paths() {
         inspectah_web::adapter::build_web_view(&session)
             .machine_state
             .iter()
-            .any(|r| r.path == IQN && r.include)
+            .any(|r| r.path == IQN && r.disposition.as_ref().is_some_and(|d| d.is_included()))
     );
 
     let staged = |tree: &tempfile::TempDir| {

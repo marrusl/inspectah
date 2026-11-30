@@ -4,6 +4,8 @@
  * U5 (no flag under a filter), U6, U7, U9, U23 (filter rows), U33 and
  * U35 (a) filter counts.
  */
+import { isIncluded } from "../../api/disposition";
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -121,7 +123,7 @@ function flags(): string[] {
 function withoutFollowUp(): UnitFields {
   const fields = loadUnitFields("kitchen-sink");
   for (const row of fields.unit_states) delete row.declined;
-  fields.unit_states.find((r) => r.unit === "cups.service")!.include = false;
+  fields.unit_states.find((r) => r.unit === "cups.service")!.disposition = { kind: "decided", include: false, edited: false };
   fields.manual_links = [];
   fields.undetermined_installs = [];
   fields.mount_findings = [];
@@ -133,7 +135,7 @@ function cupsExcluded(): UnitFields {
   const fields = loadUnitFields("kitchen-sink");
   const cups = fields.unit_states.find((r) => r.unit === "cups.service")!;
   delete cups.declined;
-  cups.include = false;
+  cups.disposition = { kind: "decided", include: false, edited: false };
   return fields;
 }
 
@@ -329,11 +331,11 @@ describe("U35 (a): filter counts over true duplicates", () => {
     // The second dup-state-demo.service record excluded, the first still carried.
     const split = loadUnitFields("planted");
     const twins = split.unit_states.filter((u) => u.unit === "dup-state-demo.service");
-    expect(twins.map((u) => [u.include, u.declined])).toEqual([
+    expect(twins.map((u) => [isIncluded(u.disposition), u.declined])).toEqual([
       [true, undefined],
       [true, undefined],
     ]);
-    twins[1].include = false;
+    twins[1].disposition = { kind: "decided", include: false, edited: false };
     expect(countsOf(split)).toEqual([base[0], base[1], base[2] - 1, base[3] + 1]);
 
     renderUnits(split);
@@ -353,7 +355,7 @@ describe("U35 (a): filter counts over true duplicates", () => {
 
 describe("U23: the filter's empty states (§ 6.9 rows 1 and 4)", () => {
   it("stock10 with the target excluded: All 1, Excluded 1 and string 12", () => {
-    renderUnits(stock10WithTarget({ include: false }));
+    renderUnits(stock10WithTarget({ ...decidedRow(false) }));
     expect(barTexts()).toEqual(["All 1", "Needs follow-up 0", "Carried 0", "Excluded 1"]);
     expect(screen.getByText(STRING_12)).toBeInTheDocument();
     expect(screen.queryByText(HINT)).not.toBeInTheDocument();
@@ -367,7 +369,7 @@ describe("U23: the filter's empty states (§ 6.9 rows 1 and 4)", () => {
   });
 
   it("a value left with no row shows string 14 and Show all, and string 12 still shows", async () => {
-    const { rerender } = renderUnits(stock10WithTarget({ include: false }));
+    const { rerender } = renderUnits(stock10WithTarget({ ...decidedRow(false) }));
     await select("Excluded");
     expect(screen.getByTestId("default-target")).toBeInTheDocument();
     expect(screen.queryByText(STRING_14)).not.toBeInTheDocument();
@@ -387,7 +389,7 @@ describe("U23: the filter's empty states (§ 6.9 rows 1 and 4)", () => {
   });
 
   it("Show all hands its focus to the bar's All button (§ 6.13)", async () => {
-    const { rerender } = renderUnits(stock10WithTarget({ include: false }));
+    const { rerender } = renderUnits(stock10WithTarget({ ...decidedRow(false) }));
     await select("Excluded");
     rerender(section(stock10WithTarget(plantedDeclinedTarget())));
     await userEvent.click(screen.getByRole("button", { name: "Show all" }));
@@ -396,7 +398,7 @@ describe("U23: the filter's empty states (§ 6.9 rows 1 and 4)", () => {
   });
 
   it("Show all leaves focus where it is when it did not have it", async () => {
-    const { rerender } = renderUnits(stock10WithTarget({ include: false }));
+    const { rerender } = renderUnits(stock10WithTarget({ ...decidedRow(false) }));
     await select("Excluded");
     rerender(section(stock10WithTarget(plantedDeclinedTarget())));
     const followUp = filterButton("Needs follow-up");
@@ -445,7 +447,7 @@ describe("U33: the live region", () => {
   });
 
   it("counts an orphan drop-in that is the only row of its group", async () => {
-    const fields = stock10WithTarget({ include: false });
+    const fields = stock10WithTarget({ ...decidedRow(false) });
     fields.unit_dropins = loadUnitFields("kitchen-sink").unit_dropins.filter(
       (d) => d.unit === "sshd.service",
     );
@@ -507,14 +509,14 @@ describe("U33: the live region", () => {
 
   it("states two excluded rows, plural", async () => {
     const fields = cupsExcluded();
-    fields.unit_states.find((r) => r.unit === "bluetooth.service")!.include = false;
+    fields.unit_states.find((r) => r.unit === "bluetooth.service")!.disposition = { kind: "decided", include: false, edited: false };
     renderUnits(fields);
     await select("Excluded");
     expect(liveRegion()!.textContent).toBe("Showing 2 excluded rows.");
   });
 
   it("states one excluded row and all 1 row, singular", async () => {
-    renderUnits(stock10WithTarget({ include: false }));
+    renderUnits(stock10WithTarget({ ...decidedRow(false) }));
     await select("Excluded");
     expect(liveRegion()!.textContent).toBe("Showing 1 excluded row.");
     await select("All");
@@ -529,7 +531,7 @@ describe("U33: the live region", () => {
 
   it("states one carried row, singular", async () => {
     const fields = loadUnitFields("stock9");
-    fields.unit_states[0].include = false;
+    fields.unit_states[0].disposition = { kind: "decided", include: false, edited: false };
     renderUnits(fields);
     await select("Carried");
     expect(liveRegion()!.textContent).toBe("Showing 1 carried row.");

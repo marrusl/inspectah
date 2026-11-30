@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 // Rendered with a real pending guard, as its owner supplies one in the app.
@@ -36,8 +37,7 @@ function makeTuned(
     active_profile: "throughput-performance",
     custom_profiles: [],
     triage: makeTunedTriage(),
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     ...overrides,
   };
 }

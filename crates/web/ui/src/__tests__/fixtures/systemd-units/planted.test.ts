@@ -7,11 +7,12 @@
  */
 import { describe, it, expect } from "vitest";
 import { loadPlantedAfterInclude, loadUnitFields } from "./load";
+import { isIncluded } from "../../../api/disposition";
 
 const planted = loadUnitFields("planted");
 const kitchenSink = loadUnitFields("kitchen-sink");
 
-const LOCKED_SLUG = "service-image-mode-incompatible";
+const LOCK_REASON = "incompatible_service";
 const U8_UNIT = "install-dropin-demo.service";
 const U8_DROPIN = "/etc/systemd/system/install-dropin-demo.service.d/install.conf";
 const SHARED_UNIT = "data-demo.mount";
@@ -32,18 +33,21 @@ function unitRow(name: string) {
 }
 
 describe("planted.units.json (§ 10.1)", () => {
-  it("has a locked row with the image-mode-incompatible slug", () => {
-    const row = planted.unit_states.find((r) => r.attention_reason === LOCKED_SLUG);
+  it("has a row locked as an incompatible service", () => {
+    const row = planted.unit_states.find((r) => r.disposition.kind === "locked");
     expect(row).toBeDefined();
-    expect(row!.locked).toBe(true);
-    expect(row!.include).toBe(false);
+    expect(row!.disposition).toEqual({ kind: "locked", reason: { kind: LOCK_REASON } });
+    expect(row!.level).toBe("locked");
   });
 
   it("has an excluded runtime updater", () => {
     const row = unitRow("dnf-automatic.timer");
-    expect(row.include).toBe(false);
-    expect(row.locked).toBe(false);
-    expect(row.attention_reason).toMatch(/^This unit updates packages in place/);
+    expect(row.disposition).toEqual({
+      kind: "decided",
+      include: false,
+      reason: { kind: "runtime_updater" },
+      edited: false,
+    });
   });
 
   it("has a path unit row", () => {
@@ -65,7 +69,7 @@ describe("planted.units.json (§ 10.1)", () => {
   it("has a withheld drop-in", () => {
     const dropin = planted.unit_dropins.find((d) => d.withheld !== undefined);
     expect(dropin).toBeDefined();
-    expect(dropin!.include).toBe(true);
+    expect(isIncluded(dropin!.disposition)).toBe(true);
     expect(dropin!.withheld!.outcome).toBe("withheld");
   });
 
@@ -119,13 +123,13 @@ describe("planted.units.json (§ 10.1)", () => {
     expect(before.declined?.text).toContain(U8_DROPIN);
     const dropin = planted.unit_dropins.filter((d) => d.path === U8_DROPIN);
     expect(dropin).toHaveLength(1);
-    expect(dropin[0].include).toBe(false);
+    expect(isIncluded(dropin[0].disposition)).toBe(false);
 
     const after = loadPlantedAfterInclude();
     const afterRow = after.unit_states.filter((r) => r.unit === U8_UNIT);
     expect(afterRow).toHaveLength(1);
     expect(afterRow[0].declined).toBeUndefined();
-    expect(after.unit_dropins.filter((d) => d.path === U8_DROPIN)[0].include).toBe(true);
+    expect(isIncluded(after.unit_dropins.filter((d) => d.path === U8_DROPIN)[0].disposition)).toBe(true);
     // Nothing else differs between the two views.
     const strip = (fields: typeof planted) => ({
       ...fields,
@@ -166,7 +170,7 @@ describe("planted.units.json (§ 10.1)", () => {
     const rows = unitRows(DUP_STATE);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toEqual(rows[1]);
-    expect(rows[0].include).toBe(true);
+    expect(isIncluded(rows[0].disposition)).toBe(true);
     expect(rows[0].declined).toBeUndefined();
     const dropins = planted.unit_dropins.filter((d) => d.path === DUP_STATE_DROPIN);
     expect(dropins).toHaveLength(2);

@@ -4,6 +4,7 @@
  * filter bar unless a test selects a value. U3, U4, U5 (All), U10, U21,
  * U23 (rows), U31 (heading), U35 (a) to (c).
  */
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -193,7 +194,7 @@ describe("ServiceSection default target group (U10)", () => {
 
   it("shows the explanation on an excluded target", () => {
     const stock10 = loadUnitFields("stock10");
-    renderUnits({ ...stock10, default_target: { ...stock10.default_target!, include: false } });
+    renderUnits({ ...stock10, default_target: { ...stock10.default_target!, ...decidedRow(false) } });
     expect(within(targetRow()).getByText(STRING_11)).toBeInTheDocument();
     expect(targetRow().querySelector(".inspectah-unit-kind")).toBeNull();
   });

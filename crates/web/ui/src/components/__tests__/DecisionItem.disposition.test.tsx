@@ -22,6 +22,8 @@ const ADVISORY_PATH = "/etc/init.d/legacy-app";
 
 function config(disposition: Disposition, path = ADVISORY_PATH): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path,
       kind: "unowned",
@@ -31,8 +33,6 @@ function config(disposition: Disposition, path = ADVISORY_PATH): RefinedConfig {
       package: null,
       diff_against_rpm: null,
       disposition,
-      tie: false,
-      tie_winner: false,
       aggregate: null,
     },
     triage: TRIAGE,
@@ -41,6 +41,8 @@ function config(disposition: Disposition, path = ADVISORY_PATH): RefinedConfig {
 
 function pkg(disposition: Disposition): RefinedPackage {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       name: "httpd",
       epoch: "0",

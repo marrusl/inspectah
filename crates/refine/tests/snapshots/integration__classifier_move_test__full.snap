@@ -778,7 +778,11 @@ expression: rows(&full_fixture())
           }
         ]
       },
-      "include": true
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      }
     }
   ]
 }

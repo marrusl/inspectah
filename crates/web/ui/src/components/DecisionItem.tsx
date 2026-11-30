@@ -12,7 +12,7 @@ import type {
   TriageTag,
   TriageReason,
 } from "../api/types";
-import { advisoryOf, isIncluded, isToggleable } from "../api/disposition";
+import { advisoryOf, isIncluded, isToggleable, lockLabelOf } from "../api/disposition";
 import { catalogLabel, isCatalogKey } from "../catalog/catalog";
 import { isRowToggleKey } from "../hooks/useRowNavigation";
 import {
@@ -75,10 +75,7 @@ function isLocked(item: DecisionItemKind): boolean {
 }
 
 function lockedReason(item: DecisionItemKind): string | null {
-  if (item.type === "config" && item.data.entry.attention_reason) {
-    return item.data.entry.attention_reason;
-  }
-  return null;
+  return lockLabelOf(disposition(item));
 }
 
 /** User-visible label for auto-excluded (unlocked, include=false) items.

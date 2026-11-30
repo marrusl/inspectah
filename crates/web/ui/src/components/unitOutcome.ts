@@ -17,11 +17,10 @@ import type {
   TriageTag,
   UndeterminedInstallView,
 } from "../api/types";
-import { catalogSentence } from "../catalog/catalog";
+import { advisorySentences, isIncluded, isLocked, lockLabelOf } from "../api/disposition";
 import {
   attentionLabelColor,
   formatTriageReason,
-  lockedReasonLabel,
   triageBucketToAttention,
 } from "./attentionUtils";
 
@@ -174,7 +173,7 @@ export function outcomeOf(record: UnitRecord): Outcome | null {
     case "unit_state":
     case "default_target":
       if (record.data.declined) return "needs_follow_up";
-      return record.data.include ? "carried" : "excluded";
+      return isIncluded(record.data.disposition) ? "carried" : "excluded";
     case "dropin":
       return null;
     case "manual_link":
@@ -493,7 +492,7 @@ export interface UnitRowPresentation {
   triageBadge: RowLabel | null;
   /** The outcome label, on a declined row (§ 6.6 item 2). */
   outcome: RowLabel | null;
-  /** `attention_reason` under the row: never on a declined or locked row (§ 6.6 item 4). */
+  /** The row's advisories' sentences under it: never on a declined or locked row (§ 6.6 item 4). */
   attentionNote: string | null;
   /** The word in parentheses: the package, else the fragment word (§ 6.6 item 9). */
   packageWord: string;
@@ -512,25 +511,25 @@ export function unitRowKeySet(keyed: KeyedFields): ReadonlySet<RowKey> {
   return new Set(keyed.unitStates.map((k) => k.rowKey));
 }
 
-/** A unit row's checkbox name (§ 9.3): a locked row's slug shows its words. */
+/** A unit row's checkbox name (§ 9.3): a locked row's reason shows its catalog words. */
 function unitToggleLabel(row: ServiceDecisionDto): string {
-  if (!row.locked) return `Toggle ${row.unit}`;
-  const reason = row.attention_reason ? lockedReasonLabel(row.attention_reason) : "cannot toggle";
-  return `${row.unit} (locked: ${reason})`;
+  const reason = lockLabelOf(row.disposition);
+  return reason === null ? `Toggle ${row.unit}` : `${row.unit} (locked: ${reason})`;
 }
 
 /** What a unit row shows (§ 6.6 items 2 to 5, 7, 9 and 10, § 9.3). */
 export function unitRowPresentation(row: ServiceDecisionDto, context: UnitRowContext): UnitRowPresentation {
-  const locked = row.locked === true;
+  const locked = isLocked(row.disposition);
+  const notes = advisorySentences(row.advisories);
   return {
     locked,
     toggleable: !locked,
     toggleLabel: unitToggleLabel(row),
-    lockedLabel: locked ? lockedReasonLabel(row.attention_reason) : null,
+    lockedLabel: lockLabelOf(row.disposition),
     triageBadge:
       locked || row.triage.primary_reason === NON_DEFAULT_STATE_REASON ? null : triageBadge(row.triage),
     outcome: row.declined ? outcomeLabel(row.declined) : null,
-    attentionNote: locked || row.declined ? null : (row.attention_reason ?? null),
+    attentionNote: locked || row.declined || notes.length === 0 ? null : notes.join(" "),
     packageWord: row.owning_package ?? row.fragment,
     kindChip: context.groupId === "other_units" ? row.kind : null,
     alsoMembers: (row.also ?? []).map((m) => {
@@ -570,7 +569,7 @@ export interface DropInRowPresentation {
   shadowRationale: string | null;
 }
 
-/** A locked drop-in with no reason. */
+/** A drop-in locked by its parent unit, with no lock of its own. */
 const LOCKED_DROPIN_NO_REASON = "LOCKED";
 
 /**
@@ -582,23 +581,25 @@ export function dropinRowPresentation(
   dropin: DropInDecisionDto,
   parent: ServiceDecisionDto | null,
 ): DropInRowPresentation {
-  const parentExcluded = parent !== null && !parent.include;
-  const locked = dropin.locked === true || parent?.locked === true;
+  const parentExcluded = parent !== null && !isIncluded(parent.disposition);
+  const locked = isLocked(dropin.disposition) || (parent !== null && isLocked(parent.disposition));
+  const ownLock = lockLabelOf(dropin.disposition);
   const fullShadow = dropin.shadow_type === "full_shadow";
+  const shadowAdvisory = dropin.advisories.find((a) => a.key === "full_shadow");
   return {
     parentExcluded,
     locked,
     dimmed: parentExcluded || locked,
     toggleable: !parentExcluded && !locked,
     toggleLabel: locked
-      ? `${dropin.path} (locked: ${dropin.attention_reason ?? "cannot toggle"})`
+      ? `${dropin.path} (locked: ${ownLock ?? "cannot toggle"})`
       : `Toggle ${dropin.path}`,
-    lockedLabel: locked ? (dropin.attention_reason ?? LOCKED_DROPIN_NO_REASON) : null,
+    lockedLabel: locked ? (ownLock ?? LOCKED_DROPIN_NO_REASON) : null,
     unitExcluded: parentExcluded && !locked,
     triageBadge: parentExcluded || locked ? null : triageBadge(dropin.triage),
     installDropIn: parent?.install_drop_ins?.includes(dropin.path) ?? false,
     fullShadow,
-    shadowRationale: fullShadow ? catalogSentence({ key: "full_shadow" }) : null,
+    shadowRationale: shadowAdvisory ? advisorySentences([shadowAdvisory])[0] : null,
   };
 }
 
@@ -615,10 +616,11 @@ export interface DefaultTargetPresentation {
 
 /** What the default target's row shows (§ 6.5): no kind chip, the group title says what it is. */
 export function defaultTargetPresentation(target: DefaultTargetView): DefaultTargetPresentation {
+  const locked = isLocked(target.disposition);
   return {
-    locked: target.locked,
-    toggleable: !target.locked,
-    toggleLabel: target.locked ? `${target.target} (locked)` : `Toggle ${target.target}`,
+    locked,
+    toggleable: !locked,
+    toggleLabel: locked ? `${target.target} (locked)` : `Toggle ${target.target}`,
     outcome: target.declined ? outcomeLabel(target.declined) : null,
   };
 }
@@ -705,7 +707,7 @@ function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[]
     row.default_state,
     row.instance_of,
     row.declined?.text,
-    row.attention_reason,
+    ...advisorySentences(row.advisories),
   ];
 }
 

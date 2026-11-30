@@ -28,6 +28,8 @@ const ADVISORY: Disposition = {
 
 function makeConfig(path: string, disposition: Disposition): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path,
       kind: "unowned",
@@ -37,8 +39,6 @@ function makeConfig(path: string, disposition: Disposition): RefinedConfig {
       package: null,
       diff_against_rpm: null,
       disposition,
-      tie: false,
-      tie_winner: false,
       aggregate: null,
     },
     triage: TRIAGE,

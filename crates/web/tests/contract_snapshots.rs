@@ -491,11 +491,14 @@ fn a_locked_excluded_config_pointer_row_decides_as_config() {
         serde_json::to_value(&decision.item_id).unwrap(),
         serde_json::json!({"kind": "Config", "key": {"path": MODPROBE}})
     );
-    assert!(!decision.include);
     assert!(
-        decision.locked,
+        decision.disposition.is_locked(),
         "an op on a locked Config target is refused, so the row must not \
          report an enabled control"
+    );
+    assert_eq!(
+        decision.level,
+        inspectah_core::types::machine_state::OverrideLevel::Locked
     );
 }
 

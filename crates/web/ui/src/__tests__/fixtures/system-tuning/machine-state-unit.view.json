@@ -2,6 +2,7 @@
   "baseline_summary": null,
   "config_files": [
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "category": "other",
@@ -18,6 +19,7 @@
         "rpm_va_flags": null,
         "variant_selection": "Only"
       },
+      "level": "plain",
       "ownership": {
         "host": {
           "group": {
@@ -52,7 +54,6 @@
   "machine_state": [
     {
       "content_captured": false,
-      "include": false,
       "member": "private_key_file",
       "mode": "0644",
       "notice": {
@@ -88,6 +89,7 @@
   "package_groups": [],
   "packages": [
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "arch": "x86_64",
@@ -110,6 +112,7 @@
         "state": "added",
         "version": "5.2.26"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "package_no_repo_source",
         "triage": {
@@ -172,6 +175,7 @@
   "unit_dropins": [],
   "unit_states": [
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "declined": {
@@ -180,11 +184,15 @@
         "text": "tls-proxy@web.service (its configuration /etc/pki/tls/private/web.key is not in the export)"
       },
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "fragment": "local",
-      "include": true,
       "instance_of": "tls-proxy@.service",
       "kind": "service",
-      "locked": false,
+      "level": "plain",
       "required_config": [
         "/etc/pki/tls/private/web.key"
       ],

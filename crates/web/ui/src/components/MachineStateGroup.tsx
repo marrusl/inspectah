@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -84,11 +85,19 @@ function replacementLine(row: MachineStateRowDto): string {
 }
 
 /**
+ * Whether the row is in the image: a row that holds content and whose
+ * disposition includes it. A withheld row has no disposition.
+ */
+export function rowIncluded(row: MachineStateRowDto): boolean {
+  return row.disposition !== undefined && isIncluded(row.disposition);
+}
+
+/**
  * The row's notice line. An included row owes nothing, so its line is
  * the consequence of the override instead.
  */
 export function noticeLine(row: MachineStateRowDto): string {
-  if (row.include) {
+  if (rowIncluded(row)) {
     return row.override === "warn"
       ? "In the image: every machine built from it shares this identity"
       : "In the image, copied from this host";
@@ -139,7 +148,7 @@ export function machineStateToggleText(
   if (stepCount > 0) {
     parts.push(plural(stepCount, "provisioning step", "provisioning steps"));
   }
-  const included = rows.filter((r) => r.include).length;
+  const included = rows.filter((r) => rowIncluded(r)).length;
   if (included > 0) parts.push(`${included} included by you`);
   return parts.join(" · ");
 }
@@ -316,10 +325,10 @@ export function MachineStateGroup({
     for (const row of rows) {
       const key = machineStateItemId(row.path);
       const asked = requested.current.get(key);
-      if (asked === undefined || asked !== row.include) continue;
+      if (asked === undefined || asked !== rowIncluded(row)) continue;
       requested.current.delete(key);
       setAnnouncement(
-        row.include
+        rowIncluded(row)
           ? `${row.path} included in the image`
           : `${row.path} left out of the image`,
       );
@@ -347,7 +356,7 @@ export function MachineStateGroup({
   };
 
   const handleAction = (row: MachineStateRowDto) => {
-    if (row.include) {
+    if (rowIncluded(row)) {
       send(row, false);
     } else if (row.override === "warn") {
       setConfirmRow(row);
@@ -501,7 +510,7 @@ function MachineStateRow({
   const meta = metadataLine(row);
   const canChange = row.override !== "never" && row.item_id !== undefined;
   // `warn` opens the dialog first, which the ellipsis says.
-  const [verb, ellipsis] = row.include
+  const [verb, ellipsis] = rowIncluded(row)
     ? ["Exclude", ""]
     : row.override === "warn"
       ? ["Include", "…"]
@@ -532,7 +541,7 @@ function MachineStateRow({
           <span className="inspectah-machine-state__outcome">Not carried</span>
         ) : (
           <>
-            {row.include && (
+            {rowIncluded(row) && (
               <Label color="green" isCompact>
                 Included by you
               </Label>

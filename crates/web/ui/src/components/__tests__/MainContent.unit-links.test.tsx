@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MainContent } from "../MainContent";
@@ -52,8 +53,7 @@ describe("MainContent: units section links, records and default target", () => {
           ],
           default_target: {
             target: "graphical.target",
-            include: true,
-            locked: false,
+            ...decidedRow(true),
             declined: null,
           },
         })}

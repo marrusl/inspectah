@@ -12,15 +12,19 @@
   "declined_generated": [],
   "default_target": {
     "declined": null,
-    "include": true,
-    "locked": false,
-    "target": "multi-user.target"
+    "target": "multi-user.target",
+    "disposition": {
+      "kind": "decided",
+      "include": true,
+      "edited": false
+    },
+    "level": "plain",
+    "advisories": []
   },
   "flatpaks": [],
   "generated_timers": [],
   "generation": 0,
   "has_unmanaged_scan": false,
-  "language_packages": [],
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],

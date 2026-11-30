@@ -3,6 +3,7 @@
  * (§ 6.3 item 3, § 6.4, § 6.9, § 6.11 the reveal's tests, § 6.12, § 7
  * strings 19 to 22). U7, U24 matching, U25 search text and U35 (b).
  */
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect } from "vitest";
 import type {
   DropInDecisionDto,
@@ -234,7 +235,7 @@ describe("U24: section search matching (§ 6.12)", () => {
       default_state: "fielddefault",
       instance_of: "fieldtemplate@.service",
       declined: { renders: "fixme", reason: "R", text: "fielddeclined" },
-      attention_reason: "fieldattention",
+      advisories: [{ key: "instance_config_unchecked", path: "/etc/fieldattention" }],
     };
     const keyed = keyFields({ ...kitchenSink, unit_states: [row] });
     const branch = groupUnits(keyed).find((g) => g.id === "other_units")!.branches[0];
@@ -248,7 +249,7 @@ describe("U24: section search matching (§ 6.12)", () => {
       "fielddefault",
       "fieldtemplate@.service",
       "fielddeclined",
-      "fieldattention",
+      "/etc/fieldattention",
       ksKeyed.dropins[0].record.data.path,
     ]) {
       expect(text).toContain(word);
@@ -1019,7 +1020,7 @@ describe("the filter bar and the live region's count (§ 6.4)", () => {
 
   it("counts an orphan drop-in that is the only row of its group", () => {
     const fields = loadUnitFields("stock10");
-    fields.default_target = { ...fields.default_target!, include: false };
+    fields.default_target = { ...fields.default_target!, ...decidedRow(false) };
     fields.unit_dropins = kitchenSink.unit_dropins.filter((d) => d.unit === "sshd.service");
     const shown = showGroups(groupUnits(keyFields(fields)), state());
     expect(shown.map((g) => g.id)).toEqual(["default_target", "services"]);

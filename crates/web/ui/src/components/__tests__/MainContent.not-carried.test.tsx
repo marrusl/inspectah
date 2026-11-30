@@ -44,6 +44,8 @@ const PYTHON3_FIREWALL: NotCarriedRow = {
 
 function packageFor(row: NotCarriedRow, include: boolean): RefinedPackage {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       name: row.item_id.key.name,
       epoch: "0",

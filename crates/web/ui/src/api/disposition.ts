@@ -7,7 +7,8 @@
 // no such key, and `?? true` read the absence as a decision the user had
 // made.
 
-import type { Disposition, ReportAdvisory } from "./types";
+import type { CarryAdvisory, Disposition, DispositionReason, ReportAdvisory } from "./types";
+import { catalogLabel, catalogSentence } from "../catalog/catalog";
 
 /** True when this finding is baked into the exported image. */
 export function isIncluded(disposition: Disposition): boolean {
@@ -26,4 +27,25 @@ export function isToggleable(disposition: Disposition): boolean {
 /** The report advisory an informational row carries, if any. */
 export function advisoryOf(disposition: Disposition): ReportAdvisory | null {
   return disposition.kind === "informational" ? (disposition.advisory ?? null) : null;
+}
+
+/** True when the row is locked: on the host, never shipped, no decision. */
+export function isLocked(disposition: Disposition): boolean {
+  return disposition.kind === "locked";
+}
+
+/** The reason a locked row carries, or `null` on any other row. */
+export function lockReasonOf(disposition: Disposition): DispositionReason | null {
+  return disposition.kind === "locked" ? disposition.reason : null;
+}
+
+/** A locked row's reason as words, from the catalog; `null` when not locked. */
+export function lockLabelOf(disposition: Disposition): string | null {
+  const reason = lockReasonOf(disposition);
+  return reason === null ? null : catalogLabel(reason.kind, "reason");
+}
+
+/** Each carry advisory's sentence from the catalog, in the order sent. */
+export function advisorySentences(advisories: readonly CarryAdvisory[]): string[] {
+  return advisories.map((advisory) => catalogSentence(advisory));
 }

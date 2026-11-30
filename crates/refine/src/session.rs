@@ -7099,7 +7099,7 @@ mod tests {
             dec_before
                 .unit_states
                 .iter()
-                .any(|s| s.unit.as_str() == "httpd.service" && !s.include),
+                .any(|s| s.unit.as_str() == "httpd.service" && !s.disposition.is_included()),
             "httpd.service should start excluded"
         );
 
@@ -7120,7 +7120,7 @@ mod tests {
             dec_after
                 .unit_states
                 .iter()
-                .any(|s| s.unit.as_str() == "httpd.service" && s.include),
+                .any(|s| s.unit.as_str() == "httpd.service" && s.disposition.is_included()),
             "httpd.service should now be included"
         );
 

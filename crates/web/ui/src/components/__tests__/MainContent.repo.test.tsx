@@ -69,6 +69,8 @@ function makeMemberPackage(
   include: boolean,
 ): RefinedPackage {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       name,
       epoch: "0",
@@ -127,8 +129,7 @@ function makeFakeApi(initialView: ViewResponse) {
       for (const pkg of view.packages) {
         if (
           pkg.entry.source_repo === repo.section_id &&
-          pkg.entry.disposition.kind === "decided" &&
-          !pkg.entry.locked
+          pkg.entry.disposition.kind === "decided"
         ) {
           pkg.entry.disposition = { kind: "decided", include, edited: true };
         }

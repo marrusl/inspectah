@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import type {
   ConfigFileEntry,
   DropInDecisionDto,
@@ -72,8 +73,8 @@ export function resolveShadowOwner(
       label: CONTROLLED_IN_SYSTEMD_UNITS,
       state: owner
         ? {
-            text: owner.include ? "Owner included" : "Owner excluded",
-            included: owner.include,
+            text: isIncluded(owner.disposition) ? "Owner included" : "Owner excluded",
+            included: isIncluded(owner.disposition),
           }
         : null,
       explanation:

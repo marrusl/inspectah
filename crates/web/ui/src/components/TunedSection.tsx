@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useCallback } from "react";
 import { Label } from "@patternfly/react-core";
 import type {
@@ -115,7 +116,7 @@ export function TunedSection({
               if (e.target !== e.currentTarget) return;
               if (e.key === " " || e.key === "x") {
                 e.preventDefault();
-                handleToggle(t.active_profile, t.include);
+                handleToggle(t.active_profile, isIncluded(t.disposition));
               }
             }}
           >
@@ -125,8 +126,8 @@ export function TunedSection({
                   type="checkbox"
                   role="checkbox"
                   id={`switch-tuned-${t.active_profile}`}
-                  checked={t.include}
-                  onChange={() => handleToggle(t.active_profile, t.include)}
+                  checked={isIncluded(t.disposition)}
+                  onChange={() => handleToggle(t.active_profile, isIncluded(t.disposition))}
                   disabled={isPending}
                   aria-label={`Toggle ${t.active_profile}`}
                   style={{ minWidth: 20, minHeight: 20 }}

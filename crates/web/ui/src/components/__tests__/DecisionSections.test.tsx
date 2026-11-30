@@ -138,6 +138,8 @@ function makePkg(
   attention: AttentionTag[] = [],
 ): RefinedPackage {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       name: "httpd",
       epoch: "0",
@@ -160,6 +162,8 @@ function makeConfig(
   attention: AttentionTag[] = [],
 ): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path: "/etc/httpd/conf/httpd.conf",
       kind: "rpm_owned_modified",
@@ -169,8 +173,6 @@ function makeConfig(
       package: "httpd",
       diff_against_rpm: null,
       disposition: { kind: "decided", include: true, edited: false },
-      tie: false,
-      tie_winner: false,
       aggregate: null,
       ...overrides,
     },

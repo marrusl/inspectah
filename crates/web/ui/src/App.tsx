@@ -388,7 +388,7 @@ function SingleHostApp({
           op: "SetInclude",
           target: {
             item_id: { kind: "LanguageEnv", key: { ecosystem, path } },
-            include: !env.include,
+            include: !isIncluded(env.disposition),
           },
         });
       }
@@ -406,7 +406,7 @@ function SingleHostApp({
           op: "SetInclude",
           target: {
             item_id: { kind: "UnmanagedFile", key: { path: filePath } },
-            include: !item.include,
+            include: !isIncluded(item.disposition),
           },
         });
       }
@@ -437,7 +437,7 @@ function SingleHostApp({
   const handleUnmanagedIncludeNone = useCallback(() => {
     const allItems = view.data?.unmanaged_files?.flatMap((g) => g.items) ?? [];
     for (const item of allItems) {
-      if (item.include) {
+      if (isIncluded(item.disposition)) {
         mutation.mutate({
           op: "SetInclude",
           target: {

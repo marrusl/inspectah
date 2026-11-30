@@ -59,7 +59,7 @@ const PLANTED_UNITS = path.join(HERE, "..", "src", "__tests__", "fixtures", "sys
 const PLANTED = JSON.parse(fs.readFileSync(PLANTED_UNITS, "utf-8")) as UnitFields;
 const PLANTED_MOUNT_FINDING = PLANTED.mount_findings[0];
 /** The planted fixture's locked unit row, `packagekit.service`. */
-const PLANTED_LOCKED_UNIT = PLANTED.unit_states.find((u) => u.locked)!;
+const PLANTED_LOCKED_UNIT = PLANTED.unit_states.find((u) => u.disposition.kind === "locked")!;
 
 /** Axe over the given parts of the page; fails on any critical or serious violation. */
 async function expectNoBlockingViolations(
@@ -398,7 +398,7 @@ test.describe("Systemd units section", () => {
     const view = JSON.parse(fs.readFileSync(VIEW_BODIES["kitchen-sink"], "utf-8"));
     view.unit_states.push(PLANTED_LOCKED_UNIT);
     const httpd = view.unit_states.find((u: { unit: string }) => u.unit === "httpd.service");
-    httpd.include = false;
+    httpd.disposition = { kind: "decided", include: false, edited: false };
     const dropin = view.unit_dropins.find((d: { unit: string }) => d.unit === "httpd.service");
     // Registered last, so it answers before the preset route.
     await page.route("**/api/view", (route) =>
@@ -409,7 +409,7 @@ test.describe("Systemd units section", () => {
 
     const locked = page.getByTestId(`service-item-${PLANTED_LOCKED_UNIT.unit}`);
     const underExcluded = page.getByTestId(`dropin-item-${dropin.path}`);
-    await expect(locked.getByText("Incompatible with image mode")).toBeVisible();
+    await expect(locked.getByText("Incompatible service")).toBeVisible();
     await expect(underExcluded.getByText("Unit excluded")).toBeVisible();
     // The name colour of a row that is not dimmed, and the subtle text token's.
     const colours = await page.evaluate((selector) => {

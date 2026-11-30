@@ -3,6 +3,7 @@
  * (§ 6.1 to § 6.4, § 6.6 items 2, 11, 12, § 6.8, § 7). U1, U2, and U3,
  * U4, U5, U20, U21 before anything renders them.
  */
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect } from "vitest";
 import type { DeclinedView, LinkRelation, ManualLinkCause, ServiceDecisionDto } from "../../api/types";
 import {
@@ -45,13 +46,13 @@ const heads = (g: UnitGroupModel) => g.branches.map((b) => b.head.record.data.un
 describe("U1: a row's outcome (§ 6.1)", () => {
   const target = kitchenSink.default_target!;
   it.each<[string, UnitRecord, Outcome | null]>([
-    ["declined, excluded unit row", { kind: "unit_state", data: unitRow({ declined: DECLINED, include: false }) }, "needs_follow_up"],
+    ["declined, excluded unit row", { kind: "unit_state", data: unitRow({ declined: DECLINED, ...decidedRow(false) }) }, "needs_follow_up"],
     ["declined, included unit row", { kind: "unit_state", data: unitRow({ declined: DECLINED }) }, "needs_follow_up"],
-    ["excluded unit row", { kind: "unit_state", data: unitRow({ include: false }) }, "excluded"],
+    ["excluded unit row", { kind: "unit_state", data: unitRow({ ...decidedRow(false) }) }, "excluded"],
     ["carried unit row", { kind: "unit_state", data: unitRow({}) }, "carried"],
-    ["locked, excluded unit row", { kind: "unit_state", data: unitRow({ include: false, locked: true }) }, "excluded"],
-    ["declined, excluded target", { kind: "default_target", data: { ...target, declined: DECLINED, include: false } }, "needs_follow_up"],
-    ["excluded target", { kind: "default_target", data: { ...target, include: false } }, "excluded"],
+    ["locked, excluded unit row", { kind: "unit_state", data: unitRow({ ...decidedRow(false), ...lockedRow() }) }, "excluded"],
+    ["declined, excluded target", { kind: "default_target", data: { ...target, declined: DECLINED, ...decidedRow(false) } }, "needs_follow_up"],
+    ["excluded target", { kind: "default_target", data: { ...target, ...decidedRow(false) } }, "excluded"],
     ["carried target", { kind: "default_target", data: target }, "carried"],
     ["mount finding", { kind: "mount_finding", data: planted.mount_findings[0] }, "needs_follow_up"],
     ["manual link", { kind: "manual_link", data: planted.manual_links[0] }, "needs_follow_up"],
@@ -62,7 +63,7 @@ describe("U1: a row's outcome (§ 6.1)", () => {
   });
 
   it("files the planted locked row as excluded", () => {
-    const locked = planted.unit_states.find((r) => r.locked)!;
+    const locked = planted.unit_states.find((r) => r.disposition.kind === "locked")!;
     expect(outcomeOf({ kind: "unit_state", data: locked })).toBe("excluded");
   });
 });

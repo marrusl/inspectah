@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
 use inspectah_core::types::network::IFCFG_DEPRECATION_NOTE;
 use inspectah_core::types::nonrpm::FileType;
@@ -18,8 +19,9 @@ use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
+use inspectah_core::types::units::SystemdDropIn;
 use inspectah_core::types::units::{PresetDefault, UnitState};
-use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory, ShadowType};
 use inspectah_pipeline::render::advisory::config_advisories;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
@@ -34,13 +36,18 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{ItemId, RefinedView};
 
 use crate::sysctl_view::project_sysctl;
+
+/// Every DTO this module builds is a single host's view, whose levels are
+/// read with `fleet` false (convergence spec § 3.2 rule 2).
+const SINGLE_HOST: bool = false;
 use crate::web_types::{
     ConfigFileDto, ContextAdvisory, ContextDecision, ContextItem, ContextSubsection,
-    DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto, GroupInfo, GroupMemberInfo,
-    LanguagePackageDto, LanguagePackageEnvDto, MachineStateRowDto, PackageProvenance,
-    ProvenanceSignalsDto, ProvisioningStepDto, QuadletDecisionDto, ReferenceSection, RepoGroupInfo,
-    ServiceDecisionDto, TunedDecisionDto, UnmanagedFileGroupDto, UnmanagedFileItemDto,
-    VersionChangeEntry, ViewResponse,
+    DefaultTargetDto, DropInDecisionDto, FlatpakDecisionDto, GeneratedTimerDto, GroupInfo,
+    GroupMemberInfo, LanguagePackageDto, LanguagePackageEnvDto, MachineStateRowDto,
+    PackageProvenance, PackageRowDto, ProvenanceSignalsDto, ProvisioningStepDto,
+    QuadletDecisionDto, ReferenceSection, RepoGroupInfo, ServiceDecisionDto, TunedDecisionDto,
+    UnmanagedFileGroupDto, UnmanagedFileItemDto, UserGroupDecisionDto, VersionChangeEntry,
+    ViewResponse,
 };
 
 /// Build a complete [`ViewResponse`] from session state.
@@ -151,9 +158,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             unit_file_path: s.unit_file_path.clone(),
             declined: s.declined.clone(),
             triage: s.triage.clone(),
-            include: s.include,
-            locked: s.locked,
-            attention_reason: s.attention_reason.clone(),
+            disposition: s.disposition.clone(),
+            level: s.disposition.level(SINGLE_HOST),
+            advisories: s.advisories.clone(),
             owning_package: s.owning_package.clone(),
             default_state: s.default_state.map(|d| d.to_string()),
             current_state: s.current_state.to_string(),
@@ -171,9 +178,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             unit: d.entry.unit.clone(),
             path: d.entry.path.clone(),
             triage: d.triage.clone(),
-            include: d.entry.disposition.is_included(),
-            locked: d.entry.disposition.is_locked(),
-            attention_reason: None,
+            disposition: d.entry.disposition.clone(),
+            level: d.entry.disposition.level(SINGLE_HOST),
+            advisories: drop_in_advisories(&d.entry),
             shadow_type: d
                 .entry
                 .shadow_type
@@ -206,8 +213,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 name: q.entry.name.clone(),
                 image: q.entry.image.clone(),
                 triage: q.triage.clone(),
-                include: q.entry.disposition.is_included(),
-                locked: q.entry.disposition.is_locked(),
+                disposition: q.entry.disposition.clone(),
+                level: q.entry.disposition.level(SINGLE_HOST),
+                advisories: Vec::new(),
                 content,
             }
         })
@@ -221,8 +229,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             remote: f.entry.remote.clone(),
             branch: f.entry.branch.clone(),
             triage: f.triage.clone(),
-            include: f.entry.disposition.is_included(),
-            locked: f.entry.disposition.is_locked(),
+            disposition: f.entry.disposition.clone(),
+            level: f.entry.disposition.level(SINGLE_HOST),
+            advisories: Vec::new(),
             lifecycle: "first_boot".to_string(),
         })
         .collect();
@@ -235,8 +244,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
             active_profile: t.active_profile.clone(),
             custom_profiles: t.custom_profiles.clone(),
             triage: t.triage.clone(),
-            include: t.include,
-            locked: false,
+            disposition: t.disposition.clone(),
+            level: t.disposition.level(SINGLE_HOST),
+            advisories: Vec::new(),
         })
         .collect();
 
@@ -471,7 +481,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                             .collect(),
                         confidence: item.confidence.clone(),
                         manifest_basis,
-                        include: item.disposition.is_included(),
+                        disposition: item.disposition.clone(),
+                        level: item.disposition.level(SINGLE_HOST),
+                        advisories: Vec::new(),
                         has_c_extensions: item.has_c_extensions,
                         system_site_packages: item.system_site_packages,
                     }
@@ -500,7 +512,9 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                     path: file.path.clone(),
                     size: file.size,
                     is_var_path: file.under_var,
-                    include: file.disposition.is_included(),
+                    disposition: file.disposition.clone(),
+                    level: file.disposition.level(SINGLE_HOST),
+                    advisories: Vec::new(),
                     provenance: ProvenanceSignalsDto {
                         file_type: file_type_str(&file.file_type),
                         last_modified: file.provenance.last_modified,
@@ -566,7 +580,20 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                         .map(|c| c.withheld.clone())
                 })
                 .flatten();
-            ConfigFileDto { row, withheld }
+            ConfigFileDto {
+                level: row.entry.disposition.level(SINGLE_HOST),
+                advisories: Vec::new(),
+                row,
+                withheld,
+            }
+        })
+        .collect();
+    let packages = packages
+        .into_iter()
+        .map(|row| PackageRowDto {
+            level: row.entry.disposition.level(SINGLE_HOST),
+            advisories: Vec::new(),
+            row,
         })
         .collect();
 
@@ -586,14 +613,28 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
         mount_findings: decisions.mount_findings.clone(),
         manual_links: decisions.manual_links.clone(),
         undetermined_installs: decisions.undetermined_installs.clone(),
-        default_target: decisions.default_target.clone(),
+        default_target: decisions.default_target.as_ref().map(|t| DefaultTargetDto {
+            target: t.target.clone(),
+            disposition: t.disposition.clone(),
+            level: t.disposition.level(SINGLE_HOST),
+            advisories: Vec::new(),
+            declined: t.declined.clone(),
+        }),
         quadlets,
         flatpaks,
         declined_generated: decisions.declined_generated.clone(),
-        generated_timers: generated_timer_dtos(&decisions.generated_timers, &projected),
+        generated_timers: generated_timer_dtos(&decisions.generated_timers),
         sysctl: project_sysctl(&projected),
         tuned,
-        users_groups_decisions: decisions.users_groups.clone(),
+        users_groups_decisions: decisions
+            .users_groups
+            .iter()
+            .map(|row| UserGroupDecisionDto {
+                level: row.disposition.level(SINGLE_HOST),
+                advisories: Vec::new(),
+                row: row.clone(),
+            })
+            .collect(),
         local_user_delivery: decisions.local_user_delivery,
         preserved_hash_in_image: decisions.preserved_hash_in_image,
         package_groups,
@@ -649,17 +690,20 @@ pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> 
     inspectah_pipeline::render::machine_state::class_rows(snap)
         .into_iter()
         .map(|row| {
-            let override_level = if row.content_captured {
-                row.member.override_level()
-            } else {
-                OverrideLevel::Never
-            };
+            // A row that holds content is offered at its disposition's
+            // level; a withheld row has no disposition and is `never`.
+            let override_level = row
+                .disposition
+                .map_or(OverrideLevel::Never, |d| d.level(SINGLE_HOST));
             MachineStateRowDto {
                 path: row.path.to_string(),
                 member: row.member,
                 reason: row.member.reason(),
                 override_level,
-                include: row.included,
+                disposition: row.disposition.cloned(),
+                // No carry advisory applies to a single host's
+                // machine-state row; the fleet's are added with its rows.
+                advisories: row.disposition.map(|_| Vec::new()),
                 content_captured: row.content_captured,
                 mode: row.mode.map(|m| format!("{m:04o}")),
                 size: row.size,
@@ -678,42 +722,37 @@ pub fn machine_state_steps(snap: &InspectionSnapshot) -> Vec<ProvisioningStepDto
         .into_iter()
         .map(|(step, paths)| ProvisioningStepDto {
             step,
-            command: step.command(),
+            command: step.command().to_string(),
             paths: paths.into_iter().map(str::to_string).collect(),
         })
         .collect()
 }
 
 /// Each generated-timer row's decision, with the excluded cron job that
-/// excludes it, when there is one: the same test the session applies
-/// before it refuses to include the row.
-fn generated_timer_dtos(
-    views: &[GeneratedTimerView],
-    projected: &inspectah_core::snapshot::InspectionSnapshot,
-) -> Vec<GeneratedTimerDto> {
-    let sched = projected.scheduled_tasks.as_ref();
+/// excludes a record of its name, read from that record's
+/// `cron_job_excluded` reason: the projection writes it on every record
+/// whose cron job is excluded, the test the session applies before it
+/// refuses to include the row.
+fn generated_timer_dtos(views: &[GeneratedTimerView]) -> Vec<GeneratedTimerDto> {
     views
         .iter()
-        .map(|view| {
-            let cron_job_excluded = sched.and_then(|st| {
-                st.generated_timer_units
-                    .iter()
-                    .filter(|unit| unit.name == view.name)
-                    .find_map(|unit| {
-                        st.cron_jobs
-                            .iter()
-                            .find(|c| !c.disposition.is_included() && unit.generated_from(&c.path))
-                    })
-                    .map(|cron| cron.path.clone())
-            });
-            GeneratedTimerDto {
-                name: view.name.clone(),
-                include: view.include,
-                locked: view.locked,
-                cron_job_excluded,
-            }
+        .map(|view| GeneratedTimerDto {
+            name: view.name.clone(),
+            disposition: view.disposition.clone(),
+            level: view.disposition.level(SINGLE_HOST),
+            advisories: Vec::new(),
+            cron_job_excluded: view.cron_job_excluded.clone(),
         })
         .collect()
+}
+
+/// A drop-in row's carry advisories: `full_shadow` when the file replaces
+/// the vendor unit of the same name.
+fn drop_in_advisories(entry: &SystemdDropIn) -> Vec<CarryAdvisory> {
+    match entry.shadow_type {
+        Some(ShadowType::FullShadow) => vec![CarryAdvisory::FullShadow],
+        Some(ShadowType::DropIn) | None => Vec::new(),
+    }
 }
 
 // =========================================================================
@@ -769,24 +808,15 @@ fn file_type_str(ft: &FileType) -> String {
 /// Only a decided or locked row is decided on its row. An informational
 /// row is non-toggleable (§ 3.5), and a row that rendered a decision for
 /// one would offer a control the server refuses.
-fn context_decision(
-    item_id: ItemId,
-    disposition: &Disposition,
-    locked: bool,
-) -> Option<ContextDecision> {
+fn context_decision(item_id: ItemId, disposition: &Disposition) -> Option<ContextDecision> {
     match disposition {
         // A machine-state row is decided in the view's own
         // `machine_state` list, never on a reference row.
         Disposition::Decided { .. } if disposition.is_machine_state() => None,
-        Disposition::Decided { include, .. } => Some(ContextDecision {
+        Disposition::Decided { .. } | Disposition::Locked { .. } => Some(ContextDecision {
             item_id,
-            include: *include,
-            locked,
-        }),
-        Disposition::Locked { .. } => Some(ContextDecision {
-            item_id,
-            include: false,
-            locked,
+            disposition: disposition.clone(),
+            level: disposition.level(SINGLE_HOST),
         }),
         Disposition::Informational { .. } => None,
     }
@@ -1245,7 +1275,6 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
                     profile: tuned.clone(),
                 },
                 &data.tuned_disposition,
-                false,
             ),
             ..Default::default()
         });
@@ -1271,7 +1300,6 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
                     path: entry.path.clone(),
                 },
                 &entry.disposition,
-                entry.locked,
             ),
             ..Default::default()
         });
@@ -2918,7 +2946,7 @@ mod tests {
         assert_eq!(lang[0]["packages"][0]["detected_version"], "2.0");
         assert_eq!(lang[0]["packages"][0]["pinned"], false);
         assert_eq!(lang[0]["manifest_basis"], "requirements.txt");
-        assert_eq!(lang[0]["include"], true);
+        assert_eq!(lang[0]["disposition"]["include"], true);
         assert_eq!(lang[0]["has_c_extensions"], false);
         assert_eq!(lang[0]["system_site_packages"], false);
         assert_eq!(json["has_unmanaged_scan"], false);
@@ -2987,7 +3015,7 @@ mod tests {
         assert_eq!(bin_items.len(), 1);
         assert_eq!(bin_items[0]["path"], "/opt/splunk/bin/splunkd");
         assert_eq!(bin_items[0]["provenance"]["file_type"], "elf_binary");
-        assert_eq!(bin_items[0]["include"], true);
+        assert_eq!(bin_items[0]["disposition"]["include"], true);
 
         // Find the etc group
         let etc_group = groups
@@ -2996,7 +3024,7 @@ mod tests {
             .expect("etc group");
         let etc_items = etc_group["items"].as_array().unwrap();
         assert_eq!(etc_items.len(), 1);
-        assert_eq!(etc_items[0]["include"], false);
+        assert_eq!(etc_items[0]["disposition"]["include"], false);
         assert_eq!(etc_items[0]["provenance"]["mutability"], true);
     }
 

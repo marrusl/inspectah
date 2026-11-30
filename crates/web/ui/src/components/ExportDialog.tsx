@@ -1,3 +1,4 @@
+import { rowIncluded } from "./MachineStateGroup";
 import { useState, useCallback } from "react";
 import {
   Modal,
@@ -184,9 +185,9 @@ export function ExportDialog({
 
   // Machine state: the rows left out, and the `warn` rows the operator
   // included, which every machine built from the image will share.
-  const machineStateLeftOut = machineStateRows.filter((r) => !r.include).length;
+  const machineStateLeftOut = machineStateRows.filter((r) => !rowIncluded(r)).length;
   const identityIncluded = machineStateRows.filter(
-    (r) => r.override === "warn" && r.include,
+    (r) => r.override === "warn" && rowIncluded(r),
   );
   const machineStateTitle = [
     `${machineStateLeftOut} machine-state ${machineStateLeftOut === 1 ? "file" : "files"} left out`,

@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useState, useCallback } from "react";
 import { Label } from "@patternfly/react-core";
 import type {
@@ -183,7 +184,7 @@ export function ContainerSection({
               if (e.target !== e.currentTarget) return;
               if (isRowToggleKey(e)) {
                 e.preventDefault();
-                handleToggleQuadlet(q.path, q.include);
+                handleToggleQuadlet(q.path, isIncluded(q.disposition));
               }
               if (e.key === "Enter" && q.content) {
                 e.preventDefault();
@@ -220,8 +221,8 @@ export function ContainerSection({
                   type="checkbox"
                   role="checkbox"
                   id={`switch-quadlet-${q.path}`}
-                  checked={q.include}
-                  onChange={() => handleToggleQuadlet(q.path, q.include)}
+                  checked={isIncluded(q.disposition)}
+                  onChange={() => handleToggleQuadlet(q.path, isIncluded(q.disposition))}
                   onClick={(e) => e.stopPropagation()}
                   disabled={isPending}
                   aria-label={`Toggle ${q.name}`}
@@ -335,7 +336,7 @@ export function ContainerSection({
               if (e.target !== e.currentTarget) return;
               if (isRowToggleKey(e)) {
                 e.preventDefault();
-                handleToggleFlatpak(f.app_id, f.remote, f.branch, f.include);
+                handleToggleFlatpak(f.app_id, f.remote, f.branch, isIncluded(f.disposition));
               }
             }}
           >
@@ -345,9 +346,9 @@ export function ContainerSection({
                   type="checkbox"
                   role="checkbox"
                   id={`switch-flatpak-${f.app_id}`}
-                  checked={f.include}
+                  checked={isIncluded(f.disposition)}
                   onChange={() =>
-                    handleToggleFlatpak(f.app_id, f.remote, f.branch, f.include)
+                    handleToggleFlatpak(f.app_id, f.remote, f.branch, isIncluded(f.disposition))
                   }
                   disabled={isPending}
                   aria-label={`Toggle ${f.app_id}`}

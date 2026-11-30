@@ -317,7 +317,7 @@ fn kernel_boot_row<'a>(sections: &'a Value, item_id: &str) -> &'a Value {
 }
 
 fn kernel_boot_include(sections: &Value, item_id: &str) -> bool {
-    kernel_boot_row(sections, item_id)["decision"]["include"]
+    kernel_boot_row(sections, item_id)["decision"]["disposition"]["include"]
         .as_bool()
         .unwrap_or_else(|| panic!("row {item_id} carries a decision"))
 }
@@ -597,7 +597,7 @@ fn cases() -> Vec<Case> {
             },
             pin_after: |s, e| {
                 assert_eq!(
-                    kernel_boot_row(s, DRIFTIFY_CONF)["decision"]["include"],
+                    kernel_boot_row(s, DRIFTIFY_CONF)["decision"]["disposition"]["include"],
                     json!(false),
                     "the mirror row reports the exclusion"
                 );
@@ -642,7 +642,7 @@ fn cases() -> Vec<Case> {
             },
             pin_after: |s, e| {
                 assert_eq!(
-                    kernel_boot_row(s, "tuned_active")["decision"]["include"],
+                    kernel_boot_row(s, "tuned_active")["decision"]["disposition"]["include"],
                     json!(false)
                 );
                 assert!(
@@ -1113,4 +1113,490 @@ async fn a_resumed_session_serves_the_surfaces_of_its_replayed_timeline() {
         "the replayed exclusion reaches the /var advisory, so the equality \
          above is between two surfaces that both moved"
     );
+}
+
+// -- What each single-host row family sends (convergence spec § 9.2) -------
+
+/// The fields every single-host row DTO sends in place of `include`,
+/// `locked` and `attention_reason` (spec § 9.2).
+const DECISION_FIELDS: [&str; 3] = ["disposition", "level", "advisories"];
+/// The fields no single-host row DTO sends any more.
+const RETIRED_FIELDS: [&str; 4] = ["include", "locked", "attention_reason", "shadow_rationale"];
+const CRON_PATH: &str = "etc/cron.d/backup";
+const GENERATED_TIMER: &str = "cron-backup";
+
+/// A vendor unit carried as given.
+fn carried_unit(name: &str) -> inspectah_core::types::units::CarriedUnit {
+    use inspectah_core::types::units::{CarriedUnit, UnitFragment, UnitSubject};
+    let name: inspectah_core::types::units::UnitName =
+        name.to_owned().try_into().expect("a unit name");
+    let fragment = UnitFragment::Vendor {
+        file: name.clone(),
+        owning_package: None,
+    };
+    CarriedUnit::try_from(UnitSubject::new(name, fragment).expect("file is the unit"))
+        .expect("a test unit is carried")
+}
+
+/// One row of every single-host family § 9.2 lists, each with the
+/// disposition its assertion below pins. Not run through the scan's
+/// defaults, so each row keeps the disposition written here.
+fn row_families_snapshot() -> InspectionSnapshot {
+    use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
+    use inspectah_core::types::ShadowType;
+    use inspectah_core::types::containers::{ContainerSection, FlatpakApp, QuadletUnit};
+    use inspectah_core::types::nonrpm::{
+        NonRpmItem, NonRpmSoftwareSection, PipPackage, UnmanagedFile, UnmanagedFileSection,
+    };
+    use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
+    use inspectah_core::types::units::{
+        DefaultTarget, PresetDefault, SystemdDropIn, TargetUnit, UnitFragment, UnitSection,
+        UnitState, UnitStateChange, UnitSubject,
+    };
+    use inspectah_core::types::users::UserGroupSection;
+
+    let mut snap = InspectionSnapshot::new();
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![
+            vendor_package("httpd"),
+            PackageEntry {
+                disposition: Disposition::decided(false, Some(DefaultReason::UnknownProvenance)),
+                ..vendor_package("localtool")
+            },
+        ],
+        ..Default::default()
+    });
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![ConfigFileEntry {
+            path: DRIFTIFY_CONF.into(),
+            kind: ConfigFileKind::Unowned,
+            category: ConfigCategory::KernelModule,
+            content: "options driftify debug=1\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+    });
+    let state = |unit: &str, disposition: Disposition| {
+        let mut change = UnitStateChange::new(
+            carried_unit(unit),
+            UnitState::Enabled,
+            Some(PresetDefault::Disable),
+        )
+        .expect("a state change");
+        change.disposition = disposition;
+        change
+    };
+    let target_name: inspectah_core::types::units::UnitName =
+        "multi-user.target".to_owned().try_into().expect("a name");
+    snap.units = Some(UnitSection {
+        state_changes: vec![
+            state("httpd.service", Disposition::included()),
+            state(
+                "kdump.service",
+                Disposition::Locked {
+                    reason: LockReason::IncompatibleService,
+                },
+            ),
+        ],
+        drop_ins: vec![SystemdDropIn {
+            unit: "sshd.service".into(),
+            path: "/etc/systemd/system/sshd.service".into(),
+            content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
+            disposition: Disposition::included(),
+            shadow_type: Some(ShadowType::FullShadow),
+            ..Default::default()
+        }],
+        default_target: Some(DefaultTarget {
+            target: TargetUnit::try_from(
+                UnitSubject::new(
+                    target_name.clone(),
+                    UnitFragment::Vendor {
+                        file: target_name,
+                        owning_package: Some("systemd".into()),
+                    },
+                )
+                .expect("a subject"),
+            )
+            .expect("a target"),
+            disposition: Disposition::included(),
+            aggregate: None,
+        }),
+        ..Default::default()
+    });
+    snap.containers = Some(ContainerSection {
+        quadlet_units: vec![QuadletUnit {
+            name: "myapp.container".into(),
+            image: "quay.io/example/myapp:latest".into(),
+            path: "/etc/containers/systemd/myapp.container".into(),
+            content: "[Container]\nImage=quay.io/example/myapp:latest\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        flatpak_apps: vec![FlatpakApp {
+            app_id: "org.example.App".into(),
+            origin: "flathub".into(),
+            branch: "stable".into(),
+            disposition: Disposition::excluded(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.kernel_boot = Some(KernelBootSection {
+        tuned_active: TUNED_PROFILE.into(),
+        tuned_disposition: Disposition::included(),
+        ..Default::default()
+    });
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            name: "node-app".into(),
+            path: "/opt/node-app".into(),
+            method: inspectah_core::util::METHOD_NPM_LOCKFILE.into(),
+            confidence: "medium".into(),
+            packages: vec![PipPackage {
+                name: "express".into(),
+                version: "4.18.2".into(),
+                pinned: false,
+            }],
+            disposition: Disposition::decided(false, Some(DefaultReason::LowConfidence)),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items: vec![UnmanagedFile {
+            path: "/opt/tool/bin/tool".into(),
+            size: 12,
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.scheduled_tasks = Some(ScheduledTaskSection {
+        cron_jobs: vec![CronJob {
+            path: CRON_PATH.into(),
+            source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        generated_timer_units: vec![GeneratedTimerUnit {
+            name: GENERATED_TIMER.into(),
+            timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00\n".into(),
+            service_content: "[Service]\nExecStart=/usr/local/bin/backup.sh\n".into(),
+            cron_expr: "0 2 * * *".into(),
+            source_path: CRON_PATH.into(),
+            command: "/usr/local/bin/backup.sh".into(),
+            disposition: Disposition::included(),
+            aggregate: None,
+        }],
+        ..Default::default()
+    });
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![json!({
+            "name": "appsvc", "uid": 1001, "gid": 1001, "shell": "/bin/bash",
+            "home": "/home/appsvc", "classification": "interactive",
+            "password_choice": "none",
+            "disposition": {"kind": "decided", "include": true, "edited": false}
+        })],
+        ..Default::default()
+    });
+    snap
+}
+
+fn families_app() -> axum::Router {
+    app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(row_families_snapshot()))),
+    }))
+}
+
+/// `row` sends the three decision fields, with `disposition` and `level`
+/// as given, and none of the retired ones.
+#[track_caller]
+fn assert_decision(family: &str, row: &Value, disposition: Value, level: &str) {
+    for field in DECISION_FIELDS {
+        assert!(row.get(field).is_some(), "{family} sends `{field}`: {row}");
+    }
+    for field in RETIRED_FIELDS {
+        assert!(
+            row.get(field).is_none(),
+            "{family} sends no `{field}`: {row}"
+        );
+    }
+    assert_eq!(row["disposition"], disposition, "{family}: {row}");
+    assert_eq!(row["level"], level, "{family}: {row}");
+}
+
+fn only<'a>(view: &'a Value, list: &str) -> &'a Value {
+    let rows = view[list]
+        .as_array()
+        .unwrap_or_else(|| panic!("{list}: {view}"));
+    assert_eq!(rows.len(), 1, "{list}: {rows:?}");
+    &rows[0]
+}
+
+/// One case per row of § 9.2's single-host table: each DTO sends
+/// `disposition`, `level` and `advisories`, and no `include`, `locked`,
+/// `attention_reason` or `shadow_rationale`.
+#[tokio::test]
+async fn every_row_family_sends_disposition_level_advisories() {
+    let app = families_app();
+    let view = get_json(&app, "/api/view").await;
+    let included = json!({"kind": "decided", "include": true, "edited": false});
+
+    // Packages: the disposition stays on the core row, beside the level.
+    let packages = view["packages"].as_array().expect("packages");
+    let package = |name: &str| {
+        packages
+            .iter()
+            .find(|p| p["entry"]["name"] == name)
+            .unwrap_or_else(|| panic!("{name}: {packages:?}"))
+    };
+    for name in ["httpd", "localtool"] {
+        let row = package(name);
+        assert!(
+            row.get("level").is_some() && row.get("advisories").is_some(),
+            "{row}"
+        );
+        assert!(row["entry"].get("locked").is_none(), "{row}");
+    }
+    assert_eq!(package("httpd")["level"], "plain");
+    assert_eq!(
+        package("localtool")["entry"]["disposition"]["reason"]["kind"],
+        "unknown_provenance"
+    );
+    assert_eq!(
+        package("localtool")["level"],
+        "warn",
+        "an unknown provenance is `warn`"
+    );
+
+    let config = only(&view, "config_files");
+    assert_eq!(config["entry"]["disposition"], included);
+    assert_eq!(config["level"], "plain");
+    assert_eq!(config["advisories"], json!([]));
+    for field in RETIRED_FIELDS {
+        assert!(config.get(field).is_none() && config["entry"].get(field).is_none());
+    }
+
+    let units = view["unit_states"].as_array().expect("unit_states");
+    let unit = |name: &str| {
+        units
+            .iter()
+            .find(|u| u["unit"] == name)
+            .unwrap_or_else(|| panic!("{name}: {units:?}"))
+    };
+    assert_decision(
+        "unit state",
+        unit("httpd.service"),
+        included.clone(),
+        "plain",
+    );
+    assert_decision(
+        "locked unit state",
+        unit("kdump.service"),
+        json!({"kind": "locked", "reason": {"kind": "incompatible_service"}}),
+        "locked",
+    );
+
+    let dropin = only(&view, "unit_dropins");
+    assert_decision("drop-in", dropin, included.clone(), "plain");
+    assert_eq!(
+        dropin["advisories"],
+        json!([{"key": "full_shadow"}]),
+        "a full shadow carries its advisory"
+    );
+
+    assert_decision(
+        "default target",
+        &view["default_target"],
+        included.clone(),
+        "plain",
+    );
+    assert_eq!(view["default_target"]["target"], "multi-user.target");
+    assert_decision(
+        "quadlet",
+        only(&view, "quadlets"),
+        included.clone(),
+        "plain",
+    );
+    assert_decision(
+        "flatpak",
+        only(&view, "flatpaks"),
+        json!({"kind": "decided", "include": false, "edited": false}),
+        "plain",
+    );
+    assert_decision("tuned", only(&view, "tuned"), included.clone(), "plain");
+    assert_decision(
+        "language environment",
+        only(&view, "language_packages"),
+        json!({"kind": "decided", "include": false, "reason": {"kind": "low_confidence"}, "edited": false}),
+        "plain",
+    );
+    let unmanaged = &only(&view, "unmanaged_files")["items"][0];
+    assert_decision("unmanaged file", unmanaged, included.clone(), "plain");
+    let timer = only(&view, "generated_timers");
+    assert_decision("generated timer", timer, included.clone(), "plain");
+    assert!(timer.get("cron_job_excluded").is_none(), "{timer}");
+    assert_decision(
+        "account",
+        only(&view, "users_groups_decisions"),
+        included.clone(),
+        "plain",
+    );
+
+    // A reference row's decision: the kernel-module pointer row.
+    let sections = get_json(&app, "/api/snapshot/sections").await;
+    let decision = &kernel_boot_row(&sections, DRIFTIFY_CONF)["decision"];
+    assert_eq!(decision["disposition"], included, "{decision}");
+    assert_eq!(decision["level"], "plain", "{decision}");
+    assert!(
+        decision.get("include").is_none() && decision.get("locked").is_none(),
+        "{decision}"
+    );
+}
+
+/// A generated timer whose cron job is excluded sends its
+/// `cron_job_excluded` reason and the field read from it, and an include
+/// is still refused.
+#[tokio::test]
+async fn generated_timer_keeps_cron_job_excluded_and_refuses_include() {
+    let app = families_app();
+    post_ok(
+        &app,
+        "/api/op",
+        set_include(
+            ItemId::CronJob {
+                path: CRON_PATH.into(),
+            },
+            false,
+        ),
+    )
+    .await;
+    let view = get_json(&app, "/api/view").await;
+    let timer = only(&view, "generated_timers");
+    assert_eq!(timer["name"], GENERATED_TIMER);
+    assert_eq!(timer["disposition"]["kind"], "decided", "{timer}");
+    assert_eq!(timer["disposition"]["include"], false, "{timer}");
+    assert_eq!(
+        timer["disposition"]["reason"],
+        json!({"kind": "cron_job_excluded", "cron_job": CRON_PATH}),
+        "{timer}"
+    );
+    assert_eq!(timer["cron_job_excluded"], CRON_PATH, "{timer}");
+    assert_eq!(timer["level"], "plain");
+    assert!(timer.get("include").is_none() && timer.get("locked").is_none());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/op")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&set_include(
+                        ItemId::GeneratedTimer {
+                            name: GENERATED_TIMER.into(),
+                        },
+                        true,
+                    ))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::BAD_REQUEST,
+        "including a timer whose cron job is excluded is refused"
+    );
+}
+
+/// A machine-state row that holds content sends its decided disposition,
+/// with its `machine_state` reason, its carry advisories and `override`
+/// from its level; a withheld row sends neither field and `never`.
+#[test]
+fn machine_state_rows_send_disposition_and_advisories() {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::machine_state::{
+        CarriableMember, MachineStateMember, WithheldConfigEntry,
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.config = Some(ConfigSection {
+        withheld: vec![WithheldConfigEntry {
+            path: "/etc/krb5.keytab".into(),
+            kind: ConfigFileKind::Unowned,
+            package: None,
+            member: MachineStateMember::KerberosKeytab,
+            mode: Some(0o600),
+            size: Some(82),
+            aggregate: None,
+        }],
+        files: vec![
+            ConfigFileEntry {
+                path: "/etc/iscsi/initiatorname.iscsi".into(),
+                kind: ConfigFileKind::Unowned,
+                content: "InitiatorName=iqn.1994-05.com.redhat:test\n".into(),
+                disposition: Disposition::decided(
+                    false,
+                    Some(DefaultReason::MachineState {
+                        member: CarriableMember::IscsiInitiatorName,
+                    }),
+                ),
+                ..Default::default()
+            },
+            ConfigFileEntry {
+                path: "/etc/hostname".into(),
+                kind: ConfigFileKind::Unowned,
+                content: "web-01\n".into(),
+                disposition: Disposition::Decided {
+                    include: true,
+                    reason: Some(DefaultReason::MachineState {
+                        member: CarriableMember::Hostname,
+                    }),
+                    edited: true,
+                },
+                ..Default::default()
+            },
+        ],
+    });
+    let rows = serde_json::to_value(inspectah_web::adapter::machine_state_rows(&snap))
+        .expect("the rows serialize");
+    let row = |path: &str| {
+        rows.as_array()
+            .expect("rows")
+            .iter()
+            .find(|r| r["path"] == path)
+            .unwrap_or_else(|| panic!("{path}: {rows}"))
+            .clone()
+    };
+
+    let iqn = row("/etc/iscsi/initiatorname.iscsi");
+    assert_eq!(
+        iqn["disposition"],
+        json!({"kind": "decided", "include": false,
+               "reason": {"kind": "machine_state", "member": "iscsi_initiator_name"},
+               "edited": false})
+    );
+    assert_eq!(iqn["advisories"], json!([]));
+    assert_eq!(iqn["override"], "warn", "the IQN's level");
+    assert_eq!(iqn["item_id"]["kind"], "Config");
+
+    let hostname = row("/etc/hostname");
+    assert_eq!(hostname["disposition"]["include"], true);
+    assert_eq!(hostname["disposition"]["edited"], true);
+    assert_eq!(hostname["override"], "plain", "the hostname's level");
+
+    let keytab = row("/etc/krb5.keytab");
+    assert_eq!(keytab["override"], "never");
+    for field in ["disposition", "advisories", "include", "item_id"] {
+        assert!(
+            keytab.get(field).is_none(),
+            "a withheld row sends no `{field}`: {keytab}"
+        );
+    }
+    for r in [&iqn, &hostname] {
+        assert!(r.get("include").is_none(), "{r}");
+    }
 }

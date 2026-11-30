@@ -73,6 +73,8 @@ const SECTIONS: ReferenceSection[] = [];
 
 function shadowedConfig(path: string): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path,
       kind: "unowned",
@@ -82,8 +84,6 @@ function shadowedConfig(path: string): RefinedConfig {
       package: null,
       diff_against_rpm: null,
       disposition: { kind: "informational" },
-      tie: false,
-      tie_winner: false,
       aggregate: null,
       shadowed_by: "units",
     },

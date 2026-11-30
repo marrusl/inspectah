@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import {
   Nav,
@@ -128,7 +129,7 @@ function decisionCount(
       items.filter((item) => {
         const timer =
           item.generated_timer === undefined ? undefined : timers.get(item.generated_timer);
-        return timer !== undefined && !(!timer.include && timer.cron_job_excluded);
+        return timer !== undefined && !(!isIncluded(timer.disposition) && timer.cron_job_excluded);
       }).length,
     );
   }

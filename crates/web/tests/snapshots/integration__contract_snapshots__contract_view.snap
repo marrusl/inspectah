@@ -6,6 +6,7 @@ expression: json
   "baseline_summary": null,
   "config_files": [
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "category": "audit",
@@ -22,6 +23,7 @@ expression: json
         "rpm_va_flags": null,
         "variant_selection": "Only"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -31,6 +33,7 @@ expression: json
       }
     },
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "category": "pam",
@@ -47,6 +50,7 @@ expression: json
         "rpm_va_flags": null,
         "variant_selection": "Only"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -56,6 +60,7 @@ expression: json
       }
     },
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "category": "kernel_module",
@@ -72,6 +77,7 @@ expression: json
         "rpm_va_flags": null,
         "variant_selection": "Only"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "config_unowned",
         "triage": {
@@ -89,10 +95,16 @@ expression: json
   "has_unmanaged_scan": false,
   "language_packages": [
     {
+      "advisories": [],
       "confidence": "high",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "ecosystem": "npm",
       "has_c_extensions": false,
-      "include": true,
+      "level": "plain",
       "manifest_basis": "",
       "method": "npm lockfile",
       "packages": [
@@ -109,8 +121,17 @@ expression: json
   "local_user_delivery": "provisioning",
   "machine_state": [
     {
+      "advisories": [],
       "content_captured": true,
-      "include": false,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state",
+          "member": "hostname"
+        }
+      },
       "item_id": {
         "key": {
           "path": "/etc/hostname"
@@ -129,8 +150,17 @@ expression: json
       "size": null
     },
     {
+      "advisories": [],
       "content_captured": true,
-      "include": false,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state",
+          "member": "iscsi_initiator_name"
+        }
+      },
       "item_id": {
         "key": {
           "path": "/etc/iscsi/initiatorname.iscsi"
@@ -150,7 +180,6 @@ expression: json
     },
     {
       "content_captured": false,
-      "include": false,
       "member": "kerberos_keytab",
       "mode": "0600",
       "notice": {
@@ -186,6 +215,7 @@ expression: json
   "package_groups": [],
   "packages": [
     {
+      "advisories": [],
       "entry": {
         "aggregate": null,
         "arch": "x86_64",
@@ -208,6 +238,7 @@ expression: json
         "state": "added",
         "version": "2.4.57"
       },
+      "level": "plain",
       "triage": {
         "primary_reason": "package_no_repo_source",
         "triage": {
@@ -220,10 +251,15 @@ expression: json
   "preserved_hash_in_image": false,
   "quadlets": [
     {
+      "advisories": [],
       "content": "[Container]\nImage=quay.io/myorg/myapp:latest",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
       "image": "quay.io/myorg/myapp:latest",
-      "include": true,
-      "locked": false,
+      "level": "plain",
       "name": "myapp.container",
       "path": "/etc/containers/systemd/myapp.container",
       "triage": {
@@ -286,13 +322,18 @@ expression: json
   "unit_dropins": [],
   "unit_states": [
     {
+      "advisories": [],
       "current_state": "enabled",
       "data_paths": [],
       "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided"
+      },
       "fragment": "vendor",
-      "include": false,
       "kind": "service",
-      "locked": false,
+      "level": "plain",
       "required_config": [],
       "triage": {
         "primary_reason": "service_unknown_origin",

@@ -876,7 +876,7 @@ async fn a_scheduled_timer_row_names_its_unit_and_offers_no_include() {
         .iter()
         .find(|s| s["unit"] == "backup.timer")
         .unwrap_or_else(|| panic!("no unit row for backup.timer: {view}"));
-    assert_eq!(unit_row["include"], true, "{unit_row}");
+    assert_eq!(unit_row["disposition"]["include"], true, "{unit_row}");
     assert!(
         !view.to_string().contains("SystemdTimer"),
         "the view names no timer operation"
@@ -1413,20 +1413,31 @@ async fn a_generated_timer_row_is_decided_on_its_row() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         view["generated_timers"],
-        serde_json::json!([{"name": "cron-backup", "include": true, "locked": false}])
+        serde_json::json!([{
+            "name": "cron-backup",
+            "disposition": {"kind": "decided", "include": true, "edited": false},
+            "level": "plain",
+            "advisories": []
+        }])
     );
     let preview = view["containerfile_preview"].as_str().expect("a preview");
     assert!(preview.contains(enable), "{preview}");
 
     let (status, view) = set_include(&app, generated.clone(), false).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(view["generated_timers"][0]["include"], false, "{view}");
+    assert_eq!(
+        view["generated_timers"][0]["disposition"]["include"], false,
+        "{view}"
+    );
     let preview = view["containerfile_preview"].as_str().expect("a preview");
     assert!(!preview.contains(enable), "{preview}");
 
     let (status, view) = set_include(&app, generated.clone(), true).await;
     assert_eq!(status, StatusCode::OK, "{view}");
-    assert_eq!(view["generated_timers"][0]["include"], true, "{view}");
+    assert_eq!(
+        view["generated_timers"][0]["disposition"]["include"], true,
+        "{view}"
+    );
     let preview = view["containerfile_preview"].as_str().expect("a preview");
     assert!(preview.contains(enable), "{preview}");
 
@@ -1437,8 +1448,14 @@ async fn a_generated_timer_row_is_decided_on_its_row() {
         view["generated_timers"],
         serde_json::json!([{
             "name": "cron-backup",
-            "include": false,
-            "locked": false,
+            "disposition": {
+                "kind": "decided",
+                "include": false,
+                "reason": {"kind": "cron_job_excluded", "cron_job": TIMER_CRON_PATH},
+                "edited": true
+            },
+            "level": "plain",
+            "advisories": [],
             "cron_job_excluded": TIMER_CRON_PATH
         }])
     );
@@ -1570,7 +1587,7 @@ async fn a_generated_name_with_one_included_source_shows_included() {
         let row = &view["generated_timers"];
         assert_eq!(row.as_array().map(Vec::len), Some(1), "{row}");
         assert_eq!(
-            row[0]["include"], true,
+            row[0]["disposition"]["include"], true,
             "order {first} then {second}: {row}"
         );
         assert_eq!(row[0]["cron_job_excluded"], EXCLUDED, "{row}");
@@ -1586,7 +1603,10 @@ async fn a_generated_name_with_one_included_source_shows_included() {
 
         let (status, view) = set_include(&app, generated.clone(), false).await;
         assert_eq!(status, StatusCode::OK, "{view}");
-        assert_eq!(view["generated_timers"][0]["include"], false, "{view}");
+        assert_eq!(
+            view["generated_timers"][0]["disposition"]["include"], false,
+            "{view}"
+        );
         let preview = view["containerfile_preview"].as_str().expect("a preview");
         assert!(!preview.contains(enable), "{preview}");
 
@@ -5429,7 +5449,7 @@ async fn the_view_serves_unit_kinds_reasons_and_mount_findings() {
         assert!(preview.contains(line), "{line}\n{preview}");
     }
     // Presence of a toggle key on the unit rows first, then its absence.
-    assert!(socket.get("include").is_some());
+    assert!(socket.get("disposition").is_some());
     for row in json["mount_findings"].as_array().expect("an array") {
         assert!(row.get("include").is_none(), "{row}");
     }
@@ -5645,7 +5665,7 @@ async fn unusual_unit_names_round_trip_through_the_view_and_an_op() {
     assert_eq!(status, StatusCode::OK);
     for unit in names {
         assert_eq!(row(&json, unit)["unit"], unit, "byte for byte");
-        assert_eq!(row(&json, unit)["include"], true, "{unit}");
+        assert_eq!(row(&json, unit)["disposition"]["include"], true, "{unit}");
     }
 
     for (generation, unit) in (1..).zip(names) {
@@ -5665,9 +5685,17 @@ async fn unusual_unit_names_round_trip_through_the_view_and_an_op() {
         assert_eq!(status, StatusCode::OK, "{unit}: {response}");
         assert_eq!(response["generation"], generation, "{unit}");
         let (_, json) = get_json(&app, "/api/view").await;
-        assert_eq!(row(&json, unit)["include"], false, "{unit} is excluded");
+        assert_eq!(
+            row(&json, unit)["disposition"]["include"],
+            false,
+            "{unit} is excluded"
+        );
         for later in names.iter().skip(generation) {
-            assert_eq!(row(&json, later)["include"], true, "{later} is untouched");
+            assert_eq!(
+                row(&json, later)["disposition"]["include"],
+                true,
+                "{later} is untouched"
+            );
         }
     }
 }
@@ -5777,7 +5805,7 @@ async fn the_view_serves_hand_made_links_with_no_toggle() {
     // Presence of a toggle key on the unit row first, then its absence.
     assert!(
         row_by(&json["unit_states"], "unit", "app.service")
-            .get("include")
+            .get("disposition")
             .is_some()
     );
     assert!(link.get("include").is_none(), "{link}");
@@ -5940,7 +5968,7 @@ async fn the_view_serves_undetermined_installs_and_their_omission() {
     // Presence of a toggle key on the drop-in row first, then its absence.
     assert!(
         row_by(&json["unit_dropins"], "path", DROP_IN)
-            .get("include")
+            .get("disposition")
             .is_some()
     );
     assert!(row.get("include").is_none(), "{row}");
@@ -5995,8 +6023,9 @@ async fn the_default_target_row_toggles_its_set_default_line() {
         json["default_target"],
         serde_json::json!({
             "target": "graphical.target",
-            "include": true,
-            "locked": false,
+            "disposition": {"kind": "decided", "include": true, "edited": false},
+            "level": "plain",
+            "advisories": [],
             "declined": null,
         })
     );
@@ -6006,13 +6035,13 @@ async fn the_default_target_row_toggles_its_set_default_line() {
     let (status, body) = set_include(&app, item.clone(), false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, json) = get_json(&app, "/api/view").await;
-    assert_eq!(json["default_target"]["include"], false);
+    assert_eq!(json["default_target"]["disposition"]["include"], false);
     assert!(!preview_of(&json).contains("set-default"), "{json}");
 
     let (status, body) = set_include(&app, item.clone(), true).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (_, json) = get_json(&app, "/api/view").await;
-    assert_eq!(json["default_target"]["include"], true);
+    assert_eq!(json["default_target"]["disposition"]["include"], true);
     assert!(preview_of(&json).lines().any(|l| l == SET_DEFAULT));
 
     let none = scanned_app(default_target_host(None));
@@ -6054,7 +6083,7 @@ async fn a_declined_default_target_shows_the_omitted_line() {
         preview_of(&json)
     );
     assert!(
-        json["default_target"]["include"] == true,
+        json["default_target"]["disposition"]["include"] == true,
         "the record stays included"
     );
 }
@@ -6699,7 +6728,10 @@ async fn language_env_toggle_changes_the_downloaded_containerfile() {
             &view["language_packages"],
             &[("ecosystem", ecosystem), ("path", path)],
         );
-        assert_eq!(row["include"], false, "{ecosystem}:{path}: {row}");
+        assert_eq!(
+            row["disposition"]["include"], false,
+            "{ecosystem}:{path}: {row}"
+        );
         let (status, _, body) = post_tarball(&app).await;
         assert_eq!(status, StatusCode::OK);
         let excluded = containerfile(&body);
@@ -6739,7 +6771,7 @@ async fn software_batch_toggle_excludes_language_environments_from_the_export() 
         .as_array()
         .expect("language_packages")
     {
-        assert_eq!(env["include"], false, "{env}");
+        assert_eq!(env["disposition"]["include"], false, "{env}");
     }
     let (status, _, body) = post_tarball(&app).await;
     assert_eq!(status, StatusCode::OK);

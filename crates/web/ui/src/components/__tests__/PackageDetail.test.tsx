@@ -7,6 +7,8 @@ function makePkg(
   overrides: Partial<RefinedPackage["entry"]> = {},
 ): RefinedPackage {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       name: "test-pkg",
       epoch: "0",

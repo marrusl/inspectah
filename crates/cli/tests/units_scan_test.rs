@@ -4652,7 +4652,7 @@ fn a_scheduled_timer_row_links_to_its_unit_row() {
             .unit_states
             .iter()
             .find(|row| row.unit == unit)
-            .map(|row| row.include)
+            .map(|row| row.disposition.is_included())
     };
     let before = include(&enabled).expect("the timer's unit_states row");
     enabled
@@ -5457,7 +5457,7 @@ fn generated_decision(session: &RefineSession, name: &str) -> Option<bool> {
         .generated_timers
         .iter()
         .find(|row| row.name == name)
-        .map(|row| row.include)
+        .map(|row| row.disposition.is_included())
 }
 
 /// T35, the generated-timer row: through the refine session and its
@@ -7543,7 +7543,10 @@ fn a_generated_name_is_shown_locked_when_any_of_its_records_is() {
         );
 
         let mut refine = RefineSession::new(snap);
-        assert!(row(&refine).locked, "{locked_at:?} locked: the view");
+        assert!(
+            row(&refine).disposition.is_locked(),
+            "{locked_at:?} locked: the view"
+        );
         for include in [false, true] {
             assert!(
                 matches!(
@@ -7556,16 +7559,25 @@ fn a_generated_name_is_shown_locked_when_any_of_its_records_is() {
     }
 
     let mut refine = session(&two_records_of_one_name(None));
-    assert!(!row(&refine).locked, "control: the view");
+    assert!(!row(&refine).disposition.is_locked(), "control: the view");
     refine
         .apply(set_include(generated_item(CRON_BACKUP), false))
         .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(!row(&refine).include, "control: the exclusion applies");
+    assert!(
+        !row(&refine).disposition.is_included(),
+        "control: the exclusion applies"
+    );
     refine
         .apply(set_include(generated_item(CRON_BACKUP), true))
         .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(row(&refine).include, "control: the inclusion applies");
-    assert!(!row(&refine).locked, "control: the view after the ops");
+    assert!(
+        row(&refine).disposition.is_included(),
+        "control: the inclusion applies"
+    );
+    assert!(
+        !row(&refine).disposition.is_locked(),
+        "control: the view after the ops"
+    );
 }
 
 // ---------------------------------------------------------------------

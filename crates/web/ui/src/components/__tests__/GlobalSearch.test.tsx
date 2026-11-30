@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -22,6 +23,8 @@ function makePackageItem(name: string, arch = "x86_64"): DecisionItemKind {
   return {
     type: "package",
     data: {
+      level: "plain",
+      advisories: [],
       entry: {
         name,
         arch,
@@ -43,6 +46,8 @@ function makeConfigItem(path: string): DecisionItemKind {
   return {
     type: "config",
     data: {
+      level: "plain",
+      advisories: [],
       entry: {
         path,
         kind: "rpm_owned_modified",
@@ -52,8 +57,6 @@ function makeConfigItem(path: string): DecisionItemKind {
         package: null,
         diff_against_rpm: null,
         disposition: { kind: "decided", include: true, edited: false },
-        tie: false,
-        tie_winner: false,
         aggregate: null,
       },
       attention: [],
@@ -105,6 +108,8 @@ describe("GlobalSearch auto-reveal", () => {
     const baselineItem: DecisionItemKind = {
       type: "package",
       data: {
+        level: "plain",
+        advisories: [],
         entry: {
           name: "glibc",
           arch: "x86_64",
@@ -155,6 +160,8 @@ describe("GlobalSearch auto-reveal", () => {
     const configManagedItem: DecisionItemKind = {
       type: "config",
       data: {
+        level: "plain",
+        advisories: [],
         entry: {
           path: "/etc/yum.conf",
           kind: "rpm_owned_default",
@@ -164,8 +171,6 @@ describe("GlobalSearch auto-reveal", () => {
           package: "yum",
           diff_against_rpm: null,
           disposition: { kind: "decided", include: true, edited: false },
-          tie: false,
-          tie_winner: false,
           aggregate: null,
         },
         attention: [
@@ -322,7 +327,7 @@ describe("GlobalSearch language packages and unmanaged files", () => {
       ],
       confidence: "high" as const,
       manifest_basis: "requirements.txt",
-      include: true,
+      ...decidedRow(true),
       has_c_extensions: false,
       system_site_packages: false,
     },
@@ -336,7 +341,7 @@ describe("GlobalSearch language packages and unmanaged files", () => {
           path: "/opt/splunk/bin/splunkd",
           size: 1024,
           is_var_path: false,
-          include: true,
+          ...decidedRow(true),
           provenance: {
             file_type: "elf_binary" as const,
             last_modified: 1700000000,

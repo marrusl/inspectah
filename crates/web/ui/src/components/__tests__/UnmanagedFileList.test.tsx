@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,7 +30,7 @@ function makeFile(
     path,
     size: 1024 * 100,
     is_var_path: path.startsWith("/var/"),
-    include: true,
+    ...decidedRow(true),
     provenance: { ...DEFAULT_PROVENANCE },
     ...overrides,
   };

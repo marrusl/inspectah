@@ -1,3 +1,4 @@
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -39,8 +40,7 @@ function makeUnit(overrides: Partial<ServiceDecisionDto> = {}): ServiceDecisionD
     kind: "service",
     fragment: "vendor",
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     current_state: "enabled",
     required_config: [],
     data_paths: [],
@@ -53,8 +53,7 @@ function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionD
     unit: "app.service",
     path: "/etc/systemd/system/app.service.d/10-install.conf",
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     kind: "service",
     config_paths: [overrides.path ?? "/etc/systemd/system/app.service.d/10-install.conf"],
     ...overrides,
@@ -106,8 +105,7 @@ function makeUndetermined(
 function makeTarget(overrides: Partial<DefaultTargetView> = {}): DefaultTargetView {
   return {
     target: "graphical.target",
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     declined: null,
     ...overrides,
   };
@@ -341,7 +339,7 @@ describe("ServiceSection: the default target", () => {
   it("renders the target with a toggle that sends DefaultTarget", async () => {
     const onViewUpdate = vi.fn();
     const next = emptyView({
-      default_target: makeTarget({ include: false }),
+      default_target: makeTarget({ ...decidedRow(false) }),
       containerfile_preview: "FROM base\n",
     });
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(next) });
@@ -375,7 +373,7 @@ describe("ServiceSection: the default target", () => {
   it("toggles the target from the keyboard", async () => {
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve(emptyView()) });
     render(
-      <ServiceSection {...baseProps} defaultTarget={makeTarget({ include: false })} />,
+      <ServiceSection {...baseProps} defaultTarget={makeTarget({ ...decidedRow(false) })} />,
     );
     screen.getByTestId("default-target").focus();
     await userEvent.keyboard(" ");
@@ -404,7 +402,7 @@ describe("ServiceSection: the default target", () => {
   });
 
   it("disables a locked target's toggle", async () => {
-    render(<ServiceSection {...baseProps} defaultTarget={makeTarget({ locked: true })} />);
+    render(<ServiceSection {...baseProps} defaultTarget={makeTarget({ ...lockedRow() })} />);
     const row = screen.getByTestId("default-target");
     expect(within(row).getByRole("checkbox")).toBeDisabled();
     row.focus();

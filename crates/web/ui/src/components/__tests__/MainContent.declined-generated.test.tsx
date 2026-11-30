@@ -4,6 +4,7 @@
  * row, the flatpak provisioning service on the flatpak list. The text is
  * the server's, shown as given.
  */
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MainContent } from "../MainContent";
@@ -96,8 +97,7 @@ const FLATPAK: FlatpakDecisionDto = {
     primary_reason: "flatpak_provisioned_on_first_boot",
     annotations: [],
   },
-  include: true,
-  locked: false,
+  ...decidedRow(true),
   lifecycle: "first_boot",
 };
 

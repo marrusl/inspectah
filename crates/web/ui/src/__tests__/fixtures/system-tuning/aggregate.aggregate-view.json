@@ -6,7 +6,6 @@
   "machine_state": [
     {
       "content_captured": false,
-      "include": false,
       "member": "hostname",
       "mode": null,
       "notice": {

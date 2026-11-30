@@ -166,7 +166,7 @@ function withUnit(fields: UnitFields, unit: string, change: (row: UnitFields["un
 function cupsExcluded(): UnitFields {
   return withUnit(loadUnitFields("kitchen-sink"), "cups.service", (r) => {
     delete r.declined;
-    r.include = false;
+    r.disposition = { kind: "decided", include: false, edited: false };
   });
 }
 
@@ -261,7 +261,7 @@ describe("pins accumulate while the operator works (§ 6.4)", () => {
     respondWith(
       withUnit(cupsExcluded(), "iscsid.service", (r) => {
         delete r.declined;
-        r.include = false;
+        r.disposition = { kind: "decided", include: false, edited: false };
       }),
     );
     await userEvent.click(screen.getByRole("checkbox", { name: "Toggle iscsid.service" }));
@@ -486,7 +486,7 @@ describe("two branches with one row key", () => {
     // occurrence may stay under "Carried".
     const after = loadUnitFields("planted");
     for (const r of after.unit_states.filter((u) => u.unit === "dup-state-demo.service")) {
-      r.include = false;
+      r.disposition = { kind: "decided", include: false, edited: false };
     }
     respondWith(after);
     await userEvent.click(

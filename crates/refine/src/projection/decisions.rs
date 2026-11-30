@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use inspectah_core::defaults::reasons::LockReason;
+use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChange;
@@ -173,18 +173,46 @@ fn generated_timer_views(snap: &InspectionSnapshot) -> Vec<GeneratedTimerView> {
         .iter()
         .flat_map(|st| &st.generated_timer_units)
     {
-        if let Some(view) = views.iter_mut().find(|v| v.name == unit.name) {
-            view.include |= unit.disposition.is_included();
-            view.locked |= unit.disposition.is_locked();
+        let excluded_by = match &unit.disposition {
+            Disposition::Decided {
+                include: false,
+                reason: Some(DefaultReason::CronJobExcluded { cron_job }),
+                ..
+            } => Some(cron_job.clone()),
+            _ => None,
+        };
+        let Some(view) = views.iter_mut().find(|v| v.name == unit.name) else {
+            views.push(GeneratedTimerView {
+                name: unit.name.clone(),
+                disposition: unit.disposition.clone(),
+                cron_job_excluded: excluded_by,
+            });
             continue;
+        };
+        if generated_timer_rank(&unit.disposition) > generated_timer_rank(&view.disposition) {
+            view.disposition = unit.disposition.clone();
         }
-        views.push(GeneratedTimerView {
-            name: unit.name.clone(),
-            include: unit.disposition.is_included(),
-            locked: unit.disposition.is_locked(),
-        });
+        if view.cron_job_excluded.is_none() {
+            view.cron_job_excluded = excluded_by;
+        }
     }
     views
+}
+
+/// Which of a generated-timer name's records stands for the row: a locked
+/// one, then an included one, then an excluded one that names its
+/// excluded cron job, then any other. The first record of the highest
+/// rank wins.
+fn generated_timer_rank(disposition: &Disposition) -> u8 {
+    match disposition {
+        Disposition::Locked { .. } => 3,
+        Disposition::Decided { include: true, .. } => 2,
+        Disposition::Decided {
+            reason: Some(DefaultReason::CronJobExcluded { .. }),
+            ..
+        } => 1,
+        Disposition::Decided { .. } | Disposition::Informational { .. } => 0,
+    }
 }
 
 /// One view per generated unit's request the plan declined, with the row
@@ -212,8 +240,7 @@ fn default_target_view(snap: &InspectionSnapshot, plan: &UnitPlan) -> Option<Def
     let target = snap.units.as_ref()?.default_target.as_ref()?;
     Some(DefaultTargetView {
         target: target.target.name().as_unit_name().clone(),
-        include: target.disposition.is_included(),
-        locked: target.disposition.is_locked(),
+        disposition: target.disposition.clone(),
         declined: plan
             .default_target_declined
             .as_ref()
@@ -300,10 +327,8 @@ fn unit_state_views(
                     .collect(),
                 required_config: entry.required_config.clone(),
                 data_paths: entry.data_paths.clone(),
-                include: entry.disposition.is_included(),
-                locked: entry.disposition.is_locked(),
+                disposition: entry.disposition.clone(),
                 triage,
-                attention_reason: unit_lock_slug(&entry.disposition).map(str::to_owned),
                 advisories: unit_row_advisories(snap, plan, name.as_str()),
                 declined: declined
                     .get(name)

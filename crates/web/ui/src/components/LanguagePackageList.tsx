@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Label, Content } from "@patternfly/react-core";
 import type { LanguagePackageEnv } from "../api/types";
@@ -253,7 +254,7 @@ export function LanguagePackageList({
                 <input
                   type="checkbox"
                   role="checkbox"
-                  checked={env.include}
+                  checked={isIncluded(env.disposition)}
                   disabled={isPending}
                   aria-label={`Toggle ${env.ecosystem} environment at ${env.path}`}
                   onChange={() => handleToggle(env.ecosystem, env.path)}

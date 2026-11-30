@@ -31,7 +31,7 @@ import type {
   MachineStateRowDto,
 } from "../api/types";
 import { ApiError } from "../api/types";
-import { isIncluded, isToggleable } from "../api/disposition";
+import { isIncluded, isLocked, isToggleable } from "../api/disposition";
 import { applyOp, fetchView, ungroupGroup } from "../api/client";
 import { usePendingGuard } from "../hooks/usePendingGuard";
 import { useItemFailures } from "../hooks/useItemFailures";
@@ -1470,19 +1470,19 @@ export function MainContent({
                   if (name === undefined || !row) return undefined;
                   const key = JSON.stringify(["generated-timer", name]);
                   return {
-                    include: row.include,
+                    include: isIncluded(row.disposition),
                     disabled:
-                      row.locked || scheduledGuard.pendingKeys.has(key),
+                      isLocked(row.disposition) || scheduledGuard.pendingKeys.has(key),
                     // Including is refused while a source cron job is
                     // excluded. Excluding is not: while any record of the
                     // name is still included, the toggle stays.
                     blockedReason:
-                      !row.include && row.cron_job_excluded
+                      !isIncluded(row.disposition) && row.cron_job_excluded
                         ? `Excluded with its cron job ${row.cron_job_excluded}; include the cron job to carry this unit.`
                         : undefined,
                     failure: generatedFailures.failures.get(name),
                     onToggle: () => {
-                      const include = !row.include;
+                      const include = !isIncluded(row.disposition);
                       const op: RefinementOp = {
                         op: "SetInclude",
                         target: {

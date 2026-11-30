@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -26,8 +27,7 @@ function makeQuadlet(
       primary_reason: "quadlet_user_deployed",
       annotations: [],
     },
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     ...overrides,
   };
 }
@@ -44,8 +44,7 @@ function makeFlatpak(
       primary_reason: "flatpak_provisioned_on_first_boot",
       annotations: [],
     },
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     lifecycle: "first_boot",
     ...overrides,
   };
@@ -109,7 +108,7 @@ describe("ContainerSection", () => {
 
     render(
       <ContainerSection
-        quadlets={[makeQuadlet({ include: true })]}
+        quadlets={[makeQuadlet({ ...decidedRow(true) })]}
         flatpaks={[]}
         onViewUpdate={onViewUpdate}
         onMutationError={onMutationError}
@@ -140,7 +139,7 @@ describe("ContainerSection", () => {
     render(
       <ContainerSection
         quadlets={[]}
-        flatpaks={[makeFlatpak({ include: true })]}
+        flatpaks={[makeFlatpak({ ...decidedRow(true) })]}
         onViewUpdate={onViewUpdate}
         onMutationError={onMutationError}
       />,
@@ -170,7 +169,7 @@ describe("ContainerSection", () => {
   it("excluded quadlet shows unchecked state", () => {
     render(
       <ContainerSection
-        quadlets={[makeQuadlet({ include: false })]}
+        quadlets={[makeQuadlet({ ...decidedRow(false) })]}
         flatpaks={[]}
         onViewUpdate={onViewUpdate}
         onMutationError={onMutationError}
@@ -187,7 +186,7 @@ describe("ContainerSection", () => {
     render(
       <ContainerSection
         quadlets={[]}
-        flatpaks={[makeFlatpak({ include: false })]}
+        flatpaks={[makeFlatpak({ ...decidedRow(false) })]}
         onViewUpdate={onViewUpdate}
         onMutationError={onMutationError}
       />,

@@ -1,3 +1,4 @@
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDefaultNormalizer, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -35,8 +36,7 @@ function makeUnit(overrides: Partial<ServiceDecisionDto> = {}): ServiceDecisionD
     kind: "service",
     fragment: "vendor",
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     current_state: "enabled",
     required_config: [],
     data_paths: [],
@@ -49,8 +49,7 @@ function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionD
     unit: "httpd.service",
     path: "/etc/systemd/system/httpd.service.d/override.conf",
     triage: TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     kind: "service",
     config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/override.conf"],
     ...overrides,
@@ -159,14 +158,13 @@ describe("ServiceSection: every unit kind", () => {
     ).not.toHaveAttribute("aria-describedby");
   });
 
-  it("shows declined on a row whose attention_reason is null", () => {
+  it("shows declined on a row with no advisory", () => {
     render(
       <ServiceSection
         {...baseProps}
         services={[
           makeUnit({
             unit: "kdump.service",
-            attention_reason: null,
             declined: { renders: "omitted", reason: "MaskPathOccupied", text: DECLINED_TEXT },
           }),
         ]}
@@ -178,15 +176,16 @@ describe("ServiceSection: every unit kind", () => {
     expect(screen.queryByTestId("attention-service-kdump.service")).not.toBeInTheDocument();
   });
 
-  it("shows only declined when a row carries both declined and attention_reason", () => {
-    const sentence = "kdump.service is masked on the source host. Not carried: the image needs this unit.";
+  it("shows only declined when a row carries both declined and an advisory", () => {
+    const advisory = { key: "target_needs_unit", action: "mask" };
+    const sentence = catalogSentence(advisory);
     render(
       <ServiceSection
         {...baseProps}
         services={[
           makeUnit({
             unit: "kdump.service",
-            attention_reason: sentence,
+            advisories: [advisory],
             declined: { renders: "omitted", reason: "MaskPathOccupied", text: DECLINED_TEXT },
           }),
         ]}
@@ -202,12 +201,12 @@ describe("ServiceSection: every unit kind", () => {
     ).toEqual([DECLINED_TEXT]);
   });
 
-  it("shows the reason once when attention_reason and declined.text are the same", () => {
-    // A scanned protected unit: the collector's sentence and the plan's
-    // decline text come from one server function. The test above, with
-    // two different texts, is the control.
-    const sentence =
-      "ostree-remount.service is masked on the source host. Not carried: the image needs this unit.";
+  it("shows the reason once when an advisory's sentence and declined.text are the same", () => {
+    // A scanned protected unit carries the `target_needs_unit` advisory
+    // and the plan's decline. The test above, with two different texts, is
+    // the control.
+    const advisory = { key: "target_needs_unit", action: "mask" };
+    const sentence = catalogSentence(advisory);
     render(
       <ServiceSection
         {...baseProps}
@@ -215,7 +214,7 @@ describe("ServiceSection: every unit kind", () => {
           makeUnit({
             unit: "ostree-remount.service",
             current_state: "masked",
-            attention_reason: sentence,
+            advisories: [advisory],
             declined: { renders: "fixme", reason: "TargetNeedsUnit", text: sentence },
           }),
         ]}
@@ -237,7 +236,6 @@ describe("ServiceSection: every unit kind", () => {
   });
 
   it("keeps a runtime updater row (excluded, with a reason, no declined) toggleable", async () => {
-    const reason = "dnf-automatic.timer updates packages at runtime.";
     mockFetch.mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({}) });
     render(
       <ServiceSection
@@ -246,8 +244,13 @@ describe("ServiceSection: every unit kind", () => {
           makeUnit({
             unit: "dnf-automatic.timer",
             kind: "timer",
-            include: false,
-            attention_reason: reason,
+            ...decidedRow(false),
+            disposition: {
+              kind: "decided",
+              include: false,
+              reason: { kind: "runtime_updater" },
+              edited: false,
+            },
           }),
         ]}
       />,
@@ -255,9 +258,10 @@ describe("ServiceSection: every unit kind", () => {
     const box = screen.getByRole("checkbox", { name: "Toggle dnf-automatic.timer" });
     expect(box).not.toBeChecked();
     expect(box).toBeEnabled();
-    expect(screen.getByTestId("attention-service-dnf-automatic.timer").textContent).toBe(
-      reason,
-    );
+    // A default's reason is not an advisory: the row shows no note for it.
+    expect(
+      screen.queryByTestId("attention-service-dnf-automatic.timer"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("declined-service-dnf-automatic.timer"),
     ).not.toBeInTheDocument();
@@ -300,11 +304,9 @@ describe("ServiceSection: what an instance needs", () => {
   const CONFIG = ["/etc/dirsrv/slapd-example", "/etc/sysconfig/dirsrv-example"];
   const DATA = ["/var/lib/dirsrv/slapd-example"];
   /** The data advisory the server sends for a carried instance with data
-   * (`unit_plan::data_advisory`). */
-  const ADVISORY =
-    `${INSTANCE} keeps data under ${DATA[0]}. The image does not carry it, and the ` +
-    "carried enable may start the unit on first boot. Put the data in place before " +
-    "that boot, or the unit starts without it.";
+   * (`unit_plan::instance_advisories`), and its catalog sentence. */
+  const DATA_ADVISORY = { key: "instance_data_under_var", unit: INSTANCE, paths: DATA };
+  const ADVISORY = catalogSentence(DATA_ADVISORY);
 
   it("shows an instance's data advisory once, then its template, configuration paths and data paths, tied to its toggle", () => {
     render(
@@ -316,7 +318,7 @@ describe("ServiceSection: what an instance needs", () => {
             instance_of: "dirsrv@.service",
             required_config: CONFIG,
             data_paths: DATA,
-            attention_reason: ADVISORY,
+            advisories: [DATA_ADVISORY],
           }),
         ]}
       />,
@@ -410,6 +412,7 @@ describe("ServiceSection: a drop-in's notes at a path with whitespace", () => {
           makeDropin({
             path,
             shadow_type: "full_shadow",
+            advisories: [{ key: "full_shadow" }],
             withheld: { outcome: "withheld", why: "Conflict", text },
           }),
         ]}
@@ -427,11 +430,11 @@ describe("ServiceSection: a drop-in's notes at a path with whitespace", () => {
     render(
       <ServiceSection
         {...baseProps}
-        dropins={[makeDropin({ path, locked: true, attention_reason: "held by the base image" })]}
+        dropins={[makeDropin({ path, ...lockedRow("inspectah_own_repo") })]}
       />,
     );
     expect(describedBy(screen.getByTestId(`dropin-item-${path}`))).toEqual([
-      "held by the base image",
+      "inspectah's own repo",
     ]);
   });
 });
@@ -517,7 +520,8 @@ describe("ServiceSection: server text is text", () => {
     const hostile = "pkg <b>bold</b> & co";
     // A declined row shows no attention note (spec § 6.6 item 4), so the
     // attention text sits on a second, undeclined row.
-    const hostileAttention = "unit <b>x</b> & y";
+    const hostileAdvisory = { key: "instance_config_unchecked", path: "unit <b>x</b> & y" };
+    const hostileAttention = catalogSentence(hostileAdvisory);
     render(
       <ServiceSection
         {...baseProps}
@@ -526,7 +530,7 @@ describe("ServiceSection: server text is text", () => {
             unit: "kdump.service",
             declined: { renders: "omitted", reason: "PackageExcluded", text: hostile },
           }),
-          makeUnit({ unit: "getty@tty3.service", attention_reason: hostileAttention }),
+          makeUnit({ unit: "getty@tty3.service", advisories: [hostileAdvisory] }),
         ]}
         dropins={[
           makeDropin({

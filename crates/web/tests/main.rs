@@ -20,6 +20,7 @@ mod api_test;
 mod config_advisory_resume_test;
 mod contract_snapshots;
 mod decision_surface_test;
+mod fixture_round_trip_test;
 mod fixture_structure_test;
 mod machine_state_api_test;
 mod system_tuning_fixtures_test;

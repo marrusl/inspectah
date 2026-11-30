@@ -1,3 +1,4 @@
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -46,8 +47,7 @@ function makeService(
     kind: "service",
     fragment: "vendor",
     triage: makeTriage("site"),
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     current_state: "enabled",
     required_config: [],
     data_paths: [],
@@ -62,8 +62,7 @@ function makeDropin(
     unit: "httpd.service",
     path: "/etc/systemd/system/httpd.service.d/override.conf",
     triage: makeTriage("site"),
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/override.conf"],
     ...overrides,
   };
@@ -229,12 +228,12 @@ describe("ServiceSection", () => {
 
 describe("ServiceSection parent-child cascade", () => {
   it("excluding parent disables drop-in checkboxes visually", () => {
-    const services = [makeService({ unit: "httpd.service", include: false })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(false) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
-        include: true,
+        ...decidedRow(true),
       }),
     ];
     render(
@@ -253,7 +252,7 @@ describe("ServiceSection parent-child cascade", () => {
   });
 
   it("shows 'Unit excluded' badge on drop-ins when parent is excluded", () => {
-    const services = [makeService({ unit: "httpd.service", include: false })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(false) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
@@ -277,12 +276,12 @@ describe("ServiceSection parent-child cascade", () => {
   });
 
   it("drop-in checkboxes are enabled when parent is included", () => {
-    const services = [makeService({ unit: "httpd.service", include: true })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
-        include: true,
+        ...decidedRow(true),
       }),
     ];
     render(
@@ -307,12 +306,12 @@ describe("ServiceSection parent-child cascade", () => {
       json: () => Promise.resolve(MOCK_VIEW),
     });
 
-    const services = [makeService({ unit: "httpd.service", include: true })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
-        include: true,
+        ...decidedRow(true),
       }),
     ];
     render(
@@ -339,7 +338,7 @@ describe("ServiceSection parent-child cascade", () => {
   });
 
   it("dims a drop-in's toggle and name cells, not its row, when parent excluded", () => {
-    const services = [makeService({ unit: "httpd.service", include: false })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(false) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
@@ -364,7 +363,7 @@ describe("ServiceSection parent-child cascade", () => {
   });
 
   it("Space on disabled drop-in is a no-op", async () => {
-    const services = [makeService({ unit: "httpd.service", include: false })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(false) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
@@ -398,7 +397,7 @@ describe("ServiceSection toggle operations", () => {
       json: () => Promise.resolve(MOCK_VIEW),
     });
 
-    const services = [makeService({ unit: "httpd.service", include: true })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     render(
       <ServiceSection
         {...defaultProps}
@@ -428,12 +427,12 @@ describe("ServiceSection toggle operations", () => {
       json: () => Promise.resolve(MOCK_VIEW),
     });
 
-    const services = [makeService({ unit: "httpd.service", include: true })];
+    const services = [makeService({ unit: "httpd.service", ...decidedRow(true) })];
     const dropins = [
       makeDropin({
         unit: "httpd.service",
         path: "/etc/systemd/system/httpd.service.d/override.conf",
-        include: true,
+        ...decidedRow(true),
       }),
     ];
     render(
@@ -472,6 +471,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     return makeDropin({
       path: SHADOW_PATH,
       shadow_type: "full_shadow",
+      advisories: [{ key: "full_shadow" }],
       config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/override.conf"],
       ...overrides,
     });
@@ -588,8 +588,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
         {...defaultProps}
         dropins={[
           shadowDropin({
-            locked: true,
-            attention_reason: "Cannot change",
+            ...lockedRow(),
             triage: makeTriage("investigate"),
           }),
         ]}
@@ -602,7 +601,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
       .getAllByRole("gridcell")
       .map((b) => b.textContent);
     const shadowIdx = badgeTexts.indexOf("Shadow override");
-    const lockedIdx = badgeTexts.indexOf("Cannot change");
+    const lockedIdx = badgeTexts.indexOf("Incompatible service");
     expect(shadowIdx).toBeGreaterThanOrEqual(0);
     expect(shadowIdx).toBeLessThan(lockedIdx);
   });

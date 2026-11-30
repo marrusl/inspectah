@@ -3,6 +3,7 @@
  * occurrence key, row movement across groups as DecisionList's keys, and
  * Space or `x` on a toggleable row. U32 (movement, roving) and U36.
  */
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -292,8 +293,7 @@ describe("U32: the roving tab stop (§ 6.13)", () => {
     const locked: DropInDecisionDto = {
       ...httpdOverride,
       path: "/etc/systemd/system/httpd.service.d/locked.conf",
-      locked: true,
-      attention_reason: "A locked drop-in.",
+      ...lockedRow(),
     };
     renderUnits({ ...planted, unit_dropins: [...planted.unit_dropins, locked] });
     expect(screen.getByTestId(`dropin-item-${locked.path}`)).toHaveAttribute("data-locked", "true");
@@ -379,8 +379,8 @@ describe("U32: the roving tab stop (§ 6.13)", () => {
     const bluetooth = planted.unit_states.find((r) => r.unit === "bluetooth.service")!;
     const withBluetooth = (include: boolean): UnitFields => ({
       ...planted,
-      default_target: { ...planted.default_target!, declined: null, include: true },
-      unit_states: [{ ...bluetooth, include }],
+      default_target: { ...planted.default_target!, declined: null, ...decidedRow(true) },
+      unit_states: [{ ...bluetooth, ...decidedRow(include) }],
       unit_dropins: [],
       mount_findings: [],
       manual_links: [],
@@ -543,8 +543,8 @@ describe("focus after a view removes the focused row or the bar (§ 6.13)", () =
     const bluetooth = planted.unit_states.find((r) => r.unit === "bluetooth.service")!;
     const withBluetooth = (include: boolean): UnitFields => ({
       ...planted,
-      default_target: { ...planted.default_target!, declined: null, include: true },
-      unit_states: [{ ...bluetooth, include }],
+      default_target: { ...planted.default_target!, declined: null, ...decidedRow(true) },
+      unit_states: [{ ...bluetooth, ...decidedRow(include) }],
       unit_dropins: [],
       mount_findings: [],
       manual_links: [],

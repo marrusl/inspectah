@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::machine_state::{
     BaseRelease, MachineStateMember, OverrideLevel, ProvisioningNotice, ProvisioningStep,
 };
@@ -39,6 +40,9 @@ pub struct ClassRow<'a> {
     pub content_captured: bool,
     /// An operator override carries it into the image.
     pub included: bool,
+    /// The config entry's disposition, on a row that holds content; a
+    /// withheld row has none.
+    pub disposition: Option<&'a Disposition>,
     pub mode: Option<u32>,
     pub size: Option<u64>,
 }
@@ -56,6 +60,7 @@ pub fn class_rows(snap: &InspectionSnapshot) -> Vec<ClassRow<'_>> {
                     member: MachineStateMember::Carriable(member),
                     content_captured: true,
                     included: entry.disposition.is_included(),
+                    disposition: Some(&entry.disposition),
                     mode: None,
                     size: None,
                 });
@@ -66,6 +71,7 @@ pub fn class_rows(snap: &InspectionSnapshot) -> Vec<ClassRow<'_>> {
             member: w.member,
             content_captured: false,
             included: false,
+            disposition: None,
             mode: w.mode,
             size: w.size,
         }));
@@ -76,6 +82,7 @@ pub fn class_rows(snap: &InspectionSnapshot) -> Vec<ClassRow<'_>> {
             member: w.member,
             content_captured: false,
             included: false,
+            disposition: None,
             mode: w.mode,
             size: w.size,
         }));

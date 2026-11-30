@@ -78,6 +78,14 @@
  * none of them keeps the view's config rows, so the loader adds it as the
  * empty list: no config row in these fields is shadowed. A test that plants
  * a config row a drop-in shadows sets that drop-in's `config_paths` itself.
+ *
+ * The rows' `include`, `locked` and `attention_reason` were converted by
+ * script when the view began sending `disposition`, `level` and
+ * `advisories` (convergence spec § 9.2): a locked row with the old slug is
+ * `locked` with reason `incompatible_service`, and an unlocked row's note is
+ * the typed value that replaced it (`target_needs_unit` with `mask`,
+ * `also_member_off`, `instance_reads_unknown`, or the `runtime_updater`
+ * reason). Every other row is `decided`, unedited, at `plain`.
  */
 import type { UnitFields } from "../../../components/unitOutcome";
 

@@ -22,6 +22,8 @@ const OWNER: ShadowOwner = {
 
 function shadowedConfig(): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path: PATH,
       kind: "unowned",
@@ -31,8 +33,6 @@ function shadowedConfig(): RefinedConfig {
       package: null,
       diff_against_rpm: null,
       disposition: { kind: "informational" },
-      tie: false,
-      tie_winner: false,
       aggregate: null,
       shadowed_by: "units",
     },

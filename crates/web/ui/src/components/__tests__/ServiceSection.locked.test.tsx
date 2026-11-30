@@ -1,7 +1,8 @@
 /**
- * A locked units row names its lock in words, never in a slug (spec § 9.3,
- * § 6.6 item 13, § 7 string 24). U28.
+ * A locked units row names its lock reason in the catalog's words, never
+ * by its wire key (spec § 9.3, § 6.6 item 13; convergence spec § 3.5). U28.
  */
+import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/withPendingGuard";
@@ -16,8 +17,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const SLUG = "service-image-mode-incompatible";
-const LABEL = "Incompatible with image mode";
+/** The planted row's lock reason, as sent, and its catalog label. */
+const REASON = "incompatible_service";
+const LABEL = "Incompatible service";
 
 const TRIAGE: TriageTag = {
   triage: { mode: "single_host", site: null },
@@ -31,8 +33,7 @@ function makeUnit(overrides: Partial<ServiceDecisionDto> = {}): ServiceDecisionD
     kind: "service",
     fragment: "vendor",
     triage: TRIAGE,
-    include: false,
-    locked: true,
+    ...lockedRow(),
     current_state: "enabled",
     required_config: [],
     data_paths: [],
@@ -45,8 +46,7 @@ function makeDropin(overrides: Partial<DropInDecisionDto> = {}): DropInDecisionD
     unit: "httpd.service",
     path: "/etc/systemd/system/httpd.service.d/held.conf",
     triage: TRIAGE,
-    include: true,
-    locked: true,
+    ...lockedRow(),
     kind: "service",
     config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/held.conf"],
     ...overrides,
@@ -78,12 +78,11 @@ function renderUnits(fields: UnitFields) {
 }
 
 describe("U28: a locked row's label (§ 9.3)", () => {
-  it("names the image-mode lock in words on packagekit.service, and never prints the slug", () => {
+  it("names the incompatible-service lock in words on packagekit.service, and never prints the key", () => {
     const planted = loadUnitFields("planted");
     const packagekit = planted.unit_states.find((r) => r.unit === "packagekit.service");
-    // Presence first: the planted row is locked with the slug as its reason.
-    expect(packagekit?.locked).toBe(true);
-    expect(packagekit?.attention_reason).toBe(SLUG);
+    // Presence first: the planted row is locked with the reason.
+    expect(packagekit?.disposition).toEqual({ kind: "locked", reason: { kind: REASON } });
 
     const { container } = renderUnits(planted);
     expect(screen.getByTestId("locked-badge-service-packagekit.service")).toHaveTextContent(
@@ -91,33 +90,35 @@ describe("U28: a locked row's label (§ 9.3)", () => {
     );
     const checkbox = within(screen.getByTestId("service-item-packagekit.service")).getByRole("checkbox");
     expect(checkbox).toHaveAccessibleName(`packagekit.service (locked: ${LABEL})`);
-    expect(container.innerHTML).not.toContain(SLUG);
+    expect(container.innerHTML).not.toContain(REASON);
   });
 
-  it("shows LOCKED on a locked row with no reason", () => {
-    renderUnits({ ...EMPTY, unit_states: [makeUnit({ attention_reason: null })] });
-    expect(screen.getByTestId("locked-badge-service-held.service")).toHaveTextContent(/^LOCKED$/);
-  });
-
-  it("shows any other reason on a locked row as given", () => {
-    renderUnits({ ...EMPTY, unit_states: [makeUnit({ attention_reason: "held by the base image" })] });
+  it("shows another lock reason's catalog label", () => {
+    renderUnits({ ...EMPTY, unit_states: [makeUnit(lockedRow("inspectah_own_repo"))] });
     expect(screen.getByTestId("locked-badge-service-held.service")).toHaveTextContent(
-      /^held by the base image$/,
+      /^inspectah's own repo$/,
     );
     expect(within(screen.getByTestId("service-item-held.service")).getByRole("checkbox")).toHaveAccessibleName(
-      "held.service (locked: held by the base image)",
+      "held.service (locked: inspectah's own repo)",
     );
   });
 
-  it("leaves a locked drop-in's prose reason unchanged", () => {
-    const dropin = makeDropin({ attention_reason: "held by the base image" });
+  it("shows a locked drop-in's reason in words", () => {
+    const dropin = makeDropin(lockedRow("installer_platform"));
     renderUnits({ ...EMPTY, unit_dropins: [dropin] });
     expect(screen.getByTestId(`locked-badge-dropin-${dropin.path}`)).toHaveTextContent(
-      /^held by the base image$/,
+      /^Installer platform$/,
     );
     expect(within(screen.getByTestId(`dropin-item-${dropin.path}`)).getByRole("checkbox")).toHaveAccessibleName(
-      `${dropin.path} (locked: held by the base image)`,
+      `${dropin.path} (locked: Installer platform)`,
     );
+  });
+
+  it("shows LOCKED on a drop-in locked only through its parent", () => {
+    const parent = makeUnit({ unit: "httpd.service" });
+    const dropin = makeDropin(decidedRow(true));
+    renderUnits({ ...EMPTY, unit_states: [parent], unit_dropins: [dropin] });
+    expect(screen.getByTestId(`locked-badge-dropin-${dropin.path}`)).toHaveTextContent(/^LOCKED$/);
   });
 });
 
@@ -149,8 +150,8 @@ describe("a dimmed row keeps its outline and badges at full strength", () => {
   });
 
   it("dims the toggle and name cells of a drop-in under an excluded parent, not the row", () => {
-    const parent = makeUnit({ unit: "httpd.service", locked: false, include: false });
-    const dropin = makeDropin({ locked: false });
+    const parent = makeUnit({ unit: "httpd.service", ...decidedRow(false) });
+    const dropin = makeDropin(decidedRow(true));
     renderUnits({ ...EMPTY, unit_states: [parent], unit_dropins: [dropin] });
     const row = screen.getByTestId(`dropin-item-${dropin.path}`);
     expect(within(row).getByText("Unit excluded")).toBeInTheDocument();
@@ -158,19 +159,19 @@ describe("a dimmed row keeps its outline and badges at full strength", () => {
   });
 
   it("dims a locked drop-in and a locked default target the same way", () => {
-    const dropin = makeDropin({ attention_reason: "held by the base image" });
+    const dropin = makeDropin();
     renderUnits({
       ...EMPTY,
       unit_dropins: [dropin],
-      default_target: { target: "graphical.target", include: true, locked: true, declined: null },
+      default_target: { target: "graphical.target", ...lockedRow(), declined: null },
     });
     expectDimmedCells(screen.getByTestId(`dropin-item-${dropin.path}`));
     expectDimmedCells(screen.getByTestId("default-target"));
   });
 
   it("dims nothing on a row that is neither locked nor under an excluded parent", () => {
-    const parent = makeUnit({ unit: "httpd.service", locked: false, include: true });
-    const dropin = makeDropin({ locked: false });
+    const parent = makeUnit({ unit: "httpd.service", ...decidedRow(true) });
+    const dropin = makeDropin(decidedRow(true));
     renderUnits({ ...EMPTY, unit_states: [parent], unit_dropins: [dropin] });
     for (const id of ["service-item-httpd.service", `dropin-item-${dropin.path}`]) {
       const row = screen.getByTestId(id);

@@ -6,6 +6,8 @@ import type { RefinedConfig } from "../../api/types";
 describe("ConfigDetail", () => {
   const createMockConfig = (content: string): RefinedConfig => {
     return {
+      level: "plain",
+      advisories: [],
       entry: {
         path: "/etc/test.conf",
         kind: "rpm_owned_modified",
@@ -15,8 +17,6 @@ describe("ConfigDetail", () => {
         package: "test-package",
         diff_against_rpm: null,
         disposition: { kind: "decided", include: true, edited: false },
-        tie: false,
-        tie_winner: false,
         aggregate: null,
       },
       triage: {
@@ -52,6 +52,8 @@ describe("ConfigDetail", () => {
 
   it("renders config without content field", () => {
     const config: RefinedConfig = {
+      level: "plain",
+      advisories: [],
       entry: {
         path: "/etc/empty.conf",
         kind: "rpm_owned_modified",
@@ -61,8 +63,6 @@ describe("ConfigDetail", () => {
         package: "test-package",
         diff_against_rpm: null,
         disposition: { kind: "decided", include: true, edited: false },
-        tie: false,
-        tie_winner: false,
         aggregate: null,
       },
       triage: {

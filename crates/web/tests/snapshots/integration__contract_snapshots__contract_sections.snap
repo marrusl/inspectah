@@ -133,14 +133,18 @@ expression: json
         "items": [
           {
             "decision": {
-              "include": true,
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
               "item_id": {
                 "key": {
                   "path": "/etc/modules-load.d/br_netfilter.conf"
                 },
                 "kind": "Config"
               },
-              "locked": false
+              "level": "plain"
             },
             "detail": null,
             "id": "/etc/modules-load.d/br_netfilter.conf",

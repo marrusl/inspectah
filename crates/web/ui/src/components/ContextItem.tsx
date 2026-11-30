@@ -1,11 +1,12 @@
 import { useState, useCallback } from "react";
 import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
-import { HelperText, HelperTextItem } from "@patternfly/react-core";
+import { HelperText, HelperTextItem, Label } from "@patternfly/react-core";
 import type {
   ContextItem as ContextItemType,
   DeclinedView,
 } from "../api/types";
 import { HostOwnership } from "./HostOwnership";
+import { catalogLabel, isCatalogKey } from "../catalog/catalog";
 
 /** The include control a row offers, when it is a decision. */
 export interface ContextRowControl {
@@ -129,6 +130,24 @@ export function ContextItem({
             <HelperTextItem variant="error">{control.failure}</HelperTextItem>
           )}
         </HelperText>
+      )}
+      {/* A finding the row states and nobody decides: its label from the
+          catalog, and its stored rationale as given. */}
+      {item.advisory && (
+        <div
+          data-testid={`context-item-advisory-${item.id}`}
+          className="inspectah-decision-row__helper-text inspectah-unit-note"
+        >
+          <Label color="blue" isCompact>
+            Advisory:{" "}
+            {isCatalogKey(item.advisory.advisory_type) ? (
+              catalogLabel(item.advisory.advisory_type)
+            ) : (
+              <code>{item.advisory.advisory_type}</code>
+            )}
+          </Label>{" "}
+          {item.advisory.rationale}
+        </div>
       )}
       {/* A firewall zone row's host ownership; `undefined` on other rows. */}
       {item.ownership !== undefined && (

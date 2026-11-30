@@ -45,6 +45,8 @@ const mockHealth: HealthResponse = {
 const mockView: ViewResponse = {
   packages: [
     {
+      level: "plain",
+      advisories: [],
       entry: {
         name: "httpd",
         epoch: "0",
@@ -72,6 +74,8 @@ const mockView: ViewResponse = {
   ],
   config_files: [
     {
+      level: "plain",
+      advisories: [],
       entry: {
         path: "/etc/httpd/conf/httpd.conf",
         kind: "rpm_owned_modified",
@@ -81,8 +85,6 @@ const mockView: ViewResponse = {
         package: "httpd",
         diff_against_rpm: "--- a\n+++ b",
         disposition: { kind: "decided", include: true, edited: false },
-        tie: false,
-        tie_winner: false,
         aggregate: null,
       },
       attention: [

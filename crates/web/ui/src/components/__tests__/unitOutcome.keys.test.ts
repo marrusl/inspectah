@@ -2,6 +2,7 @@
  * Row keys, item ids and occurrence keys of the units section (§ 6.11,
  * § 6.12 true duplicates).
  */
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect } from "vitest";
 import type {
   DefaultTargetView,
@@ -33,8 +34,7 @@ function dropin(path: string): DropInDecisionDto {
 
 const target: DefaultTargetView = {
   target: "graphical.target",
-  include: true,
-  locked: false,
+  ...decidedRow(true),
   declined: null,
 };
 

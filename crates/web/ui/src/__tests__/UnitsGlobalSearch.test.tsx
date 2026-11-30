@@ -394,7 +394,7 @@ function cupsExcluded(): UnitFields {
   const fields = loadUnitFields("kitchen-sink");
   const cups = fields.unit_states.find((r) => r.unit === "cups.service")!;
   delete cups.declined;
-  cups.include = false;
+  cups.disposition = { kind: "decided", include: false, edited: false };
   return fields;
 }
 

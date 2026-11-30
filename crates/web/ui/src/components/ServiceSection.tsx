@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useCallback, useId, useMemo } from "react";
 import { Button, EmptyState, EmptyStateBody, Label } from "@patternfly/react-core";
 import type {
@@ -321,7 +322,7 @@ function DropInRow({
         if (disabled) return;
         if (e.key === " " || e.key === "x") {
           e.preventDefault();
-          onToggle(di.path, di.include);
+          onToggle(di.path, isIncluded(di.disposition));
         }
       }}
     >
@@ -332,8 +333,8 @@ function DropInRow({
             type="checkbox"
             role="checkbox"
             id={ownId(`switch-dropin-${di.path}`, ordinal, noteId)}
-            checked={di.include}
-            onChange={() => onToggle(di.path, di.include)}
+            checked={isIncluded(di.disposition)}
+            onChange={() => onToggle(di.path, isIncluded(di.disposition))}
             disabled={disabled}
             aria-label={p.toggleLabel}
             aria-disabled={parentExcluded}
@@ -790,7 +791,7 @@ function DefaultTargetRow({ target: t, unitKey, isPending, onToggle, rowRef, tab
         if (!p.toggleable || isPending) return;
         if (e.key === " " || e.key === "x") {
           e.preventDefault();
-          onToggle(t.include);
+          onToggle(isIncluded(t.disposition));
         }
       }}
     >
@@ -800,8 +801,8 @@ function DefaultTargetRow({ target: t, unitKey, isPending, onToggle, rowRef, tab
             type="checkbox"
             role="checkbox"
             id="switch-default-target"
-            checked={t.include}
-            onChange={() => onToggle(t.include)}
+            checked={isIncluded(t.disposition)}
+            onChange={() => onToggle(isIncluded(t.disposition))}
             disabled={isPending || !p.toggleable}
             aria-label={p.toggleLabel}
             aria-describedby={describedBy(t.declined && declinedId)}
@@ -879,7 +880,7 @@ function UnitBranchView({
   const declinedTestId = `declined-service-${svc.unit}`;
   // What an instance needs (§ 11.1): its template, the configuration
   // its enable needs and the data the image does not carry. Any
-  // advisory about them is already in attention_reason.
+  // advisory about them is already in the row's advisories.
   const instanceOfTestId = `instance-of-${svc.unit}`;
   const requiredConfigTestId = `required-config-${svc.unit}`;
   const dataPathsTestId = `data-paths-${svc.unit}`;
@@ -908,7 +909,7 @@ function UnitBranchView({
           if (!p.toggleable) return;
           if (e.key === " " || e.key === "x") {
             e.preventDefault();
-            onToggleService(branch.head.occurrenceKey, svc.unit, svc.include);
+            onToggleService(branch.head.occurrenceKey, svc.unit, isIncluded(svc.disposition));
           }
         }}
       >
@@ -918,8 +919,8 @@ function UnitBranchView({
               type="checkbox"
               role="checkbox"
               id={rowId(`switch-service-${svc.unit}`)}
-              checked={svc.include}
-              onChange={() => onToggleService(branch.head.occurrenceKey, svc.unit, svc.include)}
+              checked={isIncluded(svc.disposition)}
+              onChange={() => onToggleService(branch.head.occurrenceKey, svc.unit, isIncluded(svc.disposition))}
               disabled={isPending || !p.toggleable}
               aria-label={p.toggleLabel}
               aria-describedby={describedBy(

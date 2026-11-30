@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -18,8 +19,7 @@ const DROPIN: DropInDecisionDto = {
   path: DROPIN_PATH,
   config_paths: [DROPIN_PATH],
   triage: TRIAGE,
-  include: true,
-  locked: false,
+  ...decidedRow(true),
 };
 
 function renderSearch(onNavigate = vi.fn()) {

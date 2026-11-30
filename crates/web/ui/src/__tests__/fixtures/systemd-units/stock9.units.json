@@ -5,9 +5,7 @@
       "data_paths": [],
       "default_state": "disable",
       "fragment": "vendor",
-      "include": true,
       "kind": "service",
-      "locked": false,
       "owning_package": "NetworkManager",
       "required_config": [],
       "triage": {
@@ -17,15 +15,27 @@
           "site": null
         }
       },
-      "unit": "NetworkManager-wait-online.service"
+      "unit": "NetworkManager-wait-online.service",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
   "unit_dropins": [],
   "default_target": {
     "declined": null,
-    "include": true,
-    "locked": false,
-    "target": "multi-user.target"
+    "target": "multi-user.target",
+    "disposition": {
+      "kind": "decided",
+      "include": true,
+      "edited": false
+    },
+    "level": "plain",
+    "advisories": []
   },
   "mount_findings": [],
   "manual_links": [],

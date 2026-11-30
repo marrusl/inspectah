@@ -28,6 +28,8 @@ function makePkg(name: string): DecisionItemKind {
   return {
     type: "package",
     data: {
+      level: "plain",
+      advisories: [],
       entry: {
         name,
         epoch: "0",

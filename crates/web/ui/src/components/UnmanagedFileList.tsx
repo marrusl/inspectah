@@ -1,3 +1,4 @@
+import { isIncluded } from "../api/disposition";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { Badge, Button, Content, Label } from "@patternfly/react-core";
 import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
@@ -109,7 +110,7 @@ function FileRow({
       <input
         type="checkbox"
         role="checkbox"
-        checked={item.include}
+        checked={isIncluded(item.disposition)}
         disabled={isPending}
         aria-label={`Toggle ${item.path}`}
         onChange={handleToggle}
@@ -186,12 +187,12 @@ function DirectoryGroup({
   const [isExpanded, setIsExpanded] = useState(true);
   const shouldExpand = isExpanded || hasRevealedChild || !!searchActive;
 
-  const allIncluded = group.items.every((i) => i.include);
-  const noneIncluded = group.items.every((i) => !i.include);
-  const groupIncludedCount = group.items.filter((i) => i.include).length;
+  const allIncluded = group.items.every((i) => isIncluded(i.disposition));
+  const noneIncluded = group.items.every((i) => !isIncluded(i.disposition));
+  const groupIncludedCount = group.items.filter((i) => isIncluded(i.disposition)).length;
   const groupSize = group.items.reduce((sum, i) => sum + i.size, 0);
   const includedSize = group.items
-    .filter((i) => i.include)
+    .filter((i) => isIncluded(i.disposition))
     .reduce((sum, i) => sum + i.size, 0);
 
   const handleGroupToggle = useCallback(() => {
@@ -329,10 +330,10 @@ export function UnmanagedFileList({
   const allItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   const totalCount = allItems.length;
-  const includedCount = allItems.filter((i) => i.include).length;
+  const includedCount = allItems.filter((i) => isIncluded(i.disposition)).length;
   const totalSize = allItems.reduce((sum, i) => sum + i.size, 0);
   const includedSize = allItems
-    .filter((i) => i.include)
+    .filter((i) => isIncluded(i.disposition))
     .reduce((sum, i) => sum + i.size, 0);
 
   // Store latest counts in a ref so the debounced callback always
@@ -372,7 +373,7 @@ export function UnmanagedFileList({
     (path: string) => {
       const item = allItems.find((i) => i.path === path);
       if (item) {
-        const action = item.include ? "Excluded" : "Included";
+        const action = isIncluded(item.disposition) ? "Excluded" : "Included";
         setItemAnnounces((prev) => ({
           ...prev,
           [path]: `${action} ${path}`,

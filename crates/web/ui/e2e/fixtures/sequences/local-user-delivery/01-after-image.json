@@ -8,15 +8,26 @@
         "release": "3.el9",
         "arch": "x86_64",
         "state": "base_image_only",
-        "disposition": { "kind": "decided", "include": true, "edited": false },
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
         "source_repo": "rhel-9-for-x86_64-baseos-rpms",
-        "aggregate": null
+        "aggregate": null,
+        "repo_attribution": {
+          "kind": "unrecorded"
+        }
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "baseline" },
-        "primary_reason": "package_baseline_match",
-        "annotations": []
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_baseline_match"
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
@@ -26,15 +37,26 @@
         "release": "11.el9_4.1",
         "arch": "x86_64",
         "state": "added",
-        "disposition": { "kind": "decided", "include": true, "edited": false },
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
         "source_repo": "rhel-9-for-x86_64-appstream-rpms",
-        "aggregate": null
+        "aggregate": null,
+        "repo_attribution": {
+          "kind": "unrecorded"
+        }
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "site" },
-        "primary_reason": "package_user_added",
-        "annotations": []
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_user_added"
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
@@ -44,15 +66,26 @@
         "release": "28.el9_4",
         "arch": "x86_64",
         "state": "modified",
-        "disposition": { "kind": "decided", "include": true, "edited": false },
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
         "source_repo": "rhel-9-for-x86_64-baseos-rpms",
-        "aggregate": null
+        "aggregate": null,
+        "repo_attribution": {
+          "kind": "unrecorded"
+        }
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "investigate" },
-        "primary_reason": "package_version_changed",
-        "annotations": []
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_version_changed"
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
@@ -62,15 +95,26 @@
         "release": "1.el9",
         "arch": "x86_64",
         "state": "added",
-        "disposition": { "kind": "decided", "include": false, "edited": false },
+        "disposition": {
+          "kind": "decided",
+          "include": false,
+          "edited": false
+        },
         "source_repo": "rhel-9-for-x86_64-appstream-rpms",
-        "aggregate": null
+        "aggregate": null,
+        "repo_attribution": {
+          "kind": "unrecorded"
+        }
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "site" },
-        "primary_reason": "package_user_added",
-        "annotations": []
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_user_added"
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
@@ -80,73 +124,103 @@
         "release": "1.el9",
         "arch": "x86_64",
         "state": "local_install",
-        "disposition": { "kind": "decided", "include": true, "edited": false },
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
         "source_repo": "",
-        "aggregate": null
+        "aggregate": null,
+        "repo_attribution": {
+          "kind": "unrecorded"
+        }
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "investigate" },
-        "primary_reason": "package_local_install",
-        "annotations": [
-          {
-            "level": "needs_review",
-            "reason": "package_local_install",
-            "detail": "Package installed from local file, not from a repository"
-          }
-        ]
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "package_local_install"
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
   "config_files": [
     {
       "entry": {
         "path": "/etc/sysconfig/network",
-        "kind": "modified",
+        "kind": "rpm_owned_modified",
         "category": "other",
         "content": "NETWORKING=yes\nHOSTNAME=test-host-01.example.com\n",
         "rpm_va_flags": "S.5....T.",
         "package": "initscripts",
         "diff_against_rpm": "--- /etc/sysconfig/network.rpmorig\n+++ /etc/sysconfig/network\n@@ -1 +1,2 @@\n NETWORKING=yes\n+HOSTNAME=test-host-01.example.com\n",
-        "disposition": { "kind": "decided", "include": true, "edited": false },
-        "tie": false,
-        "tie_winner": false,
-        "aggregate": null
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "aggregate": null,
+        "variant_selection": "Only"
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "site" },
-        "primary_reason": "config_modified",
-        "annotations": []
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "config_modified"
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
         "path": "/etc/chrony.conf",
-        "kind": "modified",
+        "kind": "rpm_owned_modified",
         "category": "other",
         "content": "# Use internal NTP servers\nserver ntp1.example.com iburst\nserver ntp2.example.com iburst\ndriftfile /var/lib/chrony/drift\nmakestep 1.0 3\nrtcsync\n",
         "rpm_va_flags": "S.5....T.",
         "package": "chrony",
         "diff_against_rpm": null,
-        "disposition": { "kind": "decided", "include": true, "edited": false },
-        "tie": false,
-        "tie_winner": false,
-        "aggregate": null
+        "disposition": {
+          "kind": "decided",
+          "include": true,
+          "edited": false
+        },
+        "aggregate": null,
+        "variant_selection": "Only"
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "site" },
-        "primary_reason": "config_modified",
-        "annotations": []
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "config_modified"
       },
       "ownership": {
         "kind": "file",
         "host": {
           "state": "recorded",
-          "owner": { "kind": "named", "name": "root", "id": 0 },
-          "group": { "kind": "named", "name": "chrony", "id": 992 },
+          "owner": {
+            "kind": "named",
+            "name": "root",
+            "id": 0
+          },
+          "group": {
+            "kind": "named",
+            "name": "chrony",
+            "id": 992
+          },
           "mode": "0666"
         },
-        "clamp": { "mode": "0664", "reason": "world_writable_under_etc" }
-      }
+        "clamp": {
+          "mode": "0664",
+          "reason": "world_writable_under_etc"
+        }
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
@@ -157,31 +231,56 @@
         "rpm_va_flags": null,
         "package": null,
         "diff_against_rpm": null,
-        "disposition": { "kind": "decided", "include": false, "edited": false },
-        "tie": false,
-        "tie_winner": false,
-        "aggregate": null
+        "disposition": {
+          "kind": "decided",
+          "include": false,
+          "edited": false
+        },
+        "aggregate": null,
+        "variant_selection": "Only"
       },
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "investigate" },
-        "primary_reason": "config_unowned",
-        "annotations": [
-          {
-            "level": "needs_review",
-            "reason": "config_unowned",
-            "detail": "Configuration file not owned by any installed RPM"
-          }
-        ]
-      }
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "config_unowned"
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
   "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Packages\nRUN dnf install -y \\\n    httpd-2.4.57-11.el9_4.1.x86_64 \\\n    openssl-1:3.0.7-28.el9_4.x86_64 \\\n    custom-agent-1.0.0-1.el9.x86_64 \\\n    && dnf clean all\n\n# Config files\nCOPY etc/sysconfig/network /etc/sysconfig/network\nCOPY etc/chrony.conf /etc/chrony.conf\n\n# === Users and Groups ===\n# Local user delivery is set to Image: every local user is created here too.\n# This is for testing, not recommended for production. The kickstart and\n# blueprint fragments create every local user at provisioning either way.\nRUN getent group testuser | grep -q '^testuser:[^:]*:1000:' || groupadd -g 1000 testuser || \\\n    { echo 'group testuser (gid 1000): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }\nRUN useradd -M -u 1000 -g testuser -s '/bin/bash' -d '/home/testuser' testuser\n",
   "stats": {
     "sections": [
-      { "kind": "package", "total": 5, "included": 4, "excluded": 1 },
-      { "kind": "config", "total": 3, "included": 2, "excluded": 1 },
-      { "kind": "service", "total": 2, "included": 1, "excluded": 1 },
-      { "kind": "user", "total": 1, "included": 1, "excluded": 0 }
+      {
+        "kind": "package",
+        "total": 5,
+        "included": 4,
+        "excluded": 1,
+        "advisory": 0
+      },
+      {
+        "kind": "config",
+        "total": 3,
+        "included": 2,
+        "excluded": 1,
+        "advisory": 0
+      },
+      {
+        "kind": "service",
+        "total": 2,
+        "included": 1,
+        "excluded": 1,
+        "advisory": 0
+      },
+      {
+        "kind": "user",
+        "total": 1,
+        "included": 1,
+        "excluded": 0,
+        "advisory": 0
+      }
     ],
     "needs_review_count": 2,
     "ops_applied": 0,
@@ -210,7 +309,10 @@
       "kept": true,
       "carriage_count": 0,
       "carriage_included": 0,
-      "owns": []
+      "owns": [],
+      "effective_member_count": 2,
+      "effective_included": 2,
+      "effective_unlisted": 0
     },
     {
       "section_id": "rhel-9-for-x86_64-appstream-rpms",
@@ -222,7 +324,10 @@
       "kept": true,
       "carriage_count": 0,
       "carriage_included": 0,
-      "owns": []
+      "owns": [],
+      "effective_member_count": 2,
+      "effective_included": 1,
+      "effective_unlisted": 0
     }
   ],
   "version_changes": [
@@ -241,40 +346,47 @@
       "unit": "httpd.service",
       "kind": "service",
       "fragment": "vendor",
-      "locked": false,
       "current_state": "enabled",
       "required_config": [],
       "data_paths": [],
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "site" },
-        "primary_reason": "service_non_default",
-        "annotations": []
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "service_non_default_state"
       },
-      "include": true,
-      "owning_package": "httpd"
+      "owning_package": "httpd",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "unit": "custom-agent.service",
       "kind": "service",
       "fragment": "local",
       "unit_file_path": "/etc/systemd/system/custom-agent.service",
-      "locked": false,
       "current_state": "enabled",
       "required_config": [],
       "data_paths": [],
       "triage": {
-        "triage": { "mode": "single_host", "baseline": "investigate" },
-        "primary_reason": "service_non_default",
-        "annotations": [
-          {
-            "level": "needs_review",
-            "reason": "service_non_default",
-            "detail": "Non-default service state"
-          }
-        ]
+        "triage": {
+          "mode": "single_host",
+          "baseline": null
+        },
+        "primary_reason": "service_non_default_state"
       },
-      "include": false,
-      "owning_package": null
+      "disposition": {
+        "kind": "decided",
+        "include": false,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
   "unit_dropins": [],
@@ -374,16 +486,29 @@
       "gid": 1000,
       "shell": "/bin/bash",
       "home": "/home/testuser",
-      "include": true,
       "classification": "interactive",
       "password_choice": "none",
       "has_sudo": true,
       "has_subuid": false,
       "ssh_key_count": 1,
       "classification_rationale": "Interactive shell /bin/bash with home directory",
-      "supplementary_groups": ["wheel", "testuser"],
-      "password_status": "password_set"
+      "supplementary_groups": [
+        "wheel",
+        "testuser"
+      ],
+      "password_status": "password_set",
+      "disposition": {
+        "kind": "decided",
+        "include": true,
+        "edited": false
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
-  "session_is_sensitive": false
+  "session_is_sensitive": false,
+  "has_unmanaged_scan": false,
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": []
 }

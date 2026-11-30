@@ -1,3 +1,4 @@
+import { decidedRow } from "../../test-utils/rowDecision";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ConfigDetail } from "../ConfigDetail";
@@ -59,6 +60,8 @@ const TRIAGE: TriageTag = {
 
 function config(ownership?: PathRecord): RefinedConfig {
   return {
+    level: "plain",
+    advisories: [],
     entry: {
       path: "/etc/app.conf",
       kind: "unowned",
@@ -68,8 +71,6 @@ function config(ownership?: PathRecord): RefinedConfig {
       package: null,
       diff_against_rpm: null,
       disposition: { kind: "decided", include: true, edited: false },
-      tie: false,
-      tie_winner: false,
       aggregate: null,
     },
     triage: TRIAGE,
@@ -191,8 +192,7 @@ describe("host ownership on a drop-in row", () => {
     unit: "sshd.service",
     path: PATH,
     triage: DROPIN_TRIAGE,
-    include: true,
-    locked: false,
+    ...decidedRow(true),
     config_paths: [PATH],
     ...(ownership ? { ownership } : {}),
   });
@@ -234,7 +234,7 @@ describe("host ownership on an unmanaged file row", () => {
     path: PATH,
     size: 1024,
     is_var_path: false,
-    include: true,
+    ...decidedRow(true),
     provenance: {
       file_type: "elf_binary",
       last_modified: 1700000000,

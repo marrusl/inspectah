@@ -23,7 +23,9 @@
         },
         "primary_reason": "package_baseline_match",
         "annotations": []
-      }
+      },
+      "level": "plain",
+      "advisories": []
     },
     {
       "entry": {
@@ -48,7 +50,9 @@
         },
         "primary_reason": "package_baseline_match",
         "annotations": []
-      }
+      },
+      "level": "plain",
+      "advisories": []
     }
   ],
   "config_files": [],
@@ -239,5 +243,9 @@
       "carriage_included": 0,
       "owns": []
     }
-  ]
+  ],
+  "has_unmanaged_scan": false,
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": []
 }

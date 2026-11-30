@@ -183,7 +183,11 @@ expression: rows(&degraded_fixture())
         },
         "primary_reason": "tuned_custom_profile"
       },
-      "include": false
+      "disposition": {
+        "kind": "decided",
+        "include": false,
+        "edited": false
+      }
     }
   ]
 }

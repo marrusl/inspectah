@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use inspectah_core::types::AdvisoryType;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::machine_state::{
     MachineStateMember, MachineStateReason, OverrideLevel, ProvisioningNotice, ProvisioningStep,
     RecreatedBy,
@@ -15,24 +15,25 @@ use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::sysctl::SysctlDir;
 use inspectah_core::types::units::UnitName;
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
+use inspectah_core::types::{AdvisoryType, Disposition};
 use inspectah_pipeline::classify::TriageTag;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::tmpfiles_accounts::MissingOwner;
 use inspectah_refine::baseline_summary::BaselineSummary;
 use inspectah_refine::projection::{
-    AlsoView, DeclinedGeneratedView, DeclinedView, DefaultTargetView, FragmentView, ManualLinkView,
-    MountFindingView, NotCarriedRow, UndeterminedInstallView, WithheldView,
+    AlsoView, DeclinedGeneratedView, DeclinedView, FragmentView, ManualLinkView, MountFindingView,
+    NotCarriedRow, UndeterminedInstallView, WithheldView,
 };
 use inspectah_refine::types::{
     ItemId, RefineStats, RefinedConfig, RefinedPackage, RepoControl, RepoOwnedEntry,
     RepoProvenance, RepoTier,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 // -- Non-RPM DTOs (language packages + unmanaged files for the frontend) ----
 
 /// A single language package within an environment.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LanguagePackageDto {
     pub name: String,
     pub detected_version: String,
@@ -41,7 +42,7 @@ pub struct LanguagePackageDto {
 
 /// A language package environment (pip venv, npm project, gem project)
 /// projected for the view response.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct LanguagePackageEnvDto {
     pub ecosystem: String,
     pub path: String,
@@ -49,13 +50,18 @@ pub struct LanguagePackageEnvDto {
     pub packages: Vec<LanguagePackageDto>,
     pub confidence: String,
     pub manifest_basis: String,
-    pub include: bool,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
     pub has_c_extensions: bool,
     pub system_site_packages: bool,
 }
 
 /// Provenance signals for an unmanaged file.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ProvenanceSignalsDto {
     pub file_type: String,
     pub last_modified: u64,
@@ -68,12 +74,17 @@ pub struct ProvenanceSignalsDto {
 }
 
 /// A single unmanaged file discovered by --include-unmanaged.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct UnmanagedFileItemDto {
     pub path: String,
     pub size: u64,
     pub is_var_path: bool,
-    pub include: bool,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
     pub provenance: ProvenanceSignalsDto,
     /// Why the export does not write this included file, as the config
     /// rows' `withheld` says it (§ 11.1). Absent when the file is written
@@ -88,7 +99,7 @@ pub struct UnmanagedFileItemDto {
 }
 
 /// Directory group for unmanaged files.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct UnmanagedFileGroupDto {
     pub directory: String,
     pub items: Vec<UnmanagedFileItemDto>,
@@ -101,7 +112,18 @@ fn is_false(v: &bool) -> bool {
     !*v
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+/// Serde helper for a key that is absent, `null` or a value: a present
+/// key, `null` included, is `Some`. Plain `Option<Option<T>>` reads
+/// `null` as absent.
+fn present_or_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ReferenceSection {
     pub id: String,
     pub display_name: String,
@@ -119,14 +141,14 @@ pub struct ReferenceSection {
     pub ifcfg_note: Option<String>,
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ContextSubsection {
     pub id: String,
     pub display_name: String,
     pub items: Vec<ContextItem>,
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct ContextItem {
     pub id: String,
     pub title: String,
@@ -154,14 +176,18 @@ pub struct ContextItem {
     /// the zone's path (owner, group, mode and the clamp), read-only.
     /// `Some(None)` serializes as `null`, so a zone row the scan recorded
     /// nothing for still says so; `None` (every other row) omits the key.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_or_null"
+    )]
     pub ownership: Option<Option<PathRecord>>,
 }
 
 /// The unit a scheduled timer row describes, so the row can link to the
 /// unit row that holds the timer's state. The timer row itself has no
 /// include flag.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ContextUnitLink {
     /// `<name>.timer`.
     pub unit: UnitName,
@@ -172,16 +198,18 @@ pub struct ContextUnitLink {
 /// The decision a reference row carries, keyed by the same [`ItemId`]
 /// an `/api/op` payload names, so the row that shows a decision and the
 /// op that changes it cannot disagree about which entity they mean.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ContextDecision {
     pub item_id: ItemId,
-    pub include: bool,
-    pub locked: bool,
+    /// The disposition of the row the decision governs.
+    pub disposition: Disposition,
+    /// `Disposition::level(false)` of that row.
+    pub level: OverrideLevel,
 }
 
 /// An advisory on a reference row: a finding the export reports and no
 /// one decides.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ContextAdvisory {
     pub advisory_type: AdvisoryType,
     pub rationale: String,
@@ -206,7 +234,7 @@ pub fn reference_section(
 
 // -- Repo group + view response DTOs --------------------------------------
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct RepoGroupInfo {
     pub section_id: String,
     pub provenance: RepoProvenance,
@@ -241,7 +269,7 @@ pub struct RepoGroupInfo {
 
 /// A classified unit state change, projected for the view response
 /// (§ 11.1). The name keeps "Service" from before units of every kind.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ServiceDecisionDto {
     pub unit: String,
     /// The type suffix, lowercase (`service`, `socket`, `mount`, ...).
@@ -258,10 +286,12 @@ pub struct ServiceDecisionDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub declined: Option<DeclinedView>,
     pub triage: TriageTag,
-    pub include: bool,
-    pub locked: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories (`unit_row_advisories`).
+    pub advisories: Vec<CarryAdvisory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owning_package: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -269,11 +299,11 @@ pub struct ServiceDecisionDto {
     pub current_state: String,
     /// Every unit `Also=` reaches from this one, with what its links on
     /// the source host say. Absent when there is none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<AlsoView>,
     /// The unit's install drop-ins under `/etc/systemd/system`. Absent
     /// when there is none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub install_drop_ins: Vec<String>,
     /// The paths under `/etc` a template instance's enable needs in the
     /// export. Always present, empty for a unit that is not an instance.
@@ -284,15 +314,17 @@ pub struct ServiceDecisionDto {
 }
 
 /// A classified service drop-in override, projected for the view response.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct DropInDecisionDto {
     pub unit: String,
     pub path: String,
     pub triage: TriageTag,
-    pub include: bool,
-    pub locked: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories: `full_shadow` on a full shadow.
+    pub advisories: Vec<CarryAdvisory>,
     /// Shadow type (e.g. "full_shadow", "drop_in") when this drop-in
     /// overrides a service unit file.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -318,36 +350,87 @@ pub struct DropInDecisionDto {
 /// A config row for the view response: the refined row as before, and
 /// why the export does not write the file it offers, when it does not
 /// (§ 11.1).
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ConfigFileDto {
     #[serde(flatten)]
     pub row: RefinedConfig,
+    /// `Disposition::level(false)` of `entry.disposition`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories; a single-host config row has none.
+    pub advisories: Vec<CarryAdvisory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub withheld: Option<WithheldView>,
 }
 
+/// A package row for the view response: the refined row, whose
+/// `entry.disposition` is the decision, with its level and advisories.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PackageRowDto {
+    #[serde(flatten)]
+    pub row: RefinedPackage,
+    /// `Disposition::level(false)` of `entry.disposition`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories; a single-host package row has none.
+    pub advisories: Vec<CarryAdvisory>,
+}
+
+/// An account row: the core row, which carries its `disposition`, with
+/// its level and advisories.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct UserGroupDecisionDto {
+    #[serde(flatten)]
+    pub row: UserGroupDecision,
+    /// `Disposition::level(false)` of `disposition`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories; a single-host account has none.
+    pub advisories: Vec<CarryAdvisory>,
+}
+
+/// The default target's row (§ 11.1): the recorded target, its decision
+/// (`ItemId::DefaultTarget`), and the plan's `declined` when the export
+/// does not write its `set-default`, `null` when it does.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DefaultTargetDto {
+    pub target: UnitName,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
+    pub declined: Option<DeclinedView>,
+}
+
 /// A classified quadlet unit, projected for the view response.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct QuadletDecisionDto {
     pub path: String,
     pub name: String,
     pub image: String,
     pub triage: TriageTag,
-    pub include: bool,
-    pub locked: bool,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
 }
 
 /// A classified flatpak app, projected for the view response.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FlatpakDecisionDto {
     pub app_id: String,
     pub remote: String,
     pub branch: String,
     pub triage: TriageTag,
-    pub include: bool,
-    pub locked: bool,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
     pub lifecycle: String,
 }
 
@@ -360,7 +443,7 @@ pub struct FlatpakDecisionDto {
 // them as text.
 
 /// The sysctl panel for a view.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SysctlViewDto {
     /// Single host with a collected section.
@@ -373,7 +456,7 @@ pub enum SysctlViewDto {
 }
 
 /// One host's sysctl explanation and the facts derived from it.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SysctlHostView {
     pub explanation: SysctlExplanationDto,
     pub vendor_replacements: Vec<VendorReplacementDto>,
@@ -387,7 +470,7 @@ pub struct SysctlHostView {
 }
 
 /// What systemd-sysctl would do on the host, or why it cannot be stated.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SysctlExplanationDto {
     /// `drift` holds the `differs` rows of `settings`, in key order.
@@ -402,7 +485,7 @@ pub enum SysctlExplanationDto {
 
 /// A line in a sysctl file. `path` is the directory joined with the name;
 /// `link_target` is set when the file was read through a link.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SysctlLineRefDto {
     pub path: String,
     pub line: u32,
@@ -410,7 +493,7 @@ pub struct SysctlLineRefDto {
 }
 
 /// The outcome for one concrete key.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SysctlSettingDto {
     /// The canonical `SysctlKey`.
     pub key: String,
@@ -420,7 +503,7 @@ pub struct SysctlSettingDto {
 }
 
 /// What the last entry for a key does.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SysctlOutcomeDto {
     Writes {
@@ -437,7 +520,7 @@ pub enum SysctlOutcomeDto {
 }
 
 /// How the kernel's value compares with the value written.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RuntimeDto {
     Matches,
@@ -446,7 +529,7 @@ pub enum RuntimeDto {
 }
 
 /// A key the kernel runs at a value other than the one the files request.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SysctlDriftDto {
     pub key: String,
     pub file_value: String,
@@ -455,7 +538,7 @@ pub struct SysctlDriftDto {
 }
 
 /// One input that makes the explanation unknown.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UnknownInputDto {
     OutsideLink {
@@ -476,7 +559,7 @@ pub enum UnknownInputDto {
 }
 
 /// An `/etc/sysctl.d` file that replaces the same-named vendor file.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct VendorReplacementDto {
     pub action: ReplacementAction,
     /// `/etc/sysctl.d/<name>`.
@@ -487,7 +570,7 @@ pub struct VendorReplacementDto {
 }
 
 /// Whether the admin file replaces the vendor file or masks it.
-#[derive(Serialize, Clone, Copy, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum ReplacementAction {
     Shadows,
@@ -497,7 +580,7 @@ pub enum ReplacementAction {
 /// How an `/etc` sysctl file reaches the image. `config_path` is the
 /// Configuration Files row the panel links to: the file's own path, or
 /// `/etc/sysctl.conf` for the package's `99-sysctl.conf` link.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CarriageDto {
     Carried {
@@ -519,14 +602,14 @@ pub enum CarriageDto {
 }
 
 /// A sysctl file the image does not get, and why.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct NotCarriedDto {
     pub path: String,
     pub reason: NotCarriedReason,
 }
 
 /// Why a sysctl file is not carried.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NotCarriedReason {
     /// A file in `/run/sysctl.d`.
@@ -551,7 +634,7 @@ pub enum NotCarriedReason {
 
 /// A line reported as written: a glob, which is not expanded, or a line
 /// the parser could not read.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AsWrittenLineDto {
     GlobAssign {
@@ -571,7 +654,7 @@ pub enum AsWrittenLineDto {
 
 /// One collected sysctl file, without its content: the Configuration
 /// Files row shows the content.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SysctlFileDto {
     pub path: String,
     pub dir: SysctlDir,
@@ -581,7 +664,7 @@ pub struct SysctlFileDto {
 }
 
 /// What a collected file is.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SysctlFileBodyDto {
     Read {
@@ -596,19 +679,23 @@ pub enum SysctlFileBodyDto {
 }
 
 /// A classified tuned profile selection, projected for the view response.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TunedDecisionDto {
     pub active_profile: String,
     pub custom_profiles: Vec<String>,
     pub triage: TriageTag,
-    pub include: bool,
-    pub locked: bool,
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
 }
 
 // -- Package group DTOs (group rendering for the web view) ------------------
 
 /// Summary of an installed DNF group and its rendering state.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GroupInfo {
     pub name: String,
     pub member_count: usize,
@@ -626,7 +713,7 @@ pub struct GroupInfo {
 }
 
 /// A single member of an installed group.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GroupMemberInfo {
     pub name: String,
     pub locked: bool,
@@ -636,22 +723,26 @@ pub struct GroupMemberInfo {
 
 /// Provenance of a package that appears in the individual zone due to
 /// group rendering decisions (spillover, ungrouped, or degraded).
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PackageProvenance {
     pub kind: String,
     pub group_name: String,
 }
 
 /// A generated-timer row's decision as the view shows it.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct GeneratedTimerDto {
     /// The `generated_timer_units` name, the row's
     /// `ItemId::GeneratedTimer` key.
     pub name: String,
-    pub include: bool,
-    pub locked: bool,
-    /// The excluded cron job this unit is generated from, which excludes
-    /// it whatever its own row says. While set, including the row is
+    /// The row's decision (convergence spec § 9.2).
+    pub disposition: Disposition,
+    /// How an include is offered: `Disposition::level(false)`.
+    pub level: OverrideLevel,
+    /// The row's carry advisories, as wire keys and typed fields.
+    pub advisories: Vec<CarryAdvisory>,
+    /// The excluded cron job this unit is generated from, read from the
+    /// row's `cron_job_excluded` reason. While set, including the row is
     /// refused: the cron job has to be included first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cron_job_excluded: Option<String>,
@@ -661,9 +752,9 @@ pub struct GeneratedTimerDto {
 /// fields, listed here so each config row can carry its `withheld`; the
 /// adapter destructures `RefinedView` whole, so a field added there does
 /// not compile until it is placed here.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ViewResponse {
-    pub packages: Vec<RefinedPackage>,
+    pub packages: Vec<PackageRowDto>,
     pub config_files: Vec<ConfigFileDto>,
     pub containerfile_preview: String,
     pub stats: RefineStats,
@@ -690,7 +781,7 @@ pub struct ViewResponse {
     /// The default target the export sets, with its toggle
     /// (`ItemId::DefaultTarget`). Absent when the snapshot records none.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_target: Option<DefaultTargetView>,
+    pub default_target: Option<DefaultTargetDto>,
     pub quadlets: Vec<QuadletDecisionDto>,
     pub flatpaks: Vec<FlatpakDecisionDto>,
     /// Each request for a unit inspectah generates that the export does
@@ -703,7 +794,7 @@ pub struct ViewResponse {
     /// The read-only sysctl panel. Always present.
     pub sysctl: SysctlViewDto,
     pub tuned: Vec<TunedDecisionDto>,
-    pub users_groups_decisions: Vec<UserGroupDecision>,
+    pub users_groups_decisions: Vec<UserGroupDecisionDto>,
     /// The users section's delivery switch. Always present;
     /// `provisioning` when the snapshot has no users section.
     pub local_user_delivery: LocalUserDelivery,
@@ -714,7 +805,7 @@ pub struct ViewResponse {
     pub package_groups: Vec<GroupInfo>,
     /// Per-package provenance keyed by `"name.arch"` for packages that appear
     /// in the individual zone due to group rendering decisions.
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub package_provenances: HashMap<String, PackageProvenance>,
     /// Packages the export leaves out as not carried, in the order of its
     /// `# Not carried` block: unit owners first, then by name and arch.
@@ -728,7 +819,7 @@ pub struct ViewResponse {
     /// The carried tmpfiles.d lines naming a user or group the image does
     /// not create, as the export's Containerfile and audit reports name
     /// them. Empty when absent.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tmpfiles_missing_owners: Vec<MissingOwner>,
     /// What the operator does about `tmpfiles_missing_owners`, in the
     /// audit reports' words. Absent exactly when those rows are.
@@ -736,10 +827,10 @@ pub struct ViewResponse {
     pub tmpfiles_owner_remedy: Option<String>,
     pub session_is_sensitive: bool,
     /// Language package environments (Tier 1 non-RPM). Empty when absent.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub language_packages: Vec<LanguagePackageEnvDto>,
     /// Unmanaged file groups (Tier 2, flag-gated). Empty when absent.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmanaged_files: Vec<UnmanagedFileGroupDto>,
     /// Whether --include-unmanaged was used at scan time.
     pub has_unmanaged_scan: bool,
@@ -759,15 +850,21 @@ pub struct ViewResponse {
 /// notice line from `notice`, and the metadata line from
 /// `content_captured`, `mode` and `size`; it never derives a member's
 /// treatment from its path, member or reason.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct MachineStateRowDto {
     pub path: String,
     pub member: MachineStateMember,
     pub reason: MachineStateReason,
     #[serde(rename = "override")]
     pub override_level: OverrideLevel,
-    /// The current choice; always false for `never`.
-    pub include: bool,
+    /// The row's decision, on a row that holds content. Absent on a
+    /// withheld row, which has `never` and no disposition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<Disposition>,
+    /// The row's carry advisories, on a row that holds content; absent on
+    /// a withheld row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advisories: Option<Vec<CarryAdvisory>>,
     /// False for every withheld row.
     pub content_captured: bool,
     /// Permission bits as four octal digits ("0600"), withheld rows only.
@@ -781,12 +878,12 @@ pub struct MachineStateRowDto {
 }
 
 /// A row's provisioning notice, with the owed step's display text.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProvisioningNoticeDto {
     Owed {
         step: ProvisioningStep,
-        command: &'static str,
+        command: String,
     },
     Automatic {
         by: RecreatedBy,
@@ -799,7 +896,7 @@ impl From<ProvisioningNotice> for ProvisioningNoticeDto {
         match notice {
             ProvisioningNotice::Owed { step } => Self::Owed {
                 step,
-                command: step.command(),
+                command: step.command().to_string(),
             },
             ProvisioningNotice::Automatic { by } => Self::Automatic { by },
             ProvisioningNotice::None => Self::None,
@@ -808,14 +905,14 @@ impl From<ProvisioningNotice> for ProvisioningNoticeDto {
 }
 
 /// One owed provisioning step with the paths it covers.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ProvisioningStepDto {
     pub step: ProvisioningStep,
-    pub command: &'static str,
+    pub command: String,
     pub paths: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct VersionChangeEntry {
     pub name: String,
     pub arch: String,
@@ -829,7 +926,7 @@ pub struct VersionChangeEntry {
 // -- Group metadata DTOs (sidebar section groups for the frontend) --------
 
 /// Metadata for a single section group, consumed by the frontend sidebar.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GroupMetaDto {
     pub slug: String,
     pub label: String,
@@ -838,7 +935,7 @@ pub struct GroupMetaDto {
 }
 
 /// Metadata for a single section within a group.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SectionMetaDto {
     pub id: String,
     pub label: String,
