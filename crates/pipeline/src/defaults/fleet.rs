@@ -2,9 +2,9 @@
 
 use std::collections::HashSet;
 
-use inspectah_core::aggregate::MergedFacts;
 use inspectah_core::aggregate::facts::{RowKind, RowVisitorMut, visit_rows_mut};
 use inspectah_core::aggregate::merge::AggregateMergeable;
+use inspectah_core::aggregate::{MergedFacts, MergedRows};
 use inspectah_core::defaults::rules::{apply_runtime_updater_default, fleet_include};
 use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -27,7 +27,9 @@ use inspectah_core::types::selinux::FcontextRule;
 /// stock profile and every host has it; then repo ownership is settled
 /// over the merged sections.
 ///
-/// [`MergedFacts`] cannot be written or rendered itself:
+/// Neither [`MergedFacts`] nor the rows it gives up
+/// ([`MergedFacts::rows`], [`MergedFacts::into_rows`]) can be written or
+/// rendered, and nothing converts them to a snapshot:
 ///
 /// ```compile_fail
 /// fn write(facts: &inspectah_core::aggregate::MergedFacts) {
@@ -39,6 +41,33 @@ use inspectah_core::types::selinux::FcontextRule;
 /// fn render(facts: &inspectah_core::aggregate::MergedFacts, dir: &std::path::Path) {
 ///     let ctx = inspectah_core::traits::renderer::RenderContext { target: None };
 ///     let _ = inspectah_pipeline::render::render_all(facts, &ctx, dir);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// fn write(facts: &inspectah_core::aggregate::MergedFacts) {
+///     let _ = serde_json::to_string(facts.rows());
+/// }
+/// ```
+///
+/// ```compile_fail
+/// fn render(facts: &inspectah_core::aggregate::MergedFacts, dir: &std::path::Path) {
+///     let ctx = inspectah_core::traits::renderer::RenderContext { target: None };
+///     let _ = inspectah_pipeline::render::render_all(facts.rows(), &ctx, dir);
+/// }
+/// ```
+///
+/// ```compile_fail
+/// fn write(facts: inspectah_core::aggregate::MergedFacts) {
+///     let _ = serde_json::to_string(&facts.into_rows());
+/// }
+/// ```
+///
+/// ```compile_fail
+/// fn convert(
+///     facts: inspectah_core::aggregate::MergedFacts,
+/// ) -> inspectah_core::snapshot::InspectionSnapshot {
+///     facts.into_rows().into()
 /// }
 /// ```
 pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
@@ -54,7 +83,7 @@ pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
             && tuned_on_every_host(&k.tuned_active)
     });
 
-    let mut snapshot = facts.into_undecided_rows();
+    let mut snapshot = snapshot_of(facts.into_rows());
     visit_rows_mut(&mut snapshot, &mut NarrowNonUniversal);
     exclude_runtime_updaters(&mut snapshot);
     include_leaf_intersection(&mut snapshot);
@@ -69,6 +98,83 @@ pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
     // shadow. Settled once over the decided sections.
     settle_repo_ownership(&mut snapshot);
     snapshot
+}
+
+/// The aggregate snapshot's fields, moved from the merged rows. Built here
+/// and nowhere else, then decided before it is returned. The struct
+/// literal names every field, so a field added to the snapshot does not
+/// compile here until it is carried.
+fn snapshot_of(rows: MergedRows) -> InspectionSnapshot {
+    let MergedRows {
+        schema_version,
+        meta,
+        os_release,
+        system_type,
+        rpm,
+        config,
+        units,
+        network,
+        storage,
+        scheduled_tasks,
+        containers,
+        non_rpm_software,
+        unmanaged_files,
+        kernel_boot,
+        selinux,
+        users_groups,
+        ownership,
+        preflight,
+        warnings,
+        redactions,
+        redaction_hints,
+        redaction_state,
+        completeness,
+        target_image,
+        baseline,
+        sensitive_snapshot,
+        preserved_credentials,
+        preserved_ssh_keys,
+        subscription,
+        preserved_subscription,
+        redaction_skipped,
+        aggregate_meta,
+        rpm_repo_conflicts,
+    } = rows;
+    InspectionSnapshot {
+        schema_version,
+        meta,
+        os_release,
+        system_type,
+        rpm,
+        config,
+        units,
+        network,
+        storage,
+        scheduled_tasks,
+        containers,
+        non_rpm_software,
+        unmanaged_files,
+        kernel_boot,
+        selinux,
+        users_groups,
+        ownership,
+        preflight,
+        warnings,
+        redactions,
+        redaction_hints,
+        redaction_state,
+        completeness,
+        target_image,
+        baseline,
+        sensitive_snapshot,
+        preserved_credentials,
+        preserved_ssh_keys,
+        subscription,
+        preserved_subscription,
+        redaction_skipped,
+        aggregate_meta,
+        rpm_repo_conflicts,
+    }
 }
 
 /// Every merged row of the generic merge is included, then excluded when

@@ -1085,7 +1085,7 @@ pub fn dedup_strings(lists: Vec<Vec<String>>) -> Vec<String> {
 /// addresses both by this pair), mutually exclusive, and a host replaying
 /// both in sequence would silently let the second overwrite the first with
 /// no record. `Equivalence` keys on `subject`, `Unparsed` on `raw`.
-fn fcontext_rule_key(rule: &FcontextRule) -> (u8, String, String) {
+pub(crate) fn fcontext_rule_key(rule: &FcontextRule) -> (u8, String, String) {
     match rule {
         FcontextRule::Label {
             spec, file_type, ..

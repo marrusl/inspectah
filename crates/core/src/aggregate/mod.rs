@@ -2,7 +2,7 @@ pub mod facts;
 pub mod merge;
 pub mod validate;
 
-pub use facts::{Contribution, HostContribution, ItemKey, MergedFacts, RowKind};
+pub use facts::{Contribution, HostContribution, ItemKey, MergedFacts, MergedRows, RowKind};
 
 use std::collections::BTreeMap;
 
@@ -860,7 +860,7 @@ mod tests {
     }
 
     /// The hosts and prevalence the merge recorded for one package.
-    fn package_hosts(merged: &InspectionSnapshot, name: &str) -> (Vec<String>, i32, i32) {
+    fn package_hosts(merged: &super::MergedRows, name: &str) -> (Vec<String>, i32, i32) {
         let pkg = merged
             .rpm
             .as_ref()

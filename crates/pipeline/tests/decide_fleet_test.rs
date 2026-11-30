@@ -943,3 +943,102 @@ fn fcontext_rules_are_included_only_when_every_host_has_the_same_rule() {
         &merged.selinux.unwrap().fcontext_rules[0]
     ));
 }
+
+/// The default target and a file-context rule are merged outside the
+/// generic engine, and their prevalence records the same tallies: three
+/// hosts set the same target and the same rule, one untouched, one by an
+/// edit and one informational, each written and read back.
+#[test]
+fn own_merger_tallies_from_serialized_hosts() {
+    let dispositions = [
+        ("host-a", Disposition::included()),
+        ("host-b", Disposition::excluded().with_edit(true)),
+        ("host-c", Disposition::informational()),
+    ];
+    let hosts: Vec<InspectionSnapshot> = dispositions
+        .iter()
+        .map(|(name, disposition)| {
+            let mut snapshot = host(name);
+            let mut units = target_section(Some("graphical.target")).unwrap();
+            units.default_target.as_mut().unwrap().disposition = disposition.clone();
+            snapshot.units = Some(units);
+            let mut rule = label("/opt/x", "httpd_sys_content_t");
+            if let FcontextRule::Label { disposition: d, .. } = &mut rule {
+                *d = disposition.clone();
+            }
+            snapshot.selinux = Some(SelinuxSection {
+                fcontext_rules: vec![rule],
+                ..Default::default()
+            });
+            written_and_read(&snapshot)
+        })
+        .collect();
+
+    let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let target_key = ItemKey {
+        kind: RowKind::DefaultTarget,
+        key: "graphical.target".into(),
+    };
+    assert_eq!(
+        facts
+            .contributions(&target_key)
+            .iter()
+            .map(|c| c.contribution.clone())
+            .collect::<Vec<_>>(),
+        vec![
+            Contribution::Included,
+            Contribution::Edited { include: true },
+            Contribution::NoDecision,
+        ]
+    );
+
+    let aggregate = written_and_read(&decide_fleet(facts));
+    let target = aggregate.units.unwrap().default_target.unwrap();
+    let prevalence = target.aggregate.unwrap();
+    assert_eq!(prevalence.count, 3);
+    assert_eq!(tallies(&prevalence), (2, 1, 1, None, Vec::new()));
+    let rule = &aggregate.selinux.unwrap().fcontext_rules[0];
+    let FcontextRule::Label { aggregate, .. } = rule else {
+        panic!("expected a Label, got {rule:?}");
+    };
+    let prevalence = aggregate.clone().unwrap();
+    // The rule merger compares whole rules, disposition included, so the
+    // three hosts are three contents and `count` is the first host's; the
+    // tallies count every host that has the key.
+    assert_eq!((prevalence.count, prevalence.aggregate_count), (1, Some(3)));
+    assert_eq!(tallies(&prevalence), (2, 1, 1, None, Vec::new()));
+}
+
+/// The decided aggregate survives being written and read back: its meta,
+/// every package's prevalence and every config variant.
+#[test]
+fn the_decided_aggregate_round_trips_through_json() {
+    let make = |name: &str, packages: &[&str], content: &str| {
+        let mut snapshot = host(name);
+        snapshot.rpm = Some(RpmSection {
+            packages_added: packages
+                .iter()
+                .map(|p| package(p, Disposition::included()))
+                .collect(),
+            ..Default::default()
+        });
+        snapshot.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: "/etc/httpd.conf".into(),
+                content: content.into(),
+                ..Default::default()
+            }],
+            withheld: Vec::new(),
+        });
+        snapshot
+    };
+    let aggregate = fleet(vec![
+        make("host-a", &["httpd", "nginx"], "ServerName host-a\n"),
+        make("host-b", &["httpd"], "ServerName host-b\n"),
+    ]);
+    let parsed = written_and_read(&aggregate);
+    assert_eq!(parsed.aggregate_meta, aggregate.aggregate_meta);
+    assert_eq!(parsed.rpm, aggregate.rpm);
+    assert_eq!(parsed.config, aggregate.config);
+    assert_eq!(parsed.config.unwrap().files.len(), 2);
+}

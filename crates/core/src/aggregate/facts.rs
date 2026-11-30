@@ -8,11 +8,155 @@
 
 use std::collections::BTreeMap;
 
-use super::merge::{AggregateMergeable, ClassPaths};
+use crate::types::aggregate::RepoSourceEntry;
+use crate::types::completeness::Completeness;
+use crate::types::config::ConfigSection;
+use crate::types::containers::ContainerSection;
+use crate::types::kernelboot::KernelBootSection;
+use crate::types::network::NetworkSection;
+use crate::types::nonrpm::{NonRpmSoftwareSection, UnmanagedFileSection};
+use crate::types::os::{OsRelease, SystemType};
+use crate::types::ownership::OwnershipSection;
+use crate::types::preflight::PreflightResult;
+use crate::types::redaction::{RedactionFinding, RedactionHint, RedactionState};
+use crate::types::rpm::RpmSection;
+use crate::types::scheduled::ScheduledTaskSection;
+use crate::types::selinux::SelinuxSection;
+use crate::types::storage::StorageSection;
+use crate::types::units::UnitSection;
+use crate::types::users::UserGroupSection;
+use crate::types::warnings::Warning;
+use std::collections::HashMap;
+
+use super::merge::{AggregateMergeable, ClassPaths, fcontext_rule_key};
 use crate::defaults::reasons::DefaultReason;
 use crate::snapshot::InspectionSnapshot;
 use crate::types::Disposition;
-use crate::types::aggregate::ReasonHosts;
+use crate::types::aggregate::{AggregatePrevalence, ReasonHosts};
+use crate::types::selinux::FcontextRule;
+use crate::types::units::DefaultTarget;
+
+/// The merged rows, as the fleet pass receives them: every field of the
+/// aggregate snapshot, with no fleet default decided on any row. A row
+/// keeps the disposition its representative host gave it.
+///
+/// It has no `Serialize` and is no render input. Only the fleet pass
+/// builds an [`InspectionSnapshot`] from it, field by field, after which
+/// it decides every default.
+#[derive(Debug, Clone)]
+pub struct MergedRows {
+    pub schema_version: u32,
+    pub meta: HashMap<String, serde_json::Value>,
+    pub os_release: Option<OsRelease>,
+    pub system_type: SystemType,
+    pub rpm: Option<RpmSection>,
+    pub config: Option<ConfigSection>,
+    pub units: Option<UnitSection>,
+    pub network: Option<NetworkSection>,
+    pub storage: Option<StorageSection>,
+    pub scheduled_tasks: Option<ScheduledTaskSection>,
+    pub containers: Option<ContainerSection>,
+    pub non_rpm_software: Option<NonRpmSoftwareSection>,
+    pub unmanaged_files: Option<UnmanagedFileSection>,
+    pub kernel_boot: Option<KernelBootSection>,
+    pub selinux: Option<SelinuxSection>,
+    pub users_groups: Option<UserGroupSection>,
+    pub ownership: Option<OwnershipSection>,
+    pub preflight: PreflightResult,
+    pub warnings: Vec<Warning>,
+    pub redactions: Vec<RedactionFinding>,
+    pub redaction_hints: Vec<RedactionHint>,
+    pub redaction_state: Option<RedactionState>,
+    pub completeness: Completeness,
+    pub target_image: Option<crate::baseline::TargetImageIdentity>,
+    pub baseline: Option<crate::baseline::BaselineData>,
+    pub sensitive_snapshot: bool,
+    pub preserved_credentials: bool,
+    pub preserved_ssh_keys: bool,
+    pub subscription: Option<crate::types::subscription::SubscriptionSection>,
+    pub preserved_subscription: bool,
+    pub redaction_skipped: bool,
+    pub aggregate_meta: Option<crate::types::aggregate::AggregateSnapshotMeta>,
+    pub rpm_repo_conflicts: HashMap<String, Vec<RepoSourceEntry>>,
+}
+
+impl MergedRows {
+    /// Every field of `merged`, moved. The destructuring names each field,
+    /// so a field added to the snapshot does not compile here until it is
+    /// carried.
+    fn from_merged(merged: InspectionSnapshot) -> Self {
+        let InspectionSnapshot {
+            schema_version,
+            meta,
+            os_release,
+            system_type,
+            rpm,
+            config,
+            units,
+            network,
+            storage,
+            scheduled_tasks,
+            containers,
+            non_rpm_software,
+            unmanaged_files,
+            kernel_boot,
+            selinux,
+            users_groups,
+            ownership,
+            preflight,
+            warnings,
+            redactions,
+            redaction_hints,
+            redaction_state,
+            completeness,
+            target_image,
+            baseline,
+            sensitive_snapshot,
+            preserved_credentials,
+            preserved_ssh_keys,
+            subscription,
+            preserved_subscription,
+            redaction_skipped,
+            aggregate_meta,
+            rpm_repo_conflicts,
+        } = merged;
+        Self {
+            schema_version,
+            meta,
+            os_release,
+            system_type,
+            rpm,
+            config,
+            units,
+            network,
+            storage,
+            scheduled_tasks,
+            containers,
+            non_rpm_software,
+            unmanaged_files,
+            kernel_boot,
+            selinux,
+            users_groups,
+            ownership,
+            preflight,
+            warnings,
+            redactions,
+            redaction_hints,
+            redaction_state,
+            completeness,
+            target_image,
+            baseline,
+            sensitive_snapshot,
+            preserved_credentials,
+            preserved_ssh_keys,
+            subscription,
+            preserved_subscription,
+            redaction_skipped,
+            aggregate_meta,
+            rpm_repo_conflicts,
+        }
+    }
+}
 
 /// The merge's output: the merged rows, with no fleet default decided on
 /// them, and the per-host facts the fleet pass reads.
@@ -22,7 +166,7 @@ use crate::types::aggregate::ReasonHosts;
 /// the accessors read them.
 #[derive(Debug)]
 pub struct MergedFacts {
-    rows: InspectionSnapshot,
+    rows: MergedRows,
     host_cmdlines: Vec<(String, String)>,
     host_tuned_profiles: Vec<(String, String)>,
     contributions: BTreeMap<ItemKey, Vec<HostContribution>>,
@@ -49,14 +193,14 @@ impl MergedFacts {
         Self {
             host_cmdlines: per_host(|k| &k.cmdline),
             host_tuned_profiles: per_host(|k| &k.tuned_active),
-            rows,
+            rows: MergedRows::from_merged(rows),
             contributions,
         }
     }
 
     /// The merged rows. No fleet default is decided on them: a row keeps
     /// the disposition its representative host gave it. Read only.
-    pub fn rows(&self) -> &InspectionSnapshot {
+    pub fn rows(&self) -> &MergedRows {
         &self.rows
     }
 
@@ -81,17 +225,18 @@ impl MergedFacts {
         self.contributions.get(item).map_or(&[], Vec::as_slice)
     }
 
-    /// The merged rows, given up to the fleet pass that decides them.
-    /// `decide_fleet` is the one caller: anything else that writes or
-    /// renders this snapshot ships rows no fleet default was decided on.
-    pub fn into_undecided_rows(self) -> InspectionSnapshot {
+    /// The merged rows, given up to the fleet pass, which builds the
+    /// aggregate snapshot from them and decides it.
+    pub fn into_rows(self) -> MergedRows {
         self.rows
     }
 }
 
 /// The list a merged row is in. One per list the generic merge
-/// (`merge_items`) builds; a type kept in two lists (a package in
-/// `packages_added` and `base_image_only`) is two kinds.
+/// (`merge_items`) builds, and one each for the default target and the
+/// file-context rules, which have mergers of their own; a type kept in two
+/// lists (a package in `packages_added` and `base_image_only`) is two
+/// kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RowKind {
     Package,
@@ -119,6 +264,10 @@ pub enum RowKind {
     NonRpmItem,
     NonRpmEnvFile,
     UnmanagedFile,
+    /// `units.default_target`, merged by its own merger.
+    DefaultTarget,
+    /// `selinux.fcontext_rules`, merged by its own merger.
+    FcontextRule,
 }
 
 /// One merged item: its list and its identity key
@@ -277,6 +426,32 @@ struct Recorder<'a> {
     contributions: BTreeMap<ItemKey, Vec<HostContribution>>,
 }
 
+impl Recorder<'_> {
+    fn record(&mut self, item: ItemKey, disposition: &Disposition) {
+        let hosts = self.contributions.entry(item).or_default();
+        if hosts.last().is_some_and(|c| c.host == self.host) {
+            return;
+        }
+        hosts.push(HostContribution {
+            host: self.host.to_string(),
+            contribution: Contribution::of(disposition),
+        });
+    }
+
+    /// The rows merged outside the generic engine: the default target and
+    /// each SELinux file-context rule.
+    fn record_own_mergers(&mut self, host: &InspectionSnapshot) {
+        if let Some(target) = host.units.as_ref().and_then(|u| u.default_target.as_ref()) {
+            self.record(default_target_key(target), &target.disposition);
+        }
+        for rule in host.selinux.iter().flat_map(|s| &s.fcontext_rules) {
+            if let Some(disposition) = fcontext_disposition(rule) {
+                self.record(fcontext_key(rule), disposition);
+            }
+        }
+    }
+}
+
 impl RowVisitor for Recorder<'_> {
     fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &[T]) {
         for row in rows {
@@ -290,15 +465,37 @@ impl RowVisitor for Recorder<'_> {
                 kind,
                 key: row.identity_key().into_owned(),
             };
-            let hosts = self.contributions.entry(item).or_default();
-            if hosts.last().is_some_and(|c| c.host == self.host) {
-                continue;
-            }
-            hosts.push(HostContribution {
-                host: self.host.to_string(),
-                contribution: Contribution::of(disposition),
-            });
+            self.record(item, disposition);
         }
+    }
+}
+
+/// A default target's item: keyed by the target's name, as its merger
+/// groups hosts.
+fn default_target_key(target: &DefaultTarget) -> ItemKey {
+    ItemKey {
+        kind: RowKind::DefaultTarget,
+        key: target.target.name().as_unit_name().as_str().to_owned(),
+    }
+}
+
+/// A file-context rule's item: keyed by its merger's semantic key, so a
+/// `Label` and an `Unlabel` of one spec and file type are one item.
+fn fcontext_key(rule: &FcontextRule) -> ItemKey {
+    let (kind, a, b) = fcontext_rule_key(rule);
+    ItemKey {
+        kind: RowKind::FcontextRule,
+        key: format!("{kind}\u{0}{a}\u{0}{b}"),
+    }
+}
+
+/// A file-context rule's disposition; an unparsed rule has none.
+fn fcontext_disposition(rule: &FcontextRule) -> Option<&Disposition> {
+    match rule {
+        FcontextRule::Label { disposition, .. }
+        | FcontextRule::Unlabel { disposition, .. }
+        | FcontextRule::Equivalence { disposition, .. } => Some(disposition),
+        FcontextRule::Unparsed { .. } => None,
     }
 }
 
@@ -317,16 +514,55 @@ pub(super) fn record_contributions(
             contributions,
         };
         visit_rows(host, &mut recorder);
+        recorder.record_own_mergers(host);
         contributions = recorder.contributions;
     }
     contributions
 }
 
-/// Writes each item's tallies on every merged row of it (spec § 4.4,
-/// § 6.13): included-on, edited-on, no-decision, and the hosts per
-/// exclusion reason.
+/// Writes an item's tallies (spec § 4.4, § 6.13): included-on, edited-on,
+/// no-decision, and the hosts per exclusion reason.
+fn write_tally(prevalence: &mut AggregatePrevalence, contributions: &[HostContribution]) {
+    let (mut included_on, mut edited_on, mut no_decision) = (0, 0, 0);
+    let mut reasons: Vec<ReasonHosts> = Vec::new();
+    for c in contributions {
+        match &c.contribution {
+            Contribution::Included => included_on += 1,
+            Contribution::Edited { include: true } => {
+                included_on += 1;
+                edited_on += 1;
+            }
+            Contribution::NoDecision => no_decision += 1,
+            Contribution::Excluded { reason } => {
+                match reasons.iter_mut().find(|r| &r.reason == reason) {
+                    Some(r) => r.hosts.push(c.host.clone()),
+                    None => reasons.push(ReasonHosts {
+                        reason: reason.clone(),
+                        hosts: vec![c.host.clone()],
+                    }),
+                }
+            }
+            Contribution::Edited { include: false } | Contribution::Final => {}
+        }
+    }
+    prevalence.included_on = included_on;
+    prevalence.edited_on = edited_on;
+    prevalence.no_decision = no_decision;
+    prevalence.reasons = reasons;
+}
+
+/// Writes each item's tallies on every merged row of it.
 struct Tallier<'a> {
     contributions: &'a BTreeMap<ItemKey, Vec<HostContribution>>,
+}
+
+impl Tallier<'_> {
+    fn tally(&self, item: &ItemKey, prevalence: Option<&mut AggregatePrevalence>) {
+        if let (Some(contributions), Some(prevalence)) = (self.contributions.get(item), prevalence)
+        {
+            write_tally(prevalence, contributions);
+        }
+    }
 }
 
 impl RowVisitorMut for Tallier<'_> {
@@ -336,38 +572,7 @@ impl RowVisitorMut for Tallier<'_> {
                 kind,
                 key: row.identity_key().into_owned(),
             };
-            let Some(contributions) = self.contributions.get(&item) else {
-                continue;
-            };
-            let Some(prevalence) = row.aggregate_mut() else {
-                continue;
-            };
-            let (mut included_on, mut edited_on, mut no_decision) = (0, 0, 0);
-            let mut reasons: Vec<ReasonHosts> = Vec::new();
-            for c in contributions {
-                match &c.contribution {
-                    Contribution::Included => included_on += 1,
-                    Contribution::Edited { include: true } => {
-                        included_on += 1;
-                        edited_on += 1;
-                    }
-                    Contribution::NoDecision => no_decision += 1,
-                    Contribution::Excluded { reason } => {
-                        match reasons.iter_mut().find(|r| &r.reason == reason) {
-                            Some(r) => r.hosts.push(c.host.clone()),
-                            None => reasons.push(ReasonHosts {
-                                reason: reason.clone(),
-                                hosts: vec![c.host.clone()],
-                            }),
-                        }
-                    }
-                    Contribution::Edited { include: false } | Contribution::Final => {}
-                }
-            }
-            prevalence.included_on = included_on;
-            prevalence.edited_on = edited_on;
-            prevalence.no_decision = no_decision;
-            prevalence.reasons = reasons;
+            self.tally(&item, row.aggregate_mut().as_mut());
         }
     }
 }
@@ -377,5 +582,28 @@ pub(super) fn write_tallies(
     merged: &mut InspectionSnapshot,
     contributions: &BTreeMap<ItemKey, Vec<HostContribution>>,
 ) {
-    visit_rows_mut(merged, &mut Tallier { contributions });
+    let mut tallier = Tallier { contributions };
+    visit_rows_mut(merged, &mut tallier);
+    if let Some(target) = merged
+        .units
+        .as_mut()
+        .and_then(|u| u.default_target.as_mut())
+    {
+        tallier.tally(&default_target_key(target), target.aggregate.as_mut());
+    }
+    for rule in merged
+        .selinux
+        .iter_mut()
+        .flat_map(|s| s.fcontext_rules.iter_mut())
+    {
+        let item = fcontext_key(rule);
+        match rule {
+            FcontextRule::Label { aggregate, .. }
+            | FcontextRule::Unlabel { aggregate, .. }
+            | FcontextRule::Equivalence { aggregate, .. } => {
+                tallier.tally(&item, aggregate.as_mut());
+            }
+            FcontextRule::Unparsed { .. } => {}
+        }
+    }
 }

@@ -443,23 +443,3 @@ fn test_merge_config_variants_flow_through() {
             .any(|f| f.variant_selection == VariantSelection::Alternative)
     );
 }
-
-// ---------------------------------------------------------------------------
-// Merged snapshot serialization roundtrip
-// ---------------------------------------------------------------------------
-
-#[test]
-fn test_merged_snapshot_serializes_and_deserializes() {
-    let s1 = make_snap("host-a");
-    let s2 = make_snap("host-b");
-
-    let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
-    let merged = merged.rows().clone();
-
-    let json = serde_json::to_string(&merged).unwrap();
-    let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
-
-    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
-    assert!(parsed.aggregate_meta.is_some());
-    assert_eq!(parsed.aggregate_meta.as_ref().unwrap().host_count, 2);
-}

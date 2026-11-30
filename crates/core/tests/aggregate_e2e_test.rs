@@ -619,61 +619,6 @@ fn test_e2e_deterministic_output_regardless_of_input_order() {
 }
 
 // ===========================================================================
-// E2E: Serialization roundtrip of merged snapshot
-// ===========================================================================
-
-#[test]
-fn test_e2e_merged_snapshot_serialization_roundtrip() {
-    let mut s1 = make_rich_snap("host-a", "9.4");
-    with_rpms(&mut s1, &["httpd", "nginx"]);
-    with_configs(&mut s1, &[("/etc/httpd.conf", "ServerName host-a")]);
-    with_services(&mut s1, &["httpd.service"]);
-
-    let mut s2 = make_rich_snap("host-b", "9.4");
-    with_rpms(&mut s2, &["httpd"]);
-    with_configs(&mut s2, &[("/etc/httpd.conf", "ServerName host-b")]);
-    with_services(&mut s2, &["httpd.service", "nginx.service"]);
-
-    let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
-    let merged = merged.rows().clone();
-
-    let json = serde_json::to_string_pretty(&merged).unwrap();
-    let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
-
-    // aggregate_meta survives roundtrip
-    assert_eq!(merged.aggregate_meta, parsed.aggregate_meta);
-
-    // RPM prevalence survives roundtrip
-    let orig_rpm = merged.rpm.as_ref().unwrap();
-    let parsed_rpm = parsed.rpm.as_ref().unwrap();
-    assert_eq!(
-        orig_rpm.packages_added.len(),
-        parsed_rpm.packages_added.len()
-    );
-    for pkg in &orig_rpm.packages_added {
-        let found = parsed_rpm
-            .packages_added
-            .iter()
-            .find(|p| p.name == pkg.name)
-            .unwrap();
-        assert_eq!(pkg.aggregate, found.aggregate);
-    }
-
-    // Config variant_selection survives roundtrip
-    let orig_config = merged.config.as_ref().unwrap();
-    let parsed_config = parsed.config.as_ref().unwrap();
-    for file in &orig_config.files {
-        let found = parsed_config
-            .files
-            .iter()
-            .find(|f| f.path == file.path && f.content == file.content)
-            .unwrap();
-        assert_eq!(file.variant_selection, found.variant_selection);
-        assert_eq!(file.aggregate, found.aggregate);
-    }
-}
-
-// ===========================================================================
 // E2E: Multi-section snapshot with varying section coverage
 // ===========================================================================
 
