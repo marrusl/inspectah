@@ -4418,15 +4418,18 @@ fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
     }
 
     // A group whose only member left to include is at `warn` changes
-    // nothing, so the switch is refused rather than recorded.
+    // nothing: refused with that member named, nothing recorded. The API
+    // test `a_switch_that_would_leave_only_warn_rows_names_them` covers
+    // the response body and the dispositions.
     let mut session =
         RefineSession::new(warn_repo_snapshot(true, unknown_provenance(false, false)));
     session.apply(include_op(group(), true)).unwrap();
     let before = session.timeline_len();
-    assert!(matches!(
-        session.apply(include_op(group(), true)),
-        Err(RefineError::NoopTarget(_))
-    ));
+    let refused = session.apply(include_op(group(), true));
+    assert!(
+        matches!(&refused, Err(RefineError::WarnRowsLeftUnchanged(ids)) if *ids == vec![warn_pkg_id(WARN_PKG)]),
+        "{refused:?}"
+    );
     assert_eq!(session.timeline_len(), before);
 }
 
@@ -4456,14 +4459,14 @@ fn replay_stops_at_recorded_include_batch() {
             TimelineEntry::Batch {
                 ops: vec![include_plain.clone()],
             },
-            |e| matches!(e, RefineError::BadRequest(_)),
+            |e| matches!(e, RefineError::BatchNotAccepted),
         ),
         (
             "a batch mixing an exclusion and an include",
             TimelineEntry::Batch {
                 ops: vec![exclude_plain.clone(), include_plain.clone()],
             },
-            |e| matches!(e, RefineError::BadRequest(_)),
+            |e| matches!(e, RefineError::BatchNotAccepted),
         ),
         (
             "an unacknowledged include of a warn row",

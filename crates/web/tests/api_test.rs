@@ -7031,6 +7031,8 @@ const ACK_WARN_PKG: &str = "mytool";
 const ACK_PLAIN_PKG: &str = "free";
 const ACK_LOCKED_PKG: &str = "anaconda-core";
 const ACK_ISCSI: &str = "/etc/iscsi/initiatorname.iscsi";
+const ACK_USER: &str = "alice";
+const ACK_VENV: &str = "opt/app/venv";
 
 fn ack_decided(
     include: bool,
@@ -7112,13 +7114,36 @@ fn ack_snapshot() -> InspectionSnapshot {
             ..Default::default()
         }],
     });
-    snap.users_groups = Some(UserGroupSection::default());
+    snap.users_groups = Some(UserGroupSection {
+        users: vec![serde_json::json!({"name": ACK_USER, "uid": 1000, "gid": 1000})],
+        ..Default::default()
+    });
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            path: ACK_VENV.into(),
+            name: "venv".into(),
+            method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
+            confidence: "high".into(),
+            disposition: Disposition::included(),
+            packages: vec![PipPackage {
+                name: "flask".into(),
+                version: "3.0".into(),
+                pinned: true,
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
     snap
 }
 
 fn ack_state(snap: InspectionSnapshot) -> Arc<AppState> {
+    ack_state_from(RefineSession::new(snap))
+}
+
+fn ack_state_from(session: RefineSession) -> Arc<AppState> {
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(session)),
     })
 }
 
@@ -7302,14 +7327,18 @@ async fn acknowledgement_request_table() {
     )
     .await;
     let before = ack_includes(&state);
-    let (status, _) = post_json(
+    let (status, body) = post_json(
         &api,
         "/api/batch-toggle/packages-group",
         serde_json::json!({"include": true}),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) = post_json(
+    assert_eq!(
+        body,
+        serde_json::json!({"error": "bulk_include_not_accepted"})
+    );
+    let (status, body) = post_json(
         &api,
         "/api/op",
         serde_json::json!({"kind": "Batch", "ops": [{"op": "SetInclude", "target": {
@@ -7318,6 +7347,7 @@ async fn acknowledgement_request_table() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body, serde_json::json!({"error": "batch_not_accepted"}));
     assert_eq!(ack_includes(&state), before);
     assert_eq!(ops_len(&api).await, 1);
     let (status, _) = post_json(
@@ -7466,25 +7496,24 @@ async fn acknowledgement_request_table_variant_ops() {
     }
 }
 
-/// Every actionable group and triage-section slug refuses `include: true` with 400
+/// Every group and section slug, reference-only and non-triage ones too,
+/// and an unknown slug, refuses `include: true` with 400
 /// before building any op: nothing is recorded and nothing changes.
 #[tokio::test]
 async fn batch_toggle_include_is_400() {
     use inspectah_pipeline::section_group::SectionGroup;
     let mut slugs: Vec<String> = Vec::new();
-    for group in SectionGroup::all_in_order()
-        .iter()
-        .filter(|g| g.has_actionable_sections())
-    {
+    for group in SectionGroup::all_in_order() {
         slugs.push(group.slug().to_string());
-        slugs.extend(
-            group
-                .member_sections()
-                .iter()
-                .filter(|s| s.is_triage)
-                .map(|s| s.id.to_string()),
-        );
+        slugs.extend(group.member_sections().iter().map(|s| s.id.to_string()));
     }
+    assert!(
+        SectionGroup::all_in_order()
+            .iter()
+            .any(|g| !g.has_actionable_sections()),
+        "the set holds reference-only groups"
+    );
+    slugs.push("no-such-group".into());
     let state = ack_state(ack_snapshot());
     let api = app(state.clone());
     let before = ack_includes(&state);
@@ -7496,6 +7525,11 @@ async fn batch_toggle_include_is_400() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{slug}: {body}");
+        assert_eq!(
+            body,
+            serde_json::json!({"error": "bulk_include_not_accepted"}),
+            "{slug}"
+        );
     }
     assert_eq!(ack_includes(&state), before);
     assert_eq!(ops_len(&api).await, 0);
@@ -7560,13 +7594,13 @@ async fn api_op_refuses_batch_entry() {
     let include_warn = serde_json::json!({"op": "SetInclude", "target": {
         "item_id": ack_pkg(ACK_WARN_PKG), "include": true, "acknowledged": true
     }});
-    let unknown = serde_json::json!({"op": "SetInclude", "target": {
-        "item_id": ack_pkg("no-such-package"), "include": false
+    let locked = serde_json::json!({"op": "SetInclude", "target": {
+        "item_id": ack_pkg(ACK_LOCKED_PKG), "include": false
     }});
     for ops in [
         serde_json::json!([exclude]),
         serde_json::json!([include_warn]),
-        serde_json::json!([exclude, unknown]),
+        serde_json::json!([exclude, locked]),
     ] {
         let state = ack_state(ack_snapshot());
         let api = app(state.clone());
@@ -7578,7 +7612,175 @@ async fn api_op_refuses_batch_entry() {
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{ops}: {body}");
+        assert_eq!(
+            body,
+            serde_json::json!({"error": "batch_not_accepted"}),
+            "{ops}"
+        );
         assert_eq!(ack_includes(&state), before, "{ops}");
         assert_eq!(ops_len(&api).await, 0, "{ops}");
     }
+}
+
+/// A repo cascade or a group switch whose only rows left to include are
+/// at `warn` is refused with those rows' identities, and changes neither
+/// a disposition nor the timeline (spec § 9.1).
+#[tokio::test]
+async fn a_switch_that_would_leave_only_warn_rows_names_them() {
+    for item_id in [
+        serde_json::json!({"kind": "Group", "key": {"name": "tools"}}),
+        serde_json::json!({"kind": "Repo", "key": {"path": "vendor"}}),
+    ] {
+        let state = ack_state(ack_snapshot());
+        let api = app(state.clone());
+        // Include the plain member, so the `warn` one is all that is left.
+        let (status, _) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(ack_pkg(ACK_PLAIN_PKG), true, false),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let before = ack_includes(&state);
+        let steps = ops_len(&api).await;
+        let (status, body) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(item_id.clone(), true, false),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{item_id}: {body}"
+        );
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "error": "warn_rows_left_unchanged",
+                "item_ids": [ack_pkg(ACK_WARN_PKG)],
+            }),
+            "{item_id}"
+        );
+        assert_eq!(
+            ack_includes(&state),
+            before,
+            "{item_id}: no disposition moved"
+        );
+        assert_eq!(ops_len(&api).await, steps, "{item_id}: nothing recorded");
+    }
+}
+
+/// The table's rows that change no `warn` row's include or content and
+/// need no acknowledgement: a language package pin, a bulk pin, a user's
+/// password choice, and an RPM upload and its removal. Each applies, does
+/// what it says, and leaves the `warn` package excluded.
+///
+/// Not covered here, owned by later tasks: `SelectVariant` on the value
+/// rows (`DefaultTarget`, `TunedSelection`), which no session accepts
+/// until Task 36 gives them values; `SetInclude` on `ItemId::FcontextRule`,
+/// also Task 36; and a fleet machine-state member that names the machine
+/// at `warn`, Task 24.
+#[tokio::test]
+async fn acknowledgement_request_table_rows_that_need_none() {
+    let state = ack_state(ack_snapshot());
+    let api = app(state.clone());
+    let pins = |state: &AppState| -> Vec<bool> {
+        let snap = state.session.lock().unwrap().snapshot_projected();
+        snap.non_rpm_software.unwrap().items[0]
+            .packages
+            .iter()
+            .map(|p| p.pinned)
+            .collect()
+    };
+
+    let (status, body) = post_json(
+        &api,
+        "/api/set-package-pin",
+        serde_json::json!({"ecosystem": "pip", "env_path": ACK_VENV, "package": "flask", "pinned": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "SetPackagePin: {body}");
+    assert_eq!(pins(&state), [false]);
+    assert_eq!(ops_len(&api).await, 1);
+
+    let (status, body) = post_json(
+        &api,
+        "/api/set-bulk-package-pin",
+        serde_json::json!({"ecosystem": "pip", "env_path": ACK_VENV, "pinned": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "SetBulkPackagePin: {body}");
+    assert_eq!(pins(&state), [true]);
+    assert_eq!(ops_len(&api).await, 2);
+
+    let (status, body) = post_json(
+        &api,
+        "/api/user-password",
+        serde_json::json!({"username": ACK_USER, "choice": "none"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "UserPassword: {body}");
+    assert_eq!(ops_len(&api).await, 3);
+    let snap = state.session.lock().unwrap().snapshot_projected();
+    assert_eq!(
+        snap.users_groups.unwrap().users[0]["password_choice"],
+        "none"
+    );
+    assert!(!ack_included(&state, ACK_WARN_PKG));
+}
+
+/// An RPM upload and its removal change a package's install route, not
+/// its include: a `warn` package stays excluded and nothing is recorded.
+#[tokio::test]
+async fn acknowledgement_request_table_upload_and_removal() {
+    let mut snap = InspectionSnapshot::new();
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![PackageEntry {
+            name: "epel-release".into(),
+            version: "9".into(),
+            release: "11.el9".into(),
+            arch: "noarch".into(),
+            disposition: ack_unknown(false, false),
+            repoless_annotation: "No repo source".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let mut session = RefineSession::new(snap);
+    session.set_upload_dir(tmp.path().join(UPLOAD_SUBDIR));
+    let state = ack_state_from(session);
+    let api = app(state.clone());
+
+    let (status, body) = post_upload(
+        &api,
+        &[file_part("epel-release-9-11.el9.noarch.rpm", b"an rpm")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "upload: {body}");
+    assert_eq!(body["matched"], "epel-release.noarch");
+    assert!(
+        !ack_included(&state, "epel-release"),
+        "upload: still excluded"
+    );
+    assert_eq!(ops_len(&api).await, 0, "upload: nothing recorded");
+
+    let response = api
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/upload-rpm/epel-release.noarch")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "removal");
+    assert!(
+        !ack_included(&state, "epel-release"),
+        "removal: still excluded"
+    );
+    assert_eq!(ops_len(&api).await, 0, "removal: nothing recorded");
 }

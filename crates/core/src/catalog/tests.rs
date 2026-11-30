@@ -34,13 +34,18 @@ const RENDER_FIXTURE: &str =
 /// cannot name. The test that owns each holds its key equal to its wire
 /// name: `unresolved_redaction_hint` is
 /// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`;
-/// `row_locked`, `locks_contradicted` and `warn_unacknowledged` are the
-/// refusal keys of `crates/web/src/error.rs` (`REFUSAL_KEYS`).
+/// `row_locked`, `locks_contradicted`, `warn_unacknowledged`,
+/// `warn_rows_left_unchanged`, `batch_not_accepted` and
+/// `bulk_include_not_accepted` are the refusal keys of
+/// `crates/web/src/error.rs` (`REFUSAL_KEYS`).
 const KEYS_OUTSIDE_CORE: &[&str] = &[
     "unresolved_redaction_hint",
     "row_locked",
     "locks_contradicted",
     "warn_unacknowledged",
+    "warn_rows_left_unchanged",
+    "batch_not_accepted",
+    "bulk_include_not_accepted",
 ];
 
 /// The message for each key outside core, as the catalog reads it: a

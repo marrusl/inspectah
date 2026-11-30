@@ -205,6 +205,17 @@ export function leftUnchangedMessage(left: ItemId[] | undefined): string | null 
   return `${subject} confirmation and stayed excluded: ${names.join(", ")}. Include each from its row.`;
 }
 
+/**
+ * The rows a `warn_rows_left_unchanged` refusal names, or null for any
+ * other error: a switch refused because only rows needing confirmation
+ * were left.
+ */
+export function leftUnchangedRefusal(err: unknown): ItemId[] | null {
+  if (!(err instanceof ApiError)) return null;
+  const body = err.body as { error: string; item_ids?: ItemId[] };
+  return body.error === "warn_rows_left_unchanged" ? (body.item_ids ?? []) : null;
+}
+
 /** A package include waiting on the confirmation dialog. */
 interface PendingPackageConfirm {
   itemId: ItemIdPackage;
@@ -693,13 +704,25 @@ export function MainContent({
   );
 
   // A repo or group switch that includes leaves `warn` packages out and
-  // lists them in its response; say so.
-  const announceLeftUnchanged = useCallback((view: ViewResponse) => {
-    const message = leftUnchangedMessage(view.left_unchanged);
+  // lists them in its response, or, when they are all it would move, in
+  // its `warn_rows_left_unchanged` refusal; say so, naming each.
+  const toastLeftUnchanged = useCallback((left: ItemId[] | undefined) => {
+    const message = leftUnchangedMessage(left);
     if (message === null) return;
     const id = ++toastIdRef.current;
     setToasts((prev) => [...prev, { id, message, variant: AlertVariant.info }]);
   }, []);
+  const announceLeftUnchanged = useCallback(
+    (view: ViewResponse) => toastLeftUnchanged(view.left_unchanged),
+    [toastLeftUnchanged],
+  );
+  const announceRefusedLeftUnchanged = useCallback(
+    (err: unknown) => {
+      const left = leftUnchangedRefusal(err);
+      if (left !== null) toastLeftUnchanged(left);
+    },
+    [toastLeftUnchanged],
+  );
 
   // Machine-state include or exclude: the ordinary config op, with the
   // row's item_id passed back verbatim. A row without one is never sent.
@@ -766,6 +789,7 @@ export function MainContent({
           .catch((err: unknown) => {
             const failure = repoFailure(err);
             recordFailure(failure);
+            announceRefusedLeftUnchanged(err);
             onMutationError(
               err instanceof Error ? err : new Error(String(err)),
             );
@@ -793,6 +817,7 @@ export function MainContent({
       onViewUpdate,
       onMutationError,
       announceLeftUnchanged,
+      announceRefusedLeftUnchanged,
     ],
   );
 
@@ -812,14 +837,21 @@ export function MainContent({
             onViewUpdate(updatedView);
             announceLeftUnchanged(updatedView);
           })
-          .catch((err) =>
+          .catch((err) => {
+            announceRefusedLeftUnchanged(err);
             onMutationError(
               err instanceof Error ? err : new Error(String(err)),
-            ),
-          ),
+            );
+          }),
       );
     },
-    [runGroup, onViewUpdate, onMutationError, announceLeftUnchanged],
+    [
+      runGroup,
+      onViewUpdate,
+      onMutationError,
+      announceLeftUnchanged,
+      announceRefusedLeftUnchanged,
+    ],
   );
 
   // Group ungroup: UngroupGroup directive

@@ -337,9 +337,9 @@ pub async fn apply_op(
     // Only the server builds a batch, for "Exclude all" (spec § 9.1): a
     // posted one is refused before any of its ops is checked.
     if let TimelineEntry::Batch { .. } = entry {
-        return Err(AppError(inspectah_refine::types::RefineError::BadRequest(
-            "a batch is not accepted here: use /api/batch-toggle to exclude a group".into(),
-        )));
+        return Err(AppError(
+            inspectah_refine::types::RefineError::BatchNotAccepted,
+        ));
     }
     let mut session = state.session.lock().unwrap();
     let left_unchanged = match entry {
@@ -778,6 +778,15 @@ pub async fn batch_toggle_group(
         )))
     })?;
 
+    // "Exclude all" is the only bulk action (spec § 9.1, decision 46): an
+    // include is refused on every slug, before the slug is looked up or
+    // any op is built.
+    if payload.include {
+        return Err(AppError(
+            inspectah_refine::types::RefineError::BulkIncludeNotAccepted,
+        ));
+    }
+
     // Lookup by group slug first, then fall back to per-section ID.
     // Per-section slugs (e.g. "config") let the sidebar anchor the batch
     // menu on individual triage sections within a multi-section group.
@@ -815,14 +824,6 @@ pub async fn batch_toggle_group(
     {
         return Err(AppError(inspectah_refine::types::RefineError::NotFound(
             format!("batch toggle not supported for reference-only group: {group_slug}"),
-        )));
-    }
-
-    // "Exclude all" is the only bulk action (spec § 9.1, decision 46): an
-    // include is refused before any op is built.
-    if payload.include {
-        return Err(AppError(inspectah_refine::types::RefineError::BadRequest(
-            "batch toggle accepts only include: false".into(),
         )));
     }
 

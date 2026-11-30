@@ -308,5 +308,17 @@
   "warn_unacknowledged": {
     "label": "Needs confirmation",
     "sentence": "Including this row needs your confirmation: it carries this host's identity or comes from an unknown source. Confirm it on the row itself."
+  },
+  "warn_rows_left_unchanged": {
+    "label": "Needs confirmation one by one",
+    "sentence": "Nothing else here changes: the rows left need your confirmation, so include each from its own row."
+  },
+  "batch_not_accepted": {
+    "label": "Batch not accepted",
+    "sentence": "Refine accepts no batch of changes from the page. Make each change on its own row, or use Exclude all."
+  },
+  "bulk_include_not_accepted": {
+    "label": "Include all removed",
+    "sentence": "Refine has no Include all. Include rows one by one, or turn on their repo or group."
   }
 }

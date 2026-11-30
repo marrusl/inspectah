@@ -11,7 +11,12 @@ import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MainContent, leftUnchangedMessage } from "../MainContent";
+import {
+  MainContent,
+  leftUnchangedMessage,
+  leftUnchangedRefusal,
+} from "../MainContent";
+import { ApiError } from "../../api/types";
 import type {
   NotCarriedRow,
   RefinedPackage,
@@ -357,5 +362,22 @@ describe("leftUnchangedMessage", () => {
     ).toBe(
       "1 package needs confirmation and stayed excluded: mytool.x86_64. Include each from its row.",
     );
+  });
+});
+
+describe("leftUnchangedRefusal", () => {
+  it("reads the rows from a warn_rows_left_unchanged refusal only", () => {
+    const pkg = { kind: "Package", key: { name: "mytool", arch: "x86_64" } } as const;
+    expect(
+      leftUnchangedRefusal(
+        new ApiError(422, { error: "warn_rows_left_unchanged", item_ids: [pkg] } as {
+          error: string;
+        }),
+      ),
+    ).toEqual([pkg]);
+    expect(
+      leftUnchangedRefusal(new ApiError(422, { error: "row_locked" })),
+    ).toBeNull();
+    expect(leftUnchangedRefusal(new Error("x"))).toBeNull();
   });
 });

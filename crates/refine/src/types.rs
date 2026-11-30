@@ -791,6 +791,18 @@ pub enum RefineError {
     /// 33). Nothing is recorded.
     #[error("including {0:?} needs the acknowledgement")]
     WarnUnacknowledged(ItemId),
+    /// A repo or group switch that includes would change nothing but the
+    /// `warn` rows it leaves unchanged, which it lists. Refused rather
+    /// than recorded as an empty step (spec § 9.1).
+    #[error("only rows that need the acknowledgement are left: {0:?}")]
+    WarnRowsLeftUnchanged(Vec<ItemId>),
+    /// A batch the server did not build: one posted to `/api/op`, or one
+    /// holding anything but exclusions (spec § 9.1). Nothing is recorded.
+    #[error("a batch is accepted only as the server's \"Exclude all\"")]
+    BatchNotAccepted,
+    /// A batch toggle asking to include (spec § 9.1, decision 46).
+    #[error("a batch toggle accepts only include: false")]
+    BulkIncludeNotAccepted,
     /// Replaying a saved timeline stopped at an entry, counted from one,
     /// that the session now refuses, for `cause`.
     #[error("saved timeline entry {entry} is refused: {cause}")]

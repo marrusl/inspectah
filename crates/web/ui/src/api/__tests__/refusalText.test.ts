@@ -10,6 +10,14 @@ const ROW_LOCKED_BODY = {
   error: "row_locked",
   item_id: { kind: "Config", key: { path: "/etc/a.conf" } },
 };
+const PKG = { kind: "Package", key: { name: "mytool", arch: "x86_64" } };
+const WARN_UNACKNOWLEDGED_BODY = { error: "warn_unacknowledged", item_id: PKG };
+const WARN_ROWS_LEFT_UNCHANGED_BODY = {
+  error: "warn_rows_left_unchanged",
+  item_ids: [PKG],
+};
+const BATCH_NOT_ACCEPTED_BODY = { error: "batch_not_accepted" };
+const BULK_INCLUDE_NOT_ACCEPTED_BODY = { error: "bulk_include_not_accepted" };
 const LOCKS_CONTRADICTED_BODY = {
   error: "locks_contradicted",
   violation: { kind: "not_locked", item: { kind: "unit", unit: "packagekit.service" } },
@@ -19,6 +27,10 @@ describe("refusal text", () => {
   it.each([
     ["row_locked", ROW_LOCKED_BODY],
     ["locks_contradicted", LOCKS_CONTRADICTED_BODY],
+    ["warn_unacknowledged", WARN_UNACKNOWLEDGED_BODY],
+    ["warn_rows_left_unchanged", WARN_ROWS_LEFT_UNCHANGED_BODY],
+    ["batch_not_accepted", BATCH_NOT_ACCEPTED_BODY],
+    ["bulk_include_not_accepted", BULK_INCLUDE_NOT_ACCEPTED_BODY],
   ])("renders %s through the catalog and keeps the typed body", (key, body) => {
     const err = new ApiError(422, body);
     const sentence = catalogSentence({ kind: key });

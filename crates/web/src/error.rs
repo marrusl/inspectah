@@ -11,9 +11,23 @@ pub const ROW_LOCKED: &str = "row_locked";
 pub const LOCKS_CONTRADICTED: &str = "locks_contradicted";
 /// The refusal key of an op that needed the `warn` acknowledgement.
 pub const WARN_UNACKNOWLEDGED: &str = "warn_unacknowledged";
+/// The refusal key of a repo or group switch that would leave only
+/// `warn` rows, which it lists in `item_ids`.
+pub const WARN_ROWS_LEFT_UNCHANGED: &str = "warn_rows_left_unchanged";
+/// The refusal key of a batch the server did not build.
+pub const BATCH_NOT_ACCEPTED: &str = "batch_not_accepted";
+/// The refusal key of a batch toggle asking to include.
+pub const BULK_INCLUDE_NOT_ACCEPTED: &str = "bulk_include_not_accepted";
 /// Every refusal whose body is a key and typed fields. Each key has a
 /// catalog entry, which the UI renders as the refusal's text.
-pub const REFUSAL_KEYS: &[&str] = &[ROW_LOCKED, LOCKS_CONTRADICTED, WARN_UNACKNOWLEDGED];
+pub const REFUSAL_KEYS: &[&str] = &[
+    ROW_LOCKED,
+    LOCKS_CONTRADICTED,
+    WARN_UNACKNOWLEDGED,
+    WARN_ROWS_LEFT_UNCHANGED,
+    BATCH_NOT_ACCEPTED,
+    BULK_INCLUDE_NOT_ACCEPTED,
+];
 
 /// The server-log line for an error. Its text can carry snapshot paths
 /// and the upload directory, which derives from the tarball's filename,
@@ -42,6 +56,31 @@ impl IntoResponse for AppError {
                 return (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Json(json!({ "error": WARN_UNACKNOWLEDGED, "item_id": item_id })),
+                )
+                    .into_response();
+            }
+            // A switch that would leave only `warn` rows: refused with
+            // them, so the client can name each (spec § 9.1).
+            RefineError::WarnRowsLeftUnchanged(item_ids) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "error": WARN_ROWS_LEFT_UNCHANGED, "item_ids": item_ids })),
+                )
+                    .into_response();
+            }
+            // Requests the endpoint does not support (spec § 9.1, decision
+            // 46): a batch only the server builds, and a bulk include.
+            RefineError::BatchNotAccepted => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": BATCH_NOT_ACCEPTED })),
+                )
+                    .into_response();
+            }
+            RefineError::BulkIncludeNotAccepted => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": BULK_INCLUDE_NOT_ACCEPTED })),
                 )
                     .into_response();
             }
@@ -186,6 +225,44 @@ mod tests {
             body,
             r#"{"error":"locks_contradicted","violation":{"item":{"kind":"unit","unit":"packagekit.service"},"kind":"not_locked"}}"#
         );
+    }
+
+    /// The acknowledgement's refusals are keys and typed fields: no
+    /// display text crosses the wire (spec § 9.1).
+    #[tokio::test]
+    async fn acknowledgement_refusals_are_keys_and_typed_fields() {
+        use inspectah_refine::types::ItemId;
+        let pkg = || ItemId::Package {
+            name: "mytool".into(),
+            arch: "x86_64".into(),
+        };
+        let cases = [
+            (
+                RefineError::WarnUnacknowledged(pkg()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                r#"{"error":"warn_unacknowledged","item_id":{"key":{"arch":"x86_64","name":"mytool"},"kind":"Package"}}"#,
+            ),
+            (
+                RefineError::WarnRowsLeftUnchanged(vec![pkg()]),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                r#"{"error":"warn_rows_left_unchanged","item_ids":[{"key":{"arch":"x86_64","name":"mytool"},"kind":"Package"}]}"#,
+            ),
+            (
+                RefineError::BatchNotAccepted,
+                StatusCode::BAD_REQUEST,
+                r#"{"error":"batch_not_accepted"}"#,
+            ),
+            (
+                RefineError::BulkIncludeNotAccepted,
+                StatusCode::BAD_REQUEST,
+                r#"{"error":"bulk_include_not_accepted"}"#,
+            ),
+        ];
+        for (err, want_status, want_body) in cases {
+            let (status, body) = respond(err).await;
+            assert_eq!(status, want_status, "{want_body}");
+            assert_eq!(body, want_body);
+        }
     }
 
     #[tokio::test]

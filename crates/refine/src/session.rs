@@ -1775,9 +1775,7 @@ impl RefineSession {
     /// target and acknowledgement checks a single op passes.
     fn check_batch_op(&self, op: &RefinementOp) -> Result<(), RefineError> {
         if !matches!(op, RefinementOp::SetInclude { include: false, .. }) {
-            return Err(RefineError::BadRequest(
-                "a batch holds only exclusions".into(),
-            ));
+            return Err(RefineError::BatchNotAccepted);
         }
         if let Some(item_id) = locked_target(&self.original, op) {
             return Err(RefineError::RowLocked(item_id.clone()));
@@ -3070,27 +3068,33 @@ impl RefineSession {
             )));
         }
 
+        if effective
+            .iter()
+            .all(|p| p.disposition.is_included() == include)
+        {
+            let state = if include { "included" } else { "excluded" };
+            return Err(RefineError::NoopTarget(format!(
+                "all {} effective members of '{name}' are already {state}",
+                effective.len()
+            )));
+        }
+
         // A `warn` member the switch would include is left unchanged
-        // (`cascade_leaves_warn`), so it moves nothing either.
+        // (`cascade_leaves_warn`). When only such members are left, the
+        // switch moves nothing: refused, with the rows it would leave, so
+        // the client can name them (spec § 9.1).
         let fleet = self.is_fleet();
         if effective.iter().all(|p| {
             p.disposition.is_included() == include
                 || cascade_leaves_warn(&p.disposition, include, fleet)
         }) {
-            let state = if include { "included" } else { "excluded" };
-            let warn = effective
-                .iter()
-                .filter(|p| cascade_leaves_warn(&p.disposition, include, fleet))
-                .count();
-            let rest = if warn > 0 {
-                format!(", except {warn} that need confirmation one by one")
-            } else {
-                String::new()
-            };
-            return Err(RefineError::NoopTarget(format!(
-                "all {} effective members of '{name}' are already {state}{rest}",
-                effective.len()
-            )));
+            return Err(RefineError::WarnRowsLeftUnchanged(
+                effective
+                    .iter()
+                    .filter(|p| cascade_leaves_warn(&p.disposition, include, fleet))
+                    .map(|p| package_item(p))
+                    .collect(),
+            ));
         }
 
         Ok(())
@@ -3125,10 +3129,16 @@ impl RefineSession {
             include,
             acknowledged: false,
         };
+        let mut left = Vec::new();
         if rpm_dispositions(&self.project_snapshot())
-            != rpm_dispositions(&self.project_ops(Some(&op)))
+            != rpm_dispositions(&self.project_ops_reporting(Some(&op), &mut left))
         {
             return Ok(());
+        }
+        // Nothing moves but `warn` members the include leaves: refused
+        // with them listed, as a group switch is.
+        if !left.is_empty() {
+            return Err(RefineError::WarnRowsLeftUnchanged(left));
         }
         Err(RefineError::NoopTarget(if include {
             format!(
