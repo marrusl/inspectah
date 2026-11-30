@@ -91,12 +91,19 @@ impl Inspector for ConfigInspector {
         // Branch for ostree/bootc systems
         if is_ostree_system(ctx.source_system) {
             run_ostree_config(exec, &mut collector);
-            let (section, _) = collector.into_parts();
-            return Ok(InspectorOutput {
+            let (section, degraded_reasons) = collector.into_parts();
+            let output = InspectorOutput {
                 section: SectionData::Config(section),
                 warnings,
                 redaction_hints: hints,
-            });
+            };
+            if !degraded_reasons.is_empty() {
+                return Err(InspectorError::Degraded {
+                    partial: Box::new(output),
+                    reason: format!("config inspector degraded: {}", degraded_reasons.join("; ")),
+                });
+            }
+            return Ok(output);
         }
 
         // Early exit if /etc doesn't exist (use read_dir since /etc is a directory)
@@ -1877,6 +1884,67 @@ mod tests {
         } else {
             panic!("expected Config section");
         }
+    }
+
+    /// An `/etc`-only file on the ostree branch that cannot be read is
+    /// recorded like any other branch's: a `ContentNotCaptured` advisory
+    /// and a degraded reason, never an ordinary row with empty content.
+    #[test]
+    fn test_config_ostree_unreadable_etc_only_file_is_not_captured() {
+        let exec = MockExecutor::new()
+            .with_dir("/etc", vec!["custom.conf", "secret.conf"])
+            .with_file("/etc/custom.conf", "custom content\n")
+            .with_file_error("/etc/secret.conf", std::io::ErrorKind::PermissionDenied)
+            .with_dir("/usr/etc", vec![])
+            .with_command(
+                "dnf history list --reverse",
+                ExecResult {
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            );
+        let source = SourceSystem::Bootc {
+            os_release: test_os_release(),
+            booted_image: "quay.io/test:latest".into(),
+            staged_image: None,
+        };
+        let rpm_state = empty_rpm_state();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+
+        let Err(InspectorError::Degraded { reason, partial }) =
+            ConfigInspector::new().inspect(&ctx, &NullProgress)
+        else {
+            panic!("an unreadable /etc-only file degrades the section");
+        };
+        assert!(
+            reason.contains("permission denied reading /etc/secret.conf"),
+            "{reason}"
+        );
+        let SectionData::Config(section) = partial.section else {
+            panic!("expected Config section");
+        };
+        let secret = section
+            .files
+            .iter()
+            .find(|f| f.path == "/etc/secret.conf")
+            .expect("the unreadable file keeps its row");
+        assert!(secret.content.is_empty());
+        assert!(
+            matches!(
+                &secret.disposition,
+                Disposition::Informational { advisory: Some(a) }
+                    if a.advisory_type == AdvisoryType::ContentNotCaptured
+            ),
+            "{:?}",
+            secret.disposition
+        );
     }
 
     // ---- Test 19: test_config_crypto_policy_detection ----
