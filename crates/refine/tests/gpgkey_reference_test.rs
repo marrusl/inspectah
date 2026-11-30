@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, RepoFile, RpmSection};
 use inspectah_pipeline::render;
@@ -68,7 +68,7 @@ fn collected_key() -> RepoFile {
     let mut key = serde_json::to_value(RepoFile {
         path: KEY_PATH.into(),
         content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nepel10\n".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     })
     .expect("the key entry serializes");
@@ -118,7 +118,7 @@ fn snapshot(repo: &str, entries: KeyEntries) -> InspectionSnapshot {
         release: "1.el10".into(),
         arch: "noarch".into(),
         source_repo: source_repo.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     let mut epel_release = package("epel-release", "@commandline");
@@ -138,7 +138,7 @@ fn snapshot(repo: &str, entries: KeyEntries) -> InspectionSnapshot {
         repo_files: vec![RepoFile {
             path: REPO_PATH.into(),
             content: repo.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         gpg_keys: vec![collected_key(); key_entries],
@@ -300,7 +300,7 @@ fn snapshot_with_stock_key() -> InspectionSnapshot {
         path: "/etc/yum.repos.d/redhat.repo".into(),
         content: REDHAT_REPO.into(),
         is_default_repo: true,
-        disposition: FindingKind::excluded().into(),
+        disposition: Disposition::excluded(),
         ..Default::default()
     });
     for (name, repo) in [("corp-tool", "corp-a"), ("corp-agent", "corp-b")] {
@@ -310,7 +310,7 @@ fn snapshot_with_stock_key() -> InspectionSnapshot {
             release: "1".into(),
             arch: "noarch".into(),
             source_repo: repo.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -321,7 +321,7 @@ fn snapshot_with_stock_key() -> InspectionSnapshot {
         arch: "noarch".into(),
         source_repo: "@commandline".into(),
         repo_enabling_from: vec![RepoId::new("corp-a")],
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     });
     rpm.file_ownership.push(FileOwnershipEntry {
@@ -331,13 +331,13 @@ fn snapshot_with_stock_key() -> InspectionSnapshot {
     rpm.repo_files.push(RepoFile {
         path: "/etc/yum.repos.d/corp.repo".into(),
         content: CORP_REPO.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     });
     rpm.gpg_keys.push(RepoFile {
         path: STOCK_KEY.into(),
         content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nrh\n".into(),
-        disposition: FindingKind::excluded().into(),
+        disposition: Disposition::excluded(),
         shipped_by_base: Some("redhat-release".into()),
         ..Default::default()
     });

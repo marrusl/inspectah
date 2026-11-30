@@ -90,7 +90,7 @@ pub struct UserGroupSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn local_user_delivery_wire_form() {
@@ -163,7 +163,7 @@ mod tests {
             gid: 1000,
             shell: "/bin/bash".to_string(),
             home: "/home/alice".to_string(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             classification: "interactive".to_string(),
             password_choice: UserPasswordChoice::Preserve,
             password_hash: Some("$6$rounds=...".to_string()),

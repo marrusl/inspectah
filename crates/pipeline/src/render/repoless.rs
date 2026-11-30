@@ -758,7 +758,7 @@ fn plan_cached(pkg: &PackageEntry, plan: &mut RepolessPlan) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::repo::PseudoRepo;
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 
@@ -793,7 +793,7 @@ mod tests {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: String::new(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             repoless_cached: true,
             repoless_annotation: "No repo source — cached RPM bundled".into(),
             ..Default::default()
@@ -819,7 +819,7 @@ mod tests {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: String::new(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             repoless_cached: true,
             repoless_annotation: "No repo source — cached RPM bundled".into(),
             ..Default::default()
@@ -855,7 +855,7 @@ mod tests {
                 arch: "x86_64".into(),
                 source_repo: source_repo.into(),
                 state,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 repoless_cached: true,
                 repoless_annotation: "No repo source — cached RPM bundled".into(),
                 ..Default::default()
@@ -873,7 +873,7 @@ mod tests {
             );
 
             let excluded = PackageEntry {
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..pkg
             };
             let lines = repoless_rpm_lines(&test_snapshot_with_repoless(vec![excluded]), None);
@@ -898,7 +898,7 @@ mod tests {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: String::new(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             repoless_cached: false,
             repoless_annotation: "No repo source — manual resolution needed".into(),
             ..Default::default()
@@ -932,7 +932,7 @@ mod tests {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             source_repo: "internal-tools".into(), // non-empty but disabled
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             repoless_cached: true,
             repoless_annotation:
                 "No repo source — repo 'internal-tools' not in enabled repos — cached RPM bundled"
@@ -962,7 +962,7 @@ mod tests {
             release: release.into(),
             arch: arch.into(),
             source_repo: String::new(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             repoless_cached: true,
             repoless_annotation: "No repo source — cached RPM bundled".into(),
             ..Default::default()
@@ -1099,7 +1099,7 @@ mod tests {
             path: path.into(),
             content: content.into(),
             is_default_repo,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -1114,7 +1114,7 @@ mod tests {
             state: PackageState::Added,
             source_repo: source_repo.into(),
             repo_attribution: attribution,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             repoless_annotation: format!(
                 "No repo source: repo '{source_repo}' not in enabled repos"
             ),
@@ -1386,7 +1386,7 @@ mod tests {
         // And a pseudo repo is not a repo, whatever a `.repo` file calls a
         // section: the scan's typed attribution says so, not a spelling.
         let mut excluded_default = repo_file("/etc/yum.repos.d/a-default.repo", R_ENABLED, true);
-        excluded_default.disposition = FindingKind::excluded().into();
+        excluded_default.disposition = Disposition::excluded();
         let cases: &[(&str, PackageEntry, Vec<RepoFile>, bool)] = &[
             (
                 "control: a custom file",
@@ -1466,7 +1466,7 @@ mod tests {
         inspectah_core::types::config::ConfigFileEntry {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -1560,7 +1560,7 @@ mod tests {
         let key = |shipped_by_base: Option<&str>| RepoFile {
             path: KEY.into(),
             content: "key-data".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             shipped_by_base: shipped_by_base.map(String::from),
             ..Default::default()
         };
@@ -1706,13 +1706,13 @@ mod tests {
         let file = |name: &str, content: &str, include: bool| RepoFile {
             path: format!("/etc/yum.repos.d/{name}"),
             content: content.into(),
-            disposition: FindingKind::from_bool(include).into(),
+            disposition: Disposition::from_bool(include),
             ..Default::default()
         };
         let key = |include: bool| RepoFile {
             path: KEY.into(),
             content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\n".into(),
-            disposition: FindingKind::from_bool(include).into(),
+            disposition: Disposition::from_bool(include),
             ..Default::default()
         };
         /// What the base image and `rpm -Va` say about the repo files.
@@ -2002,7 +2002,7 @@ mod tests {
             path: format!("/etc/yum.repos.d/{name}"),
             content: content.into(),
             is_default_repo: default,
-            disposition: FindingKind::from_bool(include).into(),
+            disposition: Disposition::from_bool(include),
             ..Default::default()
         };
         let mut redacted = file(

@@ -1,4 +1,4 @@
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 pub mod classifier;
 pub mod dnf_vars;
 pub mod modules;
@@ -159,7 +159,7 @@ impl RpmInspector {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 };
                 (key, pkg)
@@ -365,7 +365,7 @@ impl Inspector for RpmInspector {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 })
                 .collect(),

@@ -3524,7 +3524,7 @@ fn settle_redaction_state(snapshot: &mut InspectionSnapshot, all_findings: Vec<R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind as SnapshotFindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
     use inspectah_core::types::users::UserGroupSection;
@@ -4642,7 +4642,7 @@ baseurl = https://cdn.redhat.com
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/custom.repo".into(),
                 content: "password = s3cretP@ss\nbaseurl=https://repo.example.com/\n".into(),
-                disposition: SnapshotFindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -4694,7 +4694,7 @@ baseurl = https://cdn.redhat.com
                     repo_files: vec![RepoFile {
                         path: path.into(),
                         content: content.clone(),
-                        disposition: SnapshotFindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -4797,7 +4797,7 @@ baseurl = https://cdn.redhat.com
                 repo_files: vec![RepoFile {
                     path: "/etc/yum.repos.d/a.repo".into(),
                     content: content.clone(),
-                    disposition: SnapshotFindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -4854,7 +4854,7 @@ baseurl = https://cdn.redhat.com
             repo_files: vec![RepoFile {
                 path: PATH.into(),
                 content: content.into(),
-                disposition: SnapshotFindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -4902,7 +4902,7 @@ baseurl = https://cdn.redhat.com
                 content: "[custom]\nmirrorlist=https://build:orchid,92@repo.example.invalid/list\n\
                           baseurl=https://a.example.invalid/r,https://u:tulip,17@b.example.invalid/r\n"
                     .into(),
-                disposition: SnapshotFindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -4936,7 +4936,7 @@ baseurl = https://cdn.redhat.com
             gpg_keys: vec![RepoFile {
                 path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-custom".into(),
                 content: "password = hunter2\n".into(),
-                disposition: SnapshotFindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6551,7 +6551,7 @@ baseurl = https://cdn.redhat.com
             repo_files: vec![RepoFile {
                 path: REPO.into(),
                 content: repo.into(),
-                disposition: SnapshotFindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

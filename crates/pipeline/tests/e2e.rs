@@ -2,7 +2,7 @@
 //!
 //! Uses MockExecutor exclusively — these tests run offline on any platform.
 //! Proves RPM-section correctness via round-trip validation.
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 
 use std::sync::atomic::AtomicBool;
 
@@ -243,7 +243,7 @@ fn test_no_secrets_in_any_artifact() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/config".to_string(),
             content: secret.to_string(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     };

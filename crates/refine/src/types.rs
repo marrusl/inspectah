@@ -1247,7 +1247,7 @@ mod timeline_entry_tests {
 mod section_stats_tests {
     use super::*;
     use inspectah_core::types::AdvisoryType;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::{Disposition, ReportAdvisory};
 
     /// Which bucket each disposition belongs in, asserted one variant at
     /// a time so a swapped arm names itself.
@@ -1264,21 +1264,22 @@ mod section_stats_tests {
         // that should be 1: comparing all three at once is what makes a
         // swapped arm fail, since the two zeros have to hold as well.
         let cases: &[(&str, Disposition, [usize; 3])] = &[
-            ("a kept finding", FindingKind::included().into(), [1, 0, 0]),
-            (
-                "an excluded finding",
-                FindingKind::excluded().into(),
-                [0, 1, 0],
-            ),
+            ("a kept finding", Disposition::included(), [1, 0, 0]),
+            ("an excluded finding", Disposition::excluded(), [0, 1, 0]),
             (
                 "an advisory",
-                FindingKind::advisory(AdvisoryType::Modernization, "rationale").into(),
+                Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(
+                        AdvisoryType::Modernization,
+                        "rationale",
+                    )),
+                },
                 [0, 0, 1],
             ),
             // Display-only like an advisory, and bucketed with it.
             (
                 "an inventory finding",
-                FindingKind::inventory().into(),
+                Disposition::informational(),
                 [0, 0, 1],
             ),
         ];

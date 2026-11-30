@@ -82,7 +82,7 @@ function renderItem(item: DecisionItemKind, onToggleInclude = vi.fn()) {
 }
 
 describe("disposition predicates", () => {
-  // These mirror FindingKind::is_included() in inspectah-core. An advisory or
+  // These mirror Disposition::is_included() in inspectah-core. An advisory or
   // inventory finding carries no `include` key at all, and the old `?? true`
   // read turned that absence into "the user chose to bake this in".
   it("counts only an actionable include as included", () => {

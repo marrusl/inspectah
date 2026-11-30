@@ -1621,6 +1621,7 @@ mod machine_state_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
     use inspectah_core::types::containers::{ContainerSection, FlatpakApp, QuadletUnit};
     use inspectah_core::types::kernelboot::KernelBootSection;
@@ -1631,7 +1632,6 @@ mod tests {
         GeneratedTimerUnit, ScheduledTaskSection, SystemdTimer,
     };
     use inspectah_core::types::units::{SystemdDropIn, UnitSection};
-    use inspectah_core::types::{Disposition, FindingKind};
     use tempfile::TempDir;
 
     fn snapshot_with_config(path: &str, content: &str) -> InspectionSnapshot {
@@ -1641,7 +1641,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: path.to_string(),
                 content: content.to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -1654,7 +1654,7 @@ mod tests {
             repo_files: vec![RepoFile {
                 path: path.to_string(),
                 content: content.to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1691,7 +1691,7 @@ mod tests {
             gpg_keys: vec![RepoFile {
                 path: "etc/pki/rpm-gpg/RPM-GPG-KEY-test".to_string(),
                 content: "-----BEGIN PGP PUBLIC KEY BLOCK-----".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1856,14 +1856,14 @@ mod tests {
                     path: "/etc/modprobe.d/blacklist.conf".to_string(),
                     category: ConfigCategory::KernelModule,
                     content: "blacklist nouveau".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
                     path: "/etc/dracut.conf.d/custom.conf".to_string(),
                     category: ConfigCategory::Initramfs,
                     content: "add_drivers+=\" vfio \"".to_string(),
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 },
             ],
@@ -1894,7 +1894,7 @@ mod tests {
                 unit: "httpd.service".to_string(),
                 path: "etc/systemd/system/httpd.service.d/override.conf".to_string(),
                 content: "[Service]\nLimitNOFILE=65535".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1944,14 +1944,14 @@ mod tests {
                     name: up_from_systemd.into(),
                     timer_content: "PWNED".into(),
                     service_content: "PWNED".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 GeneratedTimerUnit {
                     name: "backup".into(),
                     timer_content: "[Timer]".into(),
                     service_content: "[Service]".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -1962,19 +1962,19 @@ mod tests {
                 QuadletUnit {
                     name: victim.clone(),
                     content: "PWNED".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 QuadletUnit {
                     name: "../../victim/planted.container".into(),
                     content: "PWNED".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 QuadletUnit {
                     name: "app.container".into(),
                     content: "[Container]".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -2002,7 +2002,7 @@ mod tests {
                 name: "backup".to_string(),
                 timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00".to_string(),
                 service_content: "[Service]\nExecStart=/usr/bin/backup".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2060,7 +2060,7 @@ mod tests {
                 .map(|file| ConfigFileEntry {
                     path: format!("/etc/systemd/system/{file}"),
                     content: "[Unit]\n".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 })
                 .collect(),
@@ -2087,7 +2087,7 @@ mod tests {
             env_files: vec![ConfigFileEntry {
                 path: "/etc/environment.d/99-custom.conf".to_string(),
                 content: "MY_VAR=value".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2110,7 +2110,7 @@ mod tests {
             env_files: vec![ConfigFileEntry {
                 path: "/etc/environment.d/99-custom.conf".to_string(),
                 content: "MY_VAR=value".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2138,7 +2138,7 @@ mod tests {
                 path: "etc/firewalld/zones/public.xml".to_string(),
                 name: "public".to_string(),
                 content: "<zone>...</zone>".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2160,7 +2160,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/excluded.conf".to_string(),
                 content: "secret".to_string(),
-                disposition: FindingKind::excluded().into(), // not included
+                disposition: Disposition::excluded(), // not included
                 ..Default::default()
             }],
         });
@@ -2185,7 +2185,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/NetworkManager/system-connections/eth0.nmconnection".to_string(),
                 content: "[connection]".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -2209,7 +2209,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/containers/systemd/myapp.container".to_string(),
                 content: "[Container]".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -2284,7 +2284,7 @@ mod tests {
                 unit: "sshd.service".to_string(),
                 path: "etc/systemd/system/sshd.service.d/override.conf".to_string(),
                 content: "[Service]\nPermitRootLogin=no".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2296,7 +2296,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/systemd/system/sshd.service.d/override.conf".to_string(),
                 content: "[Service]\nPermitRootLogin=no".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -2329,7 +2329,7 @@ mod tests {
                 path: "/etc/containers/systemd/myapp.container".to_string(),
                 name: "myapp.container".to_string(),
                 content: "[Container]\nImage=quay.io/test:latest".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2341,14 +2341,14 @@ mod tests {
                 ConfigFileEntry {
                     path: "/etc/containers/systemd/myapp.container".to_string(),
                     content: "[Container]\nImage=quay.io/test:latest".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 // A non-quadlet config file should still be materialized
                 ConfigFileEntry {
                     path: "/etc/httpd/conf/httpd.conf".to_string(),
                     content: "ServerRoot /etc/httpd".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -2393,7 +2393,7 @@ mod tests {
                 path: "/etc/containers/systemd/excluded.container".to_string(),
                 name: "excluded.container".to_string(),
                 content: "[Container]\nImage=quay.io/test:latest".to_string(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2416,7 +2416,7 @@ mod tests {
                 path: "/etc/containers/systemd/app.container".to_string(),
                 name: "app.container".to_string(),
                 content: "[Container]\nImage=quay.io/test:latest".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2447,7 +2447,7 @@ mod tests {
                 app_id: "org.example.Excluded".to_string(),
                 origin: "flathub".to_string(),
                 branch: "stable".to_string(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 aggregate: None,
                 remote: "flathub".to_string(),
                 remote_url: "https://flathub.org/repo/".to_string(),
@@ -2475,7 +2475,7 @@ mod tests {
                 app_id: "org.example.App".to_string(),
                 origin: "corp".to_string(),
                 branch: "stable".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 aggregate: None,
                 remote: "corp".to_string(),
                 remote_url: "https://u:flatpakpw8812@flatpak.example/repo/".to_string(),
@@ -2519,7 +2519,7 @@ mod tests {
         };
 
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snapshot_with(FindingKind::excluded().into()), dir.path()).unwrap();
+        write_config_tree(&snapshot_with(Disposition::excluded()), dir.path()).unwrap();
         assert!(
             !dir.path()
                 .join("config/etc/sysctl.d/99-custom.conf")
@@ -2528,7 +2528,7 @@ mod tests {
         );
 
         let dir = TempDir::new().unwrap();
-        write_config_tree(&snapshot_with(FindingKind::included().into()), dir.path()).unwrap();
+        write_config_tree(&snapshot_with(Disposition::included()), dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join("config/etc/sysctl.d/99-custom.conf"))
                 .expect("an included entry is materialized under config/"),
@@ -2555,14 +2555,14 @@ mod tests {
                     path: "/etc/tuned/my-profile/tuned.conf".to_string(),
                     category: ConfigCategory::Tuned,
                     content: "[main]\nsummary=test".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
                     path: "/etc/tuned/other-profile/tuned.conf".to_string(),
                     category: ConfigCategory::Tuned,
                     content: "[main]\nsummary=other".to_string(),
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 },
             ],

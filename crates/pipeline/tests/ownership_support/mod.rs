@@ -41,7 +41,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::executor::{ExecResult, Executor};
 use inspectah_core::traits::inspector::Inspector;
 use inspectah_core::traits::progress::NullProgress;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::nonrpm::FileType;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
@@ -995,7 +995,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
         .expect("an unmanaged section");
     for item in &mut unmanaged.items {
         if item.file_type == FileType::Symlink {
-            item.disposition = FindingKind::excluded().into();
+            item.disposition = Disposition::excluded();
         }
     }
 
@@ -1007,7 +1007,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
             entry.path.as_str(),
             "/etc/ssh/sshd_config" | "/etc/sssd/sssd.conf" | "/etc/sssd/conf.d/a.conf"
         ) {
-            entry.disposition = FindingKind::excluded().into();
+            entry.disposition = Disposition::excluded();
         }
     }
 
@@ -1045,7 +1045,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
         .expect("an unmanaged section");
     for item in &mut fleet_unmanaged.items {
         if item.path == LOCAL_USER_FILE {
-            item.disposition = FindingKind::included().into();
+            item.disposition = Disposition::included();
         }
     }
 

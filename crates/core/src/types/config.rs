@@ -1,7 +1,7 @@
 use super::advisory::ReportAdvisory;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::destination::Destination;
-use super::{AdvisoryType, Disposition, FindingKind};
+use super::{AdvisoryType, Disposition};
 use serde::{Deserialize, Serialize};
 
 /// authselect's record of the selected profile and its features: the
@@ -134,7 +134,7 @@ pub fn shadow_matching_config_entries(
         }
         if Destination::new(&entry.path).is_ok_and(|d| owners.contains(&d)) {
             entry.shadowed_by = Some(shadow.clone());
-            entry.disposition = FindingKind::inventory().into();
+            entry.disposition = Disposition::informational();
         }
     }
 }
@@ -151,7 +151,7 @@ pub struct ConfigSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_config_section_roundtrip() {
@@ -161,7 +161,7 @@ mod tests {
                 kind: ConfigFileKind::RpmOwnedModified,
                 category: ConfigCategory::Other,
                 content: "ServerRoot \"/etc/httpd\"".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

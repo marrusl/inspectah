@@ -1,4 +1,5 @@
-use inspectah_core::types::{Disposition, FindingKind};
+use inspectah_core::defaults::reasons::DefaultReason;
+use inspectah_core::types::Disposition;
 // inspectah-web/tests/contract_snapshots.rs
 //
 // Contract snapshot tests for the key API endpoints. These hit the real HTTP
@@ -106,7 +107,7 @@ fn contract_snapshot() -> InspectionSnapshot {
             version: "2.4.57".into(),
             release: "11.el9".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         version_changes: vec![VersionChange {
@@ -127,7 +128,7 @@ fn contract_snapshot() -> InspectionSnapshot {
                 Some(PresetDefault::Disable),
             )
             .unwrap();
-            change.disposition = FindingKind::excluded().into();
+            change.disposition = Disposition::excluded();
             change
         }],
         ..Default::default()
@@ -211,21 +212,14 @@ fn contract_snapshot() -> InspectionSnapshot {
                 path: "/etc/iscsi/initiatorname.iscsi".into(),
                 kind: ConfigFileKind::Unowned,
                 content: "InitiatorName=iqn.1994-05.com.redhat:contract".into(),
-                disposition: Disposition::from(FindingKind::MachineState {
-                    member:
-                        inspectah_core::types::machine_state::CarriableMember::IscsiInitiatorName,
-                    include: false,
-                }),
+                disposition: Disposition::decided(false, Some(DefaultReason::MachineState { member: inspectah_core::types::machine_state::CarriableMember::IscsiInitiatorName })),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/hostname".into(),
                 kind: ConfigFileKind::Unowned,
                 content: "contract-host\n".into(),
-                disposition: Disposition::from(FindingKind::MachineState {
-                    member: inspectah_core::types::machine_state::CarriableMember::Hostname,
-                    include: false,
-                }),
+                disposition: Disposition::decided(false, Some(DefaultReason::MachineState { member: inspectah_core::types::machine_state::CarriableMember::Hostname })),
                 ..Default::default()
             },
             ConfigFileEntry {
@@ -233,7 +227,7 @@ fn contract_snapshot() -> InspectionSnapshot {
                 kind: ConfigFileKind::Unowned,
                 category: ConfigCategory::Audit,
                 content: "-w /etc/shadow -p wa -k shadow_changes".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             ConfigFileEntry {
@@ -241,7 +235,7 @@ fn contract_snapshot() -> InspectionSnapshot {
                 kind: ConfigFileKind::Unowned,
                 category: ConfigCategory::Pam,
                 content: "auth required pam_google_authenticator.so".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             ConfigFileEntry {
@@ -249,7 +243,7 @@ fn contract_snapshot() -> InspectionSnapshot {
                 kind: ConfigFileKind::Unowned,
                 category: ConfigCategory::KernelModule,
                 content: "br_netfilter".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -368,7 +362,7 @@ async fn grouped_view_contract() {
                 version: "2.4.57".into(),
                 release: "11.el9".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -377,7 +371,7 @@ async fn grouped_view_contract() {
                 version: "2.4.57".into(),
                 release: "11.el9".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -533,7 +527,7 @@ fn excluding_the_tmpfiles_fragment_turns_a_carried_var_dir_into_an_advisory_row(
                 kind: ConfigFileKind::Unowned,
                 category: ConfigCategory::Tmpfiles,
                 content: "d /var/lib/appone/cache 0750 appone appone -".into(),
-                disposition: FindingKind::from_bool(fragment_included).into(),
+                disposition: Disposition::from_bool(fragment_included),
                 ..Default::default()
             }],
         });

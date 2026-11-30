@@ -3,7 +3,7 @@
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::rpm::repoless::scan_dnf_cache_for_repoless;
 use inspectah_core::traits::executor::ExecResult;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{
     FileOwnershipEntry, PackageEntry, PackageState, RepoFile, RpmSection,
@@ -336,7 +336,7 @@ fn repo_file(path: &str, content: &str) -> RepoFile {
         path: path.into(),
         content: content.into(),
         is_default_repo: false,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
         gpgkey_references: Default::default(),
         shipped_by_base: None,

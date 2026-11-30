@@ -1,4 +1,3 @@
-use super::FindingKind;
 use super::aggregate::AggregatePrevalence;
 use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
@@ -13,7 +12,7 @@ pub struct NMConnection {
     pub method: String,
     #[serde(default, rename = "type")]
     pub conn_type: String,
-    // Field-level `serde(default)` uses `FindingKind::default().into()` (actionable,
+    // Field-level `serde(default)` uses `Disposition::default()` (actionable,
     // included), not the `Default for NMConnection` impl below. Network
     // findings are inventory, so the default must be named explicitly.
     #[serde(default = "crate::types::finding::default_finding_inventory")]
@@ -27,7 +26,7 @@ pub struct NMConnection {
 impl Default for NMConnection {
     fn default() -> Self {
         Self {
-            disposition: FindingKind::inventory().into(),
+            disposition: Disposition::informational(),
             path: Default::default(),
             name: Default::default(),
             method: Default::default(),
@@ -131,7 +130,7 @@ impl NetworkSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_network_section_roundtrip() {
@@ -179,7 +178,7 @@ mod tests {
         for (name, disposition) in cases {
             assert_eq!(
                 *disposition,
-                Disposition::from(FindingKind::inventory()),
+                Disposition::informational(),
                 "{name}: absent disposition must deserialize as inventory"
             );
             assert!(

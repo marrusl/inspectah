@@ -5214,7 +5214,7 @@ fn sanitize_path_for_log(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     /// A carried unit from the vendor directory, owned as given.
     fn test_carried_unit(
         name: inspectah_core::types::units::UnitName,
@@ -5262,7 +5262,7 @@ mod tests {
         rpm.packages_added = vec![PackageEntry {
             name: "httpd".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: "appstream".into(),
             ..Default::default()
         }];
@@ -5313,14 +5313,14 @@ mod tests {
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "i686".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5345,14 +5345,14 @@ mod tests {
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5380,14 +5380,14 @@ mod tests {
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5422,14 +5422,14 @@ mod tests {
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "i686".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5461,14 +5461,14 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 state: PackageState::Modified,
                 ..Default::default()
@@ -5497,7 +5497,7 @@ mod tests {
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 state: PackageState::LocalInstall,
                 ..Default::default()
@@ -5505,7 +5505,7 @@ mod tests {
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 state: PackageState::Modified,
                 ..Default::default()
@@ -5538,14 +5538,14 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 state: PackageState::Modified,
                 ..Default::default()
@@ -5576,14 +5576,14 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "kernel".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -5903,14 +5903,14 @@ mod tests {
                         unit: "httpd.service".into(),
                         path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
                         content: "[Service]\nLimitNOFILE=65536".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     SystemdDropIn {
                         unit: "httpd.service".into(),
                         path: "/etc/systemd/system/httpd.service.d/timeout.conf".into(),
                         content: "[Service]\nTimeoutStartSec=120".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -6159,14 +6159,14 @@ mod tests {
                         path: "/etc/containers/systemd/myapp.container".into(),
                         name: "myapp.container".into(),
                         image: "quay.io/myorg/myapp:latest".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     QuadletUnit {
                         path: "/etc/containers/systemd/db.container".into(),
                         name: "db.container".into(),
                         image: "docker.io/library/postgres:16".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -6175,14 +6175,14 @@ mod tests {
                         app_id: "org.mozilla.firefox".into(),
                         remote: "flathub".into(),
                         branch: "stable".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     FlatpakApp {
                         app_id: "org.gimp.GIMP".into(),
                         remote: "flathub".into(),
                         branch: "stable".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -6325,7 +6325,7 @@ mod tests {
             rpm: Some(RpmSection::default()),
             kernel_boot: Some(KernelBootSection {
                 tuned_active: "throughput-performance".into(),
-                tuned_disposition: FindingKind::included().into(),
+                tuned_disposition: Disposition::included(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -6434,7 +6434,7 @@ mod tests {
                 unit: "httpd.service".into(),
                 path: "etc/systemd/system/httpd.service.d/limits.conf".into(),
                 content: "[Service]\nLimitNOFILE=65535".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -6446,14 +6446,14 @@ mod tests {
                 path: "/etc/containers/systemd/myapp.container".into(),
                 name: "myapp.container".into(),
                 content: "[Container]\nImage=quay.io/test:latest".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             flatpak_apps: vec![FlatpakApp {
                 app_id: "org.example.App".into(),
                 remote: "flathub".into(),
                 branch: "stable".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 remote_url: "https://flathub.org/repo/".into(),
                 ..Default::default()
             }],
@@ -6462,7 +6462,7 @@ mod tests {
 
         // Tuned activation
         snap.kernel_boot = Some(KernelBootSection {
-            tuned_disposition: FindingKind::included().into(),
+            tuned_disposition: Disposition::included(),
             tuned_active: "my-profile".into(),
             ..Default::default()
         });
@@ -6475,7 +6475,7 @@ mod tests {
                 path: "/etc/tuned/my-profile/tuned.conf".into(),
                 category: inspectah_core::types::config::ConfigCategory::Tuned,
                 content: "[main]\nsummary=Custom".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -6624,7 +6624,7 @@ mod tests {
                     arch: "x86_64".into(),
                     version: "1.24.0".into(),
                     release: "1.el9".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
                     ..Default::default()
@@ -6662,7 +6662,7 @@ mod tests {
                         Some(PresetDefault::Disable),
                     )
                     .unwrap();
-                    change.disposition = FindingKind::excluded().into();
+                    change.disposition = Disposition::excluded();
                     change
                 }],
                 inventory: vec![UnitInventoryEntry {
@@ -6785,7 +6785,7 @@ mod tests {
         let mut snap = test_snapshot_with_services();
         let services = snap.units.as_mut().unwrap();
         // Start unlocked and excluded
-        services.state_changes[0].disposition = FindingKind::excluded().into();
+        services.state_changes[0].disposition = Disposition::excluded();
 
         let mut session = RefineSession::new(snap);
 
@@ -6860,7 +6860,7 @@ mod tests {
                         reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
                     }
                 } else {
-                    FindingKind::from_bool(included).into()
+                    Disposition::from_bool(included)
                 },
                 ..Default::default()
             }
@@ -6930,7 +6930,7 @@ mod tests {
         rpm.packages_added = vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: "appstream".into(),
             aggregate: Some(Default::default()),
             ..Default::default()
@@ -7005,7 +7005,7 @@ mod tests {
                     arch: "aarch64".into(),
                     state: PackageState::Added,
                     source_repo: "anaconda".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -7090,21 +7090,21 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "skopeo".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7211,7 +7211,7 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7228,7 +7228,7 @@ mod tests {
                     PackageEntry {
                         name: "skopeo".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7259,21 +7259,21 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "podman".into(),
                         arch: "i686".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7491,28 +7491,28 @@ mod tests {
                     PackageEntry {
                         name: "podman".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "buildah".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "skopeo".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "python3-podman".into(),
                         arch: "noarch".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7786,14 +7786,14 @@ mod tests {
                     PackageEntry {
                         name: "httpd".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "mod_ssl".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
@@ -7881,14 +7881,14 @@ mod tests {
                     PackageEntry {
                         name: "vim".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "appstream".into(),
                         ..Default::default()
                     },
                     PackageEntry {
                         name: "glibc".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "baseos".into(),
                         ..Default::default()
                     },
@@ -7949,14 +7949,14 @@ mod tests {
                         PackageEntry {
                             name: "vim".into(),
                             arch: "x86_64".into(),
-                            disposition: FindingKind::included().into(),
+                            disposition: Disposition::included(),
                             source_repo: "appstream".into(),
                             ..Default::default()
                         },
                         PackageEntry {
                             name: "glibc".into(),
                             arch: "x86_64".into(),
-                            disposition: FindingKind::included().into(),
+                            disposition: Disposition::included(),
                             source_repo: "baseos".into(),
                             ..Default::default()
                         },
@@ -8012,14 +8012,14 @@ mod tests {
             PackageEntry {
                 name: "grub2-tools".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "shim-x64".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
@@ -8027,7 +8027,7 @@ mod tests {
             PackageEntry {
                 name: "harfbuzz".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
@@ -8035,7 +8035,7 @@ mod tests {
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -8109,21 +8109,21 @@ mod tests {
             PackageEntry {
                 name: "grub2-tools".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "cronie".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "anaconda".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -8182,7 +8182,7 @@ mod tests {
                 packages_added: vec![PackageEntry {
                     name: "harfbuzz".into(),
                     arch: "aarch64".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "anaconda".into(),
                     ..Default::default()
                 }],
@@ -8300,7 +8300,7 @@ mod tests {
                     version: ver.into(),
                     release: rel.into(),
                     arch: arch.into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     repoless_annotation: "No repo source".into(),
                     ..Default::default()
                 }],
@@ -8435,7 +8435,7 @@ mod tests {
             version: "1".into(),
             release: "1".into(),
             arch: "noarch".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             uploaded: true,
             cache_path: cache_path.map(|p| p.to_string_lossy().into_owned()),
             ..Default::default()
@@ -8679,7 +8679,7 @@ mod tests {
                     version: "2.4.57".into(),
                     release: "5.el9".into(),
                     arch: "x86_64".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     repoless_annotation: String::new(), // not repo-less
                     ..Default::default()
@@ -9104,7 +9104,7 @@ mod tests {
         use inspectah_core::types::config::{
             ConfigCategory, ConfigFileEntry, ConfigFileKind, ConfigSection,
         };
-        use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
+        use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 
         let entry = |path: &str, disposition: Disposition| ConfigFileEntry {
             path: path.into(),
@@ -9120,13 +9120,14 @@ mod tests {
             files: vec![
                 entry(
                     ADVISORY_CONFIG_PATH,
-                    FindingKind::advisory(
-                        AdvisoryType::Modernization,
-                        "sysvinit script — port to a systemd unit",
-                    )
-                    .into(),
+                    Disposition::Informational {
+                        advisory: Some(ReportAdvisory::new(
+                            AdvisoryType::Modernization,
+                            "sysvinit script — port to a systemd unit",
+                        )),
+                    },
                 ),
-                entry(ACTIONABLE_CONFIG_PATH, FindingKind::included().into()),
+                entry(ACTIONABLE_CONFIG_PATH, Disposition::included()),
             ],
         });
         snap
@@ -9222,7 +9223,7 @@ mod tests {
     /// here. `every_disposition_lands_in_its_designated_bucket` in
     /// `types.rs` is the guard for the assignment. What this catches is
     /// an arm that increments no bucket or two -- the failure mode a new
-    /// `FindingKind` variant introduces.
+    /// `Disposition` variant introduces.
     #[test]
     fn every_section_stat_partitions_its_section() {
         let mut session = RefineSession::new(test_snapshot_with_config_advisory());
@@ -9258,7 +9259,7 @@ mod tests {
                     name: "venv".into(),
                     method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                     confidence: "high".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages: vec![
                         LanguagePackage {
                             name: "requests".into(),
@@ -9483,7 +9484,7 @@ mod tests {
     /// and nothing at all appeared outside the export root.
     mod export_write_confinement {
         use super::*;
-        use inspectah_core::types::FindingKind;
+        use inspectah_core::types::Disposition;
         use inspectah_core::types::aggregate::VariantSelection;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
         use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
@@ -9606,7 +9607,7 @@ mod tests {
                         .iter()
                         .map(|p| UnmanagedFile {
                             path: (*p).into(),
-                            disposition: FindingKind::included().into(),
+                            disposition: Disposition::included(),
                             ..Default::default()
                         })
                         .collect(),

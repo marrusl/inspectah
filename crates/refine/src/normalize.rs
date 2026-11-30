@@ -2,9 +2,9 @@ use crate::types::{RefineError, RefinedConfig, RefinedPackage, TriageBucket, Tri
 use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::render::language_packages::is_language_env;
 use inspectah_pipeline::render::not_carried::default_carried_unit_owners;
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
@@ -123,7 +123,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
             let bucket = refined.triage.bucket();
             match bucket {
                 TriageBucket::Baseline => {
-                    rpm.packages_added[i].disposition = FindingKind::included().into();
+                    rpm.packages_added[i].disposition = Disposition::included();
                 }
                 TriageBucket::Site => {
                     site.push(i);
@@ -135,10 +135,10 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
                         Some(set) => set.contains(package_id.as_str()),
                         None => true,
                     };
-                    rpm.packages_added[i].disposition = FindingKind::from_bool(is_leaf).into();
+                    rpm.packages_added[i].disposition = Disposition::from_bool(is_leaf);
                 }
                 TriageBucket::Investigate => {
-                    rpm.packages_added[i].disposition = FindingKind::excluded().into();
+                    rpm.packages_added[i].disposition = Disposition::excluded();
                 }
             }
         }
@@ -154,7 +154,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
         if let Some(ref agg) = rpm.packages_added[i].aggregate
             && agg.count < agg.total
         {
-            rpm.packages_added[i].disposition = FindingKind::excluded().into();
+            rpm.packages_added[i].disposition = Disposition::excluded();
         }
 
         // Repo-less RPMs are pre-excluded — user must explicitly include.
@@ -177,7 +177,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
             route_for(rpm, &repos, &rpm.packages_added[i]),
             PackageRoute::ByName | PackageRoute::DisabledRepo(_) | PackageRoute::LostRepo(_)
         ) {
-            rpm.packages_added[i].disposition = FindingKind::excluded().into();
+            rpm.packages_added[i].disposition = Disposition::excluded();
         }
     }
 
@@ -191,7 +191,7 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
         for i in site {
             let pkg = &mut rpm.packages_added[i];
             if unit_owners.contains(&canonical_package_id(&pkg.name, &pkg.arch)) {
-                pkg.disposition = FindingKind::included().into();
+                pkg.disposition = Disposition::included();
             }
         }
     }
@@ -279,7 +279,7 @@ pub fn normalize_inspectah_repo_files(snapshot: &mut InspectionSnapshot) {
     };
     for rf in &mut rpm.repo_files {
         if is_inspectah_repo_file(&rf.path) {
-            rf.disposition = FindingKind::excluded().into();
+            rf.disposition = Disposition::excluded();
         }
     }
 }
@@ -303,11 +303,11 @@ pub fn normalize_language_env_defaults(snapshot: &mut InspectionSnapshot) {
                 // Leave include: true (default from serde)
             }
             "medium" | "low" => {
-                item.disposition = FindingKind::excluded().into();
+                item.disposition = Disposition::excluded();
             }
             _ => {
                 // Unknown/empty confidence — treat as low
-                item.disposition = FindingKind::excluded().into();
+                item.disposition = Disposition::excluded();
             }
         }
     }
@@ -376,18 +376,17 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
         match bucket {
             TriageBucket::Baseline => {
                 // Baseline: NOT copied — package manager handles these
-                config.files[i].disposition = FindingKind::excluded().into();
+                config.files[i].disposition = Disposition::excluded();
             }
             TriageBucket::Site => {
-                config.files[i].disposition = FindingKind::from_bool(!matches!(
+                config.files[i].disposition = Disposition::from_bool(!matches!(
                     config.files[i].kind,
                     inspectah_core::types::config::ConfigFileKind::Orphaned
-                ))
-                .into();
+                ));
             }
             TriageBucket::Investigate => {
                 // Investigate: user-customized, include
-                config.files[i].disposition = FindingKind::included().into();
+                config.files[i].disposition = Disposition::included();
             }
         }
 
@@ -396,7 +395,7 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
         if let Some(ref agg) = config.files[i].aggregate
             && agg.count < agg.total
         {
-            config.files[i].disposition = FindingKind::excluded().into();
+            config.files[i].disposition = Disposition::excluded();
         }
     }
 }
@@ -418,6 +417,7 @@ mod tests {
     }
 
     use super::*;
+    use inspectah_core::types::ReportAdvisory;
     use inspectah_core::types::units::{
         SystemdDropIn, UnitInventoryEntry, UnitSection, UnitStateChange,
     };
@@ -466,7 +466,7 @@ mod tests {
                 Some(PresetDefault::Disable),
             )
             .unwrap();
-            change.disposition = FindingKind::from_bool(include).into();
+            change.disposition = Disposition::from_bool(include);
             change
         }
     }
@@ -488,8 +488,9 @@ mod tests {
                     path: "/etc/init.d/legacy-app".into(),
                     kind: ConfigFileKind::Unowned,
                     category: ConfigCategory::Other,
-                    disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE)
-                        .into(),
+                    disposition: Disposition::Informational {
+                        advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, RATIONALE)),
+                    },
                     ..Default::default()
                 }],
             }),
@@ -502,10 +503,9 @@ mod tests {
         let entry = &snap.config.as_ref().unwrap().files[0];
         assert_eq!(
             entry.disposition,
-            Disposition::from(FindingKind::advisory(
-                AdvisoryType::Modernization,
-                RATIONALE
-            )),
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, RATIONALE))
+            },
             "tier-based include defaults must not overwrite an advisory disposition"
         );
     }
@@ -627,7 +627,7 @@ mod tests {
                 drop_ins: vec![SystemdDropIn {
                     unit: "dnf-makecache.service".into(),
                     path: "/etc/systemd/system/dnf-makecache.service.d/override.conf".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -657,7 +657,7 @@ mod tests {
                 drop_ins: vec![SystemdDropIn {
                     unit: "httpd.service".into(),
                     path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -734,7 +734,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -742,7 +742,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -750,7 +750,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -822,7 +822,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -830,7 +830,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     PackageEntry {
@@ -838,7 +838,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -923,7 +923,7 @@ mod tests {
             mount_point: "/boot".into(),
             fstype: "xfs".into(),
             options: "defaults".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }]);
         normalize_merge_hostile_configs(&mut snap);
@@ -937,7 +937,7 @@ mod tests {
         let mut snap = snap_with_configs(vec![ConfigFileEntry {
             path: "/etc/crypttab".into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }]);
         normalize_merge_hostile_configs(&mut snap);
@@ -957,9 +957,16 @@ mod tests {
 
         let copr = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
         let dispositions: [Disposition; 3] = [
-            FindingKind::advisory(AdvisoryType::ContentNotCaptured, "permission denied").into(),
-            FindingKind::advisory(AdvisoryType::Modernization, "port it").into(),
-            FindingKind::inventory().into(),
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::ContentNotCaptured,
+                    "permission denied",
+                )),
+            },
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, "port it")),
+            },
+            Disposition::informational(),
         ];
         for disposition in dispositions {
             let mut snap = snap_with_configs(vec![
@@ -1011,7 +1018,7 @@ mod tests {
         let mut snap = snap_with_configs(vec![ConfigFileEntry {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }]);
         normalize_merge_hostile_configs(&mut snap);
@@ -1041,7 +1048,7 @@ mod tests {
                 fstab_entries: vec![FstabEntry {
                     device: "/dev/sda1".into(),
                     mount_point: "/boot".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1052,13 +1059,13 @@ mod tests {
                     ConfigFileEntry {
                         path: "/etc/crypttab".into(),
                         kind: ConfigFileKind::Unowned,
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     ConfigFileEntry {
                         path: "/etc/httpd/conf/httpd.conf".into(),
                         kind: ConfigFileKind::RpmOwnedModified,
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -1125,7 +1132,7 @@ mod tests {
         inspectah_core::types::nonrpm::NonRpmItem {
             method: method.to_string(),
             confidence: confidence.to_string(),
-            disposition: FindingKind::from_bool(include).into(),
+            disposition: Disposition::from_bool(include),
             ..Default::default()
         }
     }
@@ -1242,7 +1249,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "appstream".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         repoless_annotation: String::new(),
                         ..Default::default()
                     },
@@ -1251,7 +1258,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: String::new(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         repoless_cached: true,
                         repoless_annotation: "Empty source_repo — cached RPM bundled (pre-excluded, no GPG verification)".into(),
                         ..Default::default()
@@ -1261,7 +1268,7 @@ mod tests {
                         arch: "x86_64".into(),
                         state: PackageState::Added,
                         source_repo: "disabled-repo".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         repoless_annotation: "Disabled/removed source_repo — manual resolution needed".into(),
                         ..Default::default()
                     },

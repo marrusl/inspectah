@@ -5,14 +5,14 @@
 // session autosaved before `AdvisoryNotToggleable` shipped was validated by a
 // build that had no such guard, so its timeline can carry a `SetInclude` on an
 // advisory config path. `project_snapshot` applies that op with
-// `FindingKind::from_bool`, and the view's config entries are classified from
+// `Disposition::from_bool`, and the view's config entries are classified from
 // the projection — so the finding reaches the web contract as an ordinary
 // actionable file, with a live toggle, and the modernization rationale gone.
 
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_core::types::{AdvisoryType, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_refine::autosave::{SessionState, compute_tarball_hash, save_session};
 use inspectah_refine::session::{RefineSession, should_include_in_containerfile};
 use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry};
@@ -29,7 +29,9 @@ fn advisory_snapshot() -> InspectionSnapshot {
         files: vec![ConfigFileEntry {
             path: ADVISORY_PATH.into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE).into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, RATIONALE)),
+            },
             ..Default::default()
         }],
     });

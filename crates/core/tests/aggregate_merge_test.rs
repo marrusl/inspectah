@@ -6,7 +6,7 @@ use inspectah_core::aggregate::merge::{
 };
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ComposeFile, ContainerSection, FlatpakApp, QuadletUnit};
@@ -284,7 +284,7 @@ fn test_nm_connection_actionable_set_include() {
     // An NMConnection with explicit Actionable disposition should
     // still have its include flag toggled normally.
     let mut n = NMConnection {
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     assert!(n.disposition.is_included());
@@ -1150,13 +1150,13 @@ fn test_merge_rpm_sections_leaves_a_key_to_the_base_only_when_every_host_does() 
         repo_files: vec![RepoFile {
             path: "/etc/yum.repos.d/r.repo".into(),
             content: format!("[r]\nbaseurl=https://example.invalid/r\ngpgkey=file://{KEY}\n"),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         gpg_keys: vec![RepoFile {
             path: KEY.into(),
             content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nrh\n".into(),
-            disposition: FindingKind::from_bool(!shipped).into(),
+            disposition: Disposition::from_bool(!shipped),
             shipped_by_base: shipped.then(|| "redhat-release".to_string()),
             ..Default::default()
         }],
@@ -1364,7 +1364,7 @@ fn test_merge_service_sections_dedup_units() {
             None,
         )
         .unwrap();
-        change.disposition = FindingKind::excluded().into();
+        change.disposition = Disposition::excluded();
         change
     };
     let s1 = UnitSection {
@@ -1979,7 +1979,7 @@ fn fcontext_label(spec: &str) -> FcontextRule {
             type_: "httpd_sys_content_t".into(),
             level: Some("s0".into()),
         },
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }
@@ -2202,7 +2202,7 @@ fn test_merge_selinux_fcontext_order_and_disposition() {
             type_: "y1_t".into(),
             level: Some("s0".into()),
         },
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     };
     let s1 = SelinuxSection {
@@ -2220,7 +2220,7 @@ fn test_merge_selinux_fcontext_order_and_disposition() {
             type_: "y2_t".into(),
             level: Some("s0".into()),
         },
-        disposition: FindingKind::excluded().into(),
+        disposition: Disposition::excluded(),
         aggregate: None,
     };
     let s2 = SelinuxSection {
@@ -2343,7 +2343,7 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
         fcontext_rules: vec![FcontextRule::Unlabel {
             spec: "/opt/x".into(),
             file_type: FcontextFileType::All,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             aggregate: None,
         }],
         ..Default::default()
@@ -2964,13 +2964,13 @@ fn test_aggregate_leaf_intersection_filters_packages_added() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "perl-libs".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -2984,13 +2984,13 @@ fn test_aggregate_leaf_intersection_filters_packages_added() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "perl-libs".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3047,7 +3047,7 @@ fn test_aggregate_dep_closures_cover_every_kept_package() {
     let pkg = |name: &str| PackageEntry {
         name: name.into(),
         arch: "x86_64".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     let closures =
@@ -3143,13 +3143,13 @@ fn test_aggregate_leaf_intersection_excludes_partial_leaf() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "htop".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3163,13 +3163,13 @@ fn test_aggregate_leaf_intersection_excludes_partial_leaf() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "htop".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3206,7 +3206,7 @@ fn test_aggregate_leaf_intersection_skips_degraded_hosts() {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: Some(vec!["vim.x86_64".into()]),
@@ -3218,7 +3218,7 @@ fn test_aggregate_leaf_intersection_skips_degraded_hosts() {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: None,
@@ -3256,7 +3256,7 @@ fn test_aggregate_leaf_intersection_all_degraded() {
         packages_added: vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: None,
@@ -3268,7 +3268,7 @@ fn test_aggregate_leaf_intersection_all_degraded() {
         packages_added: vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: None,
@@ -3310,7 +3310,7 @@ fn test_aggregate_leaf_intersection_authoritative_empty() {
         packages_added: vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: Some(vec!["git.x86_64".into()]),
@@ -3322,7 +3322,7 @@ fn test_aggregate_leaf_intersection_authoritative_empty() {
         packages_added: vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: Some(vec![]),
@@ -3362,13 +3362,13 @@ fn test_aggregate_leaf_dep_tree_donor_from_authoritative_host() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "curl".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3382,13 +3382,13 @@ fn test_aggregate_leaf_dep_tree_donor_from_authoritative_host() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "curl".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3440,13 +3440,13 @@ fn test_aggregate_leaf_intersection_order_independent() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3504,13 +3504,13 @@ fn test_aggregate_leaf_intersection_multiarch_identity() {
             PackageEntry {
                 name: "glibc".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "glibc".into(),
                 arch: "i686".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3548,13 +3548,13 @@ fn test_aggregate_leaf_intersection_host_absent_package() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3567,7 +3567,7 @@ fn test_aggregate_leaf_intersection_host_absent_package() {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: Some(vec!["vim.x86_64".into()]),
@@ -3621,14 +3621,14 @@ fn test_aggregate_leaf_filtered_packages_absent_from_repo_conflicts() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "perl-libs".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "epel".into(),
                 ..Default::default()
             },
@@ -3643,14 +3643,14 @@ fn test_aggregate_leaf_filtered_packages_absent_from_repo_conflicts() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "perl-libs".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -3700,19 +3700,19 @@ fn test_aggregate_leaf_triplet_coherence() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "curl".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3729,19 +3729,19 @@ fn test_aggregate_leaf_triplet_coherence() {
             PackageEntry {
                 name: "git".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "vim".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "curl".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3815,7 +3815,7 @@ fn test_aggregate_leaf_survivor_not_suppressed_by_non_universal_narrowing() {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: Some(vec!["vim.x86_64".into()]),
@@ -3853,7 +3853,7 @@ fn test_aggregate_degraded_state_json_contract() {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: None,
@@ -3863,7 +3863,7 @@ fn test_aggregate_degraded_state_json_contract() {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: None,
@@ -3935,7 +3935,7 @@ fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
         )
         .unwrap();
         apply_runtime_updater_default(&mut change);
-        change.disposition = FindingKind::excluded().into();
+        change.disposition = Disposition::excluded();
         change
     };
     let section = || UnitSection {
@@ -4561,7 +4561,7 @@ fn default_target(name: &str) -> inspectah_core::types::units::DefaultTarget {
             UnitSubject::new(unit_name(name), fragment).expect("file is the unit"),
         )
         .expect("a target"),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }

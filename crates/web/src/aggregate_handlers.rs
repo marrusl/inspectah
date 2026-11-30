@@ -1968,7 +1968,7 @@ fn build_compose_variants(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use std::collections::{BTreeMap, HashMap};
 
     /// Aggregate handlers must read the stored `include` value from snapshot entries,
@@ -1984,7 +1984,7 @@ mod tests {
         // Build a snapshot with one NMConnection: include=true, prevalence=2/5.
         let conn = NMConnection {
             path: "/etc/NetworkManager/test.nmconnection".to_string(),
-            disposition: FindingKind::included().into(), // stored value — should pass through
+            disposition: Disposition::included(), // stored value — should pass through
             aggregate: Some(AggregatePrevalence {
                 count: 2,
                 total: 5,
@@ -2061,7 +2061,7 @@ mod tests {
             app_id: "org.gnome.Calculator".into(),
             origin: "flathub".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             remote: "flathub".into(),
             aggregate: Some(AggregatePrevalence {
                 count: 2,
@@ -2133,7 +2133,7 @@ mod tests {
             schema_version: 1,
             kernel_boot: Some(KernelBootSection {
                 tuned_active: "my-custom-profile".into(),
-                tuned_disposition: FindingKind::included().into(),
+                tuned_disposition: Disposition::included(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2180,7 +2180,7 @@ mod tests {
             schema_version: 1,
             kernel_boot: Some(KernelBootSection {
                 tuned_active: "my-custom-profile".into(),
-                tuned_disposition: FindingKind::excluded().into(),
+                tuned_disposition: Disposition::excluded(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -2224,7 +2224,7 @@ mod tests {
                     path: "/opt/myapp/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2280,7 +2280,7 @@ mod tests {
                     path: "/opt/myapp/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2342,7 +2342,7 @@ mod tests {
                     path: "/opt/stale/venv".to_string(),
                     method: "pip list".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     aggregate: Some(AggregatePrevalence {
                         count: 1,
                         total: 3,
@@ -2404,7 +2404,7 @@ mod tests {
                     path: "/usr/local/bin/custom".to_string(),
                     method: "binary".to_string(),
                     confidence: "medium".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2455,7 +2455,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/splunk/bin/splunkd".to_string(),
                     size: 52_000_000,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 2,
                         total: 3,
@@ -2510,7 +2510,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".to_string(),
                     size: 10_000,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 2,
                         total: 2,
@@ -2580,7 +2580,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".to_string(),
                     size: 10_000,
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     aggregate: Some(AggregatePrevalence {
                         count: 1,
                         total: 3,
@@ -2655,7 +2655,7 @@ mod tests {
                     path: "/opt/myapp/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages: vec![
                         LanguagePackage {
                             name: "flask".to_string(),
@@ -2752,7 +2752,7 @@ mod tests {
                         writable_mount: true,
                         service_working_dir: false,
                     },
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
                         total: 3,
@@ -2852,7 +2852,7 @@ mod tests {
                     path: "/opt/tool".to_string(),
                     method: "binary-detection".to_string(),
                     confidence: "medium".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: Some(AggregatePrevalence {
                         count: 2,
                         total: 2,
@@ -2919,7 +2919,7 @@ mod tests {
                         path: "/opt/app/venv".to_string(),
                         method: "venv".to_string(),
                         confidence: "high".to_string(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         packages: vec![
                             LanguagePackage {
                                 name: "flask".to_string(),
@@ -2951,7 +2951,7 @@ mod tests {
                         path: "/opt/app/venv".to_string(),
                         method: "venv".to_string(),
                         confidence: "high".to_string(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         packages: vec![
                             LanguagePackage {
                                 name: "flask".to_string(),
@@ -3065,7 +3065,7 @@ mod tests {
                     path: "/opt/app/venv".to_string(),
                     method: "venv".to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages: vec![LanguagePackage {
                         name: "flask".to_string(),
                         version: "2.3.0".to_string(),
@@ -3131,7 +3131,7 @@ mod tests {
                     UnmanagedFile {
                         path: "/opt/app/server".to_string(),
                         size: 1_000_000,
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         content_hash: "aaa111".to_string(),
                         aggregate: Some(AggregatePrevalence {
                             count: 2,
@@ -3150,7 +3150,7 @@ mod tests {
                     UnmanagedFile {
                         path: "/opt/app/server".to_string(),
                         size: 1_200_000,
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         content_hash: "bbb222".to_string(),
                         aggregate: Some(AggregatePrevalence {
                             count: 1,
@@ -3254,7 +3254,7 @@ mod tests {
         let shipped = |content: &str| UnmanagedFile {
             path: PATH.to_string(),
             file_type: FileType::Config,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             content_hash: ContentHash::from_content(content.as_bytes())
                 .as_str()
                 .to_string(),
@@ -3263,7 +3263,7 @@ mod tests {
         let withheld = UnmanagedFile {
             path: PATH.to_string(),
             file_type: FileType::Config,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::NotUtf8),
             ..Default::default()
         };
@@ -3376,7 +3376,7 @@ mod tests {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/server".to_string(),
                     size: 1_000_000,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     content_hash: "aaa111".to_string(),
                     aggregate: Some(AggregatePrevalence {
                         count: 3,
@@ -3442,7 +3442,7 @@ mod tests {
                     path: "/usr/lib/python3.9/site-packages".to_string(),
                     method: "pip dist-info".to_string(),
                     confidence: "medium".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages: vec![LanguagePackage {
                         name: "setuptools".to_string(),
                         version: "53.0.0".to_string(),

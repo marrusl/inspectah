@@ -22,7 +22,7 @@ pub struct ConfigAdvisory<'a> {
     pub rationale: &'a str,
 }
 
-/// Collect every config entry whose disposition is `FindingKind::Advisory`.
+/// Collect every config entry whose disposition is informational with an advisory.
 ///
 /// Today that is the cross-tree symlink detector and the modernization
 /// pattern catalog, both in the config inspector. The walk is variant-driven
@@ -68,8 +68,8 @@ pub fn advisory_type_str(advisory_type: &AdvisoryType) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::{Disposition, ReportAdvisory};
 
     fn snap_with_configs(files: Vec<ConfigFileEntry>) -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
@@ -85,35 +85,37 @@ mod tests {
         let snap = snap_with_configs(vec![
             ConfigFileEntry {
                 path: "/etc/init.d/legacy-app".into(),
-                disposition: FindingKind::advisory(
-                    AdvisoryType::Modernization,
-                    "sysvinit script — port to a systemd unit",
-                )
-                .into(),
+                disposition: Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(
+                        AdvisoryType::Modernization,
+                        "sysvinit script — port to a systemd unit",
+                    )),
+                },
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/alternatives/java".into(),
-                disposition: FindingKind::advisory(
-                    AdvisoryType::CrossTreeSymlink,
-                    "symlink crosses into /usr",
-                )
-                .into(),
+                disposition: Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(
+                        AdvisoryType::CrossTreeSymlink,
+                        "symlink crosses into /usr",
+                    )),
+                },
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/motd".into(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/hosts".into(),
-                disposition: FindingKind::inventory().into(),
+                disposition: Disposition::informational(),
                 ..Default::default()
             },
         ]);

@@ -9,7 +9,7 @@
 #![allow(dead_code)]
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, SelinuxContext, SelinuxPortLabel,
     SelinuxSection,
@@ -45,7 +45,7 @@ pub fn label(spec: &str, file_type: FcontextFileType, type_: &str) -> FcontextRu
         spec: spec.into(),
         file_type,
         context: ctx(type_),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }
@@ -61,7 +61,7 @@ pub fn label_with(
         spec: spec.into(),
         file_type,
         context,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }
@@ -76,7 +76,7 @@ pub fn unlabel(spec: &str, file_type: FcontextFileType) -> FcontextRule {
     FcontextRule::Unlabel {
         spec: spec.into(),
         file_type,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }
@@ -85,7 +85,7 @@ pub fn equivalence(subject: &str, labeled_like: &str) -> FcontextRule {
     FcontextRule::Equivalence {
         subject: subject.into(),
         labeled_like: labeled_like.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }
@@ -95,7 +95,7 @@ pub fn port_label(label_type: &str, protocol: &str, port: &str) -> SelinuxPortLa
         protocol: protocol.into(),
         port: port.into(),
         label_type: label_type.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }

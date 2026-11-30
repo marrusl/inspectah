@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
 use inspectah_core::types::group_render::{GroupRenderState, RenderContext};
@@ -141,7 +141,7 @@ fn check_rows(rows: &[Row], seps: &[String]) {
 
 fn unmanaged(file: UnmanagedFile) -> UnmanagedFile {
     UnmanagedFile {
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..file
     }
 }
@@ -179,7 +179,7 @@ fn with_config_file(path: &str) -> InspectionSnapshot {
         files: vec![ConfigFileEntry {
             path: path.into(),
             content: "x=1\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     });
@@ -331,7 +331,7 @@ fn with_repo_file(path: &str) -> InspectionSnapshot {
         repo_files: vec![RepoFile {
             path: path.into(),
             content: "[app]\nbaseurl=https://example.com/\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -345,7 +345,7 @@ fn with_gpg_key(path: &str) -> InspectionSnapshot {
         gpg_keys: vec![RepoFile {
             path: path.into(),
             content: "key".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -360,7 +360,7 @@ fn with_firewall_zone(path: &str) -> InspectionSnapshot {
             path: path.into(),
             name: "app".into(),
             content: "<zone/>".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -375,7 +375,7 @@ fn with_drop_in(path: &str) -> InspectionSnapshot {
             unit: "app.service".into(),
             path: path.into(),
             content: "[Service]\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -443,7 +443,7 @@ fn stager_writes_only_the_paths_it_accepts() {
         rpm.repo_files.push(RepoFile {
             path: "/etc/yum.repos.d/x\nRUN echo pwned.repo".into(),
             content: "x".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -468,7 +468,7 @@ fn flatpak_app() -> FlatpakApp {
         branch: "stable".into(),
         remote: "flathub".into(),
         remote_url: "https://dl.flathub.org/repo/".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -572,7 +572,7 @@ fn group_containerfile(name: &str) -> String {
             release: "1.el9".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: "appstream".into(),
             ..Default::default()
         }],
@@ -676,7 +676,7 @@ fn package(name: &str) -> PackageEntry {
         release: "1.el9".into(),
         arch: "x86_64".into(),
         state: PackageState::Added,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         source_repo: "appstream".into(),
         ..Default::default()
     }
@@ -689,7 +689,7 @@ fn module(name: &str, stream: &str, profile: &str) -> String {
                 module_name: name.into(),
                 stream: stream.into(),
                 profiles: vec![profile.into()],
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -710,7 +710,7 @@ fn selinux(boolean: (&str, &str), port: (&str, &str, &str)) -> String {
             label_type: port.0.into(),
             protocol: port.1.into(),
             port: port.2.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -777,7 +777,7 @@ const OPERAND_ROWS: &[OperandRow] = &[
                 &rpm_snap(RpmSection {
                     version_locks: vec![VersionLockEntry {
                         raw_pattern: v.into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -830,7 +830,7 @@ const OPERAND_ROWS: &[OperandRow] = &[
                 generated_timer_units: vec![GeneratedTimerUnit {
                     name: v.into(),
                     cron_expr: "0 * * * *".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -845,7 +845,7 @@ const OPERAND_ROWS: &[OperandRow] = &[
                 generated_timer_units: vec![GeneratedTimerUnit {
                     name: v.into(),
                     cron_expr: "@reboot".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1413,7 +1413,7 @@ fn repo_file_at(path: &str) -> RepoFile {
     RepoFile {
         path: path.into(),
         content: "x".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -1482,7 +1482,7 @@ fn every_systemctl_site_quotes_its_operands_when_needed_after_the_end_of_options
                 cron_expr: cron.into(),
                 timer_content: if cron == "@reboot" { "" } else { "[Timer]\n" }.into(),
                 service_content: "[Service]\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1579,7 +1579,7 @@ fn scheduled_sites_enable_only_proved_unit_names() {
                 cron_expr: "0 3 * * *".into(),
                 timer_content: "[Timer]\n".into(),
                 service_content: "[Service]\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1589,7 +1589,7 @@ fn scheduled_sites_enable_only_proved_unit_names() {
                 name: name.into(),
                 cron_expr: "@reboot".into(),
                 service_content: "[Service]\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

@@ -8,8 +8,8 @@
 
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
-use inspectah_core::types::{Disposition, FindingKind};
 use inspectah_pipeline::render::not_carried::apply_scan_package_defaults;
 
 fn pkg(name: &str, arch: &str) -> PackageEntry {
@@ -17,7 +17,7 @@ fn pkg(name: &str, arch: &str) -> PackageEntry {
         name: name.into(),
         arch: arch.into(),
         source_repo: "appstream".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }

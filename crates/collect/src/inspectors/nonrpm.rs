@@ -5,7 +5,7 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput, RpmState,
 };
 use inspectah_core::traits::progress::ProgressSink;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigFileKind};
 use inspectah_core::types::machine_state::WithheldUnmanagedEntry;
@@ -596,7 +596,7 @@ fn walk_for_elf_binaries(
                 r#static: bc.is_static,
                 shared_libs: bc.shared_libs,
                 version,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
             continue;
@@ -611,7 +611,7 @@ fn walk_for_elf_binaries(
                 method: "file scan".to_string(),
                 confidence: "low".to_string(),
                 version,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
         }
@@ -704,7 +704,7 @@ fn scan_python_venvs(
                 manifest_files,
                 rpm_filtered: has_rpm_state,
                 has_c_extensions,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
         }
@@ -1021,7 +1021,7 @@ fn scan_pip_packages(
                     packages,
                     rpm_filtered: has_rpm_state,
                     has_c_extensions,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 });
             }
@@ -1114,7 +1114,7 @@ fn scan_npm_packages(
                         .to_string(),
                     method: METHOD_NPM_LOCKFILE.to_string(),
                     confidence: confidence.to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages,
                     manifest_files,
                     ..Default::default()
@@ -1164,7 +1164,7 @@ fn scan_npm_packages(
                         .to_string(),
                     method: METHOD_NPM_MANIFEST.to_string(),
                     confidence: "low".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages,
                     manifest_files,
                     ..Default::default()
@@ -1305,7 +1305,7 @@ fn scan_npm_global_packages(exec: &dyn Executor, section: &mut NonRpmSoftwareSec
             confidence: confidence.to_string(),
             lang: "npm".to_string(),
             packages: filtered,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -1533,7 +1533,7 @@ fn scan_gem_packages(
                         .to_string(),
                     method: METHOD_GEM_LOCKFILE.to_string(),
                     confidence: "high".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     packages,
                     manifest_files,
                     ..Default::default()
@@ -1656,7 +1656,7 @@ fn scan_system_gems(exec: &dyn Executor, section: &mut NonRpmSoftwareSection) {
         name: "system-gems".to_string(),
         method: METHOD_GEM_SYSTEM.to_string(),
         confidence: confidence.to_string(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         packages,
         ..Default::default()
     });
@@ -1821,7 +1821,7 @@ fn find_git_configs(
                 method: "git repo".to_string(),
                 confidence: "high".to_string(),
                 git_remote: remote_url,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
             continue; // Don't recurse into .git.
@@ -2325,7 +2325,7 @@ fn walk_for_unmanaged(
                     writable_mount,
                     service_working_dir,
                 },
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 under_var: false,
                 link_target,
                 ..Default::default()
@@ -2423,7 +2423,7 @@ fn walk_for_unmanaged(
                 writable_mount,
                 service_working_dir,
             },
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             under_var: false, // Not possible -- /var is not a scan root
             // No digest here: the host's file is not yet redacted. The
             // bundler records the digest of the copy it ships.
@@ -2593,7 +2593,7 @@ fn collapse_to_ancestors(
                 file_count: children.len() as u32,
                 total_size_bytes: total_size,
                 file_type,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
             }
         })
         .collect()
@@ -4887,7 +4887,7 @@ mod tests {
             file_count: 5,
             total_size_bytes: 10240,
             file_type: FileType::Other,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
         };
         let json = serde_json::to_string(&entry).unwrap();
         let parsed: UnmanagedUsrEntry = serde_json::from_str(&json).unwrap();
@@ -4903,7 +4903,7 @@ mod tests {
                 file_count: 3,
                 total_size_bytes: 4096,
                 file_type: FileType::ElfBinary,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
             }],
             total_size: 0,
             total_count: 0,

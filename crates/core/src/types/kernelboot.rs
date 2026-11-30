@@ -45,7 +45,7 @@ pub struct KernelBootSection {
     pub loaded_modules: Vec<KernelModule>,
     #[serde(default)]
     pub tuned_active: String,
-    // Field-level `serde(default)` uses `FindingKind::default().into()` (actionable,
+    // Field-level `serde(default)` uses `Disposition::default()` (actionable,
     // included). A tuned profile that a snapshot never recorded a decision for
     // must not be baked into the Containerfile, so the default is excluded.
     #[serde(default = "crate::types::finding::default_finding_excluded")]
@@ -84,7 +84,7 @@ pub fn is_stock_tuned_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_kernelboot_section_roundtrip() {
@@ -93,7 +93,7 @@ mod tests {
             sysctl: None,
             loaded_modules: vec![],
             tuned_active: "virtual-guest".to_string(),
-            tuned_disposition: FindingKind::included().into(),
+            tuned_disposition: Disposition::included(),
             locale: Some("en_US.UTF-8".to_string()),
             timezone: Some("America/New_York".to_string()),
             alternatives: vec![],
@@ -113,9 +113,6 @@ mod tests {
             "absent tuned_disposition must not deserialize as included — an \
              undecided profile would be baked into the Containerfile"
         );
-        assert_eq!(
-            section.tuned_disposition,
-            Disposition::from(FindingKind::excluded())
-        );
+        assert_eq!(section.tuned_disposition, Disposition::excluded());
     }
 }

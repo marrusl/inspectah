@@ -3,7 +3,7 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
 use inspectah_core::traits::progress::ProgressSink;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::containers::{
     ComposeFile, ComposeService, ContainerMount, ContainerSection, FlatpakApp, QuadletUnit,
@@ -226,7 +226,7 @@ fn scan_quadlet_dir(
             image,
             ports,
             volumes,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -370,7 +370,7 @@ fn find_compose_files(
         files.push(ComposeFile {
             path: rel_path,
             images: parse_result.services,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             raw_content: Some(content.clone()),
             ..Default::default()
         });
@@ -733,7 +733,7 @@ fn parse_podman_inspect(
             ports,
             env,
             inspect_data: true,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -770,7 +770,7 @@ fn parse_podman_ps(data: &[serde_json::Value]) -> Vec<RunningContainer> {
             name,
             image: string_field(c, &["Image"]),
             status,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -893,7 +893,7 @@ fn detect_flatpak_apps(exec: &dyn Executor) -> Vec<FlatpakApp> {
             branch,
             remote,
             remote_url,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }

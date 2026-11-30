@@ -151,7 +151,7 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
 
     fn group(name: &str, members: &[&str]) -> InstalledGroup {
         InstalledGroup {
@@ -170,7 +170,7 @@ mod tests {
                     reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
                 }
             } else {
-                FindingKind::from_bool(include).into()
+                Disposition::from_bool(include)
             },
             ..PackageEntry::default()
         }

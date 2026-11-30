@@ -1056,6 +1056,7 @@ mod tests {
 
     use super::*;
     use inspectah_core::baseline::BaselineData;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection, PipPackage};
     use inspectah_core::types::rpm::{RpmSection, VersionChange};
@@ -1065,7 +1066,6 @@ mod tests {
     use inspectah_core::types::selinux::{
         FcontextFileType, SelinuxContext, SelinuxPortLabel, SelinuxSection,
     };
-    use inspectah_core::types::{Disposition, FindingKind};
     use std::collections::HashMap;
 
     #[test]
@@ -1249,7 +1249,7 @@ mod tests {
                     unit: "chronyd.service".into(),
                     path: "/etc/systemd/system/chronyd.service.d/override.conf".into(),
                     content: "[Service]\nExecStart=".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 mount_findings: Vec::new(),
@@ -1374,7 +1374,7 @@ mod tests {
                     unit: "phantom.service".into(),
                     path: "/etc/systemd/system/phantom.service.d/10-custom.conf".into(),
                     content: "[Service]\nRestart=always".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 mount_findings: Vec::new(),
@@ -1427,7 +1427,7 @@ mod tests {
                     unit: "httpd.service".into(),
                     path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                     content: "[Service]\nLimitNOFILE=65536".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 mount_findings: Vec::new(),
@@ -1670,7 +1670,7 @@ mod tests {
                             image: "postgres:16".into(),
                         },
                     ],
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1830,7 +1830,7 @@ mod tests {
                 files: vec![ConfigFileEntry {
                     path: "/etc/modprobe.d/myapp.conf".into(),
                     category: ConfigCategory::KernelModule,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
             }),
@@ -1897,7 +1897,7 @@ mod tests {
         let entry = |path: &str, category: ConfigCategory| ConfigFileEntry {
             path: path.into(),
             category,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         };
         let snap = InspectionSnapshot {
@@ -3012,19 +3012,19 @@ mod tests {
                             type_: "httpd_sys_content_t".into(),
                             level: Some("s0".into()),
                         },
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         aggregate: None,
                     },
                     FcontextRule::Unlabel {
                         spec: "/opt/private".into(),
                         file_type: FcontextFileType::RegularFile,
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         aggregate: None,
                     },
                     FcontextRule::Equivalence {
                         subject: "/home1".into(),
                         labeled_like: "/home".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         aggregate: None,
                     },
                     FcontextRule::Unparsed {

@@ -1,5 +1,5 @@
 use super::parser::rpmvercmp;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{
     PackageEntry, PackageState, VersionChange, VersionChangeDirection,
 };
@@ -80,7 +80,7 @@ pub fn classify_packages(
             // All host packages get include: true — attention model decides visibility
             PackageEntry {
                 state,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..pkg.clone()
             }
         })
@@ -104,7 +104,7 @@ mod tests {
             release: release.to_string(),
             arch: "x86_64".to_string(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -219,7 +219,7 @@ mod tests {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 };
                 (key, pkg)
@@ -235,7 +235,7 @@ mod tests {
                 release: "3.el9".to_string(),
                 arch: "x86_64".to_string(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -245,7 +245,7 @@ mod tests {
                 release: "101.el9".to_string(), // upgraded release
                 arch: "x86_64".to_string(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -255,7 +255,7 @@ mod tests {
                 release: "5.el9".to_string(),
                 arch: "x86_64".to_string(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ];
@@ -363,7 +363,7 @@ mod tests {
             release: "503.el9".into(),
             arch: "x86_64".into(),
             state: PackageState::BaseImageOnly,
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         };
         let baseline = HashMap::from([("kernel.x86_64".to_string(), base_pkg)]);

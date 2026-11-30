@@ -251,7 +251,7 @@ mod tests {
     use crate::baseline::{
         BaselineData, BaselinePackageEntry, ResolutionStrategy, TargetImageIdentity,
     };
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
     use crate::types::rpm::{PackageEntry, PackageState};
 
     #[test]
@@ -273,7 +273,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "httpd".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

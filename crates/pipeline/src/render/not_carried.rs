@@ -87,11 +87,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
 use inspectah_core::defaults::reasons::OwnerHold;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::group_render::OperatorIncludes;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::units::{UnitName, UnitState, UnitStateChange};
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use inspectah_core::types::{Disposition, FindingKind};
 
 use super::repo_enabling::{RepoEnablingExport, repo_enabling_export};
 use super::repoless::{InstallRepos, PackageRoute, route_for};
@@ -255,7 +255,7 @@ pub fn apply_scan_package_defaults(snap: &mut InspectionSnapshot) {
             classes.get(&id),
             Some(AutoCarriage::Unneeded | AutoCarriage::HeldOwner(_))
         ) {
-            pkg.disposition = FindingKind::excluded().into();
+            pkg.disposition = Disposition::excluded();
         }
     }
 }
@@ -662,7 +662,7 @@ pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &Opera
     };
     for pkg in &mut rpm.packages_added {
         if pkg.disposition.is_included() && held.contains(&format!("{}.{}", pkg.name, pkg.arch)) {
-            pkg.disposition = FindingKind::excluded().into();
+            pkg.disposition = Disposition::excluded();
         }
     }
 }
@@ -960,9 +960,9 @@ mod tests {
             arch: arch.into(),
             source_repo: "appstream".into(),
             disposition: if include {
-                FindingKind::included().into()
+                Disposition::included()
             } else {
-                FindingKind::excluded().into()
+                Disposition::excluded()
             },
             ..Default::default()
         }
@@ -1131,11 +1131,7 @@ mod tests {
         for (old, new) in before_pkgs.iter().zip(after_pkgs) {
             let id = format!("{}.{}", old.name, old.arch);
             if classes[&id] == AutoCarriage::Unneeded {
-                assert_eq!(
-                    new.disposition,
-                    Disposition::from(FindingKind::excluded()),
-                    "{id} is Unneeded"
-                );
+                assert_eq!(new.disposition, Disposition::excluded(), "{id} is Unneeded");
                 let mut rest = new.clone();
                 rest.disposition = old.disposition.clone();
                 assert_eq!(&rest, old, "{id}: only the disposition changes");
@@ -1175,12 +1171,12 @@ mod tests {
         };
         assert_eq!(
             disposition_after_defaults(""),
-            Disposition::from(FindingKind::excluded()),
+            Disposition::excluded(),
             "{ID} with no annotation is Unneeded"
         );
         assert_eq!(
             disposition_after_defaults("No repo source \u{2014} manual resolution needed"),
-            Disposition::from(FindingKind::included()),
+            Disposition::included(),
             "{ID} annotated repo-less keeps its disposition"
         );
     }
@@ -1324,7 +1320,7 @@ mod tests {
     fn owners_excluded() -> InspectionSnapshot {
         let mut snap = scanned_host();
         for id in HOST_UNIT_OWNERS {
-            set_disposition(&mut snap, id, FindingKind::excluded().into());
+            set_disposition(&mut snap, id, Disposition::excluded());
         }
         snap
     }
@@ -1441,11 +1437,7 @@ mod tests {
         );
 
         let mut reincluded = scanned_host();
-        set_disposition(
-            &mut reincluded,
-            "glibc.i686",
-            FindingKind::included().into(),
-        );
+        set_disposition(&mut reincluded, "glibc.i686", Disposition::included());
         assert!(
             !ids(&not_carried_packages(&reincluded, &Default::default()))
                 .contains(&"glibc.i686".to_string()),
@@ -1551,7 +1543,7 @@ mod tests {
                 .is_included();
             assert_eq!(carried, named, "{state:?}: an owner is carried");
             for id in HOST_UNIT_OWNERS.iter().chain(&["cups-libs.x86_64"]) {
-                set_disposition(&mut snap, id, FindingKind::excluded().into());
+                set_disposition(&mut snap, id, Disposition::excluded());
             }
             let list = not_carried_packages(&snap, &Default::default());
             let cups_libs = list
@@ -1594,7 +1586,7 @@ mod tests {
         });
         apply_scan_package_defaults(&mut both);
         for id in HOST_UNIT_OWNERS {
-            set_disposition(&mut both, id, FindingKind::excluded().into());
+            set_disposition(&mut both, id, Disposition::excluded());
         }
         let names: Vec<String> = not_carried_packages(&both, &Default::default())
             .iter()
@@ -1633,7 +1625,7 @@ mod tests {
             let id = format!("{}.{}", pkg.name, pkg.arch);
             // A lock is final: refine's leaf default never changes one.
             if !leaves.contains(&id) && !owners.contains(&id) && !pkg.disposition.is_locked() {
-                pkg.disposition = FindingKind::excluded().into();
+                pkg.disposition = Disposition::excluded();
             }
         }
         let scan = not_carried_packages(&scanned_host(), &Default::default());
@@ -1786,7 +1778,7 @@ mod tests {
                 .iter_mut()
                 .find(|p| p.name == "app")
                 .expect("app is kept");
-            app.disposition = FindingKind::included().into();
+            app.disposition = Disposition::included();
         };
 
         let mut included = fleet();

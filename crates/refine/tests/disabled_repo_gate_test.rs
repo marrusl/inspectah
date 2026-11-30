@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 use inspectah_core::types::units::{PresetDefault, UnitSection, UnitState, UnitStateChange};
 use inspectah_pipeline::render;
@@ -60,7 +60,7 @@ fn snapshot(source_repo: &str, repo_file: Option<(&str, bool)>) -> InspectionSna
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: source_repo.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             repoless_annotation: format!(
                 "No repo source: repo '{source_repo}' not in enabled repos, manual resolution needed"
             ),
@@ -72,7 +72,7 @@ fn snapshot(source_repo: &str, repo_file: Option<(&str, bool)>) -> InspectionSna
                     path: REPO_PATH.into(),
                     content: content.into(),
                     is_default_repo: false,
-                    disposition: FindingKind::from_bool(included).into(),
+                    disposition: Disposition::from_bool(included),
                     aggregate: None,
                     gpgkey_references: Default::default(),
                     shipped_by_base: None,
@@ -328,7 +328,7 @@ fn a_disabled_repo_dependency_of_an_enabled_repo_leaf_installs_from_its_repo() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
         rpm.leaf_packages = Some(vec![format!("{LEAF}.x86_64")]);
@@ -499,7 +499,7 @@ fn the_trust_gate_reads_the_config_defaults_refine_settles() {
                 path: format!("{REPO_PATH}/stray"),
                 content: "x\n".into(),
                 kind,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });

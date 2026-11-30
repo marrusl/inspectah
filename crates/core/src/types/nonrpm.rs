@@ -274,7 +274,7 @@ pub struct UnmanagedUsrEntry {
     /// Detected file type (meaningful for single-file entries; `Other`
     /// for collapsed directories).
     pub file_type: FileType,
-    /// Always `FindingKind::included().into()` — /usr findings are actionable
+    /// Always `Disposition::included()` — /usr findings are actionable
     /// (they need COPY into the container image).
     pub disposition: Disposition,
 }
@@ -303,7 +303,7 @@ pub struct UnmanagedFileSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_nonrpm_section_roundtrip() {
@@ -316,7 +316,7 @@ mod tests {
                 name: "custom-app".to_string(),
                 method: "binary".to_string(),
                 confidence: "high".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 acknowledged: false,
                 lang: "c".to_string(),
                 r#static: true,
@@ -361,7 +361,7 @@ mod tests {
                 writable_mount: false,
                 service_working_dir: false,
             },
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             under_var: false,
             ..Default::default()
         };

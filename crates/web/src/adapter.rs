@@ -19,7 +19,7 @@ use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChangeDirection;
 use inspectah_core::types::storage::{VarDirBacking, declaring_unit_label};
 use inspectah_core::types::units::{PresetDefault, UnitState};
-use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::render::advisory::config_advisories;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 use inspectah_pipeline::render::unit_plan::AdvisoryReason;
@@ -71,8 +71,12 @@ fn restore_config_advisories(
             .iter_mut()
             .find(|c| c.entry.path == advisory.path)
         {
-            refined.entry.disposition =
-                FindingKind::advisory(advisory.advisory_type.clone(), advisory.rationale).into();
+            refined.entry.disposition = Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    advisory.advisory_type.clone(),
+                    advisory.rationale,
+                )),
+            };
         }
     }
 }
@@ -2010,7 +2014,7 @@ const EMPTY_DATA_UNAVAILABLE: &str = "data_unavailable";
 mod tests {
     use super::*;
     use inspectah_core::snapshot::InspectionSnapshot;
-    use inspectah_core::types::{Disposition, FindingKind};
+    use inspectah_core::types::{Disposition, ReportAdvisory};
 
     mod var_directory_rows {
         use super::*;
@@ -2212,17 +2216,23 @@ mod tests {
                 files: vec![
                     entry(
                         ADVISORY_PATH,
-                        FindingKind::advisory(AdvisoryType::Modernization, RATIONALE).into(),
+                        Disposition::Informational {
+                            advisory: Some(ReportAdvisory::new(
+                                AdvisoryType::Modernization,
+                                RATIONALE,
+                            )),
+                        },
                     ),
                     entry(
                         SYMLINK_PATH,
-                        FindingKind::advisory(
-                            AdvisoryType::CrossTreeSymlink,
-                            "symlink crosses into read-only /usr",
-                        )
-                        .into(),
+                        Disposition::Informational {
+                            advisory: Some(ReportAdvisory::new(
+                                AdvisoryType::CrossTreeSymlink,
+                                "symlink crosses into read-only /usr",
+                            )),
+                        },
                     ),
-                    entry(PLAIN_PATH, FindingKind::included().into()),
+                    entry(PLAIN_PATH, Disposition::included()),
                 ],
             });
             snap
@@ -2282,7 +2292,7 @@ mod tests {
         /// A session autosaved before the advisory guard shipped can replay a
         /// `SetInclude` on an advisory path — `resume_from` restores the
         /// timeline without per-op validation, and `project_snapshot` then
-        /// overwrites the disposition with `FindingKind::from_bool`. The
+        /// overwrites the disposition with `Disposition::from_bool`. The
         /// collector's finding is a fact about the host, not a decision the
         /// user is entitled to overwrite, so the original snapshot wins.
         #[test]
@@ -2305,21 +2315,20 @@ mod tests {
                 })
                 .collect();
             // What a replayed stale SetInclude leaves behind.
-            projected[0].entry.disposition = FindingKind::included().into();
+            projected[0].entry.disposition = Disposition::included();
 
             restore_config_advisories(&mut projected, &original);
 
             assert_eq!(
                 projected[0].entry.disposition,
-                Disposition::from(FindingKind::advisory(
-                    AdvisoryType::Modernization,
-                    RATIONALE
-                )),
+                Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, RATIONALE))
+                },
                 "a stale op must not turn an advisory into an included file"
             );
             assert_eq!(
                 projected[2].entry.disposition,
-                Disposition::from(FindingKind::included()),
+                Disposition::included(),
                 "actionable entries keep whatever the projection decided"
             );
         }
@@ -2352,7 +2361,7 @@ mod tests {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             version_changes: vec![VersionChange {
@@ -2436,7 +2445,7 @@ mod tests {
                     name: "gcc".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2444,7 +2453,7 @@ mod tests {
                     name: "make".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2498,7 +2507,7 @@ mod tests {
             name: name.into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: "appstream".into(),
             ..Default::default()
         };
@@ -2547,7 +2556,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2555,7 +2564,7 @@ mod tests {
                     name: "mod_ssl".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2641,7 +2650,7 @@ mod tests {
                     name: "buildah".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2649,7 +2658,7 @@ mod tests {
                     name: "containernetworking-plugins".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2729,7 +2738,7 @@ mod tests {
                 name: "gcc".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -2872,7 +2881,7 @@ mod tests {
                 name: "app-venv".into(),
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 packages: vec![LanguagePackage {
                     name: "flask".into(),
                     version: "2.0".into(),
@@ -2921,7 +2930,7 @@ mod tests {
                         writable_mount: false,
                         service_working_dir: false,
                     },
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     under_var: false,
                     ..Default::default()
                 },
@@ -2936,7 +2945,7 @@ mod tests {
                         writable_mount: false,
                         service_working_dir: false,
                     },
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     under_var: false,
                     ..Default::default()
                 },
@@ -2992,7 +3001,7 @@ mod tests {
                 path: LINK.into(),
                 file_type: FileType::Symlink,
                 link_target: "v2".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3178,7 +3187,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -3186,7 +3195,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 },
             ],
@@ -3194,7 +3203,7 @@ mod tests {
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/vendor.repo".into(),
                 content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3251,7 +3260,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -3259,14 +3268,14 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "vendor".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/vendor.repo".into(),
                 content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3388,7 +3397,7 @@ mod tests {
                 path: CONFIG.0.into(),
                 kind: ConfigFileKind::Unowned,
                 content: "x\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3397,7 +3406,7 @@ mod tests {
             repo_files: vec![RepoFile {
                 path: REPO.0.into(),
                 content: "[site]\nbaseurl=https://repo.example.com/\nenabled=1\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3416,7 +3425,7 @@ mod tests {
                 unit: "sshd.service".into(),
                 path: DROP_IN.0.into(),
                 content: "[Service]\nNice=5\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3425,7 +3434,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: UNMANAGED.0.into(),
                 file_type: FileType::Config,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

@@ -262,7 +262,7 @@ pub struct SelinuxSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     /// Every variant's `semanage fcontext -f` letter.
     ///
@@ -326,7 +326,7 @@ mod tests {
                     type_: "httpd_sys_content_t".to_string(),
                     level: Some("s0".to_string()),
                 },
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 aggregate: None,
             }],
             fcontext_source: FcontextSource::PolicyStore,
@@ -335,7 +335,7 @@ mod tests {
                 protocol: "tcp".to_string(),
                 port: "8080".to_string(),
                 label_type: "http_port_t".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 aggregate: None,
             }],
         };

@@ -10,7 +10,7 @@
 //! inspectah" and a conflict are reported the same way everywhere.
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::AggregatePrevalence;
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, SelinuxContext,
@@ -224,7 +224,7 @@ pub fn selinux_equivalences(snap: &InspectionSnapshot) -> Vec<Equivalence> {
         let synthesized = FcontextRule::Equivalence {
             subject: (*target).to_string(),
             labeled_like: (*link).to_string(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             aggregate: None,
         };
 

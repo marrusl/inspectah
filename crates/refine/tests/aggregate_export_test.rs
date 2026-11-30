@@ -1,4 +1,4 @@
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use std::collections::BTreeSet;
 
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -25,7 +25,7 @@ fn single_host_snapshot() -> InspectionSnapshot {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -36,7 +36,7 @@ fn single_host_snapshot() -> InspectionSnapshot {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
             content: "ServerRoot /etc/httpd".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             variant_selection: VariantSelection::Only,
             ..Default::default()
         }],
@@ -76,7 +76,7 @@ fn aggregate_snapshot_with_variants() -> InspectionSnapshot {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 kind: ConfigFileKind::RpmOwnedModified,
                 content: "ServerRoot /etc/httpd\nMaxClients 256".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Selected,
                 ..Default::default()
             },
@@ -84,7 +84,7 @@ fn aggregate_snapshot_with_variants() -> InspectionSnapshot {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 kind: ConfigFileKind::RpmOwnedModified,
                 content: "ServerRoot /etc/httpd\nMaxClients 128".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Alternative,
                 ..Default::default()
             },
@@ -92,7 +92,7 @@ fn aggregate_snapshot_with_variants() -> InspectionSnapshot {
                 path: "/etc/sysctl.conf".into(),
                 kind: ConfigFileKind::RpmOwnedModified,
                 content: "vm.swappiness = 10".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Alternative,
                 ..Default::default()
             },
@@ -357,7 +357,7 @@ fn aggregate_snapshot_with_dropin_variants() -> InspectionSnapshot {
                 unit: "httpd.service".into(),
                 path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                 content: "[Service]\nTimeoutStartSec=90".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: None,
                 shadow_rationale: None,
                 variant_selection: VariantSelection::Selected,
@@ -372,7 +372,7 @@ fn aggregate_snapshot_with_dropin_variants() -> InspectionSnapshot {
                 unit: "httpd.service".into(),
                 path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                 content: "[Service]\nTimeoutStartSec=120".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: None,
                 shadow_rationale: None,
                 variant_selection: VariantSelection::Alternative,
@@ -407,7 +407,7 @@ fn aggregate_snapshot_with_quadlet_variants() -> InspectionSnapshot {
                 name: "app.container".into(),
                 content: "[Container]\nImage=quay.io/app:v1".into(),
                 image: "quay.io/app:v1".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -422,7 +422,7 @@ fn aggregate_snapshot_with_quadlet_variants() -> InspectionSnapshot {
                 name: "app.container".into(),
                 content: "[Container]\nImage=quay.io/app:v2".into(),
                 image: "quay.io/app:v2".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,

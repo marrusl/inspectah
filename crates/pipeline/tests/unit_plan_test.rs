@@ -8,7 +8,7 @@ use inspectah_core::types::units::{
     UnitAction, UnitFragment, UnitName, UnitSection, UnitState, UnitStateChange, UnitSubject,
 };
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
-use inspectah_core::types::{Disposition, FindingKind};
+use inspectah_core::types::{Disposition, ReportAdvisory};
 use inspectah_pipeline::render::comment::LINE_TERMINATORS;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::containerfile::render_containerfile;
@@ -89,7 +89,7 @@ fn test_is_package_installable_matches_manual_follow_up_contract() {
         name: "httpd".into(),
         arch: "x86_64".into(),
         state: PackageState::Added,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         source_repo: "appstream".into(),
         ..Default::default()
     };
@@ -97,7 +97,7 @@ fn test_is_package_installable_matches_manual_follow_up_contract() {
         name: "local-tool".into(),
         arch: "x86_64".into(),
         state: PackageState::LocalInstall,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         source_repo: String::new(),
         ..Default::default()
     };
@@ -105,7 +105,7 @@ fn test_is_package_installable_matches_manual_follow_up_contract() {
         name: "mystery".into(),
         arch: "x86_64".into(),
         state: PackageState::Added,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         source_repo: String::new(),
         ..Default::default()
     };
@@ -178,7 +178,7 @@ fn test_service_render_plan_emits_package_unreachable_service() {
             name: "local-tool".into(),
             arch: "x86_64".into(),
             state: PackageState::LocalInstall,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: String::new(),
             ..Default::default()
         }],
@@ -270,7 +270,7 @@ fn test_service_render_plan_proven_present_emits_clean() {
             name: "httpd".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: "appstream".into(),
             ..Default::default()
         }],
@@ -377,7 +377,7 @@ fn test_service_render_plan_duplicate_package_uses_best_entry() {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::excluded().into(), // excluded entry
+                disposition: Disposition::excluded(), // excluded entry
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -385,7 +385,7 @@ fn test_service_render_plan_duplicate_package_uses_best_entry() {
                 name: "httpd".into(),
                 arch: "i686".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(), // included entry: should win
+                disposition: Disposition::included(), // included entry: should win
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -442,7 +442,7 @@ fn test_aggregate_snapshot_skips_service_omission_and_advisories() {
         packages_added: vec![PackageEntry {
             name: "git".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         leaf_packages: Some(vec!["git.x86_64".into()]),
@@ -505,7 +505,7 @@ fn a_commandline_package_owning_a_unit_is_unreachable_unless_a_repo_serves_it() 
                 name: "vendor-agent".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "@commandline".into(),
                 repo_enabling_from,
                 ..Default::default()
@@ -575,8 +575,8 @@ fn test_service_presence_tiers_table() {
             ..Default::default()
         }
     }
-    let excluded = || FindingKind::excluded().into();
-    let included = || FindingKind::included().into();
+    let excluded = || Disposition::excluded();
+    let included = || Disposition::included();
 
     struct Case {
         name: &'static str,
@@ -779,7 +779,7 @@ fn test_service_presence_tiers_table() {
             if let (Some(parent_included), Some(owner)) = (case.pulled_in_by, case.owner) {
                 added.push(pkg(
                     "parent",
-                    FindingKind::from_bool(parent_included).into(),
+                    Disposition::from_bool(parent_included),
                     PackageState::Added,
                 ));
                 leaf_dep_tree = serde_json::json!({ "parent.x86_64": [format!("{owner}.x86_64")] });
@@ -1073,8 +1073,8 @@ fn units_of_a_not_carried_package_are_omitted_as_not_carried_on_the_scan_path() 
     for (unit, owner, state, preset) in cases {
         let mut snap = leaf_snapshot(
             vec![
-                added("vim", "x86_64", FindingKind::included().into()),
-                added(owner, "x86_64", FindingKind::included().into()),
+                added("vim", "x86_64", Disposition::included()),
+                added(owner, "x86_64", Disposition::included()),
             ],
             &["vim.x86_64"],
             &[&format!("{owner}.x86_64")],
@@ -1121,11 +1121,7 @@ fn a_mask_and_an_enable_are_omitted_when_their_package_is_excluded() {
         let mut snap = InspectionSnapshot::new();
         snap.rpm = Some(RpmSection {
             baseline_package_names: Some(vec!["bash".into()]),
-            packages_added: vec![added(
-                "kexec-tools",
-                "x86_64",
-                FindingKind::excluded().into(),
-            )],
+            packages_added: vec![added("kexec-tools", "x86_64", Disposition::excluded())],
             ..Default::default()
         });
         snap.units = Some(UnitSection {
@@ -1156,8 +1152,8 @@ fn a_mask_and_an_enable_are_omitted_when_their_package_is_excluded() {
 fn rhcd_renders_the_exact_not_carried_comment() {
     let mut snap = leaf_snapshot(
         vec![
-            added("vim", "x86_64", FindingKind::included().into()),
-            added("rhc", "x86_64", FindingKind::included().into()),
+            added("vim", "x86_64", Disposition::included()),
+            added("rhc", "x86_64", Disposition::included()),
         ],
         &["vim.x86_64"],
         &["rhc.x86_64"],
@@ -1186,9 +1182,9 @@ fn rhcd_renders_the_exact_not_carried_comment() {
 fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
     let mut snap = leaf_snapshot(
         vec![
-            added("app", "x86_64", FindingKind::included().into()),
-            added("foo", "x86_64", FindingKind::included().into()),
-            added("foo", "i686", FindingKind::included().into()),
+            added("app", "x86_64", Disposition::included()),
+            added("foo", "x86_64", Disposition::included()),
+            added("foo", "i686", Disposition::included()),
         ],
         &["app.x86_64"],
         &["foo.x86_64", "foo.i686"],
@@ -1229,8 +1225,8 @@ fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
 fn an_excluded_leaf_makes_its_dependency_not_carried_and_stays_excluded_itself() {
     let mut snap = leaf_snapshot(
         vec![
-            added("cockpit", "x86_64", FindingKind::excluded().into()),
-            added("cockpit-ws", "x86_64", FindingKind::included().into()),
+            added("cockpit", "x86_64", Disposition::excluded()),
+            added("cockpit-ws", "x86_64", Disposition::included()),
         ],
         &["cockpit.x86_64"],
         &["cockpit-ws.x86_64"],
@@ -1290,9 +1286,9 @@ fn an_excluded_leaf_makes_its_dependency_not_carried_and_stays_excluded_itself()
 fn an_owner_with_an_entry_outside_the_list_stays_excluded() {
     let mut snap = leaf_snapshot(
         vec![
-            added("vim", "x86_64", FindingKind::included().into()),
-            added("foo", "x86_64", FindingKind::included().into()),
-            added("foo", "i686", FindingKind::excluded().into()),
+            added("vim", "x86_64", Disposition::included()),
+            added("foo", "x86_64", Disposition::included()),
+            added("foo", "i686", Disposition::excluded()),
         ],
         &["vim.x86_64", "foo.i686"],
         &["foo.x86_64"],
@@ -1321,13 +1317,10 @@ fn an_owner_with_an_entry_outside_the_list_stays_excluded() {
 /// names it.
 #[test]
 fn a_pulled_in_auto_package_keeps_its_unit() {
-    for disposition in [
-        Disposition::from(FindingKind::included()),
-        Disposition::from(FindingKind::excluded()),
-    ] {
+    for disposition in [Disposition::included(), Disposition::excluded()] {
         let mut snap = leaf_snapshot(
             vec![
-                added("cockpit", "x86_64", FindingKind::included().into()),
+                added("cockpit", "x86_64", Disposition::included()),
                 added("cockpit-ws", "x86_64", disposition.clone()),
             ],
             &["cockpit.x86_64"],
@@ -1373,8 +1366,8 @@ fn guarded(lines: &[String], verb: &str, unit: &str, file: &str) -> bool {
 fn a_tree_only_snapshot_guards_a_pulled_in_packages_unit() {
     let mut snap = leaf_snapshot(
         vec![
-            added("cockpit", "x86_64", FindingKind::included().into()),
-            added("cockpit-ws", "x86_64", FindingKind::excluded().into()),
+            added("cockpit", "x86_64", Disposition::included()),
+            added("cockpit-ws", "x86_64", Disposition::excluded()),
         ],
         &["cockpit.x86_64"],
         &["cockpit-ws.x86_64"],
@@ -1422,10 +1415,10 @@ fn the_guarded_commands_are_one_run_under_one_comment() {
     );
     let mut snap = leaf_snapshot(
         vec![
-            added("app", "x86_64", FindingKind::included().into()),
-            added("worker", "x86_64", FindingKind::excluded().into()),
-            added("plugin", "x86_64", FindingKind::excluded().into()),
-            added("a-b", "x86_64", FindingKind::excluded().into()),
+            added("app", "x86_64", Disposition::included()),
+            added("worker", "x86_64", Disposition::excluded()),
+            added("plugin", "x86_64", Disposition::excluded()),
+            added("a-b", "x86_64", Disposition::excluded()),
         ],
         &["app.x86_64"],
         &["worker.x86_64", "plugin.x86_64", "a-b.x86_64"],
@@ -1590,7 +1583,7 @@ fn only_a_leaf_the_export_installs_pulls_in_its_dependencies() {
         ),
         (
             "excluded",
-            |pkg| pkg.disposition = FindingKind::excluded().into(),
+            |pkg| pkg.disposition = Disposition::excluded(),
             false,
             false,
         ),
@@ -1602,13 +1595,10 @@ fn only_a_leaf_the_export_installs_pulls_in_its_dependencies() {
         uploaded_version: None,
     };
     for (root_kind, make_root, proved, pulls_in) in cases {
-        let mut root = added("vendor-app", "x86_64", FindingKind::included().into());
+        let mut root = added("vendor-app", "x86_64", Disposition::included());
         make_root(&mut root);
         let rpm = RpmSection {
-            packages_added: vec![
-                root,
-                added("vendor-lib", "x86_64", FindingKind::excluded().into()),
-            ],
+            packages_added: vec![root, added("vendor-lib", "x86_64", Disposition::excluded())],
             leaf_packages: Some(vec!["vendor-app.x86_64".into()]),
             auto_packages: Some(vec!["vendor-lib.x86_64".into()]),
             leaf_dep_tree: serde_json::json!({ "vendor-app.x86_64": ["vendor-lib.x86_64"] }),
@@ -1639,13 +1629,13 @@ fn only_a_leaf_the_export_installs_pulls_in_its_dependencies() {
 /// omitted as such.
 #[test]
 fn a_dependency_of_a_manual_only_leaf_is_not_carried() {
-    let mut epel = added("epel-release", "noarch", FindingKind::included().into());
+    let mut epel = added("epel-release", "noarch", Disposition::included());
     epel.source_repo = "@commandline".into();
     epel.repoless_annotation = REPOLESS_NOTE.into();
     let mut snap = leaf_snapshot(
         vec![
             epel,
-            added("dnf-plugins-core", "noarch", FindingKind::included().into()),
+            added("dnf-plugins-core", "noarch", Disposition::included()),
         ],
         &["epel-release.noarch"],
         &["dnf-plugins-core.noarch"],
@@ -1721,7 +1711,7 @@ fn omitted_comment_keeps_a_hostile_owner_inside_the_comment() {
         let mut excluded = InspectionSnapshot::new();
         excluded.rpm = Some(RpmSection {
             baseline_package_names: Some(vec![]),
-            packages_added: vec![added(&owner, "x86_64", FindingKind::excluded().into())],
+            packages_added: vec![added(&owner, "x86_64", Disposition::excluded())],
             ..Default::default()
         });
         excluded.units = Some(services());
@@ -1735,8 +1725,8 @@ fn omitted_comment_keeps_a_hostile_owner_inside_the_comment() {
 
         let mut not_carried = leaf_snapshot(
             vec![
-                added("vim", "x86_64", FindingKind::included().into()),
-                added(&owner, "x86_64", FindingKind::included().into()),
+                added("vim", "x86_64", Disposition::included()),
+                added(&owner, "x86_64", Disposition::included()),
             ],
             &["vim.x86_64"],
             &[&format!("{owner}.x86_64")],
@@ -1855,7 +1845,7 @@ fn units_snapshot(changes: Vec<UnitStateChange>, files: Vec<(&str, &str)>) -> In
                 path: path.into(),
                 category: ConfigCategory::Other,
                 content: content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             })
             .collect(),
@@ -2083,8 +2073,8 @@ fn a_staged_shadow_needs_no_package_under_any_presence_reason() {
     };
     let mut not_carried = leaf_snapshot(
         vec![
-            added("vim", "x86_64", FindingKind::included().into()),
-            added(OWNER, "x86_64", FindingKind::included().into()),
+            added("vim", "x86_64", Disposition::included()),
+            added(OWNER, "x86_64", Disposition::included()),
         ],
         &["vim.x86_64"],
         &[&format!("{OWNER}.x86_64")],
@@ -2097,7 +2087,7 @@ fn a_staged_shadow_needs_no_package_under_any_presence_reason() {
     let cases = [
         (
             "excluded",
-            with_packages(vec![added(OWNER, "x86_64", FindingKind::excluded().into())]),
+            with_packages(vec![added(OWNER, "x86_64", Disposition::excluded())]),
             OmissionReason::PackageExcluded {
                 package: package.clone(),
             },
@@ -2540,7 +2530,7 @@ fn with_generated_cron_backup(mut snap: InspectionSnapshot) -> InspectionSnapsho
             cron_expr: "0 2 * * *".into(),
             timer_content: "[Timer]\nOnCalendar=daily\n".into(),
             service_content: "[Service]\nExecStart=/usr/bin/backup\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     snap
@@ -2647,10 +2637,10 @@ fn a_masked_unit_withholds_a_generated_unit_of_its_name() {
     // planned, so the collision, not the request, made the difference.
     let mut released = with_generated_cron_backup(masked());
     for sc in &mut released.units.as_mut().expect("units").state_changes {
-        sc.disposition = FindingKind::excluded().into();
+        sc.disposition = Disposition::excluded();
     }
     for f in &mut released.config.as_mut().expect("config").files {
-        f.disposition = FindingKind::excluded().into();
+        f.disposition = Disposition::excluded();
     }
     assert_eq!(
         cron_backup_paths(&released),
@@ -3351,7 +3341,7 @@ fn mount_advisory_lines_follow_the_table() {
         unit: "data.mount".into(),
         path: "/etc/systemd/system/data.mount.d/options.conf".into(),
         content: "[Mount]\nOptions=nofail\n".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     assert_eq!(
@@ -3571,7 +3561,7 @@ fn an_advisory_alone_makes_a_comment_only_unit_state_section() {
 fn an_excluded_runtime_updater_is_named_in_an_omitted_line() {
     let row = |unit: &str, state, include: bool| {
         let mut change = change_with(unit, vendor(unit), state);
-        change.disposition = FindingKind::from_bool(include).into();
+        change.disposition = Disposition::from_bool(include);
         change
     };
     let omitted = |unit: &str| {
@@ -3642,7 +3632,7 @@ fn offering_everywhere(path: &str, content: &str) -> InspectionSnapshot {
                 path: p.clone(),
                 category: ConfigCategory::Other,
                 content: content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             })
             .collect(),
@@ -3654,7 +3644,7 @@ fn offering_everywhere(path: &str, content: &str) -> InspectionSnapshot {
                 unit: "sshd.service".into(),
                 path: p.clone(),
                 content: content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             })
             .collect(),
@@ -3664,7 +3654,7 @@ fn offering_everywhere(path: &str, content: &str) -> InspectionSnapshot {
         repo_files: vec![RepoFile {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -3675,7 +3665,7 @@ fn offering_everywhere(path: &str, content: &str) -> InspectionSnapshot {
             .map(|p| UnmanagedFile {
                 path: p.clone(),
                 file_type: FileType::Config,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             })
             .collect(),
@@ -3783,7 +3773,7 @@ fn t34_a_mask_follows_its_package() {
     let excluded = mask_snapshot(
         &["bash"],
         OWNER,
-        FindingKind::excluded().into(),
+        Disposition::excluded(),
         vec![masked(UNIT, owned(UNIT, OWNER))],
         vec![],
     );
@@ -3810,25 +3800,25 @@ fn t34_a_mask_follows_its_package() {
         (
             "package included",
             vec!["bash"],
-            FindingKind::included().into(),
+            Disposition::included(),
             owned(UNIT, OWNER),
         ),
         (
             "excluded and in the baseline",
             vec!["bash", OWNER],
-            FindingKind::excluded().into(),
+            Disposition::excluded(),
             owned(UNIT, OWNER),
         ),
         (
             "no known owner",
             vec!["bash"],
-            FindingKind::excluded().into(),
+            Disposition::excluded(),
             vendor(UNIT),
         ),
         (
             "absent",
             vec!["bash"],
-            FindingKind::excluded().into(),
+            Disposition::excluded(),
             UnitFragment::Absent,
         ),
     ] {
@@ -3847,7 +3837,7 @@ fn t34_a_mask_follows_its_package() {
     let protected = mask_snapshot(
         &["bash"],
         "ostree",
-        FindingKind::excluded().into(),
+        Disposition::excluded(),
         vec![masked(PROTECTED, owned(PROTECTED, "ostree"))],
         vec![],
     );
@@ -3864,7 +3854,7 @@ fn t34_a_mask_follows_its_package() {
     let occupied = mask_snapshot(
         &["bash"],
         OWNER,
-        FindingKind::excluded().into(),
+        Disposition::excluded(),
         vec![masked(UNIT, owned(UNIT, OWNER))],
         vec![(PATH, "[Service]\nExecStart=/bin/true\n")],
     );
@@ -4283,7 +4273,7 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
     );
 
     let mut excluded = clean.clone();
-    excluded.config.as_mut().unwrap().files[0].disposition = FindingKind::excluded().into();
+    excluded.config.as_mut().unwrap().files[0].disposition = Disposition::excluded();
     assert_eq!(
         rule_5_outcome(&excluded, "w@a.service"),
         gap(CONF, ConfigGap::Excluded),
@@ -4291,11 +4281,12 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
     );
 
     let mut uncaptured = clean.clone();
-    uncaptured.config.as_mut().unwrap().files[0].disposition = FindingKind::advisory(
-        inspectah_core::types::AdvisoryType::ContentNotCaptured,
-        "the read failed",
-    )
-    .into();
+    uncaptured.config.as_mut().unwrap().files[0].disposition = Disposition::Informational {
+        advisory: Some(ReportAdvisory::new(
+            inspectah_core::types::AdvisoryType::ContentNotCaptured,
+            "the read failed",
+        )),
+    };
     assert_eq!(
         rule_5_outcome(&uncaptured, "w@a.service"),
         gap(CONF, ConfigGap::NotCaptured),
@@ -4346,7 +4337,7 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
     ]);
     assert_eq!(rule_5_outcome(&both, "w@a.service"), Ok(()), "directory");
     let mut one_out = both.clone();
-    one_out.config.as_mut().unwrap().files[1].disposition = FindingKind::excluded().into();
+    one_out.config.as_mut().unwrap().files[1].disposition = Disposition::excluded();
     assert_eq!(
         rule_5_outcome(&one_out, "w@a.service"),
         gap("/etc/w/a.d/two.conf", ConfigGap::Excluded),
@@ -4633,7 +4624,7 @@ fn rule_6_declines_a_fleet_configuration_with_two_variants() {
                     path: CONF.into(),
                     category: ConfigCategory::Other,
                     content: (*content).into(),
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..Default::default()
                 });
         }
@@ -4701,7 +4692,7 @@ fn rule_5_declines_a_recorded_install_drop_in_with_two_variants() {
             path: listed.clone(),
             category: ConfigCategory::Other,
             content: "[Install]\nWantedBy=graphical.target\n".into(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         });
     assert_eq!(
@@ -4737,9 +4728,9 @@ fn drop_in_row(unit: &str, path: &str, content: &str, included: bool) -> Systemd
         path: path.into(),
         content: content.into(),
         disposition: if included {
-            FindingKind::included().into()
+            Disposition::included()
         } else {
-            FindingKind::excluded().into()
+            Disposition::excluded()
         },
         ..Default::default()
     }
@@ -5095,9 +5086,9 @@ fn rule_7_conditions_in_order_and_in_the_plural() {
         )
     };
     let mut h1 = change_with("h1.service", vendor("h1.service"), UnitState::Enabled);
-    h1.disposition = FindingKind::excluded().into();
+    h1.disposition = Disposition::excluded();
     let mut h2 = change_with("h2.service", vendor("h2.service"), UnitState::Enabled);
-    h2.disposition = FindingKind::excluded().into();
+    h2.disposition = Disposition::excluded();
     let snap = units_snapshot(
         vec![
             owner(
@@ -5153,7 +5144,7 @@ fn rule_7_conditions_in_order_and_in_the_plural() {
     // Condition 2 failed two ways: one clause group per cause, in `also`
     // order within a group, the group of the first failing member first.
     let mut h3 = change_with("h3.service", vendor("h3.service"), UnitState::Enabled);
-    h3.disposition = FindingKind::excluded().into();
+    h3.disposition = Disposition::excluded();
     let snap = units_snapshot(
         vec![
             owner(

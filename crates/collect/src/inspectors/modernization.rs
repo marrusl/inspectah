@@ -8,7 +8,7 @@
 
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::system::SourceSystem;
-use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use std::path::Path;
 
 /// A modernization pattern defines a legacy system artifact and its
@@ -112,8 +112,8 @@ pub fn os_major_version(source: &SourceSystem) -> Option<u32> {
 
 /// Scan for modernization patterns, returning advisory findings.
 ///
-/// Each result is a `(path, FindingKind::Advisory)` tuple. The caller
-/// folds these into the appropriate output section.
+/// Each result is a `(path, Disposition::Informational)` tuple carrying
+/// the advisory. The caller folds these into the appropriate output section.
 pub fn check_modernization_patterns(
     exec: &dyn Executor,
     os_major: u32,
@@ -134,8 +134,12 @@ pub fn check_modernization_patterns(
                         let path = format!("{dir}/{name}");
                         advisories.push((
                             path,
-                            FindingKind::advisory(AdvisoryType::Modernization, pattern.rationale)
-                                .into(),
+                            Disposition::Informational {
+                                advisory: Some(ReportAdvisory::new(
+                                    AdvisoryType::Modernization,
+                                    pattern.rationale,
+                                )),
+                            },
                         ));
                     }
                 }
@@ -151,11 +155,12 @@ pub fn check_modernization_patterns(
                         if !exec.file_exists(Path::new(&counterpart)) {
                             advisories.push((
                                 path,
-                                FindingKind::advisory(
-                                    AdvisoryType::Modernization,
-                                    pattern.rationale,
-                                )
-                                .into(),
+                                Disposition::Informational {
+                                    advisory: Some(ReportAdvisory::new(
+                                        AdvisoryType::Modernization,
+                                        pattern.rationale,
+                                    )),
+                                },
                             ));
                         }
                     }
@@ -165,8 +170,12 @@ pub fn check_modernization_patterns(
                 if exec.file_exists(Path::new(path)) {
                     advisories.push((
                         path.to_string(),
-                        FindingKind::advisory(AdvisoryType::Modernization, pattern.rationale)
-                            .into(),
+                        Disposition::Informational {
+                            advisory: Some(ReportAdvisory::new(
+                                AdvisoryType::Modernization,
+                                pattern.rationale,
+                            )),
+                        },
                     ));
                 }
             }

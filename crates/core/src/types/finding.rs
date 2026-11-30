@@ -3,116 +3,9 @@ use super::machine_state::{CarriableMember, OverrideLevel};
 use crate::defaults::reasons::DefaultReason;
 use serde::{Deserialize, Serialize};
 
-/// The report advisory kinds under the name `FindingKind` uses; one enum,
-/// so the two names cannot drift apart.
+/// The report advisory kinds under a shorter name; one enum, so the two
+/// names cannot drift apart.
 pub use super::advisory::ReportAdvisoryType as AdvisoryType;
-
-/// The disposition vocabulary before [`Disposition`]. Internal only: it has
-/// no serde form, so it is never loaded or written. Constructors not yet
-/// rewritten build it and convert with `From<FindingKind> for Disposition`;
-/// Task 1c of the aggregate contract convergence removes both.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FindingKind {
-    Actionable {
-        include: bool,
-    },
-    Advisory {
-        advisory_type: AdvisoryType,
-        rationale: String,
-    },
-    /// Informational inventory — displayed but never included in
-    /// Containerfile output and non-toggleable across all interactive
-    /// surfaces. Used for network findings.
-    Inventory,
-    /// A configuration file that belongs to one machine. Excluded by
-    /// default; `include` is true only after an operator override. Only a
-    /// carriable member can be named here, so a credential cannot be
-    /// included.
-    MachineState {
-        member: CarriableMember,
-        include: bool,
-    },
-}
-
-impl Default for FindingKind {
-    fn default() -> Self {
-        Self::included()
-    }
-}
-
-impl FindingKind {
-    pub fn included() -> Self {
-        Self::Actionable { include: true }
-    }
-
-    pub fn excluded() -> Self {
-        Self::Actionable { include: false }
-    }
-
-    pub fn advisory(advisory_type: AdvisoryType, rationale: impl Into<String>) -> Self {
-        Self::Advisory {
-            advisory_type,
-            rationale: rationale.into(),
-        }
-    }
-
-    pub fn inventory() -> Self {
-        Self::Inventory
-    }
-
-    /// Convert a legacy bool into FindingKind (true → included, false → excluded).
-    pub fn from_bool(include: bool) -> Self {
-        if include {
-            Self::included()
-        } else {
-            Self::excluded()
-        }
-    }
-
-    pub fn is_included(&self) -> bool {
-        matches!(
-            self,
-            Self::Actionable { include: true } | Self::MachineState { include: true, .. }
-        )
-    }
-
-    /// Whether this is a machine-state class row.
-    pub fn is_machine_state(&self) -> bool {
-        matches!(self, Self::MachineState { .. })
-    }
-
-    pub fn is_advisory(&self) -> bool {
-        matches!(self, Self::Advisory { .. })
-    }
-
-    pub fn is_inventory(&self) -> bool {
-        matches!(self, Self::Inventory)
-    }
-}
-
-/// The value each [`FindingKind`] variant converts to. Internal only, never
-/// a load path: removed with `FindingKind` in Task 1c of the aggregate
-/// contract convergence.
-impl From<FindingKind> for Disposition {
-    fn from(kind: FindingKind) -> Self {
-        match kind {
-            FindingKind::Actionable { include } => Self::from_bool(include),
-            FindingKind::Advisory {
-                advisory_type,
-                rationale,
-            } => Self::Informational {
-                advisory: Some(ReportAdvisory {
-                    advisory_type,
-                    rationale,
-                }),
-            },
-            FindingKind::Inventory => Self::Informational { advisory: None },
-            FindingKind::MachineState { member, include } => {
-                Self::decided(include, Some(DefaultReason::MachineState { member }))
-            }
-        }
-    }
-}
 
 /// What the operator can do with a row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -325,21 +218,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn finding_kind_helpers() {
-        assert!(FindingKind::included().is_included());
-        assert!(!FindingKind::excluded().is_included());
-        assert!(FindingKind::advisory(AdvisoryType::Modernization, "x").is_advisory());
-        assert!(FindingKind::inventory().is_inventory());
-        let ms = FindingKind::MachineState {
-            member: CarriableMember::IscsiInitiatorName,
-            include: true,
-        };
-        assert!(ms.is_included() && ms.is_machine_state());
-    }
-
-    #[test]
     fn test_default_is_included() {
-        assert!(FindingKind::default().is_included());
         assert_eq!(Disposition::default(), Disposition::included());
     }
 }

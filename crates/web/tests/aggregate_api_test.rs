@@ -2,7 +2,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{
     AggregatePrevalence, AggregateSnapshotMeta, VariantSelection,
 };
@@ -370,7 +370,7 @@ fn aggregate_state_with_variants() -> Arc<AppState> {
                 path: "/etc/app/config.conf".into(),
                 kind: ConfigFileKind::RpmOwnedModified,
                 content: VARIANT_A_CONTENT.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -384,7 +384,7 @@ fn aggregate_state_with_variants() -> Arc<AppState> {
                 path: "/etc/app/config.conf".into(),
                 kind: ConfigFileKind::RpmOwnedModified,
                 content: VARIANT_B_CONTENT.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,
@@ -550,7 +550,7 @@ async fn aggregate_diff_422_binary() {
                 path: "/etc/binary.conf".into(),
                 kind: ConfigFileKind::Unowned,
                 content: binary_content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,
@@ -564,7 +564,7 @@ async fn aggregate_diff_422_binary() {
                 path: "/etc/binary.conf".into(),
                 kind: ConfigFileKind::Unowned,
                 content: text_content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,
@@ -625,7 +625,7 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
                 path: "/etc/containers/systemd/app.container".into(),
                 name: "app.container".into(),
                 content: "[Container]\nImage=quay.io/app:v1\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,
@@ -639,7 +639,7 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
                 path: "/etc/containers/systemd/app.container".into(),
                 name: "app.container".into(),
                 content: "[Container]\nImage=quay.io/app:v2\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,
@@ -660,7 +660,7 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
                 unit: "httpd.service".into(),
                 path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                 content: "[Service]\nRestart=always\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: None,
                 shadow_rationale: None,
                 variant_selection: VariantSelection::Selected,
@@ -675,7 +675,7 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
                 unit: "httpd.service".into(),
                 path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                 content: "[Service]\nRestart=on-failure\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: None,
                 shadow_rationale: None,
                 variant_selection: VariantSelection::Alternative,
@@ -806,7 +806,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -814,7 +814,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
                     arch: "noarch".into(),
                     state: PackageState::Added,
                     source_repo: "epel".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -823,7 +823,7 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
                     state: PackageState::Added,
                     source_repo: nginx_repo.into(),
                     version: nginx_version.into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -832,13 +832,13 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
                     path: "/etc/yum.repos.d/centos.repo".into(),
                     content: "[baseos]\nname=CentOS BaseOS\n\n[appstream]\nname=CentOS AppStream\n"
                         .into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 RepoFile {
                     path: "/etc/yum.repos.d/epel.repo".into(),
                     content: "[epel]\nname=EPEL 9\n".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -1195,7 +1195,7 @@ async fn aggregate_tuned_selection_is_under_system_tuning() {
     });
     snap.kernel_boot = Some(KernelBootSection {
         tuned_active: "site-throughput".into(),
-        tuned_disposition: FindingKind::included().into(),
+        tuned_disposition: Disposition::included(),
         ..Default::default()
     });
     let app = app(Arc::new(AppState {

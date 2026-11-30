@@ -2450,7 +2450,7 @@ VARIANT_ID="workstation"
     #[test]
     fn scan_stderr_count() {
         use inspectah_core::types::destination::Destination;
-        use inspectah_core::types::finding::FindingKind;
+        use inspectah_core::types::finding::Disposition;
         use inspectah_core::types::nonrpm::{
             PayloadRedaction, UnmanagedFile, UnmanagedFileSection,
         };
@@ -2463,7 +2463,7 @@ VARIANT_ID="workstation"
         let file = |path: &str, uid: u32, redaction: PayloadRedaction| {
             let item = UnmanagedFile {
                 path: path.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 payload_redaction: redaction,
                 ..Default::default()
             };

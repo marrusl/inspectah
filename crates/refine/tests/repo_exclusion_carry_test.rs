@@ -16,7 +16,7 @@ use std::path::Path;
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, RepoFile, RpmSection};
 use inspectah_pipeline::render;
@@ -128,7 +128,7 @@ fn package(name: &str, source_repo: &str) -> PackageEntry {
         release: "1.el9".into(),
         arch: "noarch".into(),
         source_repo: source_repo.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -137,7 +137,7 @@ fn repo_file(path: &str, content: &str) -> RepoFile {
     RepoFile {
         path: path.into(),
         content: content.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }

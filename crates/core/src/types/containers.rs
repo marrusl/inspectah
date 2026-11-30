@@ -129,7 +129,7 @@ pub struct ContainerSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_container_section_roundtrip() {
@@ -137,13 +137,13 @@ mod tests {
             quadlet_units: vec![QuadletUnit {
                 name: "myapp.container".into(),
                 image: "quay.io/myorg/myapp:latest".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             compose_files: vec![ComposeFile {
                 path: "opt/myapp/docker-compose.yml".to_string(),
                 images: vec![],
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 raw_content: Some(
                     "version: '3'\nservices:\n  web:\n    image: nginx\n".to_string(),
                 ),

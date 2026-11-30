@@ -10,7 +10,7 @@
 //! so that DiscardVariant can distinguish user-created from host-sourced
 //! variants. It is built up during the projection replay and is NOT
 //! persisted -- it is derived state.
-use inspectah_core::types::{Disposition, FindingKind};
+use inspectah_core::types::Disposition;
 
 use std::collections::{HashMap, HashSet};
 
@@ -543,7 +543,7 @@ fn materialize_config_variants(
             }
             let mut entry = template.clone().unwrap_or_else(|| ConfigFileEntry {
                 path: path.clone(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
             entry.content = content.clone();
@@ -629,7 +629,7 @@ fn materialize_dropin_variants(
             }
             let mut entry = template.clone().unwrap_or_else(|| SystemdDropIn {
                 path: path.clone(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
             entry.content = content.clone();
@@ -720,7 +720,7 @@ fn materialize_quadlet_variants(
             }
             let mut entry = template.clone().unwrap_or_else(|| QuadletUnit {
                 path: path.clone(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
             entry.content = content.clone();
@@ -1094,7 +1094,7 @@ mod tests {
         let item_a = NonRpmItem {
             path: "/opt/app/venv".into(),
             method: inspectah_core::util::METHOD_PIP_DIST_INFO.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),
                 version: "2.28.0".into(),
@@ -1105,7 +1105,7 @@ mod tests {
         let item_b = NonRpmItem {
             path: "/opt/app/venv".into(),
             method: inspectah_core::util::METHOD_PIP_DIST_INFO.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             packages: vec![LanguagePackage {
                 name: "requests".into(),
                 version: "2.31.0".into(),
@@ -1167,7 +1167,7 @@ mod tests {
         let env = |method: &str, version: &str, included: bool| NonRpmItem {
             path: "opt/app".into(),
             method: method.into(),
-            disposition: FindingKind::from_bool(included).into(),
+            disposition: Disposition::from_bool(included),
             packages: vec![LanguagePackage {
                 name: "example".into(),
                 version: version.into(),
@@ -1235,14 +1235,14 @@ mod tests {
         let file_a = UnmanagedFile {
             path: "/opt/app/config.yaml".into(),
             content_hash: hash_a.as_str().to_string(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             variant_selection: VariantSelection::default(),
             ..Default::default()
         };
         let file_b = UnmanagedFile {
             path: "/opt/app/config.yaml".into(),
             content_hash: hash_b.as_str().to_string(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             variant_selection: VariantSelection::default(),
             ..Default::default()
         };

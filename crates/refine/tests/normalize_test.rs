@@ -1,4 +1,4 @@
-use inspectah_core::types::{Disposition, FindingKind};
+use inspectah_core::types::Disposition;
 #[test]
 fn omitted_include_defaults_to_true() {
     let json = r#"{"schema_version": 35, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added"}]}}"#;
@@ -190,7 +190,7 @@ fn test_tier1_packages_include_true() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "baseos".into(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         }],
         ..Default::default()
@@ -214,7 +214,7 @@ fn test_tier3_packages_include_false() {
             arch: "x86_64".into(),
             state: PackageState::LocalInstall,
             source_repo: "".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -242,7 +242,7 @@ fn test_leaf_filtering_hides_non_leaf_site() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -250,7 +250,7 @@ fn test_leaf_filtering_hides_non_leaf_site() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -281,7 +281,7 @@ fn test_leaf_defaults_do_not_leak_across_arches() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             },
             PackageEntry {
@@ -289,7 +289,7 @@ fn test_leaf_defaults_do_not_leak_across_arches() {
                 arch: "i686".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             },
         ],
@@ -322,19 +322,19 @@ fn test_tier1_configs_include_false_not_copied() {
             ConfigFileEntry {
                 path: "/etc/default.conf".into(),
                 kind: ConfigFileKind::RpmOwnedDefault,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/baseline.conf".into(),
                 kind: ConfigFileKind::BaselineMatch,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             ConfigFileEntry {
                 path: "/etc/custom.conf".into(),
                 kind: ConfigFileKind::Unowned,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -361,7 +361,7 @@ fn test_orphaned_configs_include_false() {
         files: vec![ConfigFileEntry {
             path: "/etc/old.conf".into(),
             kind: ConfigFileKind::Orphaned,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     });
@@ -386,7 +386,7 @@ fn test_site_leaf_fallback_when_no_leaf_data() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         }],
         leaf_packages: None, // no leaf data
@@ -414,7 +414,7 @@ fn test_user_added_with_baseline_is_site_leaf_filtered() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             },
             PackageEntry {
@@ -422,7 +422,7 @@ fn test_user_added_with_baseline_is_site_leaf_filtered() {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             },
         ],
@@ -493,7 +493,7 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             .map(|u| SystemdDropIn {
                 unit: (*u).into(),
                 path: format!("/etc/systemd/system/{u}.d/override.conf"),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             })
             .collect(),

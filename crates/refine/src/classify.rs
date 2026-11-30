@@ -5,13 +5,13 @@ use crate::types::{
 };
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{
     PackageEntry, PackageState, VersionChange, VersionChangeDirection,
 };
 use inspectah_core::types::units::{PresetDefault, SystemdDropIn, UnitState, UnitStateChange};
-use inspectah_core::types::{Disposition, FindingKind};
 
 const SENSITIVE_PATHS: &[&str] = &[
     "/etc/shadow",
@@ -199,7 +199,7 @@ fn apply_anaconda_classification(packages: &mut [RefinedPackage], snap: &Inspect
         if user_enabled_service_packages.contains(name.as_str())
             && modified_config_packages.contains(name.as_str())
         {
-            pkg.entry.disposition = FindingKind::included().into();
+            pkg.entry.disposition = Disposition::included();
             pkg.triage = TriageTag {
                 triage: Triage::SingleHost(TriageBucket::Site),
                 primary_reason: TriageReason::PackageInstallerPromotedService,
@@ -210,7 +210,7 @@ fn apply_anaconda_classification(packages: &mut [RefinedPackage], snap: &Inspect
 
         // Tier 2 Path B: config-only promotion (curated list)
         if is_config_only_promotable(name) && modified_config_packages.contains(name.as_str()) {
-            pkg.entry.disposition = FindingKind::included().into();
+            pkg.entry.disposition = Disposition::included();
             pkg.triage = TriageTag {
                 triage: Triage::SingleHost(TriageBucket::Site),
                 primary_reason: TriageReason::PackageInstallerPromotedConfig,
@@ -225,7 +225,7 @@ fn apply_anaconda_classification(packages: &mut [RefinedPackage], snap: &Inspect
         // promotable service/config we failed to attribute. Fall to
         // Tier 4 (include=true) instead of excluding.
         if is_installer_noise(name) && !evidence_degraded {
-            pkg.entry.disposition = FindingKind::excluded().into();
+            pkg.entry.disposition = Disposition::excluded();
             pkg.triage = TriageTag {
                 triage: Triage::SingleHost(TriageBucket::Baseline),
                 primary_reason: TriageReason::PackageInstallerDefault,
@@ -236,7 +236,7 @@ fn apply_anaconda_classification(packages: &mut [RefinedPackage], snap: &Inspect
 
         // Tier 4: ambiguous — may be group-install or kickstart intent.
         // Also catches noise-pattern packages when evidence is degraded.
-        pkg.entry.disposition = FindingKind::included().into();
+        pkg.entry.disposition = Disposition::included();
         pkg.triage = TriageTag {
             triage: Triage::SingleHost(TriageBucket::Investigate),
             primary_reason: if evidence_degraded && is_installer_noise(name) {
@@ -351,7 +351,7 @@ pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<RefinedPackage> {
                     .iter()
                     .all(|p| p.starts_with("/etc/") && config_paths.contains(p.as_str()))
             {
-                refined.entry.disposition = FindingKind::excluded().into();
+                refined.entry.disposition = Disposition::excluded();
                 refined.triage = TriageTag {
                     triage: Triage::SingleHost(TriageBucket::Site),
                     primary_reason: TriageReason::PackageConfigCaptured,
@@ -1108,12 +1108,12 @@ mod tests {
                 files: vec![
                     CfgEntry {
                         path: "/etc/yum.repos.d/rpmfusion-free.repo".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                     CfgEntry {
                         path: "/etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfusion-free-el-9".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     },
                 ],
@@ -1153,7 +1153,7 @@ mod tests {
                 withheld: Vec::new(),
                 files: vec![CfgEntry {
                     path: "/etc/yum.repos.d/epel.repo".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
             }),
@@ -1271,7 +1271,7 @@ mod tests {
             path: path.to_string(),
             kind,
             category: ConfigCategory::default(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -1437,7 +1437,7 @@ mod tests {
                     release: "3.el9".into(),
                     epoch: String::new(),
                     state: PackageState::Modified,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "baseos".into(),
                     ..Default::default()
                 }],
@@ -1476,7 +1476,7 @@ mod tests {
                     release: "4.el9".into(),
                     epoch: String::new(),
                     state: PackageState::Modified,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 }],
@@ -1524,7 +1524,7 @@ mod tests {
                 withheld: Vec::new(),
                 files: vec![ConfigFileEntry {
                     path: "/etc/httpd/conf/httpd.conf".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
             }),
@@ -1638,7 +1638,7 @@ mod anaconda_classification {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "anaconda".into(),
-            disposition: FindingKind::included().into(), // serde default_true doesn't apply to Default::default()
+            disposition: Disposition::included(), // serde default_true doesn't apply to Default::default()
             ..Default::default()
         }
     }
@@ -1816,7 +1816,7 @@ mod anaconda_classification {
                     kind: ConfigFileKind::RpmOwnedModified,
                     category: ConfigCategory::Other,
                     content: String::new(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
             }),
@@ -1850,7 +1850,7 @@ mod anaconda_classification {
                     kind: ConfigFileKind::RpmOwnedModified,
                     category: ConfigCategory::Other,
                     content: String::new(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
             }),
@@ -2372,7 +2372,7 @@ mod service_classification {
                     unit: "sshd.service".into(),
                     path: "/etc/systemd/system/sshd.service.d/override.conf".into(),
                     content: "[Service]\nTimeoutStartSec=90".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -2418,7 +2418,7 @@ mod container_classification {
                     path: "/etc/containers/systemd/myapp.container".into(),
                     name: "myapp.container".into(),
                     image: "quay.io/myorg/myapp:latest".into(),
-                    disposition: Disposition::from(FindingKind::included()),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -2443,7 +2443,7 @@ mod container_classification {
                     app_id: "org.mozilla.Firefox".into(),
                     remote: "flathub".into(),
                     branch: "stable".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -2475,7 +2475,7 @@ mod container_classification {
                     app_id: "org.gnome.Calculator".into(),
                     remote: String::new(),
                     branch: "stable".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -2499,7 +2499,7 @@ mod container_classification {
                     app_id: "org.gnome.Calculator".into(),
                     remote: "flathub".into(),
                     branch: String::new(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()

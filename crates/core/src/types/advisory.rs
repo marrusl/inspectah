@@ -26,6 +26,16 @@ pub struct ReportAdvisory {
     pub rationale: String,
 }
 
+impl ReportAdvisory {
+    /// An advisory of `advisory_type` with `rationale`.
+    pub fn new(advisory_type: ReportAdvisoryType, rationale: impl Into<String>) -> Self {
+        Self {
+            advisory_type,
+            rationale: rationale.into(),
+        }
+    }
+}
+
 /// The kinds of report advisory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

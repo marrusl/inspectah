@@ -5,7 +5,7 @@ pub mod completeness;
 pub mod config;
 pub mod finding;
 pub use advisory::ReportAdvisory;
-pub use finding::{AdvisoryType, Disposition, FindingKind, ShadowType};
+pub use finding::{AdvisoryType, Disposition, ShadowType};
 pub mod containers;
 pub mod destination;
 pub mod group_render;

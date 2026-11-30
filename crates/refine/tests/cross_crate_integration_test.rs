@@ -3,7 +3,7 @@
 //! These tests exercise the contracts between inspectah-core, inspectah-pipeline,
 //! and inspectah-refine to prove that baseline data flows correctly across crate
 //! boundaries.
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 
 use std::collections::HashMap;
 
@@ -63,7 +63,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
                 name: "bash".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "baseos".into(),
                 ..Default::default()
             },
@@ -71,7 +71,7 @@ fn snapshot_with_full_baseline() -> InspectionSnapshot {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },

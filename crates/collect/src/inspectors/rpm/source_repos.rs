@@ -379,7 +379,7 @@ mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
     use inspectah_core::traits::executor::ExecResult;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::rpm::PackageState;
 
     /// The `dnf repoquery` query, before the package names.
@@ -738,7 +738,7 @@ From repo   : @commandline
             path: "/etc/yum.repos.d/test.repo".into(),
             content: content.into(),
             is_default_repo: false,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,

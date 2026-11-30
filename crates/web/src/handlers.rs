@@ -1140,9 +1140,9 @@ mod tests {
     }
 
     use super::*;
-    use inspectah_core::types::FindingKind;
     use inspectah_core::types::completeness::{Completeness, InspectorId};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
+    use inspectah_core::types::{Disposition, ReportAdvisory};
     use inspectah_refine::types::RepoTier;
 
     fn empty_snapshot() -> InspectionSnapshot {
@@ -1238,7 +1238,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -1246,7 +1246,7 @@ mod tests {
                     name: "kernel".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "baseos".into(),
                     ..Default::default()
                 },
@@ -1254,7 +1254,7 @@ mod tests {
                     name: "custom-tool".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "epel".into(),
                     ..Default::default()
                 },
@@ -1314,7 +1314,7 @@ mod tests {
                     name: "httpd".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -1322,7 +1322,7 @@ mod tests {
                     name: "zsh".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "epel".into(),
                     ..Default::default()
                 },
@@ -1370,7 +1370,7 @@ mod tests {
                     arch: "x86_64".into(),
                     state: PackageState::Added,
                     source_repo: "appstream".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 PackageEntry {
@@ -1378,7 +1378,7 @@ mod tests {
                     arch: "noarch".into(),
                     state: PackageState::Added,
                     source_repo: "epel".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -1387,13 +1387,13 @@ mod tests {
                     path: "/etc/yum.repos.d/centos.repo".into(),
                     content: "[baseos]\nname=CentOS BaseOS\n\n[appstream]\nname=CentOS AppStream\n"
                         .into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 RepoFile {
                     path: "/etc/yum.repos.d/epel.repo".into(),
                     content: "[epel]\nname=EPEL 9\n".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -1723,33 +1723,40 @@ mod tests {
         use inspectah_refine::session::should_include_in_containerfile;
 
         // Actionable included → true
-        assert!(should_include_in_containerfile(
-            &FindingKind::included().into()
-        ));
+        assert!(should_include_in_containerfile(&Disposition::included()));
 
         // Actionable excluded → false
-        assert!(!should_include_in_containerfile(
-            &FindingKind::excluded().into()
-        ));
+        assert!(!should_include_in_containerfile(&Disposition::excluded()));
 
         // Advisory → false (regardless of type)
         assert!(!should_include_in_containerfile(
-            &FindingKind::advisory(AdvisoryType::UnbackedVarDir, "no tmpfiles.d backing").into()
+            &Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::UnbackedVarDir,
+                    "no tmpfiles.d backing"
+                ))
+            }
         ));
         assert!(!should_include_in_containerfile(
-            &FindingKind::advisory(
-                AdvisoryType::CrossTreeSymlink,
-                "symlink crosses tree boundary"
-            )
-            .into()
+            &Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::CrossTreeSymlink,
+                    "symlink crosses tree boundary"
+                ))
+            }
         ));
         assert!(!should_include_in_containerfile(
-            &FindingKind::advisory(AdvisoryType::Modernization, "xinetd is deprecated").into()
+            &Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::Modernization,
+                    "xinetd is deprecated"
+                ))
+            }
         ));
 
         // Inventory → false (network items are informational only)
         assert!(!should_include_in_containerfile(
-            &FindingKind::inventory().into()
+            &Disposition::informational()
         ));
     }
 
@@ -1779,7 +1786,7 @@ mod tests {
                 unit: "sshd.service".into(),
                 path: "/etc/systemd/system/sshd.service".into(),
                 content: "[Service]\nExecStart=...".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: Some(ShadowType::FullShadow),
                 shadow_rationale: Some("Full unit override replaces vendor sshd.service".into()),
                 ..Default::default()
@@ -2006,7 +2013,7 @@ mod tests {
                 name: "app-venv".into(),
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 lang: "pip".into(),
                 packages: vec![
                     LanguagePackage {
@@ -2072,7 +2079,7 @@ mod tests {
                 name: "global-npm".into(),
                 method: inspectah_core::util::METHOD_NPM_GLOBAL.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 lang: "npm".into(),
                 packages: vec![
                     LanguagePackage {
@@ -2136,7 +2143,7 @@ mod tests {
                 name: "app-venv".into(),
                 method: inspectah_core::util::METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 lang: "pip".into(),
                 packages: vec![LanguagePackage {
                     name: "django".into(),

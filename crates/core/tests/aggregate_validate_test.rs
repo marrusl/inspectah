@@ -2,7 +2,7 @@ use inspectah_core::aggregate::validate::{
     AggregateValidationError, AggregateWarning, validate_snapshots,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::os::{OsRelease, SystemType};
 
 // ---------------------------------------------------------------------------
@@ -34,7 +34,7 @@ fn make_snap_with_arch(hostname: &str, arch: &str) -> InspectionSnapshot {
         packages_added: vec![PackageEntry {
             name: "kernel".into(),
             arch: arch.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -540,7 +540,7 @@ fn test_multiple_errors_reported() {
         packages_added: vec![PackageEntry {
             name: "kernel".into(),
             arch: "x86_64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -549,7 +549,7 @@ fn test_multiple_errors_reported() {
         packages_added: vec![PackageEntry {
             name: "kernel".into(),
             arch: "aarch64".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -623,7 +623,7 @@ fn test_unnamed_snapshot_identity() {
             .push(inspectah_core::types::rpm::PackageEntry {
                 name: name.into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             });
         snap

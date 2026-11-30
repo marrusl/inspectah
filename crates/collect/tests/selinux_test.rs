@@ -11,13 +11,13 @@ use inspectah_collect::inspectors::selinux::{
 use inspectah_core::traits::executor::ExecResult;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, FcontextSource, SelinuxContext, SelinuxSection,
 };
 use inspectah_core::types::system::SourceSystem;
-use inspectah_core::types::{Disposition, FindingKind};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -347,7 +347,7 @@ fn test_selinux_inspector_json_roundtrip() {
 
 // ── Fcontext rule parsing and ordered collection (Task 10) ───────────
 
-/// Builds a `Label` rule with `FindingKind::included().into()` disposition, the
+/// Builds a `Label` rule with `Disposition::included()` disposition, the
 /// collector's default for every rule it emits.
 fn label(
     spec: &str,
@@ -366,7 +366,7 @@ fn label(
             type_: type_.to_string(),
             level: level.map(str::to_string),
         },
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         aggregate: None,
     }
 }
@@ -392,7 +392,7 @@ fn fcontext_parser_table() {
             FcontextRule::Unlabel {
                 spec: "/srv/private(/.*)?".into(),
                 file_type: FcontextFileType::RegularFile,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 aggregate: None,
             },
         ),
@@ -414,7 +414,7 @@ fn fcontext_parser_table() {
             FcontextRule::Equivalence {
                 subject: "/home1".into(),
                 labeled_like: "/home".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 aggregate: None,
             },
         ),
@@ -469,7 +469,7 @@ fn policy_store_forms_and_order() {
         Some(FcontextRule::Equivalence {
             subject: "/home1".into(),
             labeled_like: "/home".into(),
-            disposition: Disposition::from(FindingKind::included()),
+            disposition: Disposition::included(),
             aggregate: None,
         }),
     );
@@ -732,7 +732,7 @@ fn policy_store_forms_and_order() {
         vec![FcontextRule::Equivalence {
             subject: "/home1".into(),
             labeled_like: "/home".into(),
-            disposition: Disposition::from(FindingKind::included()),
+            disposition: Disposition::included(),
             aggregate: None,
         }],
         "subs_dist must never be read, only subs"

@@ -9,7 +9,7 @@
 //! 2. Completeness aggregation from inspector outcomes
 //! 3. Panic containment → Failed status
 //! 4. Redaction state after pipeline execution
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 
 use std::sync::atomic::AtomicBool;
 
@@ -139,7 +139,7 @@ fn snapshot_with_degraded_services_and_secret() -> InspectionSnapshot {
             unit: "myapp.service".into(),
             path: "etc/systemd/system/myapp.service.d/override.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=supersecret123\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -306,7 +306,7 @@ fn degraded_section_contributes_to_containerfile_with_fixme() {
             unit: "httpd.service".into(),
             path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
             content: "[Service]\nLimitNOFILE=65535\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     let output = containerfile::render_containerfile(&with_drop_in, None, None);
@@ -655,7 +655,7 @@ fn redaction_state_set_after_engine() {
         files: vec![ConfigFileEntry {
             path: "/etc/myapp/config".into(),
             content: "db_password = s3cretP@ss\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     });

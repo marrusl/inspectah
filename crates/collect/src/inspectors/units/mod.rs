@@ -6,7 +6,7 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
 use inspectah_core::traits::progress::ProgressSink;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::finding::ShadowType;
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
@@ -2182,7 +2182,7 @@ fn default_target(exec: &dyn Executor, warnings: &mut Vec<Warning>) -> Option<De
     match target {
         Ok(target) => Some(DefaultTarget {
             target,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             aggregate: None,
         }),
         Err(detail) => {
@@ -2548,7 +2548,7 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
                 unit: unit.to_string(),
                 path: path_str,
                 content,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type,
                 shadow_rationale,
                 ..Default::default()
@@ -2622,7 +2622,7 @@ fn full_shadow(exec: &dyn Executor, entry: &str) -> Result<Option<SystemdDropIn>
         unit: entry.to_owned(),
         path,
         content,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         shadow_type: Some(ShadowType::FullShadow),
         shadow_rationale: Some(FULL_SHADOW_RATIONALE.to_string()),
         ..Default::default()

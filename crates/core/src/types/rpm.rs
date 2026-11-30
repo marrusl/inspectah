@@ -534,7 +534,7 @@ pub struct RpmSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     /// A key answers its own path and each recorded literal path; a
     /// snapshot without the field still loads, and an empty set is not
@@ -581,7 +581,7 @@ mod tests {
             release: "5.el9".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             source_repo: "appstream".into(),
             ..Default::default()
         };
@@ -624,7 +624,7 @@ mod tests {
             packages_added: vec![PackageEntry {
                 name: "vim-enhanced".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             version_changes: vec![VersionChange {

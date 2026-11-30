@@ -6,12 +6,13 @@
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::rpm::modules::parse_rpm_va;
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::ReportAdvisory;
 use inspectah_core::types::completeness::SectionData;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind, ConfigSection};
-use inspectah_core::types::finding::{AdvisoryType, Disposition, FindingKind};
+use inspectah_core::types::finding::{AdvisoryType, Disposition};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::RpmVaEntry;
 use inspectah_core::types::system::SourceSystem;
@@ -393,7 +394,7 @@ fn a_content_changed_rpm_config_is_included_at_collect() {
         assert_eq!(entry.kind, ConfigFileKind::RpmOwnedModified, "{path}");
         assert_eq!(
             entry.disposition,
-            Disposition::from(FindingKind::included()),
+            Disposition::included(),
             "{path}: a user-modified RPM config is included by default"
         );
     }
@@ -439,10 +440,7 @@ fn an_edited_anacrontab_is_carried() {
         .find(|f| f.path == "/etc/anacrontab")
         .unwrap_or_else(|| panic!("/etc/anacrontab is collected: {:?}", section.files));
     assert_eq!(entry.kind, ConfigFileKind::RpmOwnedModified);
-    assert_eq!(
-        entry.disposition,
-        Disposition::from(FindingKind::included())
-    );
+    assert_eq!(entry.disposition, Disposition::included());
     assert_eq!(entry.content, ANACRONTAB);
 }
 
@@ -608,7 +606,7 @@ fn a_config_whose_content_was_not_captured_is_an_advisory() {
         assert_eq!(e.content, "", "{path}");
         assert_eq!(
             e.disposition,
-            Disposition::from(FindingKind::included()),
+            Disposition::included(),
             "{path}: a file that is really empty was captured and stays included"
         );
     }
@@ -1423,10 +1421,12 @@ fn a_ghost_config_on_the_host_is_collected_and_host_identity_is_not() {
     // withheld rows, never opened.
     assert_eq!(
         section.files[0].disposition,
-        Disposition::from(FindingKind::MachineState {
-            member: inspectah_core::types::machine_state::CarriableMember::Hostname,
-            include: false,
-        })
+        Disposition::decided(
+            false,
+            Some(DefaultReason::MachineState {
+                member: inspectah_core::types::machine_state::CarriableMember::Hostname
+            })
+        )
     );
     let withheld: Vec<(&str, &str)> = section
         .withheld

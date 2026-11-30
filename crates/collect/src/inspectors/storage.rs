@@ -6,7 +6,6 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
 use inspectah_core::traits::progress::ProgressSink;
-use inspectah_core::types::FindingKind;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::finding::AdvisoryType;
 use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, STAT_NO_NAME};
@@ -17,6 +16,7 @@ use inspectah_core::types::storage::{
 };
 use inspectah_core::types::units::{UNIT_FILE_WHITESPACE, logical_lines};
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
+use inspectah_core::types::{Disposition, ReportAdvisory};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -154,13 +154,14 @@ impl Inspector for StorageInspector {
             None
         } else {
             Some(UnbackedVarAdvisory {
-                disposition: FindingKind::advisory(
-                    AdvisoryType::UnbackedVarDir,
-                    "These /var directories have no declarative backing (tmpfiles.d, \
+                disposition: Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(
+                        AdvisoryType::UnbackedVarDir,
+                        "These /var directories have no declarative backing (tmpfiles.d, \
                      StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding \
                      tmpfiles.d entries for a more reproducible, declarative approach.",
-                )
-                .into(),
+                    )),
+                },
                 paths: unbacked_paths,
             })
         };
@@ -379,7 +380,7 @@ fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<Redac
             mount_point,
             fstype,
             options,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             acknowledged: false,
             aggregate: None,
         });

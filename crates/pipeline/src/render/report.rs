@@ -1756,11 +1756,11 @@ mod tests {
     }
 
     use super::*;
-    use inspectah_core::types::FindingKind;
     use inspectah_core::types::rpm::{
         PackageEntry, PackageState, RpmSection, VersionChange, VersionChangeDirection,
     };
     use inspectah_core::types::units::{PresetDefault, UnitInventoryEntry, UnitState};
+    use inspectah_core::types::{Disposition, ReportAdvisory};
 
     fn test_snapshot() -> InspectionSnapshot {
         let mut snap = InspectionSnapshot::new();
@@ -1771,7 +1771,7 @@ mod tests {
                 release: "5.el9".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -1846,13 +1846,14 @@ mod tests {
             files: vec![
                 ConfigFileEntry {
                     path: ADVISORY_PATH.into(),
-                    disposition: FindingKind::advisory(AdvisoryType::Modernization, RATIONALE)
-                        .into(),
+                    disposition: Disposition::Informational {
+                        advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, RATIONALE)),
+                    },
                     ..Default::default()
                 },
                 ConfigFileEntry {
                     path: ACTIONABLE_PATH.into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -2354,7 +2355,7 @@ mod tests {
             files: vec![inspectah_core::types::config::ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 kind: inspectah_core::types::config::ConfigFileKind::RpmOwnedModified,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -2378,7 +2379,7 @@ mod tests {
                 path: "/etc/sysctl.conf".into(),
                 kind: inspectah_core::types::config::ConfigFileKind::Unowned,
                 category: inspectah_core::types::config::ConfigCategory::Sysctl,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -2410,7 +2411,7 @@ mod tests {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 kind: inspectah_core::types::config::ConfigFileKind::RpmOwnedModified,
                 package: Some("httpd".into()),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -2519,7 +2520,7 @@ mod tests {
                     Some(inspectah_core::types::units::PresetDefault::Enable),
                 )
                 .unwrap();
-                change.disposition = FindingKind::excluded().into();
+                change.disposition = Disposition::excluded();
                 change
             }],
             inventory: vec![UnitInventoryEntry {
@@ -2844,7 +2845,7 @@ mod tests {
                     type_: "httpd_sys_content_t".into(),
                     level: Some("s0".into()),
                 },
-                disposition: inspectah_core::types::FindingKind::included().into(),
+                disposition: inspectah_core::types::Disposition::included(),
                 aggregate: None,
             }],
             fips_mode: false,
@@ -3038,7 +3039,7 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             systemd_timers: vec![SystemdTimer {
@@ -3092,7 +3093,7 @@ mod tests {
                 confidence: "high".into(),
                 lang: "c".into(),
                 version: "1.0.0".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3647,7 +3648,7 @@ mod tests {
                 release: "5.el9".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -3659,7 +3660,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/sysconfig/network".into(),
                 content: "NETWORKING=yes".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -3697,7 +3698,7 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -3708,7 +3709,7 @@ mod tests {
                 path: "/usr/local/bin/node".into(),
                 name: "node".into(),
                 method: "path".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

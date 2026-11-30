@@ -237,7 +237,7 @@ pub(crate) mod victim_sandbox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
     use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
@@ -252,7 +252,7 @@ mod tests {
                 release: "5.el9".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -1061,7 +1061,7 @@ mod tests {
                     content: "password=SENTINEL-CONFIG\n\
                               HTTPS_PROXY=https://u:SENTINEL-URL-CONFIG@proxy.example:3128\n"
                         .into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
@@ -1071,7 +1071,7 @@ mod tests {
                         "[Mount]\nWhat=https://files.example/volume?token=SENTINEL-MOUNT-WHAT\n\
                               Where=/srv/data\n"
                             .into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],
@@ -1108,7 +1108,7 @@ mod tests {
                 content: "[Service]\nEnvironment=DB_PASSWORD=SENTINEL-DROPIN\n\
                           Environment=HTTPS_PROXY=https://u:SENTINEL-URL-DROPIN@p.example\n"
                     .into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             mount_findings: vec![MountUnitFinding {
@@ -1141,7 +1141,7 @@ mod tests {
                     "[Timer]\nOnCalendar=daily\nDescription=sync api_key=SENTINEL-GENTIMER-TIMER \
                      from https://u:SENTINEL-URL-GENTIMER-TIMER@m.example\n"
                         .into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             systemd_timers: vec![SystemdTimer {
@@ -1161,7 +1161,7 @@ mod tests {
                 command: "/usr/bin/sync --password=SENTINEL-ATJOB \
                           https://u:SENTINEL-URL-ATJOB@s.example"
                     .into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -1175,7 +1175,7 @@ mod tests {
                           Environment=DB_PASSWORD=SENTINEL-QUADLET\n\
                           Environment=HTTPS_PROXY=https://u:SENTINEL-URL-QUADLET@p.example\n"
                     .into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             running_containers: vec![inspectah_core::types::containers::RunningContainer {
@@ -1191,7 +1191,7 @@ mod tests {
                      MIRROR: https://u:SENTINEL-URL-COMPOSE@m.example\n"
                         .into(),
                 ),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             flatpak_apps: vec![inspectah_core::types::containers::FlatpakApp {
@@ -1200,7 +1200,7 @@ mod tests {
                 branch: "stable".into(),
                 remote: "corp".into(),
                 remote_url: "https://u:SENTINEL-URL-FLATPAK@flatpak.example/repo/".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         });
@@ -1319,13 +1319,13 @@ mod tests {
                             type_: "httpd_sys_content_t".into(),
                             level: Some("s0".into()),
                         },
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         aggregate: None,
                     },
                     FcontextRule::Equivalence {
                         subject: "https://u:SENTINEL-URL-FCEQUIV@h.example/".into(),
                         labeled_like: "/var/www".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         aggregate: None,
                     },
                     FcontextRule::Unparsed {
@@ -1551,13 +1551,13 @@ mod tests {
                 ConfigFileEntry {
                     path: "/etc/httpd/conf/httpd.conf".into(),
                     content: "ServerRoot /etc/httpd".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
                 ConfigFileEntry {
                     path: "/usr/lib/sysctl.d/99-custom.conf".into(),
                     content: "net.ipv4.ip_forward = 1".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 },
             ],

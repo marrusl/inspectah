@@ -1,5 +1,5 @@
 use inspectah_core::traits::executor::Executor;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{
     EnabledModuleStream, FileOwnershipEntry, RpmVaEntry, VersionLockEntry,
 };
@@ -70,7 +70,7 @@ fn parse_module_file_content(content: &str) -> Option<EnabledModuleStream> {
             module_name,
             stream,
             profiles,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             baseline_match: false,
             aggregate: None,
         })
@@ -135,7 +135,7 @@ fn parse_versionlock_line(line: &str) -> VersionLockEntry {
     });
     let mut entry = VersionLockEntry {
         raw_pattern: line.to_owned(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     if let Some((name, epoch, version, release, arch)) = fields {

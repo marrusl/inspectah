@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::units::{PresetDefault, UnitSection, UnitState, UnitStateChange};
 use inspectah_pipeline::render;
@@ -32,7 +32,7 @@ fn package(name: &str) -> PackageEntry {
         arch: "x86_64".into(),
         state: PackageState::Added,
         source_repo: "appstream".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -209,7 +209,7 @@ fn an_excluded_parent_omits_the_dependency_unit_alike_on_both_paths() {
         .iter_mut()
         .find(|p| p.name == "cockpit")
         .expect("cockpit")
-        .disposition = FindingKind::excluded().into();
+        .disposition = Disposition::excluded();
     render::not_carried::apply_scan_package_defaults(&mut scan_snap);
     let scan = scan_containerfile(&scan_snap);
 

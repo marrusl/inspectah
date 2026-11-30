@@ -373,9 +373,10 @@ pub fn notice_text(notice: ProvisioningNotice) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
     use inspectah_core::types::machine_state::{CarriableMember, WithheldConfigEntry};
-    use inspectah_core::types::{Disposition, FindingKind};
 
     fn withheld(path: &str, member: MachineStateMember) -> WithheldConfigEntry {
         WithheldConfigEntry {
@@ -394,10 +395,12 @@ mod tests {
             config: Some(ConfigSection {
                 files: vec![ConfigFileEntry {
                     path: "/etc/iscsi/initiatorname.iscsi".into(),
-                    disposition: Disposition::from(FindingKind::MachineState {
-                        member: CarriableMember::IscsiInitiatorName,
-                        include: false,
-                    }),
+                    disposition: Disposition::decided(
+                        false,
+                        Some(DefaultReason::MachineState {
+                            member: CarriableMember::IscsiInitiatorName,
+                        }),
+                    ),
                     ..Default::default()
                 }],
                 withheld: vec![
@@ -530,10 +533,12 @@ mod tests {
         });
         snap.config.as_mut().unwrap().files.push(ConfigFileEntry {
             path: "/etc/nvme/hostnqn".into(),
-            disposition: Disposition::from(FindingKind::MachineState {
-                member: CarriableMember::NvmeHostId,
-                include: false,
-            }),
+            disposition: Disposition::decided(
+                false,
+                Some(DefaultReason::MachineState {
+                    member: CarriableMember::NvmeHostId,
+                }),
+            ),
             ..Default::default()
         });
         snap

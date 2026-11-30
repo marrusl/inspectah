@@ -1,6 +1,6 @@
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_refine::autosave::{load_session, session_file_path};
@@ -16,7 +16,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "appstream".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -24,7 +24,7 @@ fn test_snapshot() -> InspectionSnapshot {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "baseos".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -410,7 +410,7 @@ fn units_snapshot() -> InspectionSnapshot {
             unit: SHADOW_ONLY_UNIT.into(),
             path: format!("/etc/systemd/system/{SHADOW_ONLY_UNIT}"),
             content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             shadow_type: Some(ShadowType::FullShadow),
             ..Default::default()
         }],

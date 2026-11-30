@@ -7,7 +7,7 @@
 use comrak::nodes::{Node, NodeValue};
 use comrak::{Arena, parse_document};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::network::{
@@ -217,7 +217,7 @@ fn audit_host_paths_render_literally() {
             files: vec![ConfigFileEntry {
                 path: host(),
                 kind,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
         }),
@@ -288,7 +288,7 @@ fn audit_host_paths_render_literally() {
                             type_: "etc_t".into(),
                             level: None,
                         },
-                        disposition: FindingKind::excluded().into(),
+                        disposition: Disposition::excluded(),
                         aggregate: None,
                     }],
                     ..Default::default()

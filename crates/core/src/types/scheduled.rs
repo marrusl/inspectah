@@ -126,7 +126,7 @@ pub struct ScheduledTaskSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_scheduled_section_roundtrip() {
@@ -134,13 +134,13 @@ mod tests {
             cron_jobs: vec![CronJob {
                 path: "/etc/cron.d/backup".into(),
                 source: "file".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             generated_timer_units: vec![GeneratedTimerUnit {
                 name: "backup.timer".into(),
                 cron_expr: "0 2 * * *".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()

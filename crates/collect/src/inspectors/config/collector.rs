@@ -14,6 +14,7 @@
 use super::admit;
 use super::classify::classify_config_path;
 use super::{CaptureFailure, read_config_content};
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::machine_state::{
     RuleTarget, Screened, ScreenedExecutor, classify_path, normal_path,
 };
@@ -21,7 +22,7 @@ use inspectah_core::ownership_recorder::OwnershipRecorder;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::machine_state::{MachineStateMember, WithheldConfigEntry};
-use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -164,12 +165,10 @@ impl<'e> ConfigCollector<'e> {
             Ok(content) => (
                 content,
                 match carriable {
-                    Some(member) => FindingKind::MachineState {
-                        member,
-                        include: false,
+                    Some(member) => {
+                        Disposition::decided(false, Some(DefaultReason::MachineState { member }))
                     }
-                    .into(),
-                    None => FindingKind::default().into(),
+                    None => Disposition::default(),
                 },
             ),
             Err(CaptureFailure::Refused(member)) => {
@@ -183,8 +182,12 @@ impl<'e> ConfigCollector<'e> {
                 }
                 (
                     String::new(),
-                    FindingKind::advisory(AdvisoryType::ContentNotCaptured, failure.rationale())
-                        .into(),
+                    Disposition::Informational {
+                        advisory: Some(ReportAdvisory::new(
+                            AdvisoryType::ContentNotCaptured,
+                            failure.rationale(),
+                        )),
+                    },
                 )
             }
         };

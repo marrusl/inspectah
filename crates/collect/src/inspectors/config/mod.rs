@@ -1,5 +1,5 @@
 use inspectah_core::types::symlink_allowlist::{crosses_tree_boundary, is_allowlisted};
-use inspectah_core::types::{AdvisoryType, Disposition, FindingKind, ReportAdvisory};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 pub(crate) mod admit;
 mod audit_rules;
 pub mod classify;
@@ -274,11 +274,12 @@ impl Inspector for ConfigInspector {
                             Err(_) => {
                                 collector.admit_advisory(
                                     Candidate::new(&abs_path, ConfigFileKind::Unowned),
-                                    FindingKind::advisory(
-                                        AdvisoryType::CrossTreeSymlink,
-                                        "Broken cross-tree symlink",
-                                    )
-                                    .into(),
+                                    Disposition::Informational {
+                                        advisory: Some(ReportAdvisory::new(
+                                            AdvisoryType::CrossTreeSymlink,
+                                            "Broken cross-tree symlink",
+                                        )),
+                                    },
                                 );
                                 continue;
                             }
@@ -294,11 +295,12 @@ impl Inspector for ConfigInspector {
                                 {
                                     collector.admit_advisory(
                                         Candidate::new(&abs_path, ConfigFileKind::Unowned),
-                                        FindingKind::advisory(
-                                            AdvisoryType::CrossTreeSymlink,
-                                            rationale,
-                                        )
-                                        .into(),
+                                        Disposition::Informational {
+                                            advisory: Some(ReportAdvisory::new(
+                                                AdvisoryType::CrossTreeSymlink,
+                                                rationale,
+                                            )),
+                                        },
                                     );
                                     continue;
                                 }
@@ -311,11 +313,12 @@ impl Inspector for ConfigInspector {
                         Ok(_) => {}
                         Err(admit::Unreadable::LinkLeavesEtc(_)) => collector.admit_advisory(
                             candidate,
-                            FindingKind::advisory(
-                                AdvisoryType::CrossTreeSymlink,
-                                LINK_LEAVES_ETC_RATIONALE,
-                            )
-                            .into(),
+                            Disposition::Informational {
+                                advisory: Some(ReportAdvisory::new(
+                                    AdvisoryType::CrossTreeSymlink,
+                                    LINK_LEAVES_ETC_RATIONALE,
+                                )),
+                            },
                         ),
                         // The target is collected, or excluded, under its
                         // own path.
@@ -826,8 +829,12 @@ fn authselect_edit_advisories(
         }
         return;
     }
-    let advisory =
-        || FindingKind::advisory(AdvisoryType::Modernization, AUTHSELECT_EDITED_RATIONALE).into();
+    let advisory = || Disposition::Informational {
+        advisory: Some(ReportAdvisory::new(
+            AdvisoryType::Modernization,
+            AUTHSELECT_EDITED_RATIONALE,
+        )),
+    };
     for path in edited {
         if collector.is_withheld(&path) {
             continue;
@@ -1098,11 +1105,12 @@ fn with_modernization(existing: &Disposition, modernization: Disposition) -> Dis
                         rationale: advice, ..
                     }),
             },
-        ) => FindingKind::advisory(
-            AdvisoryType::ContentNotCaptured,
-            format!("{failure} Modernization: {advice}"),
-        )
-        .into(),
+        ) => Disposition::Informational {
+            advisory: Some(ReportAdvisory::new(
+                AdvisoryType::ContentNotCaptured,
+                format!("{failure} Modernization: {advice}"),
+            )),
+        },
         _ => modernization,
     }
 }
@@ -1364,6 +1372,7 @@ fn run_ostree_config(exec: &dyn Executor, collector: &mut ConfigCollector<'_>) {
 mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
+    use inspectah_core::defaults::reasons::DefaultReason;
     use inspectah_core::traits::executor::ExecResult;
     use inspectah_core::traits::progress::NullProgress;
     use inspectah_core::types::config::ConfigCategory;
@@ -1708,12 +1717,18 @@ mod tests {
     /// disposition.
     #[test]
     fn modernization_does_not_replace_the_class() {
-        let class: Disposition = FindingKind::MachineState {
-            member: inspectah_core::types::machine_state::CarriableMember::Hostname,
-            include: false,
-        }
-        .into();
-        let advice = FindingKind::advisory(AdvisoryType::Modernization, "use x instead").into();
+        let class: Disposition = Disposition::decided(
+            false,
+            Some(DefaultReason::MachineState {
+                member: inspectah_core::types::machine_state::CarriableMember::Hostname,
+            }),
+        );
+        let advice = Disposition::Informational {
+            advisory: Some(ReportAdvisory::new(
+                AdvisoryType::Modernization,
+                "use x instead",
+            )),
+        };
         assert_eq!(with_modernization(&class, advice), class);
     }
 

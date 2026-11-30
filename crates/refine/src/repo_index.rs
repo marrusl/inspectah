@@ -310,7 +310,7 @@ impl RepoIndex {
 mod tests {
     use super::*;
     use crate::types::RepoTier;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
 
     #[test]
     fn test_is_distro_repo() {
@@ -361,13 +361,13 @@ mod tests {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "@commandline".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/centos.repo".into(),
                 content: "[baseos]\nname=CentOS BaseOS\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -397,13 +397,13 @@ mod tests {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "AppStream".into(), // Mixed case from dnf repoquery
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             repo_files: vec![RepoFile {
                 path: "/etc/yum.repos.d/centos.repo".into(),
                 content: content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -440,7 +440,7 @@ mod tests {
         let file = |path: &str, content: &str| RepoFile {
             path: format!("/etc/yum.repos.d/{path}"),
             content: content.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         };
         let mut redacted = file(

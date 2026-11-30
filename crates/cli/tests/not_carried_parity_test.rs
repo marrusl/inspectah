@@ -75,7 +75,7 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::units::UnitState;
-use inspectah_core::types::{AdvisoryType, Disposition, FindingKind, ReportAdvisory};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::collect::collect;
 use inspectah_pipeline::export_warning::{ExportWarning, ExportWarningKind};
 use inspectah_pipeline::redaction::{RedactOptions, redact};
@@ -942,7 +942,7 @@ fn the_notice_leads_a_failure_from_the_same_export() {
             .find(|p| p.name == REPOLESS_PACKAGE)
             .expect("the repo-less package");
         agent.uploaded = true;
-        agent.disposition = FindingKind::included().into();
+        agent.disposition = Disposition::included();
 
         let dir = tempfile::tempdir().expect("tempdir");
         let warnings = render_refine_export(
@@ -1396,7 +1396,7 @@ fn the_scan_prints_no_notice_when_it_carries_every_unit_owner() {
         .packages_added
     {
         if UNIT_OWNERS.contains(&(pkg.name.as_str(), pkg.arch.as_str())) {
-            pkg.disposition = FindingKind::excluded().into();
+            pkg.disposition = Disposition::excluded();
         }
     }
     assert_eq!(

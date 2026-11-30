@@ -491,7 +491,7 @@ fn is_empty_snapshot(snap: &InspectionSnapshot) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::FindingKind;
+    use crate::types::Disposition;
 
     #[test]
     fn test_host_identity_and_display() {
@@ -648,7 +648,7 @@ mod tests {
         crate::types::rpm::PackageEntry {
             name: name.into(),
             arch: arch.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }

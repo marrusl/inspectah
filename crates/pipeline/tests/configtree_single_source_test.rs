@@ -21,7 +21,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::units::{SystemdDropIn, UnitSection};
-use inspectah_core::types::{AdvisoryType, Disposition, FindingKind};
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::render::configtree::{
     Destination, PathError, StagedFileKind, WithheldWhy, staged_writes, write_config_tree,
 };
@@ -73,7 +73,7 @@ fn snapshot_with(disposition: Disposition, content: &str) -> InspectionSnapshot 
 
 #[test]
 fn a_config_exclusion_is_not_overridden_by_a_kernel_list() {
-    let snap = snapshot_with(FindingKind::excluded().into(), SNIPPET_CONTENT);
+    let snap = snapshot_with(Disposition::excluded(), SNIPPET_CONTENT);
     let dir = TempDir::new().unwrap();
     let roots = write_config_tree(&snap, dir.path()).unwrap();
 
@@ -96,12 +96,13 @@ fn a_config_exclusion_is_not_overridden_by_a_kernel_list() {
 #[test]
 fn an_advisory_config_entry_is_not_written() {
     let snap = snapshot_with(
-        FindingKind::advisory(
-            AdvisoryType::CrossTreeSymlink,
-            "Symlink crosses /etc → /var: config is stateful via /var persistence, \
+        Disposition::Informational {
+            advisory: Some(ReportAdvisory::new(
+                AdvisoryType::CrossTreeSymlink,
+                "Symlink crosses /etc → /var: config is stateful via /var persistence, \
              not subject to /etc 3-way merge",
-        )
-        .into(),
+            )),
+        },
         "",
     );
     let dir = TempDir::new().unwrap();
@@ -117,7 +118,7 @@ fn an_advisory_config_entry_is_not_written() {
 
 #[test]
 fn an_included_config_entry_is_written() {
-    let snap = snapshot_with(FindingKind::included().into(), SNIPPET_CONTENT);
+    let snap = snapshot_with(Disposition::included(), SNIPPET_CONTENT);
     let dir = TempDir::new().unwrap();
     let roots = write_config_tree(&snap, dir.path()).unwrap();
 
@@ -149,7 +150,7 @@ fn config_entry(path: &str, content: &str) -> ConfigFileEntry {
         path: path.to_string(),
         category: ConfigCategory::Other,
         content: content.to_string(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -160,7 +161,7 @@ fn drop_in(unit: &str, path: &str, content: &str) -> SystemdDropIn {
         unit: unit.to_string(),
         path: path.to_string(),
         content: content.to_string(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -591,7 +592,7 @@ fn with_flatpak(mut snap: InspectionSnapshot) -> InspectionSnapshot {
             remote: "flathub".into(),
             remote_url: "https://dl.flathub.org/repo/".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -690,7 +691,7 @@ fn with_generated(mut snap: InspectionSnapshot, units: &[(&str, &str)]) -> Inspe
                 timer_content: (*timer).into(),
                 service_content: (*service).into(),
                 cron_expr: "0 1 * * *".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             })
             .collect(),
@@ -749,7 +750,7 @@ fn a_generated_timer_never_replaces_the_hosts_own_timer() {
     let generated = &[(GENERATED_TIMER, GENERATED_SERVICE)];
     let excluded = |path: &str, content: &str| {
         let mut entry = config_entry(path, content);
-        entry.disposition = FindingKind::excluded().into();
+        entry.disposition = Disposition::excluded();
         entry
     };
     for (label, snap, timer_root, timer, service, copy) in [
@@ -963,7 +964,7 @@ fn a_file_two_sections_record_with_one_content_is_written_once() {
                 let file = RepoFile {
                     path: path.into(),
                     content: content.into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 };
                 let mut rpm = RpmSection::default();
@@ -980,7 +981,7 @@ fn a_file_two_sections_record_with_one_content_is_written_once() {
                         path: path.into(),
                         name: "public".into(),
                         content: content.into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     }],
                     ..Default::default()
@@ -1091,7 +1092,7 @@ fn a_file_two_sections_record_with_one_content_is_written_once() {
         // With the config entry excluded, the inventory copy is written.
         let mut snap = offer(kind, path, body, "changed by hand\n");
         for f in &mut snap.config.as_mut().unwrap().files {
-            f.disposition = FindingKind::excluded().into();
+            f.disposition = Disposition::excluded();
         }
         let staged = staged_writes(&snap);
         assert!(staged.withheld.is_empty(), "{kind:?}");
@@ -1156,12 +1157,12 @@ fn a_local_timers_file_is_written_from_its_own_row_only() {
     let excluded = |mut snap: InspectionSnapshot| {
         if let Some(config) = snap.config.as_mut() {
             for f in &mut config.files {
-                f.disposition = FindingKind::excluded().into();
+                f.disposition = Disposition::excluded();
             }
         }
         if let Some(units) = snap.units.as_mut() {
             for d in &mut units.drop_ins {
-                d.disposition = FindingKind::excluded().into();
+                d.disposition = Disposition::excluded();
             }
         }
         snap
@@ -1453,7 +1454,7 @@ fn key_and_zone_counts_follow_what_the_export_stages() {
                 .map(|path| RepoFile {
                     path: (*path).into(),
                     content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\n".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 })
                 .collect(),
@@ -1466,7 +1467,7 @@ fn key_and_zone_counts_follow_what_the_export_stages() {
                     path: (*path).into(),
                     name: "zone".into(),
                     content: "<zone/>\n".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 })
                 .collect(),

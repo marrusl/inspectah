@@ -634,7 +634,7 @@ mod tests {
 
     use super::*;
     use inspectah_core::snapshot::InspectionSnapshot;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::rpm::{RpmSection, VersionChangeDirection};
     use inspectah_core::types::units::{
         PresetDefault, UnitInventoryEntry, UnitSection, UnitState, UnitStateChange,
@@ -746,7 +746,7 @@ mod tests {
                     PackageEntry {
                         name: "grub2-tools".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "anaconda".into(),
                         ..Default::default()
                     },
@@ -754,7 +754,7 @@ mod tests {
                     PackageEntry {
                         name: "cronie".into(),
                         arch: "x86_64".into(),
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         source_repo: "anaconda".into(),
                         ..Default::default()
                     },
@@ -818,14 +818,14 @@ mod tests {
                 packages_added: vec![PackageEntry {
                     name: "some-pkg".into(),
                     arch: "x86_64".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     source_repo: "EPEL_10_Everything_x86_64".into(),
                     ..Default::default()
                 }],
                 repo_files: vec![RepoFile {
                     path: "/etc/yum.repos.d/epel.repo".into(),
                     content: "[EPEL_10_Everything_x86_64]\nname=EPEL\nbaseurl=http://example.invalid/epel10\n".into(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()

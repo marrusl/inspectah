@@ -218,7 +218,7 @@ fn schema_33_refused() {
     );
 }
 
-/// A schema-34 snapshot: its dispositions use the `FindingKind` names
+/// A schema-34 snapshot: its dispositions use the schema-34 kind names
 /// (`actionable`, `machine_state`), a locked package says so beside its
 /// disposition with no reason, and `kernel_boot` holds `grub_defaults`. The
 /// other production loaders' refusal tests read the same fixture file

@@ -3,7 +3,7 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
 use inspectah_core::traits::progress::ProgressSink;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::kernelboot::{KernelBootSection, KernelModule};
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
@@ -129,7 +129,7 @@ impl Inspector for KernelbootInspector {
             cmdline,
             sysctl,
             loaded_modules,
-            tuned_disposition: FindingKind::from_bool(!tuned_active.is_empty()).into(),
+            tuned_disposition: Disposition::from_bool(!tuned_active.is_empty()),
             tuned_active,
             locale,
             timezone,
@@ -195,7 +195,7 @@ fn parse_lsmod(stdout: &str) -> Vec<KernelModule> {
                 name: parts[0].to_string(),
                 size: parts[1].to_string(),
                 used_by,
-                disposition: FindingKind::inventory().into(),
+                disposition: Disposition::informational(),
                 aggregate: None,
             });
         }

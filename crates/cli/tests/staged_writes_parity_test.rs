@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::unit_hosts;
 use crate::unit_hosts::{export_session, render_export, session};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
 use inspectah_core::types::scheduled::{GeneratedTimerUnit, ScheduledTaskSection};
@@ -30,7 +30,7 @@ fn entry(path: &str, content: &str) -> ConfigFileEntry {
         path: path.to_string(),
         category: ConfigCategory::Other,
         content: content.to_string(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -51,7 +51,7 @@ fn snapshot() -> InspectionSnapshot {
             unit: "sshd.service".into(),
             path: DROP_IN.into(),
             content: "[Service]\nNice=5\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -62,7 +62,7 @@ fn snapshot() -> InspectionSnapshot {
             timer_content: "[Timer]\nOnCalendar=*-*-* 01:00:00\n".into(),
             service_content: "[Service]\nExecStart=/bin/true\n".into(),
             cron_expr: "0 1 * * *".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -73,7 +73,7 @@ fn snapshot() -> InspectionSnapshot {
             remote: "flathub".into(),
             remote_url: "https://dl.flathub.org/repo/".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -187,7 +187,7 @@ fn with_flatpak(snap: &mut InspectionSnapshot) {
             remote: "flathub".into(),
             remote_url: "https://dl.flathub.org/repo/".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -208,7 +208,7 @@ fn with_cron(snap: &mut InspectionSnapshot, cron_expr: &str) {
             timer_content: timer.into(),
             service_content: "[Service]\nExecStart=/bin/true\n".into(),
             cron_expr: cron_expr.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()

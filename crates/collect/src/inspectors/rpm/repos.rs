@@ -2,7 +2,7 @@ use super::dnf_vars::{DnfVars, ExpandError};
 use inspectah_core::machine_state;
 use inspectah_core::redaction::scrub_reference_userinfo;
 use inspectah_core::traits::executor::Executor;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::parse_repo_sections;
 use inspectah_core::types::rpm::{FileOwnershipEntry, KeyRejection, RepoFile, RpmVaEntry};
 use std::collections::{BTreeSet, HashSet};
@@ -107,7 +107,7 @@ pub fn collect_repo_files(exec: &dyn Executor, left_out: &mut Vec<String>) -> Ve
             path: path_str,
             content,
             is_default_repo: is_default,
-            disposition: FindingKind::from_bool(!is_default).into(),
+            disposition: Disposition::from_bool(!is_default),
             aggregate: None,
             gpgkey_references: Default::default(),
             shipped_by_base: None,
@@ -287,7 +287,7 @@ pub fn extract_gpg_keys(repo_content: &str, exec: &dyn Executor, vars: &DnfVars)
                     path: key_path.to_string(),
                     content,
                     is_default_repo: false,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     aggregate: None,
                     gpgkey_references,
                     shipped_by_base: None,
@@ -314,7 +314,7 @@ pub fn extract_gpg_keys(repo_content: &str, exec: &dyn Executor, vars: &DnfVars)
             path: key_path.to_string(),
             content: rejection.placeholder(key_path),
             is_default_repo: false,
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             aggregate: None,
             gpgkey_references,
             shipped_by_base: None,
@@ -363,7 +363,7 @@ pub fn leave_out_keys_the_base_ships(
         if let Some(package) = verified_base_owner(&key.path, file_ownership, rpm_va, base_packages)
         {
             key.shipped_by_base = Some(package.to_string());
-            key.disposition = FindingKind::excluded().into();
+            key.disposition = Disposition::excluded();
         }
     }
 }

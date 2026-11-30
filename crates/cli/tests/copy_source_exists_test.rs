@@ -931,7 +931,7 @@ fn refused_paths_keep_their_exact_mode_on_both_export_paths() {
 /// copied (the fixture test above asserts `COPY flatpak/`).
 #[test]
 fn a_withheld_flatpak_service_is_no_copy_source_on_either_path() {
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry};
 
     let cache = tempfile::tempdir().expect("tempdir");
@@ -945,7 +945,7 @@ fn a_withheld_flatpak_service_is_no_copy_source_on_either_path() {
             path: "/etc/systemd/system/flatpak-provision.service/extra.conf".into(),
             category: ConfigCategory::Other,
             content: "[Service]\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
 

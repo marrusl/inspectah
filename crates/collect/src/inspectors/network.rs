@@ -3,7 +3,7 @@ use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
 };
 use inspectah_core::traits::progress::ProgressSink;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::network::{
     FirewallDirectRule, FirewallZone, NMConnection, NetworkSection, ProxyEntry, StaticRouteFile,
@@ -197,7 +197,7 @@ fn collect_nm_connections(
                 name: stem,
                 method,
                 conn_type,
-                disposition: FindingKind::inventory().into(),
+                disposition: Disposition::informational(),
                 ..Default::default()
             });
         }
@@ -398,7 +398,7 @@ fn collect_firewall_zones(
                     services: result.services,
                     ports: result.ports,
                     rich_rules: result.rich_rules,
-                    disposition: FindingKind::inventory().into(),
+                    disposition: Disposition::informational(),
                     ..Default::default()
                 });
             }
@@ -434,7 +434,7 @@ fn parse_passthrough_tag(tag_text: &str, content: &str) -> Option<FirewallDirect
         chain,
         priority: "0".to_string(),
         args,
-        disposition: FindingKind::inventory().into(),
+        disposition: Disposition::informational(),
     })
 }
 

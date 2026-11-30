@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use inspectah_core::repo_ownership::{OwnedKind, repo_ownership};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{
     self as repo, RepoId, RepoSectionDef, SectionId, parse_repo_sections, section_spelling,
@@ -372,7 +372,7 @@ fn toggle_restores(
         for entry in list.iter_mut() {
             let at_owned = Destination::new(&entry.path).is_ok_and(|d| owned.contains(&d));
             if at_owned && ownership.carriable(kind, entry) {
-                entry.disposition = FindingKind::included().into();
+                entry.disposition = Disposition::included();
             }
         }
     }
@@ -495,7 +495,7 @@ pub fn demote_lost_routes(snap: &mut InspectionSnapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::rpm::RepoFile;
 
     /// A section's key counts as present when the export copies it or the
@@ -504,14 +504,14 @@ mod tests {
     fn a_key_the_base_image_ships_is_present_in_the_image() {
         const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release";
         let cases = [
-            ("copied", FindingKind::included().into(), None, true),
+            ("copied", Disposition::included(), None, true),
             (
                 "left to the base image",
-                FindingKind::excluded().into(),
+                Disposition::excluded(),
                 Some("redhat-release"),
                 true,
             ),
-            ("excluded", FindingKind::excluded().into(), None, false),
+            ("excluded", Disposition::excluded(), None, false),
         ];
         for (name, disposition, shipped_by_base, present) in cases {
             let snap = InspectionSnapshot {
@@ -553,12 +553,12 @@ mod tests {
                      gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-gone\n\
                      [epel]\ngpgkey=file://{CARRIED}\n"
                 ),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             gpg_keys: vec![RepoFile {
                 path: CARRIED.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             ..Default::default()
@@ -566,7 +566,7 @@ mod tests {
         let pkg = PackageEntry {
             name: "epel-release".into(),
             repo_enabling_from: vec![RepoId::new("epel")],
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         };
         let snap = InspectionSnapshot {
@@ -584,7 +584,7 @@ mod tests {
         RepoFile {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }

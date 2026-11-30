@@ -4,7 +4,7 @@
 //! engine detects and (where high-confidence) redacts them inline.
 
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::FindingKind as SnapshotFindingKind;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileEntry, ConfigSection};
 use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::redaction::{FindingKind, RedactionState};
@@ -24,7 +24,7 @@ fn test_dropin_env_secret_redacted() {
             unit: "myapp.service".into(),
             path: "/etc/systemd/system/myapp.service.d/override.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=secret123\n".into(),
-            disposition: SnapshotFindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -297,7 +297,7 @@ fn test_secrets_review_reports_all_findings() {
             unit: "db.service".into(),
             path: "/etc/systemd/system/db.service.d/env.conf".into(),
             content: "[Service]\nEnvironment=DB_PASSWORD=pass1\n".into(),
-            disposition: SnapshotFindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -371,7 +371,7 @@ fn test_clean_surfaces_no_false_positives() {
             unit: "httpd.service".into(),
             path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
             content: "[Service]\nLimitNOFILE=65535\n".into(),
-            disposition: SnapshotFindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -451,7 +451,7 @@ fn test_mount_unit_source_scrubbed_in_its_config_entry_only() {
             content: format!(
                 "[Mount]\nWhat=https://files.example/volume?token={TOKEN}\nWhere=/srv/data\n"
             ),
-            disposition: SnapshotFindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     });

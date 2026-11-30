@@ -8,7 +8,6 @@
 //! The snapshot's `units` section, [`UnitSection`], and its state changes
 //! and drop-ins live here too.
 
-use super::FindingKind;
 use super::aggregate::{AggregatePrevalence, VariantSelection};
 use super::finding::Disposition;
 use super::finding::ShadowType;
@@ -1310,7 +1309,7 @@ impl UnitStateChange {
             required_config: Vec::new(),
             data_paths: Vec::new(),
             needs_unknown: None,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             aggregate: None,
             attention_reason: None,
         })

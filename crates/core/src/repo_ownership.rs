@@ -19,11 +19,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::snapshot::InspectionSnapshot;
+use crate::types::Disposition;
 use crate::types::config::{ConfigShadow, shadow_matching_config_entries};
 use crate::types::destination::Destination;
 use crate::types::repo::{SectionId, parse_repo_sections};
 use crate::types::rpm::{KeyRejection, RepoFile, RpmSection};
-use crate::types::{Disposition, FindingKind};
 
 /// Which inventory an owned entry is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -203,7 +203,7 @@ pub fn settle_repo_ownership(snapshot: &mut InspectionSnapshot) {
                 continue;
             }
             if entry.disposition.is_included() {
-                entry.disposition = FindingKind::excluded().into();
+                entry.disposition = Disposition::excluded();
             }
         }
     }
@@ -398,7 +398,7 @@ mod tests {
         RepoFile {
             path: path.into(),
             content: content.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -406,7 +406,7 @@ mod tests {
     fn config(path: &str) -> ConfigFileEntry {
         ConfigFileEntry {
             path: path.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -485,7 +485,7 @@ mod tests {
         let mut unshadowed = snap.clone();
         let row = &mut unshadowed.config.as_mut().unwrap().files[1];
         row.shadowed_by = None;
-        row.disposition = FindingKind::included().into();
+        row.disposition = Disposition::included();
         assert_eq!(
             check_repo_ownership(&unshadowed),
             Err(RepoOwnershipViolation::UnshadowedConfig {
@@ -496,7 +496,7 @@ mod tests {
         let mut stray = snap.clone();
         let row = &mut stray.config.as_mut().unwrap().files[2];
         row.shadowed_by = Some(ConfigShadow::Repositories);
-        row.disposition = FindingKind::inventory().into();
+        row.disposition = Disposition::informational();
         assert_eq!(
             check_repo_ownership(&stray),
             Err(RepoOwnershipViolation::ShadowWithoutOwner {
@@ -505,7 +505,7 @@ mod tests {
         );
 
         let mut included = snap.clone();
-        included.rpm.as_mut().unwrap().gpg_keys[1].disposition = FindingKind::included().into();
+        included.rpm.as_mut().unwrap().gpg_keys[1].disposition = Disposition::included();
         assert_eq!(
             check_repo_ownership(&included),
             Err(RepoOwnershipViolation::UncarriableIncluded {
@@ -587,7 +587,7 @@ mod tests {
         let entry = &mut snap.rpm.as_mut().unwrap().gpg_keys[0];
         entry.rejected = Some(KeyRejection::PrivateKeyMaterial);
         entry.content = placeholder.clone();
-        entry.disposition = FindingKind::excluded().into();
+        entry.disposition = Disposition::excluded();
         let files = &mut snap.config.as_mut().unwrap().files;
         files[1].content = PRIVATE.into();
         files[1].diff_against_rpm = Some(format!("+{PRIVATE}"));

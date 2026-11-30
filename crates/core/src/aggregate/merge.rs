@@ -1,4 +1,4 @@
-use crate::types::{Disposition, FindingKind};
+use crate::types::Disposition;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1735,7 +1735,7 @@ pub fn merge_rpm_sections(
         for pkg in &mut packages_added {
             let id = format!("{}.{}", pkg.name, pkg.arch);
             if leaf_intersection.contains(id.as_str()) {
-                pkg.disposition = FindingKind::included().into();
+                pkg.disposition = Disposition::included();
             }
         }
     }
@@ -2698,7 +2698,7 @@ pub fn merge_kernelboot_sections(
         // no host to explain.
         sysctl: None,
         loaded_modules,
-        tuned_disposition: FindingKind::from_bool(tuned_include).into(),
+        tuned_disposition: Disposition::from_bool(tuned_include),
         tuned_active,
         locale,
         timezone,
@@ -3043,6 +3043,7 @@ mod tests {
         assert!(merged.is_empty());
     }
     use super::*;
+    use crate::types::ReportAdvisory;
 
     #[test]
     fn test_package_merge_tracks_repo_conflict() {
@@ -3053,7 +3054,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "epel".into(),
                 ..Default::default()
             }],
@@ -3064,7 +3065,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             }],
@@ -3075,7 +3076,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "epel".into(),
                 ..Default::default()
             }],
@@ -3125,7 +3126,7 @@ mod tests {
                 name: "epel-release".into(),
                 arch: "noarch".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "@commandline".into(),
                 repo_enabling_from: vec![RepoId::new(serving)],
                 repoless_annotation: String::new(),
@@ -3285,7 +3286,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3296,7 +3297,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3328,7 +3329,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "epel".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3339,7 +3340,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "appstream".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3385,7 +3386,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "anaconda".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3396,7 +3397,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3407,7 +3408,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3442,7 +3443,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "baseos".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3453,7 +3454,7 @@ mod tests {
                     arch: "x86_64".into(),
                     source_repo: "epel".into(),
                     state: PackageState::Added,
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -3491,7 +3492,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/chrony.conf".into(),
                 content: "server ntp1.example.com".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             withheld: Vec::new(),
@@ -3500,7 +3501,7 @@ mod tests {
             files: vec![ConfigFileEntry {
                 path: "/etc/chrony.conf".into(),
                 content: "server ntp2.example.com".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             withheld: Vec::new(),
@@ -3563,16 +3564,17 @@ mod tests {
             Observed::Captured(content) => ConfigFileEntry {
                 path: UNCAPTURED_PATH.into(),
                 content: content.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             Observed::NotCaptured => ConfigFileEntry {
                 path: UNCAPTURED_PATH.into(),
-                disposition: FindingKind::advisory(
-                    AdvisoryType::ContentNotCaptured,
-                    UNCAPTURED_RATIONALE,
-                )
-                .into(),
+                disposition: Disposition::Informational {
+                    advisory: Some(ReportAdvisory::new(
+                        AdvisoryType::ContentNotCaptured,
+                        UNCAPTURED_RATIONALE,
+                    )),
+                },
                 ..Default::default()
             },
         }
@@ -3710,7 +3712,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 version: "1.0".into(),
                 ..Default::default()
@@ -3723,7 +3725,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "epel".into(),
                 version: "1.1".into(),
                 ..Default::default()
@@ -3736,7 +3738,7 @@ mod tests {
                 name: "nginx".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "epel".into(),
                 version: "1.2".into(),
                 ..Default::default()
@@ -4194,7 +4196,7 @@ mod tests {
                         name: name.into(),
                         arch: arch.into(),
                         state: PackageState::Added,
-                        disposition: FindingKind::included().into(),
+                        disposition: Disposition::included(),
                         ..Default::default()
                     })
                     .collect(),
@@ -4311,7 +4313,7 @@ mod tests {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
                 method: "venv".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             env_files: vec![],
@@ -4321,7 +4323,7 @@ mod tests {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
                 method: "venv".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             env_files: vec![],
@@ -4355,7 +4357,7 @@ mod tests {
                 name: "myapp-venv".to_string(),
                 path: "/opt/myapp/venv".to_string(),
                 method: "venv".to_string(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             env_files: vec![],
@@ -4396,7 +4398,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 content_hash: "aaa111".to_string(),
                 ..Default::default()
             }],
@@ -4409,7 +4411,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 content_hash: "aaa111".to_string(),
                 ..Default::default()
             }],
@@ -4448,7 +4450,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 content_hash: "aaa111".to_string(),
                 ..Default::default()
             }],
@@ -4461,7 +4463,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".to_string(),
                 size: 52_000_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 content_hash: "bbb222".to_string(),
                 ..Default::default()
             }],
@@ -4504,7 +4506,7 @@ mod tests {
             Some(UnmanagedFileSection {
                 items: vec![UnmanagedFile {
                     path: "/opt/app/service.conf".to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     content_hash: hash.to_string(),
                     ..Default::default()
                 }],
@@ -4551,7 +4553,7 @@ mod tests {
             Some(UnmanagedFileSection {
                 items: vec![UnmanagedFile {
                     path: PATH.to_string(),
-                    disposition: FindingKind::included().into(),
+                    disposition: Disposition::included(),
                     ..item
                 }],
                 total_count: 1,
@@ -4641,7 +4643,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/app/server".to_string(),
                 size: 10_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             usr_entries: Vec::new(),
@@ -4653,7 +4655,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/app/server".to_string(),
                 size: 10_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             usr_entries: Vec::new(),
@@ -4689,7 +4691,7 @@ mod tests {
             items: vec![UnmanagedFile {
                 path: "/opt/app/server".to_string(),
                 size: 10_000,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             }],
             usr_entries: Vec::new(),

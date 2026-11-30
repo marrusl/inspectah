@@ -27,7 +27,7 @@ use inspectah_core::types::units::{
 };
 use inspectah_core::types::users::UserGroupSection;
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
-use inspectah_core::types::{Disposition, FindingKind};
+use inspectah_core::types::{Disposition, ReportAdvisory};
 use inspectah_refine::session::RefineSession;
 use inspectah_web::adapter::build_web_sections;
 use inspectah_web::handlers::AppState;
@@ -41,7 +41,7 @@ fn test_state() -> Arc<AppState> {
             name: "httpd".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -51,7 +51,7 @@ fn test_state() -> Arc<AppState> {
         files: vec![ConfigFileEntry {
             path: "/etc/httpd/conf/httpd.conf".into(),
             kind: ConfigFileKind::RpmOwnedModified,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     });
@@ -259,7 +259,7 @@ fn non_leaf_reinclude_state() -> Arc<AppState> {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -267,7 +267,7 @@ fn non_leaf_reinclude_state() -> Arc<AppState> {
                 name: "apr".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 // Without a repo source the renderer emits a TODO comment
                 // instead of an install, and the assertion below could not
                 // tell the two apart.
@@ -352,7 +352,7 @@ fn container_group_state() -> Arc<AppState> {
         arch: "x86_64".into(),
         state: PackageState::Added,
         source_repo: "appstream".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     let mut snap = InspectionSnapshot::new();
@@ -663,7 +663,7 @@ fn units_view_state() -> Arc<AppState> {
                 unit: "kdump.service".into(),
                 path: "/etc/systemd/system/kdump.service.d/override.conf".into(),
                 content: "[Service]\nTimeoutSec=600\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: Some(inspectah_core::types::ShadowType::DropIn),
                 ..Default::default()
             },
@@ -671,7 +671,7 @@ fn units_view_state() -> Arc<AppState> {
                 unit: "sshd.service".into(),
                 path: FULL_SHADOW_PATH.into(),
                 content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 shadow_type: Some(inspectah_core::types::ShadowType::FullShadow),
                 shadow_rationale: Some("Full unit override replaces vendor sshd.service".into()),
                 ..Default::default()
@@ -689,7 +689,7 @@ fn units_view_state() -> Arc<AppState> {
         files: vec![ConfigFileEntry {
             path: FULL_SHADOW_PATH.into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::inventory().into(),
+            disposition: Disposition::informational(),
             shadowed_by: Some(inspectah_core::types::config::ConfigShadow::Units),
             ..Default::default()
         }],
@@ -821,7 +821,7 @@ fn generated_backup() -> inspectah_core::types::scheduled::GeneratedTimerUnit {
         timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00\n[Install]\nWantedBy=timers.target\n"
             .into(),
         service_content: "[Service]\nType=oneshot\nExecStart=/usr/local/bin/backup.sh\n".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -925,12 +925,12 @@ fn scheduled_bulk_state() -> Arc<AppState> {
         cron_jobs: vec![
             CronJob {
                 path: TIMER_CRON_PATH.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             CronJob {
                 path: QUIET_CRON_PATH.into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -938,7 +938,7 @@ fn scheduled_bulk_state() -> Arc<AppState> {
         at_jobs: vec![inspectah_core::types::scheduled::AtJob {
             file: "var/spool/at/a0000101b2c3d4".into(),
             command: "/usr/local/bin/one-off".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1107,7 +1107,7 @@ fn generated_collision_state(collected: bool) -> Arc<AppState> {
             cron_expr: "0 2 * * *".into(),
             timer_content: "[Timer]\nOnCalendar=daily\n".into(),
             service_content: "[Service]\nExecStart=/usr/bin/backup\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1117,7 +1117,7 @@ fn generated_collision_state(collected: bool) -> Arc<AppState> {
             app_id: "org.gimp.GIMP".into(),
             origin: "flathub".into(),
             branch: "stable".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -1232,7 +1232,7 @@ fn scheduled_identity_state() -> Arc<AppState> {
         cron_expr: "0 2 * * *".into(),
         source_path: "etc/cron.d/backup".into(),
         command: command.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     let mut snap = InspectionSnapshot::new();
@@ -1473,10 +1473,10 @@ async fn an_unmanaged_file_at_a_unit_path_is_withheld_on_its_row() {
     snap.unmanaged_files = Some(UnmanagedFileSection {
         withheld: Vec::new(),
         items: vec![
-            file(UNIT_PATH, FindingKind::included().into()),
-            file(DOTTED_UNIT_PATH, FindingKind::included().into()),
-            file(EXCLUDED_UNIT_PATH, FindingKind::excluded().into()),
-            file(OPT_PATH, FindingKind::included().into()),
+            file(UNIT_PATH, Disposition::included()),
+            file(DOTTED_UNIT_PATH, Disposition::included()),
+            file(EXCLUDED_UNIT_PATH, Disposition::excluded()),
+            file(OPT_PATH, Disposition::included()),
         ],
         usr_entries: Vec::new(),
         total_size: 40,
@@ -1535,7 +1535,7 @@ fn two_source_generated_state(first: &str, second: &str) -> Arc<AppState> {
         timer_content: "[Timer]\nOnCalendar=*-*-* 02:00:00\n[Install]\nWantedBy=timers.target\n"
             .into(),
         service_content: "[Service]\nType=oneshot\nExecStart=/usr/local/bin/job.sh\n".into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     let cron = |path: &str| CronJob {
@@ -1609,11 +1609,12 @@ fn advisory_state() -> Arc<AppState> {
         files: vec![ConfigFileEntry {
             path: ADVISORY_CONFIG_PATH.into(),
             kind: ConfigFileKind::Unowned,
-            disposition: FindingKind::advisory(
-                inspectah_core::types::AdvisoryType::Modernization,
-                "sysvinit script — port to a systemd unit",
-            )
-            .into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    inspectah_core::types::AdvisoryType::Modernization,
+                    "sysvinit script — port to a systemd unit",
+                )),
+            },
             ..Default::default()
         }],
     });
@@ -1712,7 +1713,7 @@ async fn api_op_accepts_ungroup_directive() {
             name: "podman".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         installed_groups: Some(vec![InstalledGroup {
@@ -1755,7 +1756,7 @@ async fn set_include_group_already_excluded_returns_422_and_records_nothing() {
             name: "podman".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         }],
         installed_groups: Some(vec![InstalledGroup {
@@ -2057,7 +2058,7 @@ fn rich_snapshot() -> InspectionSnapshot {
                 Some(inspectah_core::types::units::PresetDefault::Disable),
             )
             .unwrap();
-            change.disposition = FindingKind::excluded().into();
+            change.disposition = Disposition::excluded();
             change
         }],
         drop_ins: vec![
@@ -2207,7 +2208,7 @@ fn rich_snapshot() -> InspectionSnapshot {
             kind: ConfigFileKind::Unowned,
             category: ConfigCategory::KernelModule,
             content: "br_netfilter".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
     });
@@ -2260,7 +2261,7 @@ fn rich_snapshot() -> InspectionSnapshot {
                 type_: "httpd_sys_content_t".into(),
                 level: Some("s0".into()),
             },
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             aggregate: None,
         }],
         ..Default::default()
@@ -2483,7 +2484,7 @@ async fn view_response_repo_groups_include_tier() {
                 name: "httpd".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "appstream".into(),
                 ..Default::default()
             },
@@ -2491,7 +2492,7 @@ async fn view_response_repo_groups_include_tier() {
                 name: "epel-release".into(),
                 arch: "noarch".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 source_repo: "epel".into(),
                 ..Default::default()
             },
@@ -2550,7 +2551,7 @@ fn vendor_repo_state() -> Arc<AppState> {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "vendor".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -2558,14 +2559,14 @@ fn vendor_repo_state() -> Arc<AppState> {
                 arch: "x86_64".into(),
                 state: PackageState::Added,
                 source_repo: "vendor".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
         repo_files: vec![inspectah_core::types::rpm::RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -2713,7 +2714,7 @@ async fn set_include_repo_with_no_effective_member_returns_422_in_both_direction
         repo_files: vec![inspectah_core::types::rpm::RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -2765,14 +2766,14 @@ async fn set_include_repo_on_incomplete_provenance_with_effective_member_returns
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "vendor".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         // No baseurl/metalink/mirrorlist -> Incomplete, not Verified.
         repo_files: vec![inspectah_core::types::rpm::RepoFile {
             path: "/etc/yum.repos.d/vendor.repo".into(),
             content: "[vendor]\nname=Vendor\n".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -3174,7 +3175,7 @@ fn service_subsection_state() -> Arc<AppState> {
             name: "custom-app".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             source_repo: "appstream".into(),
             ..Default::default()
         }],
@@ -3393,7 +3394,7 @@ fn locked_package_state() -> Arc<AppState> {
             arch: "aarch64".into(),
             state: PackageState::Added,
             source_repo: "anaconda".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         ..Default::default()
@@ -3486,7 +3487,7 @@ async fn api_view_includes_package_groups() {
                 name: "gcc".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
@@ -3503,7 +3504,7 @@ async fn api_view_includes_package_groups() {
                 name: "valgrind".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3570,14 +3571,14 @@ async fn api_view_populates_optional_spillover_provenance() {
                 name: "gcc".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             PackageEntry {
                 name: "valgrind".into(),
                 arch: "x86_64".into(),
                 state: PackageState::Added,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ],
@@ -3616,7 +3617,7 @@ async fn api_view_populates_ungrouped_member_provenance() {
             name: "podman".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         installed_groups: Some(vec![InstalledGroup {
@@ -3677,7 +3678,7 @@ async fn api_ops_returns_timeline_entries_with_active_flag() {
             name: "podman".into(),
             arch: "x86_64".into(),
             state: PackageState::Added,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         installed_groups: Some(vec![InstalledGroup {
@@ -3776,7 +3777,7 @@ fn upload_state() -> (Arc<AppState>, tempfile::TempDir) {
                 version: "9".into(),
                 release: "11.el9".into(),
                 arch: "noarch".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 repoless_annotation: "No repo source".into(),
                 ..Default::default()
             },
@@ -3785,7 +3786,7 @@ fn upload_state() -> (Arc<AppState>, tempfile::TempDir) {
                 version: "1.0".into(),
                 release: "1.el9".into(),
                 arch: "x86_64".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 repoless_annotation: "No repo source".into(),
                 ..Default::default()
             },
@@ -5179,7 +5180,7 @@ fn tuned_state() -> Arc<AppState> {
     let mut snap = state.session.lock().unwrap().snapshot().clone();
     snap.kernel_boot = Some(KernelBootSection {
         tuned_active: TUNED_PROFILE.into(),
-        tuned_disposition: FindingKind::included().into(),
+        tuned_disposition: Disposition::included(),
         ..Default::default()
     });
     Arc::new(AppState {
@@ -5335,7 +5336,7 @@ fn every_kind_state() -> Arc<AppState> {
             path: path.into(),
             category: ConfigCategory::Other,
             content: content.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         });
     }
@@ -5531,7 +5532,7 @@ fn withheld_lands_on_the_included_variant_rows_only() {
         kind: ConfigFileKind::Unowned,
         category: ConfigCategory::Other,
         content: content.into(),
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         variant_selection: selection,
         ..Default::default()
     };
@@ -6252,22 +6253,22 @@ fn unmanaged_redaction_app(ownerless: usize) -> axum::Router {
         file(
             "/opt/app/app.env",
             PayloadRedaction::Redacted,
-            FindingKind::included().into(),
+            Disposition::included(),
         ),
         file(
             "/opt/app/compose.yaml",
             PayloadRedaction::Redacted,
-            FindingKind::included().into(),
+            Disposition::included(),
         ),
         file(
             "/opt/app/old.env",
             PayloadRedaction::Redacted,
-            FindingKind::excluded().into(),
+            Disposition::excluded(),
         ),
         file(
             "/opt/app/big.conf",
             PayloadRedaction::Withheld(UncheckedPayload::TooLarge),
-            FindingKind::included().into(),
+            Disposition::included(),
         ),
     ];
     let mut snap = InspectionSnapshot::new();
@@ -6404,7 +6405,7 @@ fn budget_repo_file(
             })
             .collect(),
         is_default_repo: default,
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     }
 }
@@ -6451,7 +6452,7 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
         repo_attribution: RepoAttribution::Exact {
             id: RepoId::new(repo),
         },
-        disposition: FindingKind::included().into(),
+        disposition: Disposition::included(),
         ..Default::default()
     };
     let mut snap = InspectionSnapshot::new();
@@ -6570,7 +6571,7 @@ fn language_view_state() -> Arc<AppState> {
                 name: "venv".into(),
                 method: METHOD_PYTHON_VENV.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 packages: vec![pkg("flask", "2.0")],
                 manifest_files: manifests(&[("requirements.txt", "flask==2.0\n")]),
                 ..Default::default()
@@ -6580,7 +6581,7 @@ fn language_view_state() -> Arc<AppState> {
                 name: "webapp".into(),
                 method: METHOD_NPM_LOCKFILE.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 packages: vec![pkg("express", "4.18.2")],
                 manifest_files: manifests(&[("package.json", "{}"), ("package-lock.json", "{}")]),
                 ..Default::default()
@@ -6590,7 +6591,7 @@ fn language_view_state() -> Arc<AppState> {
                 name: "npm-globals".into(),
                 method: METHOD_NPM_GLOBAL.into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 lang: "npm".into(),
                 packages: vec![pkg("pm2", "5.3.0")],
                 ..Default::default()
@@ -6600,7 +6601,7 @@ fn language_view_state() -> Arc<AppState> {
                 name: "tool".into(),
                 method: "readelf (c/c++)".into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 lang: "c/c++".into(),
                 ..Default::default()
             },
@@ -6609,7 +6610,7 @@ fn language_view_state() -> Arc<AppState> {
                 name: "myapp".into(),
                 method: "readelf (go)".into(),
                 confidence: "high".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 lang: "go".into(),
                 ..Default::default()
             },
@@ -6792,7 +6793,7 @@ fn language_variant_snapshot() -> InspectionSnapshot {
         name: "webapp".into(),
         method: METHOD_NPM_LOCKFILE.into(),
         confidence: "high".into(),
-        disposition: FindingKind::excluded().into(),
+        disposition: Disposition::excluded(),
         packages: vec![PipPackage {
             name: "express".into(),
             version: express.into(),
@@ -7000,7 +7001,7 @@ async fn including_the_software_group_installs_one_venv_variant() {
         name: "venv".into(),
         method: METHOD_PYTHON_VENV.into(),
         confidence: "high".into(),
-        disposition: FindingKind::excluded().into(),
+        disposition: Disposition::excluded(),
         packages: vec![PipPackage {
             name: "flask".into(),
             version: flask.into(),

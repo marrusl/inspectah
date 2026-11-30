@@ -905,7 +905,7 @@ pub fn bundle_unmanaged_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::FindingKind;
+    use inspectah_core::types::Disposition;
     use inspectah_core::types::account_name::AccountName;
     use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
     use inspectah_core::types::ownership::{
@@ -932,9 +932,9 @@ mod tests {
         let file = |path: &str, redaction, included: bool| UnmanagedFile {
             path: path.into(),
             disposition: if included {
-                FindingKind::included().into()
+                Disposition::included()
             } else {
-                FindingKind::excluded().into()
+                Disposition::excluded()
             },
             payload_redaction: redaction,
             ..Default::default()
@@ -1016,7 +1016,7 @@ mod tests {
             path: "/opt/splunk/bin/splunkd".into(),
             size: 1024,
             file_type: FileType::ElfBinary,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }]);
         let lines = unmanaged_file_lines(&snap);
@@ -1029,7 +1029,7 @@ mod tests {
     fn excluded_files_not_rendered() {
         let snap = test_snapshot_with_unmanaged(vec![UnmanagedFile {
             path: "/opt/app/server".into(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         }]);
         let lines = unmanaged_file_lines(&snap);
@@ -1041,12 +1041,12 @@ mod tests {
         let snap = test_snapshot_with_unmanaged(vec![
             UnmanagedFile {
                 path: "/opt/splunk/bin/splunkd".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/opt/splunk/bin/btool".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ]);
@@ -1064,7 +1064,7 @@ mod tests {
             path: "/opt/app/bin/tool".into(),
             file_type: FileType::Symlink,
             link_target: "/opt/app/lib/tool-1.2".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }]);
         let lines = unmanaged_file_lines(&snap);
@@ -1084,14 +1084,14 @@ mod tests {
                 path: "/opt/myapp/bin/run".into(),
                 file_type: FileType::Symlink,
                 link_target: "/opt/myapp/lib/run-2.0".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/opt/myapp/bin/debug".into(),
                 file_type: FileType::Symlink,
                 link_target: "/opt/myapp/lib/debug-2.0".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ]);
@@ -1111,24 +1111,24 @@ mod tests {
         let snap = test_snapshot_with_unmanaged(vec![
             UnmanagedFile {
                 path: "/srv/www/index.html".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/srv/www/app.css".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/srv/www/current".into(),
                 file_type: FileType::Symlink,
                 link_target: "/srv/www/index.html".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/opt/app/server".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ]);
@@ -1178,7 +1178,7 @@ mod tests {
     fn excluded_srv_finding_renders_nothing() {
         let snap = test_snapshot_with_unmanaged(vec![UnmanagedFile {
             path: "/srv/www/index.html".into(),
-            disposition: FindingKind::excluded().into(),
+            disposition: Disposition::excluded(),
             ..Default::default()
         }]);
         assert!(unmanaged_file_lines(&snap).is_empty());
@@ -1192,17 +1192,17 @@ mod tests {
         let snap = test_snapshot_with_unmanaged(vec![
             UnmanagedFile {
                 path: "/srv/www/index.html".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/srv/www/excluded.html".into(),
-                disposition: FindingKind::excluded().into(),
+                disposition: Disposition::excluded(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/opt/app/server".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ]);
@@ -1225,7 +1225,7 @@ mod tests {
             path: "/opt/app/data".into(),
             file_type: FileType::Symlink,
             link_target: "/srv/app/data".into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }]);
         let lines = unmanaged_file_lines(&snap);
@@ -1248,14 +1248,14 @@ mod tests {
             UnmanagedFile {
                 path: "/opt/app/server".into(),
                 file_type: FileType::ElfBinary,
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
             UnmanagedFile {
                 path: "/opt/app/current".into(),
                 file_type: FileType::Symlink,
                 link_target: "/opt/app/server".into(),
-                disposition: FindingKind::included().into(),
+                disposition: Disposition::included(),
                 ..Default::default()
             },
         ]);
@@ -1420,7 +1420,7 @@ mod tests {
     fn a_fixme_names_only_what_no_copy_carries() {
         let file = |path: &str| UnmanagedFile {
             path: path.into(),
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         };
         let link = |path: &str, target: &str| UnmanagedFile {
@@ -1513,7 +1513,7 @@ mod tests {
         UnmanagedFile {
             path: path.into(),
             file_type,
-            disposition: FindingKind::included().into(),
+            disposition: Disposition::included(),
             ..Default::default()
         }
     }
@@ -2429,7 +2429,7 @@ mod tests {
             [
                 payload(WRITTEN, FileType::Config),
                 UnmanagedFile {
-                    disposition: FindingKind::excluded().into(),
+                    disposition: Disposition::excluded(),
                     ..payload(EXCLUDED, FileType::Config)
                 },
                 payload(WITHHELD, FileType::Config),
