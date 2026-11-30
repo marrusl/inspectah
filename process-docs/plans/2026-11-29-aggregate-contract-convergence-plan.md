@@ -53,7 +53,7 @@ The spec's task numbers are kept. Execution order differs from the numbering in 
 | Unit | Order | Each depends on |
 |---|---|---|
 | Landing 1, schema 35 | 1a, 1b, 1c, 2, 4, 3, 5, 6, Gate A, 7, 8, 9, 10, 11, 12, 13, 14 | 1b on 1a; 1c on 1b; 2, 4, 6 on 1c; 3 on 1c and 4; 5 on 4; 7 on 6 and Gate A; 8 on 7; 9 on 8; 10 on 3, 4 and 9; 11 on 10; 12 on 10; 13 on 7 to 12; 14 on 13 |
-| Landing 2, schema 36 | 15, 16, 17, 18, 19, 20, 21, 22, 23, Check R-ipa, 24, 25, 26, 27, 28, Check R-accounts, 29, 30, 31, 32 | 15 on landing 1; 16 on 15; 17 on 16; 18 on 17; 19, 20, 21 on 18; 22 on 17; 23 on 22; 24 on 18 and 2; 25 on 15; 26 on 18 to 25; 27 on 26; 28 on 27; 29 on 22, 23 and Check R-accounts; 30 on 26; 31 on 30 and 11; 32 on 30 and 12 |
+| Landing 2, schema 36 | 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, Check R-accounts, 29, 30, 31, 32 | 15 on landing 1; 16 on 15; 17 on 16; 18 on 17; 19, 20, 21 on 18; 22 on 17; 23 on 22; 24 on 18 and 2; 25 on 15; 26 on 18 to 25; 27 on 26; 28 on 27; 29 on 22, 23 and Check R-accounts; 30 on 26; 31 on 30 and 11; 32 on 30 and 12 |
 | Landing 3 | 33, 34, 35, 36, 37 | 33 on 30; 34 on 30; 35 on 24 and 30; 36 on 17 and 33; 37 on 33 to 36 |
 | Gate B | the release check | everything |
 
@@ -66,7 +66,6 @@ Each runs on the rhel9 and rhel10 test VMs under `process-docs/skills/real-host-
 | Check | Claim | Placed | If it contradicts the spec |
 |---|---|---|---|
 | **Gate A** | The preset of `dnf-makecache.timer` on RHEL 9 and RHEL 10: `systemctl list-unit-files dnf-makecache.timer dnf-makecache.service packagekit.service` (STATE and PRESET columns) and `grep -r dnf-makecache /usr/lib/systemd/system-preset/` | Before Task 7. Task 7's and Task 20's fixtures model the measured presets, per release where they differ | Stop. Task 7 does not start until the spec owner rules |
-| **Check R-ipa** | Whether `/etc/ipa/default.conf` holds the client's own name | Before Task 24, not blocking. Needs an IPA-enrolled client; the test VMs have no directory service (*inferred* from the ownership plan's real-host notes), so it runs only where one is available | Decision 49's assignment stands until it runs. If the file holds the client's name, Task 24 moves `ipa_default_conf` to the members that name the machine, with a spec edit first |
 | **Check R-accounts** | `systemd-sysusers` leaves an existing account's id alone (decision 18); a `tmpfiles.d` `d` line sets the owner and mode of the directory it names and leaves the files inside alone (§ 10). Method: create `appsvc` with uid 2001, write `u appsvc 1001` to a sysusers file and run `systemd-sysusers`; create `/var/lib/appsvc/f` owned 2001, add `d /var/lib/appsvc 0750 1001 1001 -` and run `systemd-tmpfiles --create`; `stat` both | Before Task 29, whose account listing text rests on both | Stop. Task 29's text goes back to the spec owner |
 | **nsswitch order** | The lookup order in `nsswitch.conf` on a host joined to a directory | In Gate B, where a joined host exists; otherwise recorded as owed in Gate B's report. It changes no rule (§ 12.5) | Reported; decision 16's rule stands |
 
@@ -468,18 +467,14 @@ After it, an aggregate tarball equals an untouched refine export of it, and refi
 - [ ] **Step 1: failing test:** `directory_account_never_created` (a name local on one host and a directory account on another, under both `local_user_delivery` values: no `useradd`, `groupadd`, kickstart or blueprint line names it, and a notice row does).
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. **Step 5:** `**Breaking:**` line: a fleet never creates an account any host resolves from a directory, and pins no id twice. **Step 6:** commit.
 
-### Check R-ipa (real host; not blocking)
-
-As the real-host table says.
-
 ### Task 24: machine state in a fleet (`conv/24-fleet-machine-state`; Rust lane; L)
 
 **Spec:** § 6.9 whole, § 7.1 rules 8, 11, 12, 13 and "A failed read at a carriable path", § 4.6 steps 3 and 4, § 9.1 "The lock check" (the path-wide and identity checks); decisions 26, 37, 44, 49.
 
-**Files:** `crates/core/src/types/machine_state.rs` (`CarriableMember::names_machine(self) -> bool`: true for `hostname`, `iscsi_initiator_name`, `salt_minion_id`, `nvme_host_id`); `Disposition::level` reads it in a fleet; `crates/core/src/aggregate/merge.rs` (the class-path carve-out in `ClassPaths::from_hosts` and `class_representative`; carriable members kept with content, variants and hosts); `crates/pipeline/src/defaults/fleet.rs` (steps 3 and 4: `machine_identity`, `machine_state`, `machine_state_varies`); `crates/core/src/machine_state.rs` (rules 11 to 13); `crates/pipeline/src/defaults/locks.rs` (`MixedLockAtPath`, `IdentityVariantsUnlocked`).
+**Files:** `crates/core/src/types/machine_state.rs` (`CarriableMember::names_machine(self) -> bool`: true for `hostname`, `iscsi_initiator_name`, `salt_minion_id`, `nvme_host_id`, `ipa_default_conf`); `Disposition::level` reads it in a fleet; `crates/core/src/aggregate/merge.rs` (the class-path carve-out in `ClassPaths::from_hosts` and `class_representative`; carriable members kept with content, variants and hosts); `crates/pipeline/src/defaults/fleet.rs` (steps 3 and 4: `machine_identity`, `machine_state`, `machine_state_varies`); `crates/core/src/machine_state.rs` (rules 11 to 13); `crates/pipeline/src/defaults/locks.rs` (`MixedLockAtPath`, `IdentityVariantsUnlocked`).
 
 **Steps:**
-- [ ] **Step 1: failing tests:** `fleet_machine_state_table` (§ 6.9's three rows); `identity_member_at_warn_in_fleet` (`hostname` and `nvme_host_id` at 2/3 and 3/3, each `warn`, refused without the acknowledgement and included with it; a single host keeps each member's own level); `ipa_default_conf_is_configuration` (same content: its own level; differing: `machine_state_varies` at `warn`, not locked); `machine_state_never_included_by_host_agreement`; `class_path_carve_out_and_each_withheld_case` (both hostname orders); `fleet_path_where_every_read_failed_stays_withheld`; `fleet_machine_state_variants_survive_validated_write_and_load` (both differing-content rows); `fleet_hostname_variant_copied_elsewhere_is_refused`; `no_credential_or_member_content_outside_refine` (no member content in any report, notice or warning); `check_locks_path_wide_and_identity`; precedence rows 3, 4 and 5.
+- [ ] **Step 1: failing tests:** `fleet_machine_state_table` (§ 6.9's three rows); `identity_member_at_warn_in_fleet` (`hostname`, `nvme_host_id` and `ipa_default_conf` at 2/3 and 3/3, each `warn`, refused without the acknowledgement and included with it; a single host keeps each member's own level); `machine_state_never_included_by_host_agreement`; `class_path_carve_out_and_each_withheld_case` (both hostname orders); `fleet_path_where_every_read_failed_stays_withheld`; `fleet_machine_state_variants_survive_validated_write_and_load` (both differing-content rows); `fleet_hostname_variant_copied_elsewhere_is_refused`; `no_credential_or_member_content_outside_refine` (no member content in any report, notice or warning); `check_locks_path_wide_and_identity`; precedence rows 3, 4 and 5.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. **Step 5:** extend the fleet-defaults entry; update `machine-state-class.md`. **Step 6:** commit.
 
 ### Task 25: host provenance (`conv/25-host-provenance`; Rust lane; S)
