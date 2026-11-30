@@ -229,6 +229,33 @@ impl MergedFacts {
     pub fn into_rows(self) -> MergedRows {
         self.rows
     }
+
+    /// The merged rows and what each host decided on every item, given up
+    /// together to the fleet pass, which reads the contributions while it
+    /// decides the rows (spec § 4.4).
+    pub fn into_parts(self) -> (MergedRows, Contributions) {
+        (
+            self.rows,
+            Contributions {
+                items: self.contributions,
+            },
+        )
+    }
+}
+
+/// What each host decided on every fleet item, by [`ItemKey`]: the
+/// contributions [`MergedFacts::contributions`] reads, owned.
+#[derive(Debug, Default)]
+pub struct Contributions {
+    items: BTreeMap<ItemKey, Vec<HostContribution>>,
+}
+
+impl Contributions {
+    /// What each host that has `item` decided on it, in the merge's host
+    /// order; empty for an item no host decided on.
+    pub fn of(&self, item: &ItemKey) -> &[HostContribution] {
+        self.items.get(item).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// The list a merged row is in. One per list the generic merge
@@ -267,6 +294,9 @@ pub enum RowKind {
     DefaultTarget,
     /// `selinux.fcontext_rules`, merged by its own merger.
     FcontextRule,
+    /// `kernel_boot.tuned_active`, the active tuned profile: one item per
+    /// fleet, which every host with a profile holds a value of.
+    TunedProfile,
 }
 
 /// One merged item: its list and its identity key
@@ -333,6 +363,79 @@ fn is_host_fact(reason: &DefaultReason) -> bool {
             | DefaultReason::NeedsReview { .. }
             | DefaultReason::RuntimeUpdater
     )
+}
+
+impl RowKind {
+    /// Whether the fleet compares this kind's payloads between hosts: a
+    /// kind with content variants (spec § 6.2), a kind with one payload
+    /// and no picker (§ 6.8), a unit's state (§ 6.4), or a value list.
+    /// Only these take § 6.2's per-host rule and the winner advisories.
+    /// A package's payload (its version, its repo) differing between
+    /// hosts says nothing about whether it is per-host, and the other
+    /// kinds are inventory or follow another row.
+    pub fn compares_payload(self) -> bool {
+        match self {
+            Self::RepoFile
+            | Self::ConfigFile
+            | Self::DropIn
+            | Self::Quadlet
+            | Self::ComposeFile
+            | Self::UnmanagedFile
+            | Self::CronJob
+            | Self::SystemdTimer
+            | Self::ModuleStream
+            | Self::VersionLock
+            | Self::Flatpak
+            | Self::PortLabel
+            | Self::UnitState
+            | Self::DefaultTarget
+            | Self::TunedProfile
+            | Self::FcontextRule => true,
+            Self::Package
+            | Self::BaseImageOnlyPackage
+            | Self::GpgKey
+            | Self::MountFinding
+            | Self::NmConnection
+            | Self::FirewallZone
+            | Self::Fstab
+            | Self::AtJob
+            | Self::GeneratedTimer
+            | Self::KernelModule
+            | Self::NonRpmItem
+            | Self::NonRpmEnvFile => false,
+        }
+    }
+}
+
+impl ItemKey {
+    /// The default target's item. A fleet has one, whichever target each
+    /// host sets: its merger keeps every target as a value of it (spec
+    /// § 6.8), so its key is empty.
+    pub fn default_target() -> Self {
+        Self {
+            kind: RowKind::DefaultTarget,
+            key: String::new(),
+        }
+    }
+
+    /// The active tuned profile's item: one per fleet, as for the default
+    /// target.
+    pub fn tuned_profile() -> Self {
+        Self {
+            kind: RowKind::TunedProfile,
+            key: String::new(),
+        }
+    }
+
+    /// A file-context rule's item: keyed by its merger's semantic key, so
+    /// a `Label` and an `Unlabel` of one spec and file type are one item.
+    pub fn fcontext(rule: &FcontextRule) -> Self {
+        let (kind, a, b) = fcontext_rule_key(rule);
+        Self {
+            kind: RowKind::FcontextRule,
+            key: format!("{kind}\u{0}{a}\u{0}{b}"),
+        }
+    }
 }
 
 /// One host's contribution to an item.
@@ -437,15 +540,20 @@ impl Recorder<'_> {
         });
     }
 
-    /// The rows merged outside the generic engine: the default target and
-    /// each SELinux file-context rule.
+    /// The rows merged outside the generic engine: the default target,
+    /// the active tuned profile and each SELinux file-context rule.
     fn record_own_mergers(&mut self, host: &InspectionSnapshot) {
         if let Some(target) = host.units.as_ref().and_then(|u| u.default_target.as_ref()) {
-            self.record(default_target_key(), &target.disposition);
+            self.record(ItemKey::default_target(), &target.disposition);
+        }
+        if let Some(kernel) = host.kernel_boot.as_ref()
+            && !kernel.tuned_active.is_empty()
+        {
+            self.record(ItemKey::tuned_profile(), &kernel.tuned_disposition);
         }
         for rule in host.selinux.iter().flat_map(|s| &s.fcontext_rules) {
             if let Some(disposition) = fcontext_disposition(rule) {
-                self.record(fcontext_key(rule), disposition);
+                self.record(ItemKey::fcontext(rule), disposition);
             }
         }
     }
@@ -466,26 +574,6 @@ impl RowVisitor for Recorder<'_> {
             };
             self.record(item, disposition);
         }
-    }
-}
-
-/// The default target's item. A fleet has one, whichever target each host
-/// sets: its merger keeps every target as a value of it (spec § 6.8), so
-/// its key is empty.
-fn default_target_key() -> ItemKey {
-    ItemKey {
-        kind: RowKind::DefaultTarget,
-        key: String::new(),
-    }
-}
-
-/// A file-context rule's item: keyed by its merger's semantic key, so a
-/// `Label` and an `Unlabel` of one spec and file type are one item.
-fn fcontext_key(rule: &FcontextRule) -> ItemKey {
-    let (kind, a, b) = fcontext_rule_key(rule);
-    ItemKey {
-        kind: RowKind::FcontextRule,
-        key: format!("{kind}\u{0}{a}\u{0}{b}"),
     }
 }
 
@@ -589,14 +677,14 @@ pub(super) fn write_tallies(
         .as_mut()
         .and_then(|u| u.default_target.as_mut())
     {
-        tallier.tally(&default_target_key(), target.aggregate.as_mut());
+        tallier.tally(&ItemKey::default_target(), target.aggregate.as_mut());
     }
     for rule in merged
         .selinux
         .iter_mut()
         .flat_map(|s| s.fcontext_rules.iter_mut())
     {
-        let item = fcontext_key(rule);
+        let item = ItemKey::fcontext(rule);
         match rule {
             FcontextRule::Label { aggregate, .. }
             | FcontextRule::Unlabel { aggregate, .. }

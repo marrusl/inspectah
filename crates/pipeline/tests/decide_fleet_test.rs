@@ -1,12 +1,12 @@
 //! `decide_fleet` over the merge's facts: the tallies the merge records,
-//! and the merge's former include decisions, which moved here unchanged
-//! when the merge stopped deciding.
+//! and the fleet pass's rules in their order (spec § 4.4, § 4.6).
 
 use inspectah_core::aggregate::{
     Contribution, HostContribution, ItemKey, RowKind, merge_snapshots,
 };
 use inspectah_core::defaults::reasons::{DefaultReason, NeedsReviewCause};
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::aggregate::{AggregatePrevalence, ReasonHosts};
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ContainerSection, QuadletUnit};
@@ -16,6 +16,7 @@ use inspectah_core::types::nonrpm::{
 };
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
+use inspectah_core::types::scheduled::{CronJob, GeneratedTimerUnit, ScheduledTaskSection};
 use inspectah_core::types::selinux::{
     FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
 };
@@ -276,7 +277,7 @@ fn host_kernel_facts_in_host_order() {
 }
 
 // ---------------------------------------------------------------------------
-// The merge's former decisions, moved to `decide_fleet` unchanged
+// Presence and the payload kinds
 // ---------------------------------------------------------------------------
 
 fn put_containers(s: &mut InspectionSnapshot, section: Option<ContainerSection>) {
@@ -353,8 +354,9 @@ fn tuned_fleet(profiles: &[&str]) -> Disposition {
 
 #[test]
 fn tuned_universal_stock_excluded() {
-    assert!(
-        !tuned_fleet(&["virtual-guest", "virtual-guest", "virtual-guest"]).is_included(),
+    assert_eq!(
+        tuned_fleet(&["virtual-guest", "virtual-guest", "virtual-guest"]),
+        Disposition::decided(false, Some(DefaultReason::StockTunedProfile)),
         "stock tuned profile must be excluded even when universal"
     );
 }
@@ -372,16 +374,26 @@ fn tuned_universal_custom_included() {
     );
 }
 
+/// Hosts that set different profiles: the most prevalent wins and is
+/// included (spec § 6.8).
 #[test]
-fn tuned_non_universal_custom_excluded() {
-    assert!(
-        !tuned_fleet(&[
+fn tuned_most_prevalent_custom_included() {
+    assert_eq!(
+        tuned_fleet(&[
             "my-custom-profile",
             "my-custom-profile",
             "throughput-performance"
-        ])
-        .is_included(),
-        "non-universal custom tuned profile must be excluded"
+        ]),
+        Disposition::included(),
+    );
+}
+
+/// A host with no active profile does not have the item.
+#[test]
+fn tuned_not_on_every_host_excluded() {
+    assert_eq!(
+        tuned_fleet(&["my-custom-profile", "my-custom-profile", ""]),
+        Disposition::decided(false, Some(DefaultReason::NotOnEveryHost)),
     );
 }
 
@@ -482,11 +494,10 @@ fn leaf_intersection_host_absent_package() {
     assert!(!find("git").disposition.is_included(), "partial leaf");
 }
 
-/// A host with no leaf data counts toward the total, so the only leaf of
-/// the authoritative host is on one of two hosts; it is in the
-/// intersection and included all the same.
+/// A host with no leaf data reads nothing for the leaf rule, but a package
+/// it does not have is still not on every host (spec § 4.4, § 6.1).
 #[test]
-fn leaf_survivor_not_suppressed_by_non_universal_narrowing() {
+fn a_package_missing_from_a_host_without_leaf_data_is_not_on_every_host() {
     let merged = fleet_of(
         &["alpha", "beta"],
         vec![
@@ -497,9 +508,9 @@ fn leaf_survivor_not_suppressed_by_non_universal_narrowing() {
     );
     let rpm = merged.rpm.unwrap();
     assert_eq!(rpm.packages_added.len(), 1);
-    assert!(
-        rpm.packages_added[0].disposition.is_included(),
-        "leaf intersection survivor must have include=true despite non-universal narrowing"
+    assert_eq!(
+        rpm.packages_added[0].disposition,
+        Disposition::decided(false, Some(DefaultReason::NotOnEveryHost)),
     );
 }
 
@@ -580,9 +591,10 @@ fn conf(content: Option<&str>) -> Option<ConfigSection> {
     })
 }
 
-/// Each variant is on one of two hosts, so every variant is excluded.
+/// Each variant is on one of two hosts. The path is on every host, so the
+/// selected variant carries its include and the other is excluded.
 #[test]
-fn every_non_universal_variant_is_excluded() {
+fn a_path_on_every_host_includes_its_selected_variant() {
     let merged = fleet_of(
         &["h1", "h2"],
         vec![conf(Some("aaa")), conf(Some("bbb"))],
@@ -590,18 +602,15 @@ fn every_non_universal_variant_is_excluded() {
     );
     let files = merged.config.unwrap().files;
     assert_eq!(files.len(), 2);
-    for item in &files {
-        assert!(
-            !item.disposition.is_included(),
-            "non-universal variant (1/2 hosts) must have include=false"
-        );
-    }
+    let included: Vec<_> = files.iter().map(|f| f.disposition.is_included()).collect();
+    assert_eq!(included, vec![true, false], "{files:#?}");
 }
 
-/// A host that could not read a file keeps every captured variant from
-/// reaching every host, so nothing is included, in either host order.
+/// A host that could not read a file is present and makes no decision, so
+/// it does not veto the variant the others hold (spec § 4.4, decision 27),
+/// in either host order. Its row stays informational.
 #[test]
-fn an_uncaptured_config_leaves_nothing_included() {
+fn an_uncaptured_copy_does_not_veto() {
     for names in [
         ["web-01", "web-02", "web-03"],
         ["web-03", "web-02", "web-01"],
@@ -613,10 +622,8 @@ fn an_uncaptured_config_leaves_nothing_included() {
         );
         let files = merged.config.unwrap().files;
         assert_eq!(files.len(), 2, "{files:?}");
-        assert!(
-            files.iter().all(|e| !e.disposition.is_included()),
-            "no host's copy reached every host: {files:?}"
-        );
+        assert_eq!(files[0].disposition, Disposition::included(), "{files:?}");
+        assert!(files[1].disposition.is_informational(), "{files:?}");
     }
 }
 
@@ -715,8 +722,9 @@ fn unmanaged_universal_included_partial_excluded() {
     );
 }
 
-/// A host whose row ships no bytes beside one that does: neither entry is
-/// on every host, so neither is included, in either host order.
+/// A host whose row ships no bytes beside one that does: the path is
+/// excluded with `entry_kinds_differ`, so neither entry is included, in
+/// either host order.
 #[test]
 fn an_unmanaged_file_without_a_digest_leaves_nothing_included() {
     for hashes in [["aaa111", ""], ["", "aaa111"]] {
@@ -744,9 +752,10 @@ fn carried_unit(name: &str) -> CarriedUnit {
         .expect("a test unit is carried")
 }
 
-/// A runtime updater each host excluded comes out excluded with its
-/// reason and not locked. Control: an ordinary unit every host excluded
-/// merges included, as every universal merged row does.
+/// A runtime updater each host excluded, untouched, with the reason the
+/// scan gives, comes out excluded with that reason and not locked: each
+/// host contributes it (spec § 4.4). Control: an ordinary unit each host
+/// excluded with no reason contributes an include and merges included.
 #[test]
 fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
     let make_sc = |unit: &str| {
@@ -756,7 +765,11 @@ fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
             Some(PresetDefault::Disable),
         )
         .unwrap();
-        change.disposition = Disposition::excluded();
+        change.disposition = if unit == "dnf-automatic.timer" {
+            Disposition::decided(false, Some(DefaultReason::RuntimeUpdater))
+        } else {
+            Disposition::excluded()
+        };
         change
     };
     let section = || {
@@ -808,10 +821,12 @@ fn target_section(name: Option<&str>) -> Option<UnitSection> {
     })
 }
 
-/// The default target is excluded unless every host sets it.
+/// The default target takes the most prevalent value when every host sets
+/// one (spec § 6.8), and is excluded `not_on_every_host` when a host sets
+/// none.
 #[test]
-fn the_default_target_is_included_only_when_every_host_sets_it() {
-    let included = |names: &[Option<&str>]| {
+fn the_default_target_takes_the_most_prevalent_value() {
+    let decided = |names: &[Option<&str>]| {
         let hosts: Vec<String> = (1..=names.len()).map(|i| format!("h{i}")).collect();
         let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
         fleet_of(
@@ -822,26 +837,39 @@ fn the_default_target_is_included_only_when_every_host_sets_it() {
         .units
         .unwrap()
         .default_target
-        .map(|t| t.disposition.is_included())
+        .map(|t| {
+            (
+                t.target.name().as_unit_name().as_str().to_owned(),
+                t.disposition,
+            )
+        })
     };
+    let included = |name: &str| Some((name.to_owned(), Disposition::included()));
     assert_eq!(
-        included(&[
+        decided(&[
             Some("multi-user.target"),
             Some("graphical.target"),
             Some("graphical.target"),
         ]),
-        Some(false)
+        included("graphical.target")
     );
     assert_eq!(
-        included(&[Some("graphical.target"), Some("graphical.target")]),
-        Some(true)
+        decided(&[Some("graphical.target"), Some("graphical.target")]),
+        included("graphical.target")
+    );
+    assert!(
+        decided(&[Some("multi-user.target"), Some("graphical.target")])
+            .is_some_and(|(_, d)| d == Disposition::included()),
+        "a tie still includes the winner"
     );
     assert_eq!(
-        included(&[Some("multi-user.target"), Some("graphical.target")]),
-        Some(false)
+        decided(&[Some("graphical.target"), None]),
+        Some((
+            "graphical.target".to_owned(),
+            Disposition::decided(false, Some(DefaultReason::NotOnEveryHost))
+        ))
     );
-    assert_eq!(included(&[Some("graphical.target"), None]), Some(false));
-    assert_eq!(included(&[None, None]), None);
+    assert_eq!(decided(&[None, None]), None);
 }
 
 fn label(spec: &str, type_: &str) -> FcontextRule {
@@ -866,6 +894,22 @@ fn fcontext_included(rule: &FcontextRule) -> bool {
             disposition.is_included()
         }
         other => panic!("expected Label or Unlabel, got {other:?}"),
+    }
+}
+
+fn fcontext_disposition(rule: &FcontextRule) -> &Disposition {
+    match rule {
+        FcontextRule::Label { disposition, .. }
+        | FcontextRule::Unlabel { disposition, .. }
+        | FcontextRule::Equivalence { disposition, .. } => disposition,
+        other => panic!("expected a rule with a disposition, got {other:?}"),
+    }
+}
+
+fn fcontext_reason(rule: &FcontextRule) -> Option<DefaultReason> {
+    match fcontext_disposition(rule) {
+        Disposition::Decided { reason, .. } => reason.clone(),
+        other => panic!("expected a decided rule, got {other:?}"),
     }
 }
 
@@ -901,6 +945,16 @@ fn fcontext_rules_are_included_only_when_every_host_has_the_same_rule() {
     let rules = merged.selinux.unwrap().fcontext_rules;
     assert_eq!(rules.len(), 3);
     assert!(rules.iter().all(|r| !fcontext_included(r)), "{rules:#?}");
+    let reasons: Vec<_> = rules.iter().map(fcontext_reason).collect();
+    assert_eq!(
+        reasons,
+        vec![
+            Some(DefaultReason::NotOnEveryHost),
+            Some(DefaultReason::ValueDiffersAcrossHosts),
+            Some(DefaultReason::NotOnEveryHost),
+        ],
+        "/opt/a, /opt/shared, /opt/c: {rules:#?}"
+    );
 
     // Label and Unlabel of one key are one entry, and disagree.
     let merged = fleet_of(
@@ -926,6 +980,10 @@ fn fcontext_rules_are_included_only_when_every_host_has_the_same_rule() {
     let rules = merged.selinux.unwrap().fcontext_rules;
     assert_eq!(rules.len(), 1);
     assert!(!fcontext_included(&rules[0]));
+    assert_eq!(
+        fcontext_reason(&rules[0]),
+        Some(DefaultReason::ValueDiffersAcrossHosts)
+    );
 
     // Control: the same rule on every host is included.
     let merged = fleet_of(
@@ -1044,4 +1102,931 @@ fn the_decided_aggregate_round_trips_through_json() {
     assert_eq!(parsed.rpm, aggregate.rpm);
     assert_eq!(parsed.config, aggregate.config);
     assert_eq!(parsed.config.unwrap().files.len(), 2);
+}
+
+// ---------------------------------------------------------------------------
+// § 4.4 and § 4.6: host agreement, the reason table, the precedence matrix
+// ---------------------------------------------------------------------------
+
+/// A host's row at [`APP_CONF`] for the agreement and reason cases.
+#[derive(Clone)]
+enum Row {
+    /// A captured copy with this content and disposition.
+    Copy(&'static str, Disposition),
+    /// A copy the scan could not read.
+    Unread,
+    /// A cross-tree symlink placeholder.
+    Placeholder,
+}
+
+fn app_conf_row(row: &Row) -> ConfigFileEntry {
+    match row {
+        Row::Copy(content, disposition) => ConfigFileEntry {
+            path: APP_CONF.into(),
+            content: (*content).into(),
+            disposition: disposition.clone(),
+            ..Default::default()
+        },
+        Row::Unread => ConfigFileEntry {
+            path: APP_CONF.into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::ContentNotCaptured,
+                    "the file could not be read",
+                )),
+            },
+            ..Default::default()
+        },
+        Row::Placeholder => ConfigFileEntry {
+            path: APP_CONF.into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::CrossTreeSymlink,
+                    "a link into another tree",
+                )),
+            },
+            ..Default::default()
+        },
+    }
+}
+
+/// The fleet of one config row per host, each host written and read back
+/// as its tarball carries it, decided, written and read back.
+fn config_fleet(rows: &[(&str, Row)]) -> InspectionSnapshot {
+    let hosts = rows
+        .iter()
+        .map(|(name, row)| {
+            let mut snapshot = host(name);
+            snapshot.config = Some(ConfigSection {
+                files: vec![app_conf_row(row)],
+                withheld: Vec::new(),
+            });
+            written_and_read(&snapshot)
+        })
+        .collect();
+    written_and_read(&fleet(hosts))
+}
+
+/// The disposition the path carries: its selected (or only) row's.
+fn selected_disposition(fleet: &InspectionSnapshot) -> Disposition {
+    use inspectah_core::types::aggregate::VariantSelection;
+    let files = &fleet.config.as_ref().expect("a config section").files;
+    files
+        .iter()
+        .find(|f| {
+            matches!(
+                f.variant_selection,
+                VariantSelection::Selected | VariantSelection::Only
+            ) && !f.disposition.is_informational()
+        })
+        .unwrap_or_else(|| panic!("no selected row: {files:#?}"))
+        .disposition
+        .clone()
+}
+
+fn conf_item() -> ItemKey {
+    ItemKey {
+        kind: RowKind::ConfigFile,
+        key: APP_CONF.into(),
+    }
+}
+
+fn leftover(package: &str) -> DefaultReason {
+    DefaultReason::RemovedPackageLeftover {
+        package: package.into(),
+    }
+}
+
+fn excluded_with(reason: DefaultReason) -> Disposition {
+    Disposition::decided(false, Some(reason))
+}
+
+/// One host-agreement case: its name, each host's row, and the path's
+/// expected disposition.
+type AgreementCase = (&'static str, Vec<(&'static str, Row)>, Disposition);
+
+/// § 4.4: a fleet row is included only when every host has it and every
+/// host with a decision included it. An unread host and a placeholder host
+/// make no decision and do not veto; an untouched host carries a
+/// host-fact reason and an edited host its include; the fleet row carries
+/// the excluding hosts' one reason, or `not_included_on_every_host`.
+#[test]
+fn host_agreement() {
+    let inc = || Row::Copy("workers=4\n", Disposition::included());
+    let cases: Vec<AgreementCase> = vec![
+        (
+            "every host included it",
+            vec![("a", inc()), ("b", inc())],
+            Disposition::included(),
+        ),
+        (
+            "an unread host does not veto",
+            vec![("a", inc()), ("b", Row::Unread)],
+            Disposition::included(),
+        ),
+        (
+            "a placeholder host does not veto an empty file",
+            vec![
+                ("a", Row::Copy("", Disposition::included())),
+                ("b", Row::Placeholder),
+            ],
+            Disposition::included(),
+        ),
+        (
+            "a placeholder host does not veto, in the other order",
+            vec![
+                ("a", Row::Placeholder),
+                ("b", Row::Copy("", Disposition::included())),
+            ],
+            Disposition::included(),
+        ),
+        (
+            "an untouched host-fact exclusion carries its reason",
+            vec![
+                ("a", inc()),
+                (
+                    "b",
+                    Row::Copy("workers=4\n", excluded_with(leftover("oldapp"))),
+                ),
+            ],
+            excluded_with(leftover("oldapp")),
+        ),
+        (
+            "an untouched context reason is not carried",
+            vec![
+                ("a", inc()),
+                (
+                    "b",
+                    Row::Copy("workers=4\n", excluded_with(DefaultReason::NotNeeded)),
+                ),
+            ],
+            Disposition::included(),
+        ),
+        (
+            "an edited exclusion gives no reason",
+            vec![
+                ("a", inc()),
+                (
+                    "b",
+                    Row::Copy("workers=4\n", Disposition::included().with_edit(false)),
+                ),
+            ],
+            excluded_with(DefaultReason::NotIncludedOnEveryHost),
+        ),
+        (
+            "an edited include does not outvote a host that excluded it",
+            vec![
+                (
+                    "a",
+                    Row::Copy(
+                        "workers=4\n",
+                        excluded_with(leftover("oldapp")).with_edit(true),
+                    ),
+                ),
+                (
+                    "b",
+                    Row::Copy("workers=4\n", excluded_with(leftover("oldapp"))),
+                ),
+            ],
+            excluded_with(leftover("oldapp")),
+        ),
+        (
+            "an edited include beside an untouched include",
+            vec![
+                (
+                    "a",
+                    Row::Copy(
+                        "workers=4\n",
+                        excluded_with(leftover("oldapp")).with_edit(true),
+                    ),
+                ),
+                ("b", inc()),
+            ],
+            Disposition::included(),
+        ),
+        (
+            "two hosts, two host-fact reasons",
+            vec![
+                (
+                    "a",
+                    Row::Copy("workers=4\n", excluded_with(leftover("oldapp"))),
+                ),
+                (
+                    "b",
+                    Row::Copy("workers=4\n", excluded_with(leftover("otherapp"))),
+                ),
+            ],
+            excluded_with(DefaultReason::NotIncludedOnEveryHost),
+        ),
+        (
+            "one reason and one edited exclusion",
+            vec![
+                (
+                    "a",
+                    Row::Copy("workers=4\n", excluded_with(leftover("oldapp"))),
+                ),
+                (
+                    "b",
+                    Row::Copy("workers=4\n", Disposition::included().with_edit(false)),
+                ),
+            ],
+            excluded_with(DefaultReason::NotIncludedOnEveryHost),
+        ),
+    ];
+    for (name, rows, expected) in cases {
+        let fleet = config_fleet(&rows);
+        assert_eq!(selected_disposition(&fleet), expected, "{name}");
+    }
+
+    // The unread host is counted on the row, with its advisory.
+    let fleet = config_fleet(&[("a", inc()), ("b", Row::Unread), ("c", inc())]);
+    let files = &fleet.config.as_ref().unwrap().files;
+    let prevalence = files[0].aggregate.as_ref().unwrap();
+    assert_eq!(
+        (
+            prevalence.count,
+            prevalence.aggregate_count,
+            prevalence.total
+        ),
+        (2, Some(3), 3)
+    );
+    assert_eq!((prevalence.included_on, prevalence.no_decision), (2, 1));
+    assert_eq!(
+        inspectah_core::aggregate::advisories::item_advisories(&fleet, &conf_item()),
+        vec![CarryAdvisory::ContentNotRead { hosts: 1 }]
+    );
+
+    // No host's copy could be read: the row stays informational.
+    let fleet = config_fleet(&[("a", Row::Unread), ("b", Row::Unread)]);
+    let files = &fleet.config.as_ref().unwrap().files;
+    assert_eq!(files.len(), 1);
+    assert!(files[0].disposition.is_informational(), "{files:#?}");
+    assert_eq!(
+        inspectah_core::aggregate::advisories::item_advisories(&fleet, &conf_item()),
+        vec![CarryAdvisory::ContentNotRead { hosts: 2 }]
+    );
+}
+
+/// The first acceptance case (spec § 6.2): two hosts, each with its own
+/// `/etc/sysctl.d/99-driftify.conf`, both included. The path is on 2/2
+/// hosts with two variants at 1/1; the fleet is smaller than 3, so the
+/// per-host rule does not apply. The winner is the lower content hash, it
+/// is included with the `tied_winner` advisory, and the other variant is
+/// excluded.
+#[test]
+fn first_acceptance_case() {
+    use inspectah_core::types::aggregate::VariantSelection;
+    use inspectah_core::types::hash::ContentHash;
+    const PATH: &str = "/etc/sysctl.d/99-driftify.conf";
+    let a = "vm.swappiness = 10\nnet.core.somaxconn = 4096\n";
+    let b = "vm.swappiness = 30\nnet.core.somaxconn = 4096\n";
+    for names in [["rhel10-a", "rhel10-b"], ["rhel10-b", "rhel10-a"]] {
+        let hosts = names
+            .iter()
+            .zip([a, b])
+            .map(|(name, content)| {
+                let mut snapshot = host(name);
+                snapshot.config = Some(ConfigSection {
+                    files: vec![ConfigFileEntry {
+                        path: PATH.into(),
+                        content: content.into(),
+                        disposition: Disposition::included(),
+                        ..Default::default()
+                    }],
+                    withheld: Vec::new(),
+                });
+                written_and_read(&snapshot)
+            })
+            .collect();
+        let fleet = written_and_read(&fleet(hosts));
+        let files = &fleet.config.as_ref().unwrap().files;
+        assert_eq!(files.len(), 2);
+        let winner_content = [a, b]
+            .into_iter()
+            .min_by_key(|c| ContentHash::from_content(c.as_bytes()))
+            .unwrap();
+        let selected = &files[0];
+        assert_eq!(selected.variant_selection, VariantSelection::Selected);
+        assert_eq!(selected.content, winner_content, "winner by hash");
+        assert_eq!(selected.disposition, Disposition::included());
+        assert_eq!(files[1].disposition, Disposition::excluded());
+        let prevalence = selected.aggregate.as_ref().unwrap();
+        assert_eq!(
+            (
+                prevalence.count,
+                prevalence.aggregate_count,
+                prevalence.total
+            ),
+            (1, Some(2), 2)
+        );
+        let advisories = inspectah_core::aggregate::advisories::item_advisories(
+            &fleet,
+            &ItemKey {
+                kind: RowKind::ConfigFile,
+                key: PATH.into(),
+            },
+        );
+        assert_eq!(
+            advisories,
+            vec![CarryAdvisory::TiedWinner {
+                winner_hosts_list: selected.aggregate.as_ref().unwrap().hosts.clone(),
+                winner_hosts: 1,
+                total: 2,
+                tied_count: 1,
+            }]
+        );
+    }
+}
+
+/// § 6.2's per-host rule needs at least three hosts: three hosts with
+/// three contents exclude the path `per_host_content`, and two hosts with
+/// two contents do not.
+#[test]
+fn per_host_rule_at_three_not_two() {
+    let copy = |content: &'static str| Row::Copy(content, Disposition::included());
+    let three = config_fleet(&[
+        ("a", copy("id=1\n")),
+        ("b", copy("id=2\n")),
+        ("c", copy("id=3\n")),
+    ]);
+    assert_eq!(
+        selected_disposition(&three),
+        excluded_with(DefaultReason::PerHostContent)
+    );
+    let files = &three.config.as_ref().unwrap().files;
+    assert!(
+        files.iter().all(|f| !f.disposition.is_included()),
+        "{files:#?}"
+    );
+
+    let two = config_fleet(&[("a", copy("id=1\n")), ("b", copy("id=2\n"))]);
+    assert_eq!(selected_disposition(&two), Disposition::included());
+
+    // A package's payload differing on every host is not per-host
+    // content: the rule is for kinds whose payload the fleet compares.
+    let version = |v: &str| {
+        vec![PackageEntry {
+            version: v.into(),
+            ..package("httpd", Disposition::included())
+        }]
+    };
+    let fleet = packages_fleet(&[
+        ("a", version("1")),
+        ("b", version("2")),
+        ("c", version("3")),
+    ]);
+    assert_eq!(
+        package_disposition(&fleet, "httpd"),
+        Disposition::included()
+    );
+}
+
+const UNMANAGED_PATH: &str = "/opt/app/bin";
+
+fn unmanaged_keyed(digest: &str) -> UnmanagedFile {
+    UnmanagedFile {
+        path: UNMANAGED_PATH.into(),
+        size: 10,
+        content_hash: digest.into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }
+}
+
+fn unmanaged_withheld() -> UnmanagedFile {
+    use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload};
+    UnmanagedFile {
+        path: UNMANAGED_PATH.into(),
+        size: 10,
+        file_type: FileType::DataFile,
+        payload_redaction: PayloadRedaction::Withheld(UncheckedPayload::NotUtf8),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }
+}
+
+fn unmanaged_link() -> UnmanagedFile {
+    use inspectah_core::types::nonrpm::FileType;
+    UnmanagedFile {
+        path: UNMANAGED_PATH.into(),
+        file_type: FileType::Symlink,
+        link_target: "releases/v2".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }
+}
+
+/// § 6.2, decision 48: a keyed entry beside a withheld payload, and a
+/// keyed entry beside a link, each in both hostname orders. The path is
+/// excluded `entry_kinds_differ` at `plain`, each entry keeps its own
+/// hosts, the other host is present, and both hosts' includes are counted.
+#[test]
+fn entry_kinds_differ_cases() {
+    use inspectah_core::types::machine_state::OverrideLevel;
+    let digest = "a".repeat(64);
+    for (case, other) in [
+        ("withheld", unmanaged_withheld()),
+        ("link", unmanaged_link()),
+    ] {
+        for (first, second) in [("h1", "h2"), ("h2", "h1")] {
+            let named = [(first, unmanaged_keyed(&digest)), (second, other.clone())];
+            let hosts = named
+                .iter()
+                .map(|(name, row)| {
+                    let mut snapshot = host(name);
+                    snapshot.unmanaged_files = Some(UnmanagedFileSection {
+                        items: vec![row.clone()],
+                        total_count: 1,
+                        ..Default::default()
+                    });
+                    written_and_read(&snapshot)
+                })
+                .collect();
+            let fleet = written_and_read(&fleet(hosts));
+            let items = &fleet.unmanaged_files.as_ref().unwrap().items;
+            assert_eq!(items.len(), 2, "{case} {first}: {items:#?}");
+            let keyed = items.iter().find(|f| !f.content_hash.is_empty()).unwrap();
+            let unkeyed = items.iter().find(|f| f.content_hash.is_empty()).unwrap();
+            let reason = excluded_with(DefaultReason::EntryKindsDiffer);
+            assert_eq!(keyed.disposition, reason, "{case} {first}");
+            assert_eq!(keyed.disposition.level(true), OverrideLevel::Plain);
+            assert!(!unkeyed.disposition.is_included(), "{case} {first}");
+            let keyed_p = keyed.aggregate.as_ref().unwrap();
+            let unkeyed_p = unkeyed.aggregate.as_ref().unwrap();
+            assert_eq!(keyed_p.hosts, vec![first.to_string()], "{case}");
+            assert_eq!(unkeyed_p.hosts, vec![second.to_string()], "{case}");
+            assert_eq!(keyed_p.aggregate_count, Some(2), "{case}");
+            assert_eq!(keyed_p.included_on, 2, "{case}: both includes counted");
+        }
+    }
+}
+
+fn pkg_row(name: &str, disposition: Disposition, repoless: bool) -> PackageEntry {
+    PackageEntry {
+        repoless_annotation: if repoless {
+            "no enabled repo provides it".into()
+        } else {
+            String::new()
+        },
+        ..package(name, disposition)
+    }
+}
+
+/// The fleet of one row list per host, each host written and read back.
+fn rows_fleet<S: Clone>(
+    named: &[(&str, S)],
+    put: impl Fn(&mut InspectionSnapshot, S),
+) -> InspectionSnapshot {
+    let hosts = named
+        .iter()
+        .map(|(name, section)| {
+            let mut snapshot = host(name);
+            put(&mut snapshot, section.clone());
+            written_and_read(&snapshot)
+        })
+        .collect();
+    written_and_read(&fleet(hosts))
+}
+
+fn packages_fleet(named: &[(&str, Vec<PackageEntry>)]) -> InspectionSnapshot {
+    rows_fleet(named, |s, pkgs| {
+        s.rpm = Some(RpmSection {
+            packages_added: pkgs,
+            ..Default::default()
+        })
+    })
+}
+
+fn package_disposition(fleet: &InspectionSnapshot, name: &str) -> Disposition {
+    fleet
+        .rpm
+        .as_ref()
+        .unwrap()
+        .packages_added
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("no row for {name}"))
+        .disposition
+        .clone()
+}
+
+fn state_change(unit: &str, state: UnitState, disposition: Disposition) -> UnitStateChange {
+    let mut change =
+        UnitStateChange::new(carried_unit(unit), state, Some(PresetDefault::Disable)).unwrap();
+    change.disposition = disposition;
+    change
+}
+
+/// § 4.6's reason table: one case per row this task's rules set, each
+/// through serialized host snapshots. The rows the later fleet tasks set
+/// (`installed_with`, `not_needed`, `unit_owner_held`, `unit_not_in_image`,
+/// the machine-state reasons and `machine_identity`) are theirs.
+#[test]
+fn reason_table() {
+    use inspectah_core::defaults::reasons::LockReason;
+    let inc = Disposition::included;
+    let two = ["a", "b"];
+
+    // Step 6, a host-fact reason from every host's contribution.
+    let fleet = config_fleet(&[
+        ("a", Row::Copy("x=1\n", excluded_with(leftover("oldapp")))),
+        ("b", Row::Copy("x=1\n", excluded_with(leftover("oldapp")))),
+    ]);
+    assert_eq!(
+        selected_disposition(&fleet),
+        excluded_with(leftover("oldapp")),
+        "removed_package_leftover"
+    );
+
+    let env = |disposition: Disposition| NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            name: "myapp-venv".into(),
+            path: "/opt/myapp/venv".into(),
+            method: "python venv".into(),
+            confidence: "medium".into(),
+            disposition,
+            ..Default::default()
+        }],
+        env_files: vec![],
+    };
+    let low = excluded_with(DefaultReason::LowConfidence);
+    let fleet = rows_fleet(
+        &[("a", env(low.clone())), ("b", env(low.clone()))],
+        |s, n| s.non_rpm_software = Some(n),
+    );
+    assert_eq!(
+        fleet.non_rpm_software.unwrap().items[0].disposition,
+        low,
+        "low_confidence"
+    );
+
+    for reason in [
+        DefaultReason::InstallerDefault,
+        DefaultReason::NeedsReview {
+            cause: NeedsReviewCause::LocalInstall,
+        },
+    ] {
+        let rows: Vec<(&str, Vec<PackageEntry>)> = two
+            .iter()
+            .map(|h| {
+                (
+                    *h,
+                    vec![pkg_row("tool", excluded_with(reason.clone()), false)],
+                )
+            })
+            .collect();
+        assert_eq!(
+            package_disposition(&packages_fleet(&rows), "tool"),
+            excluded_with(reason.clone()),
+            "{reason:?}"
+        );
+    }
+
+    let updater = || UnitSection {
+        state_changes: vec![state_change(
+            "dnf-automatic.timer",
+            UnitState::Enabled,
+            excluded_with(DefaultReason::RuntimeUpdater),
+        )],
+        ..Default::default()
+    };
+    let fleet = rows_fleet(&[("a", updater()), ("b", updater())], |s, u| {
+        s.units = Some(u)
+    });
+    assert_eq!(
+        fleet.units.unwrap().state_changes[0].disposition,
+        excluded_with(DefaultReason::RuntimeUpdater),
+        "runtime_updater"
+    );
+
+    // Step 7: a repo-less package on every host, untouched.
+    let rows: Vec<(&str, Vec<PackageEntry>)> = two
+        .iter()
+        .map(|h| {
+            (
+                *h,
+                vec![pkg_row(
+                    "localtool",
+                    excluded_with(DefaultReason::UnknownProvenance),
+                    true,
+                )],
+            )
+        })
+        .collect();
+    assert_eq!(
+        package_disposition(&packages_fleet(&rows), "localtool"),
+        excluded_with(DefaultReason::UnknownProvenance),
+        "unknown_provenance"
+    );
+
+    // Step 5.
+    let merged = fleet_of(
+        &["host-a", "host-b", "host-c"],
+        quadlet_hosts(2, 3),
+        put_containers,
+    );
+    assert_eq!(
+        merged.containers.unwrap().quadlet_units[0].disposition,
+        excluded_with(DefaultReason::NotOnEveryHost),
+        "not_on_every_host"
+    );
+
+    let rules = |type_: &str| SelinuxSection {
+        fcontext_rules: vec![label("/srv/www(/.*)?", type_)],
+        ..Default::default()
+    };
+    let fleet = rows_fleet(
+        &[
+            ("a", rules("httpd_sys_content_t")),
+            ("b", rules("public_content_t")),
+        ],
+        |s, r| s.selinux = Some(r),
+    );
+    assert_eq!(
+        fcontext_reason(&fleet.selinux.unwrap().fcontext_rules[0]),
+        Some(DefaultReason::ValueDiffersAcrossHosts),
+        "value_differs_across_hosts"
+    );
+
+    let fleet = rows_fleet(
+        &[
+            ("a", unmanaged_keyed(&"b".repeat(64))),
+            ("b", unmanaged_link()),
+        ],
+        |s, row| {
+            s.unmanaged_files = Some(UnmanagedFileSection {
+                items: vec![row],
+                total_count: 1,
+                ..Default::default()
+            })
+        },
+    );
+    let items = fleet.unmanaged_files.unwrap().items;
+    assert_eq!(
+        items[0].disposition,
+        excluded_with(DefaultReason::EntryKindsDiffer),
+        "entry_kinds_differ"
+    );
+
+    let copy = |c: &'static str| Row::Copy(c, inc());
+    let fleet = config_fleet(&[("a", copy("1\n")), ("b", copy("2\n")), ("c", copy("3\n"))]);
+    assert_eq!(
+        selected_disposition(&fleet),
+        excluded_with(DefaultReason::PerHostContent),
+        "per_host_content"
+    );
+
+    // Step 6, hosts that excluded it for no one reason.
+    let fleet = config_fleet(&[
+        ("a", copy("1\n")),
+        ("b", Row::Copy("1\n", inc().with_edit(false))),
+    ]);
+    assert_eq!(
+        selected_disposition(&fleet),
+        excluded_with(DefaultReason::NotIncludedOnEveryHost),
+        "not_included_on_every_host"
+    );
+
+    // Step 7, the fleet-only default.
+    assert_eq!(
+        tuned_fleet(&["balanced", "balanced"]),
+        excluded_with(DefaultReason::StockTunedProfile),
+        "stock_tuned_profile"
+    );
+
+    // Step 9: a generated timer whose cron job every host excluded.
+    let sched = |cron: Disposition| ScheduledTaskSection {
+        cron_jobs: vec![CronJob {
+            path: "etc/cron.d/backup".into(),
+            source: "cron.d".into(),
+            disposition: cron,
+            ..Default::default()
+        }],
+        generated_timer_units: vec![GeneratedTimerUnit {
+            name: "cron-backup".into(),
+            source_path: "etc/cron.d/backup".into(),
+            disposition: inc(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let excluded_by_edit = inc().with_edit(false);
+    let fleet = rows_fleet(
+        &[
+            ("a", sched(excluded_by_edit.clone())),
+            ("b", sched(excluded_by_edit.clone())),
+        ],
+        |s, t| s.scheduled_tasks = Some(t),
+    );
+    let sched = fleet.scheduled_tasks.unwrap();
+    assert!(!sched.cron_jobs[0].disposition.is_included());
+    assert_eq!(
+        sched.generated_timer_units[0].disposition,
+        excluded_with(DefaultReason::CronJobExcluded {
+            cron_job: "etc/cron.d/backup".into()
+        }),
+        "cron_job_excluded"
+    );
+
+    // Step 3, the locks, judged on the fleet's rows.
+    let incompatible = || UnitSection {
+        state_changes: vec![state_change(
+            "dnf-makecache.timer",
+            UnitState::Enabled,
+            inc(),
+        )],
+        ..Default::default()
+    };
+    let fleet = rows_fleet(&[("a", incompatible()), ("b", incompatible())], |s, u| {
+        s.units = Some(u)
+    });
+    assert_eq!(
+        fleet.units.unwrap().state_changes[0].disposition,
+        Disposition::Locked {
+            reason: LockReason::IncompatibleService
+        },
+        "incompatible_service"
+    );
+
+    let own_repo = || RpmSection {
+        repo_files: vec![RepoFile {
+            path: "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:mrussell:inspectah.repo".into(),
+            content: "[copr:inspectah]\nbaseurl=https://example.invalid/\n".into(),
+            disposition: inc(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let fleet = rows_fleet(&[("a", own_repo()), ("b", own_repo())], |s, r| {
+        s.rpm = Some(r)
+    });
+    assert_eq!(
+        fleet.rpm.unwrap().repo_files[0].disposition,
+        Disposition::Locked {
+            reason: LockReason::InspectahOwnRepo
+        },
+        "inspectah_own_repo"
+    );
+
+    let platform = || {
+        vec![PackageEntry {
+            source_repo: "anaconda".into(),
+            ..pkg_row("grub2-tools", inc(), false)
+        }]
+    };
+    let fleet = packages_fleet(&[("a", platform()), ("b", platform())]);
+    assert_eq!(
+        package_disposition(&fleet, "grub2-tools"),
+        Disposition::Locked {
+            reason: LockReason::InstallerPlatform
+        },
+        "installer_platform"
+    );
+}
+
+/// § 12.1's precedence test, the rows this task's rules decide. Task 20
+/// adds rows 1 and 6, and Task 24 rows 3 to 5.
+#[test]
+fn fleet_rule_precedence_matrix() {
+    use inspectah_core::types::machine_state::OverrideLevel;
+    let inc = Disposition::included;
+
+    // Row 2: three contents at one path, each host included its own.
+    let copy = |c: &'static str| Row::Copy(c, inc());
+    let fleet = config_fleet(&[("a", copy("1\n")), ("b", copy("2\n")), ("c", copy("3\n"))]);
+    assert_eq!(
+        selected_disposition(&fleet),
+        excluded_with(DefaultReason::PerHostContent),
+        "row 2"
+    );
+    let advisories = inspectah_core::aggregate::advisories::item_advisories(&fleet, &conf_item());
+    assert!(
+        matches!(
+            advisories.as_slice(),
+            [
+                CarryAdvisory::TiedWinner {
+                    tied_count: 2,
+                    winner_hosts: 1,
+                    total: 3,
+                    ..
+                },
+                CarryAdvisory::MinorityWinner {
+                    winner_hosts: 1,
+                    total: 3
+                },
+            ]
+        ),
+        "row 2: {advisories:?}"
+    );
+
+    // Row 7: every host includes the stock profile, untouched.
+    assert_eq!(
+        tuned_fleet(&["virtual-guest", "virtual-guest", "virtual-guest"]),
+        excluded_with(DefaultReason::StockTunedProfile),
+        "row 7"
+    );
+
+    // Row 8: two hosts with context X, one with Y, one without the rule.
+    let rules = |type_: Option<&str>| SelinuxSection {
+        fcontext_rules: type_
+            .map(|t| label("/srv/www(/.*)?", t))
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    let fleet = rows_fleet(
+        &[
+            ("a", rules(Some("httpd_sys_content_t"))),
+            ("b", rules(Some("httpd_sys_content_t"))),
+            ("c", rules(Some("public_content_t"))),
+            ("d", rules(None)),
+        ],
+        |s, r| s.selinux = Some(r),
+    );
+    let rule = &fleet.selinux.as_ref().unwrap().fcontext_rules[0];
+    let disposition = fcontext_disposition(rule);
+    assert_eq!(
+        *disposition,
+        excluded_with(DefaultReason::ValueDiffersAcrossHosts),
+        "row 8"
+    );
+    assert_eq!(disposition.level(true), OverrideLevel::Warn, "row 8");
+    let FcontextRule::Label {
+        aggregate, values, ..
+    } = rule
+    else {
+        panic!("row 8: expected a Label, got {rule:?}");
+    };
+    let prevalence = aggregate.as_ref().unwrap();
+    assert_eq!(
+        (prevalence.aggregate_count, prevalence.total),
+        (Some(3), 4),
+        "row 8 shows 3/4"
+    );
+    let hosts: Vec<Vec<String>> = values
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|v| v.hosts.clone())
+        .collect();
+    assert_eq!(
+        hosts,
+        vec![
+            vec!["a".to_string(), "b".to_string()],
+            vec!["c".to_string()]
+        ],
+        "row 8: each value with its hosts"
+    );
+
+    // Row 9: a repo-less package on two hosts of three, untouched; and a
+    // repo-less package on every host that one host excluded by an edit.
+    let untouched = excluded_with(DefaultReason::UnknownProvenance);
+    let fleet = packages_fleet(&[
+        (
+            "a",
+            vec![
+                pkg_row("partial", untouched.clone(), true),
+                pkg_row("edited", untouched.clone(), true),
+            ],
+        ),
+        (
+            "b",
+            vec![
+                pkg_row("partial", untouched.clone(), true),
+                pkg_row("edited", untouched.clone(), true),
+            ],
+        ),
+        (
+            "c",
+            vec![pkg_row("edited", untouched.with_edit(false), true)],
+        ),
+    ]);
+    for name in ["partial", "edited"] {
+        let disposition = package_disposition(&fleet, name);
+        assert_eq!(disposition, untouched, "row 9: {name}");
+        assert_eq!(
+            disposition.level(true),
+            OverrideLevel::Warn,
+            "row 9: {name}"
+        );
+    }
+    let rpm = fleet.rpm.as_ref().unwrap();
+    let prevalence = |name: &str| {
+        rpm.packages_added
+            .iter()
+            .find(|p| p.name == name)
+            .and_then(|p| p.aggregate.clone())
+            .unwrap()
+    };
+    assert_eq!(
+        (prevalence("partial").count, prevalence("partial").total),
+        (2, 3),
+        "row 9 shows 2/3"
+    );
+    assert_eq!(prevalence("edited").count, 3, "row 9");
+    assert_eq!(
+        prevalence("edited").edited_on,
+        0,
+        "row 9: an edited exclusion"
+    );
 }

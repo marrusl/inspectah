@@ -1033,7 +1033,10 @@ mod tests {
         };
         assert_eq!(
             vim(&expected),
-            Some(inspectah_core::types::Disposition::excluded())
+            Some(inspectah_core::types::Disposition::decided(
+                false,
+                Some(inspectah_core::defaults::reasons::DefaultReason::NotOnEveryHost)
+            ))
         );
         let without_time = |mut snapshot: InspectionSnapshot| {
             snapshot.aggregate_meta.as_mut().unwrap().merged_at.clear();

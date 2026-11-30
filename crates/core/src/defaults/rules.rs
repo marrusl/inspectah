@@ -367,26 +367,6 @@ pub fn decide_unit(f: &UnitFacts<'_>) -> Disposition {
     )
 }
 
-/// A fleet's default for a merged runtime updater row: excluded with the
-/// reason; any other row is left as it is. A scan's rows take theirs from
-/// `decide_host`; `decide_fleet` calls this until its own pass replaces
-/// it.
-pub fn apply_runtime_updater_default(change: &mut UnitStateChange) {
-    if let Some(Candidate::Reason(reason)) = runtime_updater(&UnitFacts::of(change)) {
-        change.disposition = Disposition::decided(false, Some(reason));
-    }
-}
-
-/// What a fleet rule writes over a merged row's disposition: a decided row
-/// takes `include` and keeps its reason, with no edit; a locked or
-/// informational row offers no decision and is kept as it is.
-pub fn fleet_include(disposition: &Disposition, include: bool) -> Disposition {
-    match disposition {
-        Disposition::Decided { reason, .. } => Disposition::decided(include, reason.clone()),
-        Disposition::Locked { .. } | Disposition::Informational { .. } => disposition.clone(),
-    }
-}
-
 /// The facts the language environment rule reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LanguageEnvFacts {

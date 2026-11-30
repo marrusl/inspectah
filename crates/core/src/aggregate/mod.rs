@@ -1,8 +1,11 @@
+pub mod advisories;
 pub mod facts;
 pub mod merge;
 pub mod validate;
 
-pub use facts::{Contribution, HostContribution, ItemKey, MergedFacts, MergedRows, RowKind};
+pub use facts::{
+    Contribution, Contributions, HostContribution, ItemKey, MergedFacts, MergedRows, RowKind,
+};
 
 use std::collections::BTreeMap;
 

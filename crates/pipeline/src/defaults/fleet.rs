@@ -1,32 +1,53 @@
 //! `decide_fleet`: a fleet's defaults.
+//!
+//! The fleet pass applies spec § 4.6's nine steps in order, each a
+//! function named for its step. Steps 1 to 6 decide one item at a time
+//! from its merged rows and what each host decided on it ([`Verdict`]),
+//! and a step that marks an item final (1, 3, 4 and 5) is never changed
+//! by a later one; only step 7's `unknown_provenance` replaces a step 5
+//! reason, as § 4.6 says. Steps 7 to 9 read the decided snapshot.
 
-use std::collections::HashSet;
+use std::collections::BTreeMap;
 
+use inspectah_core::aggregate::advisories::ItemTally;
 use inspectah_core::aggregate::facts::{RowKind, RowVisitorMut, visit_rows_mut};
 use inspectah_core::aggregate::merge::AggregateMergeable;
+use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, ItemKey};
 use inspectah_core::aggregate::{MergedFacts, MergedRows};
-use inspectah_core::defaults::rules::{apply_runtime_updater_default, fleet_include};
+use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
+use inspectah_core::defaults::rules::{
+    AnacondaClass, Candidate, ConfigFacts, PackageFacts, RepoFileFacts, UnitFacts,
+    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, not_needed,
+    unknown_provenance,
+};
+use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
-use inspectah_core::types::aggregate::VariantSelection;
+use inspectah_core::types::aggregate::ValueEntry;
 use inspectah_core::types::kernelboot::is_stock_tuned_profile;
 use inspectah_core::types::selinux::FcontextRule;
+use inspectah_core::types::units::UnitState;
+
+use super::host::package_facts;
+use super::reconcile::exclude_timers_of_excluded_cron_jobs;
+use crate::classify::classify_packages;
+
+/// The fewest hosts at which § 6.2's per-host content rule applies: with
+/// two, a path held one way on each host is a tie, not per-host content.
+const PER_HOST_MIN_HOSTS: u32 = 3;
 
 /// Decide a fleet's defaults on the merge's facts, and return the
 /// aggregate snapshot. This is the merge's one conversion to an
 /// [`InspectionSnapshot`] (spec § 4.2): the aggregate command writes and
 /// renders exactly what it returns.
 ///
-/// It applies the merge's decisions as they stood before the merge stopped
-/// deciding, unchanged and in their order: a row not on every host is
-/// excluded and every other merged row included (a decided row keeps its
-/// reason; a locked or informational one is left as it is); a runtime
-/// updater is excluded; a package in the leaf intersection is included; a
-/// default target or SELinux file-context rule not set alike on every host
-/// is excluded; the active tuned profile is included only when it is not a
-/// stock profile and every host has it; then repo ownership is settled
-/// over the merged sections.
+/// It applies § 4.6's steps in order: rows with nothing to carry (1), the
+/// winner (2), locks (3), machine state (4), content and presence
+/// exclusions (5), host agreement (6), the context rules and the
+/// fleet-only default (7), unit state rows (8) and reconciliation (9).
+/// Each item gets exactly one disposition: its winning row carries it, and
+/// every other decided row of the item is excluded with the same reason.
 ///
 /// Neither [`MergedFacts`] nor the rows it gives up
 /// ([`MergedFacts::rows`], [`MergedFacts::into_rows`]) can be written or
@@ -72,35 +93,557 @@ use inspectah_core::types::selinux::FcontextRule;
 /// }
 /// ```
 pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
-    let tuned_on_every_host = |winner: &str| {
-        facts
-            .host_tuned_profiles()
-            .iter()
-            .all(|(_, profile)| profile == winner)
+    let (rows, contributions) = facts.into_parts();
+    let mut snapshot = snapshot_of(rows);
+    let locks = fleet_locks(&mut snapshot);
+    let mut items = ItemPass {
+        contributions: &contributions,
+        locks: &locks,
+        total: snapshot
+            .aggregate_meta
+            .as_ref()
+            .map_or(0, |m| u32::try_from(m.host_count).unwrap_or(u32::MAX)),
+        stages: BTreeMap::new(),
     };
-    let tuned_include = facts.rows().kernel_boot.as_ref().is_some_and(|k| {
-        !k.tuned_active.is_empty()
-            && !is_stock_tuned_profile(&k.tuned_active)
-            && tuned_on_every_host(&k.tuned_active)
-    });
-
-    let mut snapshot = snapshot_of(facts.into_rows());
-    visit_rows_mut(&mut snapshot, &mut NarrowNonUniversal);
-    exclude_runtime_updaters(&mut snapshot);
-    include_leaf_intersection(&mut snapshot);
-    exclude_non_universal_default_target(&mut snapshot);
-    narrow_fcontext_rules(&mut snapshot);
-    if let Some(kernel_boot) = snapshot.kernel_boot.as_mut() {
-        kernel_boot.tuned_disposition = Disposition::from_bool(tuned_include);
-    }
-    // Repo ownership does not survive the merge on its own: repo files and
-    // keys pick their representatives independently, and the config merge
-    // clones one host's entry per content variant without reconciling its
-    // shadow. Settled once over the decided sections.
-    settle_repo_ownership(&mut snapshot);
+    visit_rows_mut(&mut snapshot, &mut items);
+    items.default_target(&mut snapshot);
+    items.tuned_profile(&mut snapshot);
+    items.fcontext_rules(&mut snapshot);
+    let stages = items.stages;
+    context_rules(&mut snapshot, &stages);
+    unit_state_rows(&mut snapshot, &contributions, &stages);
+    reconciliation(&mut snapshot);
     snapshot
 }
 
+/// Where an item's disposition was decided. Steps 7 and 8 read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stage {
+    /// Steps 1, 3, 4 or 5: final.
+    Final,
+    /// Step 6, and whether a host edited the item.
+    HostAgreement { edited: bool },
+    /// A unit state row step 8 decides.
+    UnitState,
+}
+
+/// What steps 1 to 6 decide for one item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Verdict {
+    /// The item's rows keep the dispositions they have: nothing to carry
+    /// (step 1), a machine-state row (step 4), or a row that offers no
+    /// decision.
+    Keep,
+    /// Step 3: locked, final.
+    Lock(LockReason),
+    /// Step 5: excluded with this reason, final.
+    Exclude(DefaultReason),
+    /// Step 6: what host agreement gives, and whether a host edited it.
+    Agreed {
+        disposition: Disposition,
+        edited: bool,
+    },
+    /// A unit state row left for step 8.
+    UnitState,
+}
+
+impl Verdict {
+    fn stage(&self) -> Stage {
+        match self {
+            Self::Keep | Self::Lock(_) | Self::Exclude(_) => Stage::Final,
+            Self::Agreed { edited, .. } => Stage::HostAgreement { edited: *edited },
+            Self::UnitState => Stage::UnitState,
+        }
+    }
+}
+
+/// What steps 1 to 6 read about one item.
+struct ItemFacts<'a> {
+    tally: &'a ItemTally,
+    /// The winning row's disposition, as its first host gave it.
+    carried: &'a Disposition,
+    contributions: &'a [HostContribution],
+    /// Step 3's lock for the item, judged on its key and winning payload.
+    lock: Option<LockReason>,
+    /// A file-context rule whose hosts hold more than one value (§ 6.8).
+    values_differ: bool,
+    /// An unmanaged path where some entries are offered and others not
+    /// (§ 6.2).
+    entry_kinds_differ: bool,
+    /// A unit state row (§ 4.6 step 8).
+    unit_state: bool,
+    /// Whether § 6.2's per-host content rule applies to the item's kind
+    /// ([`RowKind::compares_payload`]).
+    per_host_rule: bool,
+}
+
+/// Steps 1 to 6 for one item, in order. The first step that decides the
+/// item is the last one that runs.
+fn decide_item(f: &ItemFacts<'_>) -> Verdict {
+    if nothing_to_carry(f) {
+        return Verdict::Keep;
+    }
+    // Step 2, the winner, is the merge's ranking: `f.tally.winner`.
+    if let Some(reason) = f.lock.clone() {
+        return Verdict::Lock(reason);
+    }
+    if machine_state(f) {
+        return Verdict::Keep;
+    }
+    if let Some(reason) = content_and_presence(f) {
+        return Verdict::Exclude(reason);
+    }
+    host_agreement_or_unit_step(f)
+}
+
+/// Step 1: an item with no winning row has nothing to carry (every copy
+/// unread, or a placeholder), and keeps its informational rows. A winning
+/// row that offers no decision (an inventory row, a shadowed file) has
+/// nothing to decide either.
+fn nothing_to_carry(f: &ItemFacts<'_>) -> bool {
+    f.tally.winner.is_none() || f.carried.is_informational()
+}
+
+/// Step 4: a machine-state row is final as it is (§ 6.9). The fleet's
+/// machine-state rules are written with the class-path merge.
+fn machine_state(f: &ItemFacts<'_>) -> bool {
+    f.carried.is_machine_state()
+}
+
+/// Step 5, the first that applies: differing file-context values, then
+/// presence, then mixed unmanaged entry kinds, then per-host content.
+fn content_and_presence(f: &ItemFacts<'_>) -> Option<DefaultReason> {
+    let t = f.tally;
+    if f.values_differ {
+        return Some(DefaultReason::ValueDiffersAcrossHosts);
+    }
+    if t.present < t.total {
+        return Some(DefaultReason::NotOnEveryHost);
+    }
+    if f.entry_kinds_differ {
+        return Some(DefaultReason::EntryKindsDiffer);
+    }
+    if f.per_host_rule && t.total >= PER_HOST_MIN_HOSTS && t.winner_count() == 1 {
+        return Some(DefaultReason::PerHostContent);
+    }
+    None
+}
+
+/// Step 6, or the hand-off to step 8: a unit state row takes host
+/// agreement only when a host edited it or contributes `runtime_updater`.
+fn host_agreement_or_unit_step(f: &ItemFacts<'_>) -> Verdict {
+    let edited = f
+        .contributions
+        .iter()
+        .any(|c| matches!(c.contribution, Contribution::Edited { .. }));
+    let updater = f.contributions.iter().any(|c| {
+        matches!(
+            &c.contribution,
+            Contribution::Excluded {
+                reason: DefaultReason::RuntimeUpdater
+            }
+        )
+    });
+    if f.unit_state && !edited && !updater {
+        return Verdict::UnitState;
+    }
+    Verdict::Agreed {
+        disposition: host_agreement(f.contributions),
+        edited,
+    }
+}
+
+/// Step 6 (§ 4.4): included when every host with a decision included it.
+/// Otherwise excluded, with the reason every excluding host gave when they
+/// all gave the same one, and `not_included_on_every_host` when they did
+/// not (an edited exclusion gives no reason). A host with no decision, or
+/// whose row was final on the host, neither includes nor vetoes.
+fn host_agreement(contributions: &[HostContribution]) -> Disposition {
+    let mut reasons: Vec<Option<&DefaultReason>> = Vec::new();
+    for c in contributions {
+        match &c.contribution {
+            Contribution::Excluded { reason } => reasons.push(Some(reason)),
+            Contribution::Edited { include: false } => reasons.push(None),
+            Contribution::Included
+            | Contribution::Edited { include: true }
+            | Contribution::NoDecision
+            | Contribution::Final => {}
+        }
+    }
+    let Some(first) = reasons.first() else {
+        return Disposition::included();
+    };
+    let reason = match first {
+        Some(reason) if reasons.iter().all(|r| r == first) => (*reason).clone(),
+        _ => DefaultReason::NotIncludedOnEveryHost,
+    };
+    Disposition::decided(false, Some(reason))
+}
+
+/// Step 3's locks on the generic lists, by item, judged on each item's
+/// key and its rows' payloads, never read from a host's own lock:
+/// `incompatible_service` on a state row whose state enables the unit,
+/// `inspectah_own_repo` by path, and `installer_platform` on a package the
+/// anaconda classifier classes as platform plumbing over the merged
+/// packages. An incompatible unit's enabled inventory entries are removed,
+/// as `decide_host` removes them, so it never counts as enabled when the
+/// packages are decided.
+fn fleet_locks(snapshot: &mut InspectionSnapshot) -> BTreeMap<ItemKey, LockReason> {
+    let mut locks = BTreeMap::new();
+    let mut lock = |kind: RowKind, key: String, candidate: Option<Candidate>| {
+        if let Some(Candidate::Lock(reason)) = candidate {
+            locks.entry(ItemKey { kind, key }).or_insert(reason);
+        }
+    };
+    if let Some(rpm) = snapshot.rpm.as_ref() {
+        for file in &rpm.repo_files {
+            lock(
+                RowKind::RepoFile,
+                file.identity_key().into_owned(),
+                inspectah_own_repo_file(&RepoFileFacts { path: &file.path }),
+            );
+        }
+        for (pkg, classified) in rpm.packages_added.iter().zip(classify_packages(snapshot)) {
+            let platform =
+                classified.tag.primary_reason.anaconda_class() == Some(AnacondaClass::Platform);
+            lock(
+                RowKind::Package,
+                pkg.identity_key().into_owned(),
+                platform.then_some(Candidate::Lock(LockReason::InstallerPlatform)),
+            );
+        }
+    }
+    for entry in snapshot.config.iter().flat_map(|c| c.files.iter()) {
+        lock(
+            RowKind::ConfigFile,
+            entry.identity_key().into_owned(),
+            inspectah_own_repo_config(&ConfigFacts {
+                path: &entry.path,
+                kind: entry.kind.clone(),
+                package: entry.package.as_deref(),
+                unresolved_hint: false,
+                captured: entry.content_captured(),
+            }),
+        );
+    }
+    if let Some(units) = snapshot.units.as_mut() {
+        for change in &units.state_changes {
+            lock(
+                RowKind::UnitState,
+                change.identity_key().into_owned(),
+                incompatible_service(&UnitFacts::of(change)),
+            );
+        }
+        units.inventory.retain(|e| {
+            !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str()))
+        });
+    }
+    locks
+}
+
+/// Runs steps 1 to 6 on every item and writes each verdict.
+struct ItemPass<'a> {
+    contributions: &'a Contributions,
+    locks: &'a BTreeMap<ItemKey, LockReason>,
+    /// The fleet's host count.
+    total: u32,
+    stages: BTreeMap<ItemKey, Stage>,
+}
+
+impl ItemPass<'_> {
+    fn record(&mut self, item: ItemKey, verdict: &Verdict) {
+        self.stages.insert(item, verdict.stage());
+    }
+
+    /// The default target: one item whose winner is its first value.
+    fn default_target(&mut self, snapshot: &mut InspectionSnapshot) {
+        let Some(target) = snapshot
+            .units
+            .as_mut()
+            .and_then(|u| u.default_target.as_mut())
+        else {
+            return;
+        };
+        let item = ItemKey::default_target();
+        let verdict =
+            self.value_verdict(&item, target.values.as_deref(), &target.disposition, false);
+        write_single(&mut target.disposition, &verdict);
+        self.record(item, &verdict);
+    }
+
+    /// The active tuned profile: one item whose winner is its first value.
+    /// With no host holding a profile there is nothing to carry, and the
+    /// profile is excluded.
+    fn tuned_profile(&mut self, snapshot: &mut InspectionSnapshot) {
+        let Some(kernel) = snapshot.kernel_boot.as_mut() else {
+            return;
+        };
+        let item = ItemKey::tuned_profile();
+        let Some(values) = kernel.tuned_values.as_deref() else {
+            kernel.tuned_disposition = Disposition::excluded();
+            self.record(item, &Verdict::Keep);
+            return;
+        };
+        // The merge leaves the profile undecided: no host's row stands
+        // for it, so it offers a decision.
+        let carried = Disposition::included();
+        let verdict = self.value_verdict(&item, Some(values), &carried, false);
+        kernel.tuned_disposition = Disposition::included();
+        write_single(&mut kernel.tuned_disposition, &verdict);
+        self.record(item, &verdict);
+    }
+
+    /// Each file-context rule with a disposition: one item per key, its
+    /// values the hosts' contexts.
+    fn fcontext_rules(&mut self, snapshot: &mut InspectionSnapshot) {
+        for rule in snapshot
+            .selinux
+            .iter_mut()
+            .flat_map(|s| s.fcontext_rules.iter_mut())
+        {
+            let item = ItemKey::fcontext(rule);
+            let (disposition, values) = match rule {
+                FcontextRule::Label {
+                    disposition,
+                    values,
+                    ..
+                }
+                | FcontextRule::Unlabel {
+                    disposition,
+                    values,
+                    ..
+                }
+                | FcontextRule::Equivalence {
+                    disposition,
+                    values,
+                    ..
+                } => (disposition, values.as_deref()),
+                FcontextRule::Unparsed { .. } => continue,
+            };
+            let differ = values.is_some_and(|v| v.len() > 1);
+            let verdict = self.value_verdict(&item, values, disposition, differ);
+            write_single(disposition, &verdict);
+            self.record(item, &verdict);
+        }
+    }
+
+    /// Steps 1 to 6 for an item whose payloads are a value list.
+    fn value_verdict<V>(
+        &self,
+        item: &ItemKey,
+        values: Option<&[ValueEntry<V>]>,
+        carried: &Disposition,
+        values_differ: bool,
+    ) -> Verdict {
+        let tally = ItemTally::of_values(values.unwrap_or_default(), self.total);
+        decide_item(&ItemFacts {
+            tally: &tally,
+            carried,
+            contributions: self.contributions.of(item),
+            lock: None,
+            values_differ,
+            entry_kinds_differ: false,
+            unit_state: false,
+            per_host_rule: true,
+        })
+    }
+}
+
+impl RowVisitorMut for ItemPass<'_> {
+    /// Every item of one list: its rows grouped by identity key, the
+    /// variants of one item together.
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut [T]) {
+        let mut items: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, row) in rows.iter().enumerate() {
+            items
+                .entry(row.identity_key().into_owned())
+                .or_default()
+                .push(i);
+        }
+        for (key, indices) in items {
+            let item = ItemKey { kind, key };
+            let group: Vec<T> = indices.iter().map(|&i| rows[i].clone()).collect();
+            if group.iter().all(|row| row.disposition().is_none()) {
+                continue;
+            }
+            let tally = ItemTally::of_rows(&group);
+            let carried = tally
+                .winner
+                .and_then(|w| group[w].disposition().cloned())
+                .unwrap_or_else(Disposition::informational);
+            let verdict = decide_item(&ItemFacts {
+                tally: &tally,
+                carried: &carried,
+                contributions: self.contributions.of(&item),
+                lock: self.locks.get(&item).cloned(),
+                values_differ: false,
+                entry_kinds_differ: entry_kinds_differ(&group),
+                unit_state: kind == RowKind::UnitState,
+                per_host_rule: kind.compares_payload(),
+            });
+            let winner = tally.winner.map(|w| indices[w]);
+            for &i in &indices {
+                write_row(&mut rows[i], Some(i) == winner, &verdict);
+            }
+            self.record(item, &verdict);
+        }
+    }
+}
+
+/// Whether some of an item's entries are offered and others not: an
+/// unmanaged path where a keyed entry sits beside a decided entry that
+/// ships no bytes (a link, a withheld payload).
+fn entry_kinds_differ<T: AggregateMergeable>(rows: &[T]) -> bool {
+    let offered = rows.iter().any(|r| r.content_variant_key().is_some());
+    let observed = rows.iter().any(|r| {
+        r.content_variant_key().is_none()
+            && r.observation_key().is_some()
+            && r.disposition().is_some_and(Disposition::is_decided)
+    });
+    offered && observed
+}
+
+/// Writes an item's verdict on one of its rows. The winning row carries
+/// the item's disposition; every other row that offers a decision is
+/// excluded with the same reason (spec § 6.2, "One disposition per
+/// path"). A lock is written on every row the lock rule covers: each row
+/// with a payload. A row that offers no decision (a placeholder, an unread
+/// copy, an inventory row) keeps its disposition.
+fn write_row<T: AggregateMergeable>(row: &mut T, winner: bool, verdict: &Verdict) {
+    let captured = row.content_captured();
+    let Some(slot) = row.disposition_mut() else {
+        return;
+    };
+    if slot.is_informational() {
+        return;
+    }
+    let disposition = match verdict {
+        Verdict::Keep | Verdict::UnitState => return,
+        Verdict::Lock(reason) => {
+            if captured {
+                *slot = Disposition::Locked {
+                    reason: reason.clone(),
+                };
+            }
+            return;
+        }
+        Verdict::Exclude(reason) => Disposition::decided(false, Some(reason.clone())),
+        Verdict::Agreed { disposition, .. } => disposition.clone(),
+    };
+    *slot = if winner {
+        disposition
+    } else {
+        Disposition::decided(false, reason_of(&disposition))
+    };
+}
+
+/// Writes a verdict on an item with one disposition (a value list's).
+fn write_single(slot: &mut Disposition, verdict: &Verdict) {
+    match verdict {
+        Verdict::Keep | Verdict::UnitState => {}
+        Verdict::Lock(reason) => {
+            *slot = Disposition::Locked {
+                reason: reason.clone(),
+            }
+        }
+        Verdict::Exclude(reason) => *slot = Disposition::decided(false, Some(reason.clone())),
+        Verdict::Agreed { disposition, .. } => *slot = disposition.clone(),
+    }
+}
+
+/// A decided disposition's reason.
+fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
+    match disposition {
+        Disposition::Decided { reason, .. } => reason.clone(),
+        Disposition::Locked { .. } | Disposition::Informational { .. } => None,
+    }
+}
+
+/// Step 7: the context rules and the fleet-only default on the merged
+/// data, on the items step 6 decided that no host edited.
+///
+/// - `unknown_provenance` on every package whose merged install route is
+///   repo-less, whatever step 5 or 6 gave it and whether or not a host
+///   edited it: it is the row's reason in place of any other, and it
+///   excludes only a row host agreement included untouched (§ 4.6 step 7).
+/// - `not_needed` on an auto package nothing included pulls in.
+/// - `stock_tuned_profile` when the winning tuned profile is a stock one.
+///
+/// The package facts are read once, before any package is written, as in
+/// `decide_host`, so one package's default never depends on another's.
+fn context_rules(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, Stage>) {
+    let facts = package_facts(snapshot);
+    if let Some(rpm) = snapshot.rpm.as_mut() {
+        for (pkg, f) in rpm.packages_added.iter_mut().zip(&facts) {
+            let item = ItemKey {
+                kind: RowKind::Package,
+                key: pkg.identity_key().into_owned(),
+            };
+            package_context(&mut pkg.disposition, f, stages.get(&item));
+        }
+    }
+    let untouched =
+        stages.get(&ItemKey::tuned_profile()) == Some(&Stage::HostAgreement { edited: false });
+    if let Some(kernel) = snapshot.kernel_boot.as_mut()
+        && untouched
+        && kernel.tuned_disposition.is_included()
+        && is_stock_tuned_profile(&kernel.tuned_active)
+    {
+        kernel.tuned_disposition =
+            Disposition::decided(false, Some(DefaultReason::StockTunedProfile));
+    }
+}
+
+/// Step 7 on one package row.
+fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stage>) {
+    let Disposition::Decided { include, .. } = *slot else {
+        return;
+    };
+    let untouched = stage == Some(&Stage::HostAgreement { edited: false });
+    if let Some(Candidate::Reason(reason)) = unknown_provenance(f) {
+        *slot = Disposition::decided(include && !untouched, Some(reason));
+        return;
+    }
+    if untouched
+        && include
+        && let Some(Candidate::Reason(reason)) = not_needed(f)
+    {
+        *slot = Disposition::decided(false, Some(reason));
+    }
+}
+
+/// Step 8: the unit state rows no earlier step decided. Until the fleet's
+/// unit rule is written (the unit will exist in the image), each takes
+/// host agreement over its hosts' contributions.
+fn unit_state_rows(
+    snapshot: &mut InspectionSnapshot,
+    contributions: &Contributions,
+    stages: &BTreeMap<ItemKey, Stage>,
+) {
+    for change in snapshot
+        .units
+        .iter_mut()
+        .flat_map(|u| u.state_changes.iter_mut())
+    {
+        let item = ItemKey {
+            kind: RowKind::UnitState,
+            key: change.identity_key().into_owned(),
+        };
+        if stages.get(&item) == Some(&Stage::UnitState) {
+            change.disposition = host_agreement(contributions.of(&item));
+        }
+    }
+}
+
+/// Step 9: reconciliation on the decided snapshot. Repo ownership does
+/// not survive the merge on its own: repo files and keys pick their
+/// representatives independently, and the config merge clones one host's
+/// entry per content variant without reconciling its shadow. Then a
+/// generated timer follows its cron job. Neither changes a locked row.
+fn reconciliation(snapshot: &mut InspectionSnapshot) {
+    settle_repo_ownership(snapshot);
+    exclude_timers_of_excluded_cron_jobs(snapshot);
+}
 /// The aggregate snapshot's fields, moved from the merged rows. Built here
 /// and nowhere else, then decided before it is returned. The struct
 /// literal names every field, so a field added to the snapshot does not
@@ -175,134 +718,5 @@ fn snapshot_of(rows: MergedRows) -> InspectionSnapshot {
         redaction_skipped,
         aggregate_meta,
         rpm_repo_conflicts,
-    }
-}
-
-/// Every merged row of the generic merge is included, then excluded when
-/// it is not on every host (`count < total`).
-///
-/// A repo file keeps the default it had while the merge kept one
-/// representative per path: the path is on every host when every host has
-/// some version of it (`aggregate_count`), and then its selected variant
-/// is included and every alternative excluded.
-struct NarrowNonUniversal;
-
-impl RowVisitorMut for NarrowNonUniversal {
-    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut [T]) {
-        for row in rows {
-            let Some(universal) = row.aggregate_mut().as_ref().map(|p| {
-                let present = match kind {
-                    RowKind::RepoFile => p.aggregate_count.unwrap_or(p.count),
-                    _ => p.count,
-                };
-                present >= p.total
-            }) else {
-                continue;
-            };
-            let alternative = kind == RowKind::RepoFile
-                && row
-                    .variant_selection_mut()
-                    .is_some_and(|vs| *vs == VariantSelection::Alternative);
-            if let Some(disposition) = row.disposition_mut() {
-                *disposition = fleet_include(disposition, universal && !alternative);
-            }
-        }
-    }
-}
-
-/// A merged runtime updater row is excluded with its reason, whatever the
-/// hosts decided: every host excluded it, and narrowing included it.
-fn exclude_runtime_updaters(snapshot: &mut InspectionSnapshot) {
-    for change in snapshot
-        .units
-        .iter_mut()
-        .flat_map(|u| u.state_changes.iter_mut())
-    {
-        apply_runtime_updater_default(change);
-    }
-}
-
-/// A package that is a leaf on every authoritative host is included,
-/// whatever narrowing decided: a host with no leaf data still counts
-/// toward `total`, so such a package can be in the intersection with
-/// `count < total`. A package outside the intersection keeps narrowing's
-/// answer.
-fn include_leaf_intersection(snapshot: &mut InspectionSnapshot) {
-    let Some(rpm) = snapshot.rpm.as_mut() else {
-        return;
-    };
-    let Some(leaves) = rpm.leaf_packages.as_ref() else {
-        return;
-    };
-    let leaves: HashSet<&str> = leaves.iter().map(String::as_str).collect();
-    for pkg in &mut rpm.packages_added {
-        if leaves.contains(format!("{}.{}", pkg.name, pkg.arch).as_str()) {
-            pkg.disposition = Disposition::included();
-        }
-    }
-}
-
-/// A default target that not every host sets is excluded: a host that sets
-/// another target, or none, disagrees. One every host sets keeps its
-/// disposition. A host agrees when its target has the selected one's name,
-/// whatever its unit file: the merge keeps each complete target as its own
-/// value (`values`), and this rule reads names, as it did before.
-fn exclude_non_universal_default_target(snapshot: &mut InspectionSnapshot) {
-    let Some(target) = snapshot
-        .units
-        .as_mut()
-        .and_then(|u| u.default_target.as_mut())
-    else {
-        return;
-    };
-    let Some(total) = target.aggregate.as_ref().map(|p| p.total) else {
-        return;
-    };
-    let agreeing: usize = match &target.values {
-        Some(values) => values
-            .iter()
-            .filter(|v| v.value.name() == target.target.name())
-            .map(|v| v.hosts.len())
-            .sum(),
-        None => target.aggregate.as_ref().map_or(0, |p| p.count as usize),
-    };
-    if (agreeing as i32) < total {
-        target.disposition = fleet_include(&target.disposition, false);
-    }
-}
-
-/// A file-context rule is included only when every host carries its key
-/// with the same content (`count` counts the hosts with the surviving
-/// rule's exact content). An included rule renders as an active
-/// `semanage fcontext -a`, so a contested one would impose one host's
-/// label on hosts that disagree.
-fn narrow_fcontext_rules(snapshot: &mut InspectionSnapshot) {
-    for rule in snapshot
-        .selinux
-        .iter_mut()
-        .flat_map(|s| s.fcontext_rules.iter_mut())
-    {
-        match rule {
-            FcontextRule::Label {
-                disposition,
-                aggregate,
-                ..
-            }
-            | FcontextRule::Unlabel {
-                disposition,
-                aggregate,
-                ..
-            }
-            | FcontextRule::Equivalence {
-                disposition,
-                aggregate,
-                ..
-            } => {
-                if let Some(p) = aggregate {
-                    *disposition = fleet_include(disposition, p.count >= p.total);
-                }
-            }
-            FcontextRule::Unparsed { .. } => {}
-        }
     }
 }

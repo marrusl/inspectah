@@ -5,7 +5,6 @@ use inspectah_core::aggregate::merge::{
     merge_service_sections, merge_storage_sections, merge_usersgroups_sections,
 };
 use inspectah_core::aggregate::merge_snapshots;
-use inspectah_core::defaults::rules::fleet_include;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
@@ -267,36 +266,6 @@ fn test_nm_connection_identity_is_path() {
         n.identity_key().as_ref(),
         "/etc/NetworkManager/system-connections/eth0.nmconnection"
     );
-}
-
-/// The fleet pass sets an include with `fleet_include`, which keeps an
-/// informational row as it is.
-#[test]
-fn test_nm_connection_fleet_include_preserves_inventory() {
-    let mut n = NMConnection::default();
-    assert!(n.disposition.is_inventory());
-    for include in [true, false] {
-        let decided = fleet_include(n.disposition().unwrap(), include);
-        *n.disposition_mut().unwrap() = decided;
-        assert!(
-            n.disposition.is_inventory(),
-            "Inventory must not be coerced to a decision by fleet_include"
-        );
-    }
-}
-
-#[test]
-fn test_nm_connection_decided_fleet_include() {
-    let mut n = NMConnection {
-        disposition: Disposition::included(),
-        ..Default::default()
-    };
-    assert!(n.disposition.is_included());
-    for include in [false, true] {
-        let decided = fleet_include(n.disposition().unwrap(), include);
-        *n.disposition_mut().unwrap() = decided;
-        assert_eq!(n.disposition.is_included(), include);
-    }
 }
 
 #[test]

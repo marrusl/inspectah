@@ -143,7 +143,7 @@ fn decide_packages(snapshot: &mut InspectionSnapshot) {
 }
 
 /// Each added package's facts, in row order.
-fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> {
+pub(super) fn package_facts(snapshot: &InspectionSnapshot) -> Vec<PackageFacts> {
     let Some(rpm) = snapshot.rpm.as_ref() else {
         return Vec::new();
     };

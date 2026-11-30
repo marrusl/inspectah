@@ -2925,7 +2925,9 @@ mod unit_rows {
             vendor("dnf-automatic.timer", None),
             UnitState::Enabled,
         );
-        inspectah_core::defaults::rules::apply_runtime_updater_default(&mut updater);
+        updater.disposition = inspectah_core::defaults::rules::decide_unit(
+            &inspectah_core::defaults::rules::UnitFacts::of(&updater),
+        );
         let session = RefineSession::new(snapshot(
             vec![
                 updater,

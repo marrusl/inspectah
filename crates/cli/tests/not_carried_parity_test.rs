@@ -1878,11 +1878,18 @@ fn capture_failure(entry: &ConfigFileEntry) -> Option<&str> {
 /// the same file are not one variant. The merged snapshot keeps the
 /// refused read as its own `content_not_captured` advisory, with its
 /// reason and only that host, and the empty copy counts only the host it
-/// came from, so no entry claims both hosts and nothing is staged. Run
+/// came from, so no entry claims both hosts. The unread host is present
+/// and makes no decision, so it does not veto (spec § 4.4, decision 27):
+/// the empty copy is included and the aggregate tarball stages it. Run
 /// with the hosts swapped, since the first host of a variant is the one
 /// its merged entry is built from.
+///
+/// Only the aggregate tarball is checked: refine still runs its fleet
+/// normalizers on load, and `normalize_config_defaults` excludes a variant
+/// held by fewer hosts than the fleet, so the untouched export drops the
+/// copy. The parity check joins when those normalizers are removed.
 #[test]
-fn a_fleet_config_one_host_could_not_read_is_not_staged_empty() {
+fn a_fleet_config_one_host_could_not_read_ships_the_copy_read() {
     for (empty_host, unreadable_host) in [("host-a", "host-b"), ("host-b", "host-a")] {
         let label = format!("empty on {empty_host}, unreadable on {unreadable_host}");
         let run = fleet_run(&[
@@ -1892,10 +1899,6 @@ fn a_fleet_config_one_host_could_not_read_is_not_staged_empty() {
 
         let entries = run.entries(FLEET_CONFIG);
         assert_eq!(entries.len(), 2, "{label}: {entries:?}");
-        assert!(
-            entries.iter().all(|e| !e.disposition.is_included()),
-            "{label}: nothing is included: {entries:?}"
-        );
 
         let uncaptured = entries
             .iter()
@@ -1927,8 +1930,17 @@ fn a_fleet_config_one_host_could_not_read_is_not_staged_empty() {
             "{label}: the refused read is no vote for the empty copy"
         );
         assert_eq!(prevalence.hosts, vec![empty_host.to_string()], "{label}");
+        assert_eq!(prevalence.aggregate_count, Some(2), "{label}");
+        assert_eq!(captured.disposition, Disposition::included(), "{label}");
 
-        run.assert_fleet_config_not_staged(&label);
+        let (export, root) = &run.roots[0];
+        let staged = Surfaces::read(root).etc_files;
+        assert!(
+            staged
+                .iter()
+                .any(|f| f == FLEET_CONFIG.trim_start_matches('/')),
+            "{label}, {export}: the copy read is staged: {staged:?}"
+        );
     }
 }
 
