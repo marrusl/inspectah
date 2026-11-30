@@ -824,7 +824,7 @@ uid                  Red Hat, Inc. (release key 2) <security@redhat.com>
                 path: FEDORA.into(),
                 ..Default::default()
             }];
-            let rpm_va = super::super::modules::parse_rpm_va(rpm_va);
+            let rpm_va = super::super::modules::parse_rpm_va(rpm_va, &ownership);
             mark_repo_files_the_base_ships(&mut files, &ownership, &rpm_va, &base);
             assert_eq!(
                 files[0].verified_base_owner.as_deref(),

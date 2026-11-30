@@ -212,6 +212,7 @@ impl RpmInspector {
         &self,
         exec: &dyn Executor,
         source: &SourceSystem,
+        file_ownership: &[FileOwnershipEntry],
     ) -> SupplementaryData {
         let mut left_out = Vec::new();
         let repo_files = repos::collect_repo_files(exec, &mut left_out);
@@ -263,7 +264,7 @@ impl RpmInspector {
             match (va_result.exit_code, va_result.stdout.is_empty()) {
                 (0, true) => Some(Vec::new()),
                 (0 | RPM_VA_DISCREPANCY_EXIT, false) => {
-                    Some(modules::parse_rpm_va(&va_result.stdout))
+                    Some(modules::parse_rpm_va(&va_result.stdout, file_ownership))
                 }
                 _ => None,
             }
@@ -470,7 +471,7 @@ impl Inspector for RpmInspector {
             inspector: inspector_id,
             step: StepId::VerifyingIntegrity,
         });
-        let supp = self.collect_supplementary(exec, ctx.source_system);
+        let supp = self.collect_supplementary(exec, ctx.source_system, &file_ownership);
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::VerifyingIntegrity,

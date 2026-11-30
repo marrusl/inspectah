@@ -426,13 +426,21 @@ parentheses:
 | `(not installed)` | `%doc` paths installed with `--excludedocs` | no | yes |
 
 `(no state)` and `(wrong color)` were not produced. A `(replaced)` line
-reaches plain `rpm -Va`, and its flags are `.........`: nothing about the
-file differs from what rpm recorded for this package, because rpm checks
-nothing for a replaced path. The package that took the path over reports
-its own line for it. A parser must remove the suffix before using the path,
-and the parenthesised form is the only way to tell it from a path: a file
-can legally be named `x (replaced)`, so a parser that removes it also
-mis-reads that file. That case was not seen on either host.
+reaches plain `rpm -Va`. On both hosts its flags were `.........` with the
+file present and `missing` with it removed, and the package that took the
+path over reported its own line for the same path (`S.5......    /x` once
+the file was modified). That is an observation for `(replaced)` only, not a
+rule for every state: rpm's source (`rpmfilesVerify` in `lib/verify.c`,
+4.19.1.1) checks only that a replaced file exists, but still checks a
+wrong-color file's metadata and verifies a no-state file normally.
+
+**The line alone cannot say whether the ending is a state.** rpm quotes
+nothing, so a missing file named `/etc/x (replaced)` prints
+`missing     /etc/x (replaced)`, the same bytes as a missing, replaced
+`/etc/x`. The flags cannot settle it either. Only the rpmdb can: rpm -Va
+reports only paths the rpmdb records, so the text is the path when the
+rpmdb records it, and the suffix is a state when the rpmdb records the
+path without it and not the text with it.
 
 **Some missing files print only with `-v`.** Without `-v`, `rpm -V` omits
 a missing `%ghost` file and a missing `%config(missingok)` file. With
@@ -448,21 +456,31 @@ path.
 
 What a parser must do, then: take the prefix by its fixed width (13 bytes
 for a verify line, 12 for `missing`), read the marker from that prefix,
-take the rest of the line as the path, and remove a recognised
-` (<state>)` suffix. A full `rpm -Va` on both stock hosts printed only
-these two line kinds; no `%verifyscript` output or dependency message
-appeared.
+take the rest of the line as the text, and remove a recognised
+` (<state>)` suffix only where the rpmdb says it is one. A full `rpm -Va`
+on both stock hosts printed only these two line kinds; no `%verifyscript`
+output or dependency message appeared.
 
 `parse_rpm_va` in `inspectors/rpm/modules.rs` reads lines this way. It
 skips the marker column whatever it holds and does not keep it, since no
-reader needs it, and removes a state suffix only from a `missing` line or
-one whose flags are all dots: rpm checks at most that a file in such a
-state exists, so a modified file named `x (replaced)` keeps its name. A
-`(replaced)` entry stays in `rpm_va` at its plain path. The config section
-drops it, since its flags carry no content change, and the readers that
-ask whether a path is unchanged (`verified_base_owner`, the audit loader
-check) read it as changed. Its fixtures under `testdata/fixtures/rpm-va/`
-are the byte-exact captures above.
+reader needs it. It takes the rpm inspector's file ownership (the
+`@@%{NAME}` / `[%{FILENAMES}]` query, already run before `rpm -Va`, so no
+second rpmdb walk) and reads only the paths that a line ending in a
+recognised suffix names, so a report with no such line costs nothing more.
+The text is kept whole when the rpmdb records it, the suffix is removed
+when the rpmdb records only the rest, and the text is kept whole when it
+records neither, which is also what a failed ownership query gives. When
+the rpmdb records both `/etc/x` and `/etc/x (replaced)` the text is kept
+whole: the line is then truly ambiguous, and keeping what rpm printed never
+invents a path. File states (`%{FILESTATES:fstate}`) would not settle that
+case either, since both readings can be true at once.
+
+A `(replaced)` entry stays in `rpm_va` at its plain path, beside the
+replacing package's entry for the same path. The config section drops it,
+since its flags carry no content change, and the readers that ask whether
+a path is unchanged (`verified_base_owner`, the audit loader check) read
+it as changed. Its fixtures under `testdata/fixtures/rpm-va/` are the
+byte-exact captures above.
 
 Before that fix the parser stripped only a `c ` prefix and trimmed the
 path. A scan of a host with every probe file modified then stored the

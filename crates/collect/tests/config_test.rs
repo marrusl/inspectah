@@ -363,7 +363,7 @@ fn a_content_changed_rpm_config_is_included_at_collect() {
         .with_file("/etc/ssh/sshd_config", "Port 2222\n")
         .with_file("/etc/httpd/conf/httpd.conf", HTTPD_CONF);
     let rpm_state = RpmState {
-        verification_results: Some(parse_rpm_va(RPM_VA)),
+        verification_results: Some(parse_rpm_va(RPM_VA, &[])),
         ..Default::default()
     };
     let source = pkg_source();
@@ -413,7 +413,7 @@ fn an_edited_anacrontab_is_carried() {
         .with_dir("/etc", vec![])
         .with_file("/etc/anacrontab", ANACRONTAB);
     let rpm_state = RpmState {
-        verification_results: Some(parse_rpm_va(RPM_VA)),
+        verification_results: Some(parse_rpm_va(RPM_VA, &[])),
         ..Default::default()
     };
     let source = pkg_source();
@@ -527,7 +527,7 @@ fn a_config_whose_content_was_not_captured_is_an_advisory() {
         .with_file_error("/etc/vendor/agent.db", std::io::ErrorKind::InvalidData)
         .with_file("/etc/vendor/empty.conf", "");
     let rpm_state = RpmState {
-        verification_results: Some(parse_rpm_va(RPM_VA)),
+        verification_results: Some(parse_rpm_va(RPM_VA, &[])),
         ..Default::default()
     };
     let source = pkg_source();
@@ -1145,7 +1145,7 @@ fn an_rpm_owned_link_re_pointed_to_dev_null_is_a_modified_config() {
             exec = exec.with_link(link, target);
         }
         let rpm_state = RpmState {
-            verification_results: Some(parse_rpm_va(case.rpm_va)),
+            verification_results: Some(parse_rpm_va(case.rpm_va, &[])),
             ..Default::default()
         };
         let flags = rpm_state.verification_results().expect("rpm -Va ran")[0]
@@ -1642,7 +1642,7 @@ fn a_ghost_file_rpm_reports_for_metadata_only_is_still_collected() {
     );
     let rpm_state = RpmState {
         owned_paths: [PathBuf::from("/etc/sssd/sssd.conf")].into_iter().collect(),
-        verification_results: Some(parse_rpm_va(".M.......  c /etc/sssd/sssd.conf\n")),
+        verification_results: Some(parse_rpm_va(".M.......  c /etc/sssd/sssd.conf\n", &[])),
         ..Default::default()
     };
     assert_eq!(

@@ -1,6 +1,9 @@
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::FindingKind;
-use inspectah_core::types::rpm::{EnabledModuleStream, RpmVaEntry, VersionLockEntry};
+use inspectah_core::types::rpm::{
+    EnabledModuleStream, FileOwnershipEntry, RpmVaEntry, VersionLockEntry,
+};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Parse enabled module streams from /etc/dnf/modules.d/*.module
@@ -182,18 +185,55 @@ const RPM_VA_STATE_SUFFIXES: &[&str] = &[
 ///
 /// The marker column (`c`, `d`, `g`, `l`, `r`, or a space) is one
 /// character, skipped whatever it holds, so no marker reaches the path.
-/// The path is the rest of the line, spaces included: rpm quotes nothing,
-/// so nothing is trimmed. A state suffix is removed only from a missing
-/// line or one whose flags are all dots: for a file in such a state rpm
-/// checks at most that it exists (`rpmfilesVerify` in `lib/verify.c`), so
-/// a modified file named `x (replaced)` keeps its name. A line in neither
-/// layout is skipped.
-pub fn parse_rpm_va(output: &str) -> Vec<RpmVaEntry> {
-    output.split('\n').filter_map(parse_rpm_va_line).collect()
+/// The text after it is the rest of the line, spaces included: rpm quotes
+/// nothing, so nothing is trimmed. A line in neither layout is skipped.
+///
+/// The bytes cannot say whether a ` (<state>)` ending is a state or part
+/// of the file's name: a missing file named `/etc/x (replaced)` prints the
+/// same line as a missing, replaced `/etc/x`. `file_ownership`, every
+/// path the rpmdb records, decides it, since rpm verifies only paths it
+/// records: text the rpmdb records is the path as printed, and otherwise a
+/// state suffix is removed when the rpmdb records what is left. When the
+/// rpmdb records both, the text is kept whole; when it records neither,
+/// or the ownership query failed, the text is kept whole too.
+pub fn parse_rpm_va(output: &str, file_ownership: &[FileOwnershipEntry]) -> Vec<RpmVaEntry> {
+    let lines: Vec<(&str, &str)> = output.split('\n').filter_map(parse_rpm_va_line).collect();
+    // Only text ending in a state suffix needs the rpmdb, and most
+    // reports have none, so the ownership list is walked only for those.
+    let candidates: HashSet<&str> = lines
+        .iter()
+        .filter_map(|&(_, text)| strip_state_suffix(text).map(|stem| [text, stem]))
+        .flatten()
+        .collect();
+    let recorded: HashSet<&str> = if candidates.is_empty() {
+        HashSet::new()
+    } else {
+        file_ownership
+            .iter()
+            .flat_map(|entry| &entry.paths)
+            .map(String::as_str)
+            .filter(|path| candidates.contains(path))
+            .collect()
+    };
+    lines
+        .into_iter()
+        .map(|(flags, text)| {
+            let path = match strip_state_suffix(text) {
+                Some(stem) if !recorded.contains(text) && recorded.contains(stem) => stem,
+                _ => text,
+            };
+            RpmVaEntry {
+                path: path.to_string(),
+                flags: flags.to_string(),
+                package: None,
+            }
+        })
+        .collect()
 }
 
-/// One `rpm -Va` line, without its newline; see [`parse_rpm_va`].
-fn parse_rpm_va_line(line: &str) -> Option<RpmVaEntry> {
+/// One `rpm -Va` line, without its newline, as its flags and the text
+/// after the marker; see [`parse_rpm_va`].
+fn parse_rpm_va_line(line: &str) -> Option<(&str, &str)> {
     let (flags, rest) = match line.strip_prefix(RPM_VA_MISSING_PREFIX) {
         Some(rest) => (RPM_VA_MISSING, rest),
         None => {
@@ -204,23 +244,16 @@ fn parse_rpm_va_line(line: &str) -> Option<RpmVaEntry> {
     };
     let mut after_marker = rest.chars();
     after_marker.next()?;
-    let path = after_marker.as_str().strip_prefix(' ')?;
-    if !path.starts_with('/') {
-        return None;
-    }
-    let path = if flags == RPM_VA_MISSING || flags.bytes().all(|b| b == b'.') {
-        RPM_VA_STATE_SUFFIXES
-            .iter()
-            .find_map(|suffix| path.strip_suffix(suffix))
-            .unwrap_or(path)
-    } else {
-        path
-    };
-    Some(RpmVaEntry {
-        path: path.to_string(),
-        flags: flags.to_string(),
-        package: None,
-    })
+    let text = after_marker.as_str().strip_prefix(' ')?;
+    text.starts_with('/').then_some((flags, text))
+}
+
+/// `text` without a recognised state suffix, or `None` when it ends in
+/// none.
+fn strip_state_suffix(text: &str) -> Option<&str> {
+    RPM_VA_STATE_SUFFIXES
+        .iter()
+        .find_map(|suffix| text.strip_suffix(suffix))
 }
 
 #[cfg(test)]
@@ -308,7 +341,7 @@ mod tests {
     #[test]
     fn test_parse_rpm_va() {
         let output = "S.5....T.  c /etc/httpd/conf/httpd.conf\n..5....T.  c /etc/sysconfig/httpd\n";
-        let entries = parse_rpm_va(output);
+        let entries = parse_rpm_va(output, &[]);
 
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].path, "/etc/httpd/conf/httpd.conf");
@@ -328,19 +361,21 @@ mod tests {
     const REPLACED: &str = include_str!("../../../../../testdata/fixtures/rpm-va/replaced-V.out");
     const STATES: &str = include_str!("../../../../../testdata/fixtures/rpm-va/states-Vv.out");
 
+    /// The rpmdb as `parse_rpm_va` reads it: one package owning `paths`.
+    fn owning(paths: &[&str]) -> Vec<FileOwnershipEntry> {
+        vec![FileOwnershipEntry {
+            package_name: "probe".into(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+        }]
+    }
+
     /// Every line of the captures parses to its path, whatever its
     /// attribute marker, with spaces in the path kept and a state suffix
-    /// removed.
+    /// removed from a path the rpmdb records.
     #[test]
     fn every_measured_line_parses_to_its_path() {
         /// One parsed entry, as `(flags, path)`.
         type Entry = (String, String);
-        let parsed = |output: &str| -> Vec<Entry> {
-            parse_rpm_va(output)
-                .into_iter()
-                .map(|e| (e.flags, e.path))
-                .collect()
-        };
         let modified = |flags: &str, path: &str| (flags.to_string(), path.to_string());
         let cases: Vec<(&str, &str, Vec<Entry>)> = vec![
             (
@@ -397,10 +432,16 @@ mod tests {
             ),
         ];
         for (name, output, expected) in cases {
-            assert_eq!(parsed(output), expected, "{name}");
+            // The probe packages own every path they report.
+            let paths: Vec<&str> = expected.iter().map(|(_, path)| path.as_str()).collect();
+            let parsed: Vec<Entry> = parse_rpm_va(output, &owning(&paths))
+                .into_iter()
+                .map(|e| (e.flags, e.path))
+                .collect();
+            assert_eq!(parsed, expected, "{name}");
         }
 
-        let replaced = parse_rpm_va(REPLACED);
+        let replaced = parse_rpm_va(REPLACED, &owning(&["/etc/rpmva-probe/plain"]));
         assert_eq!(replaced.len(), 15);
         let plain: Vec<_> = replaced
             .iter()
@@ -415,44 +456,112 @@ mod tests {
     }
 
     /// The marker column is read as one character, whatever it holds, so
-    /// a marker rpm has not been seen to print cannot shift the path. A
-    /// state-like suffix on a file rpm did verify is part of its name, and
+    /// a marker rpm has not been seen to print cannot shift the path, and
     /// a line in neither layout is skipped.
     #[test]
-    fn the_marker_column_and_suffix_never_reach_the_path() {
+    fn the_marker_column_never_reaches_the_path() {
         let cases: &[(&str, Option<(&str, &str)>)] = &[
             ("S.5....T.  x /etc/x", Some(("S.5....T.", "/etc/x"))),
             ("S.5....T.  \u{e9} /etc/x", Some(("S.5....T.", "/etc/x"))),
             ("missing   x /etc/x", Some((RPM_VA_MISSING, "/etc/x"))),
-            (
-                "missing     /etc/x (replaced)",
-                Some((RPM_VA_MISSING, "/etc/x")),
-            ),
             ("S.5....T.  c /etc/x\r", Some(("S.5....T.", "/etc/x\r"))),
-            (
-                "S.5....T.    /etc/x (replaced)",
-                Some(("S.5....T.", "/etc/x (replaced)")),
-            ),
-            (
-                ".........    /etc/x (other)",
-                Some((".........", "/etc/x (other)")),
-            ),
             ("S.5....T.  /etc/x", None),
             ("S.5....T.  c etc/x", None),
             ("error: something", None),
             ("", None),
         ];
         for (line, expected) in cases {
-            let entries = parse_rpm_va(&format!("{line}\n"));
+            let entries = parse_rpm_va(&format!("{line}\n"), &owning(&["/etc/x"]));
             let got = entries.first().map(|e| (e.flags.as_str(), e.path.as_str()));
             assert_eq!(got, *expected, "{line:?}");
             assert!(entries.len() <= 1, "{line:?}");
         }
     }
 
+    /// A ` (<state>)` ending is a state only when the rpmdb records the
+    /// path without it and not the text with it, so the same raw line
+    /// reads differently by what the rpmdb records.
+    #[test]
+    fn a_state_suffix_is_removed_only_from_a_path_the_rpmdb_records() {
+        let mut cases: Vec<(String, String, Vec<String>, String)> = Vec::new();
+        for suffix in RPM_VA_STATE_SUFFIXES {
+            let named = format!("/etc/x{suffix}");
+            cases.push((
+                format!("a missing file named with{suffix}"),
+                format!("missing     {named}"),
+                vec![named.clone()],
+                named.clone(),
+            ));
+            cases.push((
+                format!("a missing file named with{suffix}, and /etc/x owned too"),
+                format!("missing     {named}"),
+                vec![named.clone(), "/etc/x".into()],
+                named.clone(),
+            ));
+            cases.push((
+                format!("a missing /etc/x in state{suffix}"),
+                format!("missing     {named}"),
+                vec!["/etc/x".into()],
+                "/etc/x".into(),
+            ));
+        }
+        let case = |name: &str, line: &str, owned: &[&str], path: &str| {
+            (
+                name.to_string(),
+                line.to_string(),
+                owned.iter().map(|p| p.to_string()).collect(),
+                path.to_string(),
+            )
+        };
+        cases.extend([
+            case(
+                "a replaced ordinary path",
+                ".........    /etc/x (replaced)",
+                &["/etc/x"],
+                "/etc/x",
+            ),
+            case(
+                "a replaced file whose own name ends in (replaced)",
+                ".........    /etc/x (replaced) (replaced)",
+                &["/etc/x (replaced)"],
+                "/etc/x (replaced)",
+            ),
+            case(
+                "a modified file named with (replaced)",
+                "S.5....T.    /etc/x (replaced)",
+                &["/etc/x (replaced)"],
+                "/etc/x (replaced)",
+            ),
+            case(
+                "both readings recorded: the text is kept whole",
+                ".........    /etc/x (replaced)",
+                &["/etc/x", "/etc/x (replaced)"],
+                "/etc/x (replaced)",
+            ),
+            case(
+                "no ownership known",
+                ".........    /etc/x (replaced)",
+                &[],
+                "/etc/x (replaced)",
+            ),
+            case(
+                "an ending that is no state",
+                ".........    /etc/x (other)",
+                &["/etc/x"],
+                "/etc/x (other)",
+            ),
+        ]);
+        for (name, line, owned, expected) in &cases {
+            let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let entries = parse_rpm_va(&format!("{line}\n"), &owning(&owned));
+            let got: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(got, [expected.as_str()], "{name}");
+        }
+    }
+
     #[test]
     fn test_parse_rpm_va_empty() {
-        let entries = parse_rpm_va("");
+        let entries = parse_rpm_va("", &[]);
         assert_eq!(entries.len(), 0);
     }
 }

@@ -344,9 +344,13 @@ mod tests {
             (
                 "a packaged unit another package replaced, read from the raw line",
                 el9().0,
-                Some(crate::inspectors::rpm::modules::parse_rpm_va(&format!(
-                    ".........    {EL9_AUDITD} (replaced)\n"
-                ))),
+                Some(crate::inspectors::rpm::modules::parse_rpm_va(
+                    &format!(".........    {EL9_AUDITD} (replaced)\n"),
+                    &[inspectah_core::types::rpm::FileOwnershipEntry {
+                        package_name: "audit".into(),
+                        paths: vec![EL9_AUDITD.into()],
+                    }],
+                )),
                 Source::Carried(Reason::ChangedPackagedUnit(EL9_AUDITD.into())),
             ),
             (
