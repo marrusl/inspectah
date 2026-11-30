@@ -52,11 +52,11 @@ section afterwards. Three properties combine to break the invariant:
 - Config variant identity hashes **content**, not disposition
   (`crates/core/src/aggregate/merge.rs:119-125`). Two hosts with byte-identical
   files land in one variant group however they were dispositioned.
-- A single-content group clones the **lowest-host-index** entry and calls
-  `set_include(true)` on it (`merge.rs`). The merge's `merged_include`
-  keeps a locked or informational disposition and sets a decided one's
-  include, keeping its reason, so the merged disposition is whichever
-  kind the first host happened to contribute.
+- A single-content group clones the **lowest-host-index** entry with its
+  disposition (`merge.rs`). The merge writes no include; `decide_fleet`
+  sets a decided row's include with `fleet_include`, keeping its reason,
+  and keeps a locked or informational disposition, so the merged
+  disposition is whichever kind the first host happened to contribute.
 - The other host's section entry survives in full alongside it, including
   fields the renderer keys off.
 

@@ -47,6 +47,7 @@ fn test_merge_two_minimal_snapshots() {
     let s2 = make_snap("host-b");
 
     let (merged, warnings) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     assert_eq!(merged.schema_version, SCHEMA_VERSION);
     let meta = merged.aggregate_meta.as_ref().unwrap();
@@ -64,6 +65,7 @@ fn test_merge_sorts_by_hostname() {
     let s3 = make_snap("middle");
 
     let (merged, _) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let meta = merged.aggregate_meta.as_ref().unwrap();
     assert_eq!(meta.hostnames, vec!["alpha", "middle", "zebra"]);
@@ -75,6 +77,7 @@ fn test_merge_with_explicit_label() {
     let s2 = make_snap("host-b");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], Some("web-tier"), None).unwrap();
+    let merged = merged.rows().clone();
 
     assert_eq!(merged.aggregate_meta.as_ref().unwrap().label, "web-tier");
 }
@@ -124,6 +127,7 @@ fn test_merge_selects_most_common_target_image() {
     let s3 = make_snap_with_target("host-c", "quay.io/rhel:9.3");
 
     let (merged, warnings) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let ti = merged.target_image.unwrap();
     assert_eq!(ti.image_ref, "quay.io/rhel:9.4");
@@ -151,6 +155,7 @@ fn test_merge_target_image_override() {
         Some("registry.redhat.io/rhel9/rhel-bootc:9.6"),
     )
     .unwrap();
+    let merged = merged.rows().clone();
 
     let ti = merged.target_image.unwrap();
     assert_eq!(ti.image_ref, "registry.redhat.io/rhel9/rhel-bootc:9.6");
@@ -164,6 +169,7 @@ fn test_merge_unanimous_target_not_provisional() {
     let s2 = make_snap_with_target("host-b", "quay.io/rhel:9.4");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     assert!(!merged.aggregate_meta.as_ref().unwrap().baseline_provisional);
 }
@@ -183,6 +189,7 @@ fn test_merge_selects_baseline_from_matching_host() {
     let s2 = make_snap_with_target("host-b", "quay.io/rhel:9.4");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     assert!(merged.baseline.is_some());
     assert_eq!(merged.baseline.unwrap().image_digest, "sha256:abc");
@@ -198,6 +205,7 @@ fn test_merge_completeness_all_complete() {
     let s2 = make_snap("host-b");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
     assert_eq!(merged.completeness, Completeness::Complete);
 }
 
@@ -211,6 +219,7 @@ fn test_merge_completeness_partial_propagates() {
     let s2 = make_snap("host-b");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     match &merged.completeness {
         Completeness::Partial {
@@ -239,6 +248,7 @@ fn test_merge_completeness_incomplete_overrides_partial() {
     };
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     match &merged.completeness {
         Completeness::Incomplete {
@@ -270,6 +280,7 @@ fn test_merge_sensitive_flags_or_semantics() {
     s2.preserved_ssh_keys = true;
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     assert!(merged.sensitive_snapshot);
     assert!(merged.preserved_credentials);
@@ -288,6 +299,7 @@ fn test_merge_clears_redaction_state() {
     let s2 = make_snap("host-b");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
     assert!(merged.redaction_state.is_none());
 }
 
@@ -311,6 +323,7 @@ fn test_merge_os_release_from_first_sorted_host() {
     });
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     // host-a sorts first, so its os_release should be used
     let os = merged.os_release.unwrap();
@@ -337,6 +350,7 @@ fn test_merge_section_host_counts() {
     // s2 has rpm (from make_snap) but no config
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let counts = &merged.aggregate_meta.as_ref().unwrap().section_host_counts;
     assert_eq!(counts.get("rpm"), Some(&2));
@@ -377,6 +391,7 @@ fn test_merge_rpm_section_flows_through() {
     });
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let rpm = merged.rpm.unwrap();
     assert_eq!(rpm.packages_added.len(), 2);
@@ -411,6 +426,7 @@ fn test_merge_config_variants_flow_through() {
     });
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let config = merged.config.unwrap();
     assert_eq!(config.files.len(), 2);
@@ -438,6 +454,7 @@ fn test_merged_snapshot_serializes_and_deserializes() {
     let s2 = make_snap("host-b");
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let json = serde_json::to_string(&merged).unwrap();
     let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();

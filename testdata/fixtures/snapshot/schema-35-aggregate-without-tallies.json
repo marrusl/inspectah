@@ -1,0 +1,22 @@
+{
+  "schema_version": 35,
+  "aggregate_meta": {
+    "label": "fleet",
+    "host_count": 2,
+    "hostnames": ["host-a", "host-b"],
+    "merged_at": "2026-11-29T00:00:00Z"
+  },
+  "config": {
+    "files": [
+      {
+        "path": "/etc/app/app.conf",
+        "kind": "unowned",
+        "category": "other",
+        "content": "workers=4\n",
+        "disposition": {"kind": "decided", "include": true, "edited": false},
+        "variant_selection": "Only",
+        "aggregate": {"count": 2, "total": 2, "hosts": ["host-a", "host-b"]}
+      }
+    ]
+  }
+}

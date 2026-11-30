@@ -245,6 +245,37 @@ fn schema_34_refused() {
     }
 }
 
+/// A schema-35 aggregate: its prevalence counts the hosts that have each
+/// item and records nothing of what they decided on it. The other
+/// production loaders' refusal tests read the same fixture file with
+/// `include_str!`.
+const SCHEMA_35_SNAPSHOT: &str =
+    include_str!("../../../testdata/fixtures/snapshot/schema-35-aggregate-without-tallies.json");
+
+/// Schema 35 is the last version before a fleet item's prevalence records
+/// what each host decided. Its payload parses at the current version,
+/// with every tally zero: an item every host included reads as included
+/// on none. The version gate is what refuses it.
+#[test]
+fn schema_35_refused() {
+    match InspectionSnapshot::load(SCHEMA_35_SNAPSHOT) {
+        Err(SnapshotError::UnsupportedVersion(v)) => assert_eq!(v, 35),
+        other => panic!("expected UnsupportedVersion(35), got {other:?}"),
+    }
+
+    let mut current: serde_json::Value = serde_json::from_str(SCHEMA_35_SNAPSHOT).unwrap();
+    current["schema_version"] = SCHEMA_VERSION.into();
+    let loaded = InspectionSnapshot::load(&current.to_string())
+        .expect("the same payload loads at the current version");
+    let entry = &loaded.config.expect("config").files[0];
+    let prevalence = entry.aggregate.as_ref().expect("prevalence");
+    assert_eq!((prevalence.count, prevalence.total), (2, 2));
+    assert_eq!(
+        prevalence.included_on, 0,
+        "an item both hosts have reads as included on none"
+    );
+}
+
 /// A persistent boolean is `{"name", "value"}` on the wire, `value` a bool.
 #[test]
 fn selinux_boolean_wire_form() {
@@ -942,15 +973,15 @@ fn expected_keys(keys: &[&str]) -> BTreeSet<String> {
     keys.iter().map(|k| (*k).to_string()).collect()
 }
 
-/// The snapshot format guard: schema 35 and the key sets of the package
+/// The snapshot format guard: schema 36 and the key sets of the package
 /// and unit structs are pinned. Serde ignores unknown fields and
 /// defaults missing ones, so a field added, renamed or removed with
 /// `#[serde(default)]` passes every round-trip test; this one fails
 /// instead. Every `skip_serializing_if` field is set to a non-default
 /// value so it appears.
 #[test]
-fn schema_35_format_guard_pins_package_and_unit_keys() {
-    assert_eq!(SCHEMA_VERSION, 35);
+fn schema_36_format_guard_pins_package_and_unit_keys() {
+    assert_eq!(SCHEMA_VERSION, 36);
 
     let package = PackageEntry {
         acknowledged: true,

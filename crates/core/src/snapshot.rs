@@ -19,7 +19,7 @@ use crate::types::warnings::Warning;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: u32 = 35;
+pub const SCHEMA_VERSION: u32 = 36;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
@@ -180,7 +180,14 @@ impl InspectionSnapshot {
     /// place of its notes. An older payload's dispositions use
     /// the old `kind` names, which nothing reads, and a lock it records
     /// has no reason. Only a re-scan writes the new format.
-    const MIN_SCHEMA: u32 = 35;
+    ///
+    /// Schema 36 gives a fleet item's prevalence what each host decided on
+    /// it: how many hosts included it, how many of those by an edit, how
+    /// many made no decision, and the hosts per exclusion reason. An older
+    /// aggregate parses with every tally zero, which reads as a fleet that
+    /// included nothing, and the tallies cannot be rebuilt from the merged
+    /// rows. Only re-scanning and re-aggregating records them.
+    const MIN_SCHEMA: u32 = 36;
 
     /// Loads a snapshot of exactly this schema version.
     ///
@@ -354,7 +361,7 @@ mod tests {
 
     #[test]
     fn test_future_version_rejected() {
-        let json = r#"{"schema_version": 36, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
+        let json = r#"{"schema_version": 37, "meta": {}, "system_type": "package-mode", "preflight": {"status": "ok"}, "warnings": [], "redactions": []}"#;
         let result = InspectionSnapshot::load(json);
         assert!(
             result.is_err(),

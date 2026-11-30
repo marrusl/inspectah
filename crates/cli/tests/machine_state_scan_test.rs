@@ -762,6 +762,7 @@ fn fleet_host(hostname: &str, extra: impl FnOnce(SysctlHost) -> SysctlHost) -> I
 /// The aggregate of `hosts`, written and loaded again.
 fn aggregate(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
     let (merged, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     reload(&merged)
 }
 

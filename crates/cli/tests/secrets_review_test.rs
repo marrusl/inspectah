@@ -160,6 +160,7 @@ fn the_fleet_export_groups_findings_per_file() {
         })
         .to_vec();
     let (merged, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     let md = read(&render_export(&merged), "secrets-review.md");
     assert_no_canary("fleet export", &md);

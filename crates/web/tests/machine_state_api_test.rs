@@ -114,11 +114,11 @@ fn fleet_host(hostname: &str, path: &str, content: &str) -> InspectionSnapshot {
 }
 
 fn aggregate(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
-    reload(
-        &merge_snapshots(hosts, None, None)
+    reload(&inspectah_pipeline::defaults::decide_fleet(
+        merge_snapshots(hosts, None, None)
             .expect("the hosts merge")
             .0,
-    )
+    ))
 }
 
 /// Collect case 17 over HTTP: a credential's include is refused with

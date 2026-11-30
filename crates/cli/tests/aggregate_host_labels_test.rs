@@ -186,6 +186,7 @@ fn collected_hosts_aggregate_with_distinct_labels() {
     let mut attributions = Vec::new();
     for inputs in [inputs, reversed] {
         let (merged, _) = merge_snapshots(inputs, None, None).expect("the hosts merge");
+        let merged = inspectah_pipeline::defaults::decide_fleet(merged);
         let merged = reload(&merged);
         let labels = merged
             .aggregate_meta

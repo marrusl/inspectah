@@ -221,7 +221,8 @@ async fn aggregate_of_two_hosts() {
         fleet_host("host-a", "vm.swappiness = 10\n"),
         fleet_host("host-b", "vm.swappiness = 20\n"),
     ];
-    let (mut merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let (merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let mut merged = inspectah_pipeline::defaults::decide_fleet(merged);
     merged
         .aggregate_meta
         .as_mut()
@@ -493,7 +494,8 @@ fn repos_aggregate_session() -> RefineSession {
         unit_hosts::reload(&unit_hosts::scan(h))
     };
     let hosts = vec![host("host-a", true), host("host-b", false)];
-    let (mut merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let (merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let mut merged = inspectah_pipeline::defaults::decide_fleet(merged);
     merged
         .aggregate_meta
         .as_mut()

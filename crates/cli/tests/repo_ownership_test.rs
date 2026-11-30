@@ -562,6 +562,7 @@ fn t3_a_rejected_keys_bytes_reach_no_snapshot_view_or_export() {
     };
     let (merged, _) =
         merge_snapshots(vec![named(host(), "h1"), named(usable(), "h2")], None, None).unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
     let rows: Vec<&str> = merged
         .config
@@ -700,6 +701,7 @@ fn t6_a_comma_in_a_url_password_leaks_nothing() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let alternatives = merged
         .config
         .iter()
@@ -841,6 +843,7 @@ fn t6_no_separator_leaves_a_piece_of_a_key_reference_password() {
             let (merged, _) =
                 merge_snapshots(vec![named(host(), "h1"), named(host(), "h2")], None, None)
                     .unwrap();
+            let merged = inspectah_pipeline::defaults::decide_fleet(merged);
             assert!(
                 merged
                     .warnings
@@ -1707,6 +1710,7 @@ fn t5_only_a_completed_verification_proves_a_repo_file_the_base_images() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(
         rpm(&merged)
@@ -2016,6 +2020,7 @@ fn t6_an_aggregate_excludes_default_repo_files_and_rejected_keys() {
         ))
     };
     let (merged, _) = merge_snapshots(vec![host("h1"), host("h2")], None, None).unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     for path in [
         "/etc/yum.repos.d/redhat.repo",
@@ -2118,6 +2123,7 @@ fn t7_the_most_common_version_ships_with_a_line_naming_the_others() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
     let row = &rpm(&merged).repo_files[0];
     let prevalence = row.aggregate.as_ref().unwrap();
@@ -2149,6 +2155,7 @@ fn t7_a_key_whose_content_differs_between_hosts_gets_the_line() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
     let file = containerfile(render_export(&merged).path());
     assert!(
@@ -2180,6 +2187,7 @@ fn t7_an_unmodified_rpm_owned_repo_file_that_differs_gets_the_line() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
     assert!(
         config_row(&merged, EPEL_REPO).is_none(),
@@ -2213,6 +2221,7 @@ fn t7_fleet_config_variants_of_a_repo_file_are_read_only() {
             None,
         )
         .unwrap();
+        let merged = inspectah_pipeline::defaults::decide_fleet(merged);
         assert_fleet_invariants(&merged);
         let representative = rpm(&merged).repo_files[0].content.clone();
         let mut s = session(&reload(&merged));
@@ -2314,15 +2323,18 @@ fn t7_a_key_no_copied_version_names_is_left_out_and_named() {
     const A: &str = CORR_A;
     let hosts = || correlated_hosts(["h1", "h2", "h3"]);
     let (merged, _) = merge_snapshots(hosts(), None, None).unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
     let mut rotated = hosts();
     rotated.rotate_left(1);
     let (merged_rotated, _) = merge_snapshots(rotated, None, None).unwrap();
+    let merged_rotated = inspectah_pipeline::defaults::decide_fleet(merged_rotated);
     assert_eq!(merged.rpm, merged_rotated.rpm);
     assert_eq!(merged.config, merged_rotated.config);
     // The same layouts under names that sort the other way round.
     let (renamed, _) =
         merge_snapshots(correlated_hosts(["zeta", "mid", "alpha"]), None, None).unwrap();
+    let renamed = inspectah_pipeline::defaults::decide_fleet(renamed);
     assert_fleet_invariants(&renamed);
     assert_eq!(repo_decisions(&renamed), repo_decisions(&merged));
 
@@ -2390,6 +2402,7 @@ fn t7_a_package_whose_key_an_aggregate_narrowed_out_renders_the_fixme() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
     let repo_file = rpm(&merged)
         .repo_files
@@ -2439,6 +2452,7 @@ fn t7_a_key_one_hosts_repo_owns_is_decided_by_that_repo_in_both_orders() {
     for (a, b) in [("host-a", "host-b"), ("host-b", "host-a")] {
         let (merged, _) =
             merge_snapshots(vec![named(plain(), a), named(with_repo(), b)], None, None).unwrap();
+        let merged = inspectah_pipeline::defaults::decide_fleet(merged);
         assert_fleet_invariants(&merged);
         let rows: Vec<_> = merged
             .config
@@ -2514,6 +2528,7 @@ fn t9_load_refuses_each_violation() {
 #[test]
 fn t9_load_refuses_an_included_key_no_copied_version_names() {
     let (merged, _) = merge_snapshots(correlated_hosts(["h1", "h2", "h3"]), None, None).unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let json = serde_json::to_value(&merged).unwrap();
     InspectionSnapshot::load(&json.to_string()).expect("the unedited aggregate loads");
     let i = json["rpm"]["gpg_keys"]
@@ -2653,6 +2668,7 @@ fn t10_a_bracketed_line_that_is_no_repo_id_is_redacted() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let alternatives = merged
         .config
         .iter()
@@ -2782,6 +2798,7 @@ fn t10_a_key_whose_reference_redaction_rewrote_is_left_out_and_named() {
         None,
     )
     .unwrap();
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     check_repo_ownership(&merged).expect("merged");
     check_repo_ownership(&reload(&merged)).expect("reloaded");
     let s = session(&reload(&merged));

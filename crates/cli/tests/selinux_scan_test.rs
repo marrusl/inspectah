@@ -259,6 +259,7 @@ fn a_fleet_boolean_set_differently_is_not_carried() {
         fleet_host("host-b", "httpd_can_network_connect=0\nvirt_use_nfs=1\n"),
     ];
     let (merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
 
     let scan_block = selinux_block(render_export(&merged).path());

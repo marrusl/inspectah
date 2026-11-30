@@ -77,8 +77,10 @@ fn aggregate_merge_is_the_same_with_or_without_scan_defaults() {
     );
 
     let (from_raw, _) = merge_snapshots(raw, Some("fleet"), None).expect("raw hosts merge");
+    let from_raw = inspectah_pipeline::defaults::decide_fleet(from_raw);
     let (from_defaulted, _) =
         merge_snapshots(defaulted, Some("fleet"), None).expect("defaulted hosts merge");
+    let from_defaulted = inspectah_pipeline::defaults::decide_fleet(from_defaulted);
 
     assert_eq!(packages_added(&from_defaulted), packages_added(&from_raw));
     let dispositions = |snap: &InspectionSnapshot| -> Vec<(String, Disposition)> {

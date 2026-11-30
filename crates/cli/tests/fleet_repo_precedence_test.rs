@@ -74,6 +74,7 @@ fn the_repo_row_decides_the_repo_files_content_in_both_host_orders() {
             None,
         )
         .expect("the two hosts merge");
+        let merged = inspectah_pipeline::defaults::decide_fleet(merged);
         let merged = reload(&merged);
 
         let repo_row = &merged.rpm.as_ref().expect("an rpm section").repo_files;

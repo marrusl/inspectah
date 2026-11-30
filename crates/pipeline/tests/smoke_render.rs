@@ -2184,6 +2184,7 @@ fn partial_prevalence() -> AggregatePrevalence {
         aggregate_count: None,
         aggregate_hosts: None,
         payload_hosts: None,
+        ..Default::default()
     }
 }
 
@@ -2199,6 +2200,7 @@ fn contested_prevalence() -> AggregatePrevalence {
         aggregate_count: Some(2),
         aggregate_hosts: Some(vec![HOST_A.into(), HOST_B.into()]),
         payload_hosts: None,
+        ..Default::default()
     }
 }
 

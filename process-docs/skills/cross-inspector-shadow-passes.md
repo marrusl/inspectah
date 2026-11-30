@@ -92,8 +92,8 @@ never appended to another pass's body.
 The repo pass also runs **after** collection, because a shadow set at
 collect time does not survive two later stages: `finish_scan` runs it
 again after redaction, which rewrites repo content and can leave a key
-no stored repo file names, and `merge_snapshots` runs it once after every
-section is merged, because the config merge clones one host's entry per
+no stored repo file names, and `decide_fleet` runs it once over the
+merged sections, because the config merge clones one host's entry per
 content variant and repo files and keys pick their representatives
 independently. `InspectionSnapshot::load` checks the result
 (`check_repo_ownership`) and refuses a snapshot that breaks it, with one

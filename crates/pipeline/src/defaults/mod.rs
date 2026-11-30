@@ -6,6 +6,8 @@
 //! result.
 //!
 //! - [`decide_host`]: a scan's defaults, run by `finish_scan`.
+//! - [`decide_fleet`]: a fleet's defaults, run by the aggregate command on
+//!   the merge's facts; the merge's one conversion to a snapshot.
 //! - [`exclude_timers_of_excluded_cron_jobs`]: the generated-timer
 //!   reconciliation, run by `finish_scan` after the defaults and by
 //!   refine's projection after the operator's edits.
@@ -13,10 +15,12 @@
 //!   run by refine at load, at resume and before an export. It writes
 //!   nothing.
 
+mod fleet;
 mod host;
 mod locks;
 mod reconcile;
 
+pub use fleet::decide_fleet;
 pub use host::decide_host;
 pub use locks::{LockViolation, LockedRow, check_locks};
 pub use reconcile::exclude_timers_of_excluded_cron_jobs;

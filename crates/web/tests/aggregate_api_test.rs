@@ -853,8 +853,9 @@ fn aggregate_state_with_packages() -> Arc<AppState> {
     let s2 = make_host("web-02", "epel", "1.24.0");
     let s3 = make_host("web-03", "epel", "1.25.0");
 
-    let (mut merged, _warnings) =
+    let (merged, _warnings) =
         merge_snapshots(vec![s1, s2, s3], None, None).expect("merge should succeed");
+    let mut merged = inspectah_pipeline::defaults::decide_fleet(merged);
 
     // Provide an empty baseline so classify_package treats Added
     // packages as Site (user-added) rather than Investigate

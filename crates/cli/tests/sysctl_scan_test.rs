@@ -3260,6 +3260,7 @@ async fn case_21_aggregate() {
     }
     let (merged, _warnings) =
         merge_snapshots(hosts.into(), None, None).expect("the two hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
 
     let variants = config_entries_at(&merged, FLEET_FILE);
@@ -3404,6 +3405,7 @@ async fn case_21_aggregate_without_kernel_section_html() {
     });
     let (merged, _warnings) =
         merge_snapshots(hosts.into(), None, None).expect("the two hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     assert!(

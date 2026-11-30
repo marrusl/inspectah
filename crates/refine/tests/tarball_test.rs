@@ -368,6 +368,26 @@ fn schema_34_refused() {
     }
 }
 
+/// A schema-35 aggregate records nothing of what each host decided on an
+/// item. Refine refuses to open it by version.
+#[test]
+fn schema_35_refused() {
+    let dir = tempdir().unwrap();
+    let snap_json = include_str!(
+        "../../../testdata/fixtures/snapshot/schema-35-aggregate-without-tallies.json"
+    );
+    let tarball = write_flat_tarball(dir.path(), snap_json);
+
+    match inspectah_refine::tarball::from_tarball(&tarball) {
+        Err(RefineError::SnapshotLoad(msg)) => assert!(
+            msg.contains("unsupported schema version: 35"),
+            "expected the schema refusal, got: {msg}"
+        ),
+        Err(other) => panic!("expected SnapshotLoad, got: {other:?}"),
+        Ok(_) => panic!("a schema-35 snapshot must not open in refine"),
+    }
+}
+
 /// A schema-27 snapshot holds services only, under `services`: every
 /// socket and timer state the host had is absent from it with nothing to
 /// say so. Refine refuses to open it. The same section under `units` at

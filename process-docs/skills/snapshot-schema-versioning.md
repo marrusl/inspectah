@@ -9,11 +9,11 @@ description: Snapshot JSON schema is version-gated by exact match (MIN_SCHEMA ==
 `schema_version` field. The loading contract is an exact match:
 
 ```rust
-pub const SCHEMA_VERSION: u32 = 35;
+pub const SCHEMA_VERSION: u32 = 36;
 
 // ...
 
-const MIN_SCHEMA: u32 = 35;
+const MIN_SCHEMA: u32 = 36;
 
 // `schema_version` is read alone first, then the rest
 if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
@@ -23,7 +23,7 @@ if !(Self::MIN_SCHEMA..=SCHEMA_VERSION).contains(&version) {
 
 `MIN_SCHEMA` and `SCHEMA_VERSION` are independent constants, not tied
 together by the type system -- they just currently hold the same value
-(both 35). Only `schema_version == 35` loads; any other value is
+(both 36). Only `schema_version == 36` loads; any other value is
 rejected. Snapshots on an older schema must be re-scanned -- there is no
 migration path, and with the window closed to an exact match there is no
 longer even a one-release grace period for a prior version.
@@ -197,6 +197,18 @@ Eleven bumps, two different arguments, all landing on "reject":
   dispositions with `crates/core/tests/support/current_dispositions.rs`,
   included by path in core and refine and by `include!` in cli's
   aggregate tests, so they still prove the version gate refuses it.
+
+- 35 -> 36 gave a fleet item's `AggregatePrevalence` what each host
+  decided on it: `included_on`, `edited_on` (of those, by an edit),
+  `no_decision` and `reasons` (the hosts per host-fact exclusion
+  reason), with `explicit_on` reserved for packages. A schema-35
+  aggregate parses with every tally zero, which reads as a fleet that
+  included nothing, and the merged rows cannot rebuild them: each keeps
+  one host's disposition. **Semantic staleness.** The refusal tests
+  (`schema_35_refused` in all three loaders) read
+  `testdata/fixtures/snapshot/schema-35-aggregate-without-tallies.json`;
+  the core test also loads it at the current version, where it parses
+  with `included_on` zero, so the version gate is what refuses it.
 
 The second argument does not follow from the first. A renamed field
 would force the bump even if the data were recoverable, and stale

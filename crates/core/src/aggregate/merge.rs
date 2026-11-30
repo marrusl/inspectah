@@ -1,18 +1,9 @@
+use crate::defaults::rules::fleet_include;
 use crate::types::Disposition;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::types::aggregate::{AggregatePrevalence, RepoSourceEntry, VariantSelection};
-
-/// What a merge rule writes over a row's disposition: a decided row takes
-/// `include` and keeps its reason, with no edit; a locked or informational
-/// row offers no decision and is kept as it is.
-fn merged_include(disposition: &Disposition, include: bool) -> Disposition {
-    match disposition {
-        Disposition::Decided { reason, .. } => Disposition::decided(include, reason.clone()),
-        Disposition::Locked { .. } | Disposition::Informational { .. } => disposition.clone(),
-    }
-}
 
 /// Trait for types that participate in aggregate prevalence tracking.
 ///
@@ -26,8 +17,14 @@ pub trait AggregateMergeable: Clone {
     /// Mutable reference to the aggregate prevalence field.
     fn aggregate_mut(&mut self) -> &mut Option<AggregatePrevalence>;
 
-    /// Set the include flag on this item.
-    fn set_include(&mut self, val: bool);
+    /// The row's disposition, or `None` for a type that has none (a
+    /// finding or a description that is reported, never carried). The
+    /// merge reads each host's to record what the host decided; it writes
+    /// none.
+    fn disposition(&self) -> Option<&Disposition>;
+
+    /// The row's disposition, for the fleet pass that decides it.
+    fn disposition_mut(&mut self) -> Option<&mut Disposition>;
 
     /// Mutable reference to the variant selection field, if this type supports variants.
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -124,8 +121,12 @@ impl AggregateMergeable for PackageEntry {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -143,8 +144,12 @@ impl AggregateMergeable for RepoFile {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 
     fn usable_payload(&self) -> bool {
@@ -166,8 +171,12 @@ impl AggregateMergeable for EnabledModuleStream {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -185,8 +194,12 @@ impl AggregateMergeable for VersionLockEntry {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -213,8 +226,12 @@ impl AggregateMergeable for ConfigFileEntry {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -258,9 +275,15 @@ impl AggregateMergeable for MountUnitFinding {
         &mut self.aggregate
     }
 
-    /// A finding is reported, never carried, and has no include flag:
-    /// narrowing has nothing to set (§ 12).
-    fn set_include(&mut self, _val: bool) {}
+    /// A finding is reported, never carried, and has no include flag
+    /// (§ 12).
+    fn disposition(&self) -> Option<&Disposition> {
+        None
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        None
+    }
 }
 
 impl AggregateMergeable for UnitStateChange {
@@ -277,8 +300,12 @@ impl AggregateMergeable for UnitStateChange {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -296,8 +323,12 @@ impl AggregateMergeable for SystemdDropIn {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -333,8 +364,12 @@ impl AggregateMergeable for QuadletUnit {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -364,8 +399,12 @@ impl AggregateMergeable for ComposeFile {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -396,8 +435,12 @@ impl AggregateMergeable for FlatpakApp {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -421,8 +464,12 @@ impl AggregateMergeable for NMConnection {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -440,8 +487,12 @@ impl AggregateMergeable for FirewallZone {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -465,8 +516,12 @@ impl AggregateMergeable for SelinuxPortLabel {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -490,8 +545,12 @@ impl AggregateMergeable for KernelModule {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -559,8 +618,12 @@ impl AggregateMergeable for NonRpmItem {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -579,8 +642,12 @@ impl AggregateMergeable for UnmanagedFile {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 
     /// The digest of the bytes the export ships, so hosts whose files
@@ -619,8 +686,12 @@ impl AggregateMergeable for CronJob {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -641,7 +712,13 @@ impl AggregateMergeable for SystemdTimer {
     /// A timer is a description with no include flag (§ 8 of the units
     /// spec): its state is a unit row and its file a config entry, each
     /// merged with its own flag.
-    fn set_include(&mut self, _val: bool) {}
+    fn disposition(&self) -> Option<&Disposition> {
+        None
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        None
+    }
 }
 
 impl AggregateMergeable for AtJob {
@@ -658,8 +735,12 @@ impl AggregateMergeable for AtJob {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -677,8 +758,12 @@ impl AggregateMergeable for GeneratedTimerUnit {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -702,8 +787,12 @@ impl AggregateMergeable for FstabEntry {
         &mut self.aggregate
     }
 
-    fn set_include(&mut self, val: bool) {
-        self.disposition = merged_include(&self.disposition, val);
+    fn disposition(&self) -> Option<&Disposition> {
+        Some(&self.disposition)
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        Some(&mut self.disposition)
     }
 }
 
@@ -798,25 +887,25 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
                 payload_hosts,
                 ..Default::default()
             });
-            representative.set_include(true);
             result.push(representative);
         }
     }
-
-    // Narrowing pass: non-universal items get include=false
-    narrow_non_universal(&mut result);
 
     result.sort_by(|a, b| a.identity_key().cmp(&b.identity_key()));
     result
 }
 
 /// An observation's row as [`merge_items`] compares it: serialized with
-/// its prevalence cleared and its include set, so two hosts' rows that
-/// differ only in those compare equal.
+/// its prevalence cleared and its disposition read as included, its reason
+/// kept and its edit dropped, so two hosts' rows that differ only in those
+/// compare equal. The copy is compared and thrown away; the merge writes no
+/// disposition.
 fn normalized_row<T: AggregateMergeable + serde::Serialize>(item: &T) -> String {
     let mut normalized = item.clone();
     *normalized.aggregate_mut() = None;
-    normalized.set_include(true);
+    if let Some(disposition) = normalized.disposition_mut() {
+        *disposition = fleet_include(disposition, true);
+    }
     serde_json::to_string(&normalized).unwrap_or_default()
 }
 
@@ -841,8 +930,8 @@ fn normalized_row<T: AggregateMergeable + serde::Serialize>(item: &T) -> String 
 enum VariantKey {
     Captured(String),
     NotCaptured,
-    /// The observation's row, serialized with its prevalence cleared and
-    /// its include set, so rows that differ only in those are one entry.
+    /// The observation's row as [`normalized_row`] compares it, so rows
+    /// that differ only in prevalence or include are one entry.
     NoDigest(String),
 }
 
@@ -867,7 +956,7 @@ impl VariantKey {
 /// rank after every captured variant, so they are never `Selected` over
 /// real content. Every host they name still counts toward the path's
 /// aggregate host list, so no captured variant reaches `count == total`
-/// while a host could not be read, and narrowing leaves it excluded.
+/// while a host could not be read.
 fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
     group: &mut [(usize, T)],
     total_hosts: usize,
@@ -907,7 +996,6 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
             hosts,
             ..Default::default()
         });
-        item.set_include(true);
         // variant_selection_mut defaults to Only, no change needed
         return vec![item];
     }
@@ -957,9 +1045,8 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
             hosts,
             aggregate_count: Some(aggregate_count),
             aggregate_hosts: Some(aggregate_hosts.clone()),
-            payload_hosts: None,
+            ..Default::default()
         });
-        item.set_include(true);
         if let Some(vs) = item.variant_selection_mut() {
             *vs = if i == 0 {
                 VariantSelection::Selected
@@ -970,27 +1057,7 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
         variant_results.push(item);
     }
 
-    // Narrowing pass: non-universal items get include=false
-    narrow_non_universal(&mut variant_results);
-
     variant_results
-}
-
-/// Post-merge narrowing: set `include = false` for items that are not
-/// universal across all hosts in the aggregate (count < total).
-///
-/// This is the single place where aggregate narrowing happens — called after
-/// both `merge_items` and `merge_with_variants` produce their results.
-fn narrow_non_universal<T: AggregateMergeable>(items: &mut [T]) {
-    for item in items.iter_mut() {
-        let dominated = item
-            .aggregate_mut()
-            .as_ref()
-            .is_some_and(|f| f.count < f.total);
-        if dominated {
-            item.set_include(false);
-        }
-    }
 }
 
 // ===========================================================================
@@ -1045,14 +1112,9 @@ fn fcontext_rule_key(rule: &FcontextRule) -> (u8, String, String) {
 /// precise failure the shared-key merge exists to surface, re-created
 /// through a different door.
 ///
-/// A row's disposition is narrowed on content, matching the engine: included
-/// only when every host in the run carries the key with the same content
-/// (`count == total` on the surviving content, not merely on the key). A
-/// content disagreement excludes the row, the same way `narrow_non_universal`
-/// excludes every variant of a contested item in `merge_with_variants` --
-/// an included fcontext rule renders as an active `semanage fcontext -a`, so
-/// shipping a contested row would silently impose one host's label on hosts
-/// that disagree.
+/// The row keeps the first host's disposition: the fleet pass decides it
+/// from `count`, which counts the hosts that share the surviving row's
+/// exact content, not merely the key.
 ///
 /// A disagreement on content does not vanish, it moves into metadata:
 /// `count`/`hosts` describe the hosts that share the surviving row's exact
@@ -1122,7 +1184,6 @@ fn merge_fcontext_rules(
         let mut rep_hosts: Vec<String> = rep_idxs.iter().map(|&i| hostnames[i].clone()).collect();
         rep_hosts.sort();
         rep_hosts.dedup();
-        let include = rep_hosts.len() == total_hosts;
 
         let prevalence = AggregatePrevalence {
             count: rep_hosts.len() as i32,
@@ -1130,25 +1191,12 @@ fn merge_fcontext_rules(
             hosts: rep_hosts,
             aggregate_count: has_disagreement.then_some(key_hosts.len() as i32),
             aggregate_hosts: has_disagreement.then_some(key_hosts),
-            payload_hosts: None,
+            ..Default::default()
         };
         match &mut rule {
-            FcontextRule::Label {
-                disposition,
-                aggregate,
-                ..
-            }
-            | FcontextRule::Unlabel {
-                disposition,
-                aggregate,
-                ..
-            }
-            | FcontextRule::Equivalence {
-                disposition,
-                aggregate,
-                ..
-            } => {
-                *disposition = merged_include(disposition, include);
+            FcontextRule::Label { aggregate, .. }
+            | FcontextRule::Unlabel { aggregate, .. }
+            | FcontextRule::Equivalence { aggregate, .. } => {
                 *aggregate = Some(prevalence);
             }
             FcontextRule::Unparsed { .. } => {}
@@ -1297,18 +1345,6 @@ where
     counts.first().map(|(v, _)| v.clone()).unwrap_or_default()
 }
 
-/// Check whether a scalar field has the same value on every host that
-/// has the section present.
-///
-/// Used for tuned universality: a custom profile is only included when
-/// every host agrees on the same active profile.
-fn is_scalar_universal<S, F>(sections: &[Option<S>], accessor: F, winner: &str) -> bool
-where
-    F: Fn(&S) -> &str,
-{
-    sections.iter().flatten().all(|s| accessor(s) == winner)
-}
-
 /// Pick the most-prevalent bool value across hosts.
 ///
 /// Counts `true` vs `false` occurrences. Returns the value with the higher
@@ -1335,7 +1371,7 @@ where
 
 use crate::types::config::ConfigSection;
 use crate::types::containers::ContainerSection;
-use crate::types::kernelboot::{KernelBootSection, is_stock_tuned_profile};
+use crate::types::kernelboot::KernelBootSection;
 use crate::types::network::NetworkSection;
 use crate::types::nonrpm::NonRpmSoftwareSection;
 use crate::types::rpm::RpmSection;
@@ -1417,10 +1453,10 @@ pub fn merge_rpm_sections(
         hostnames,
         class,
     );
-    // The merge includes every universal item. A key every host left to
-    // the base image, a rejected key, a default repo file and an entry no
-    // representative repo file names are excluded by the repo ownership
-    // pass `merge_snapshots` runs once every section is merged.
+    // The fleet pass includes every universal item. A key every host left
+    // to the base image, a rejected key, a default repo file and an entry
+    // no representative repo file names are excluded by the repo ownership
+    // pass it runs once over the merged sections.
     let module_streams = merge_items(
         collect_items(&sections, |s| &s.module_streams),
         total_hosts,
@@ -1718,28 +1754,6 @@ pub fn merge_rpm_sections(
         (Some(installs), Some(alternatives))
     };
 
-    // Force include=true for leaf intersection survivors.
-    // Packages in the intersection are leaves on ALL authoritative hosts —
-    // they should be included in the Containerfile regardless of what
-    // narrow_non_universal() did (which uses total host count including
-    // degraded hosts, so a package can be in the intersection yet have
-    // count < total).
-    //
-    // Packages that survived via the leaf union but are NOT in the
-    // intersection keep their include flag as-is (narrow_non_universal set
-    // include=false for partials, and that's the correct Containerfile
-    // decision).
-    let mut packages_added = packages_added;
-    if let Some(ref leaf_set) = leaf_packages {
-        let leaf_intersection: HashSet<&str> = leaf_set.iter().map(|s| s.as_str()).collect();
-        for pkg in &mut packages_added {
-            let id = format!("{}.{}", pkg.name, pkg.arch);
-            if leaf_intersection.contains(id.as_str()) {
-                pkg.disposition = Disposition::included();
-            }
-        }
-    }
-
     // Detect repo-source conflicts: packages installed from different repos
     // across the aggregate. Only tracks conflicts when repos span different tiers
     // (e.g., epel vs baseos). Same-tier differences (e.g., anaconda vs baseos)
@@ -1982,11 +1996,6 @@ pub fn merge_service_sections(
     for change in &mut state_changes {
         union_lists(change, &observed);
     }
-    // `merge_items` includes every row on every host, so a runtime updater
-    // each host excluded would come out included (§ 12 "The exception").
-    for change in &mut state_changes {
-        crate::defaults::rules::apply_runtime_updater_default(change);
-    }
     let drop_ins = merge_items(
         collect_items(&sections, |s| &s.drop_ins),
         total_hosts,
@@ -2039,10 +2048,9 @@ pub fn merge_service_sections(
 
 /// The default target of an aggregate (§ 12): the target the most hosts
 /// set, a tie going to the first host in hostname order, as that host
-/// recorded it. Its prevalence counts the hosts that set it, and it is
-/// excluded unless every host did, the rule [`narrow_non_universal`]
-/// applies: a host that sets another target, or none, disagrees. `None`
-/// when no host sets one.
+/// recorded it, with its disposition. Its prevalence counts the hosts that
+/// set it; the fleet pass decides it from that count. `None` when no host
+/// sets one.
 fn merge_default_target(
     sections: &[Option<UnitSection>],
     total_hosts: usize,
@@ -2072,9 +2080,6 @@ fn merge_default_target(
         .max_by_key(|(_, hosts)| hosts.len())?;
     hosts.sort();
     let count = hosts.len();
-    if count < total_hosts {
-        target.disposition = merged_include(&target.disposition, false);
-    }
     target.aggregate = Some(AggregatePrevalence {
         count: count as i32,
         total: total_hosts as i32,
@@ -2681,24 +2686,15 @@ pub fn merge_kernelboot_sections(
     let locale = first_host_option(&sections, hostnames, |s| &s.locale);
     let timezone = first_host_option(&sections, hostnames, |s| &s.timezone);
 
-    // Tuned include is a composition of two rules:
-    // 1. Classifier: stock profiles (virtual-guest, throughput-performance,
-    //    etc.) are excluded — they are auto-selected by tuned's recommendation
-    //    engine and including them would override that.
-    // 2. Universality: non-stock profiles are included only if the winner
-    //    profile is universal across all hosts. A custom profile on 2/3 hosts
-    //    is not aggregate consensus, so it should not be included.
-    let tuned_include = !tuned_active.is_empty()
-        && !is_stock_tuned_profile(&tuned_active)
-        && is_scalar_universal(&sections, |s| &s.tuned_active, &tuned_active);
-
     Some(KernelBootSection {
         cmdline,
         // The sysctl section explains one host's files; an aggregate has
         // no host to explain.
         sysctl: None,
         loaded_modules,
-        tuned_disposition: Disposition::from_bool(tuned_include),
+        // The fleet pass decides the profile's disposition from each
+        // host's active profile, which `MergedFacts` records.
+        tuned_disposition: Disposition::default(),
         tuned_active,
         locale,
         timezone,
@@ -3640,10 +3636,6 @@ mod tests {
                 let label = format!("{} hosts, uncaptured on {uncaptured_hosts:?}", order.len());
 
                 assert_eq!(merged.len(), 2, "{label}: {merged:?}");
-                assert!(
-                    merged.iter().all(|e| !e.disposition.is_included()),
-                    "{label}: no host's copy reached every host, so nothing is included: {merged:?}"
-                );
 
                 let selected = merged
                     .iter()
@@ -3943,328 +3935,6 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn aggregate_merge_non_universal_quadlet_excluded() {
-        use crate::types::containers::{ContainerSection, QuadletUnit};
-
-        // Quadlet appears on 2 of 3 hosts
-        let host_a = ContainerSection {
-            quadlet_units: vec![QuadletUnit {
-                name: "myapp.container".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let host_b = ContainerSection {
-            quadlet_units: vec![QuadletUnit {
-                name: "myapp.container".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let host_c = ContainerSection {
-            ..Default::default()
-        };
-
-        let merged = merge_container_sections(
-            vec![Some(host_a), Some(host_b), Some(host_c)],
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .expect("merge should succeed");
-
-        assert_eq!(merged.quadlet_units.len(), 1);
-        let q = &merged.quadlet_units[0];
-        let agg = q.aggregate.as_ref().expect("should have aggregate data");
-        assert_eq!(agg.count, 2);
-        assert_eq!(agg.total, 3);
-        assert!(
-            !q.disposition.is_included(),
-            "non-universal quadlet must have include=false"
-        );
-    }
-
-    #[test]
-    fn aggregate_merge_universal_quadlet_included() {
-        use crate::types::containers::{ContainerSection, QuadletUnit};
-
-        // Quadlet appears on all 3 hosts
-        let make_host = || ContainerSection {
-            quadlet_units: vec![QuadletUnit {
-                name: "myapp.container".into(),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-
-        let merged = merge_container_sections(
-            vec![Some(make_host()), Some(make_host()), Some(make_host())],
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .expect("merge should succeed");
-
-        assert_eq!(merged.quadlet_units.len(), 1);
-        let q = &merged.quadlet_units[0];
-        let agg = q.aggregate.as_ref().expect("should have aggregate data");
-        assert_eq!(agg.count, 3);
-        assert_eq!(agg.total, 3);
-        assert!(
-            q.disposition.is_included(),
-            "universal quadlet must have include=true"
-        );
-    }
-
-    #[test]
-    fn aggregate_merge_tuned_universal_stock_excluded() {
-        use crate::types::kernelboot::KernelBootSection;
-
-        // All 3 hosts have virtual-guest (stock profile)
-        let make_host = || KernelBootSection {
-            tuned_active: "virtual-guest".into(),
-            ..Default::default()
-        };
-
-        let merged = merge_kernelboot_sections(
-            vec![Some(make_host()), Some(make_host()), Some(make_host())],
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .expect("merge should succeed");
-
-        assert!(
-            !merged.tuned_disposition.is_included(),
-            "stock tuned profile must be excluded even when universal"
-        );
-    }
-
-    #[test]
-    fn aggregate_merge_tuned_universal_custom_included() {
-        use crate::types::kernelboot::KernelBootSection;
-
-        // All 3 hosts have my-custom-profile
-        let make_host = || KernelBootSection {
-            tuned_active: "my-custom-profile".into(),
-            ..Default::default()
-        };
-
-        let merged = merge_kernelboot_sections(
-            vec![Some(make_host()), Some(make_host()), Some(make_host())],
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .expect("merge should succeed");
-
-        assert!(
-            merged.tuned_disposition.is_included(),
-            "custom tuned profile universal across all hosts must be included"
-        );
-    }
-
-    #[test]
-    fn aggregate_merge_tuned_non_universal_custom_excluded() {
-        use crate::types::kernelboot::KernelBootSection;
-
-        // 2 of 3 hosts have my-custom-profile, 1 has something else
-        let host_a = KernelBootSection {
-            tuned_active: "my-custom-profile".into(),
-            ..Default::default()
-        };
-        let host_b = KernelBootSection {
-            tuned_active: "my-custom-profile".into(),
-            ..Default::default()
-        };
-        let host_c = KernelBootSection {
-            tuned_active: "throughput-performance".into(),
-            ..Default::default()
-        };
-
-        let merged = merge_kernelboot_sections(
-            vec![Some(host_a), Some(host_b), Some(host_c)],
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .expect("merge should succeed");
-
-        assert!(
-            !merged.tuned_disposition.is_included(),
-            "non-universal custom tuned profile must be excluded"
-        );
-    }
-
-    #[test]
-    fn aggregate_merge_narrowing_applies_to_all_item_types() {
-        // Verify narrowing works generically through merge_items
-        // by testing with PackageEntry (non-variant type)
-        let items: Vec<(usize, PackageEntry)> = vec![
-            (
-                0,
-                PackageEntry {
-                    name: "httpd".into(),
-                    arch: "x86_64".into(),
-                    ..Default::default()
-                },
-            ),
-            (
-                1,
-                PackageEntry {
-                    name: "httpd".into(),
-                    arch: "x86_64".into(),
-                    ..Default::default()
-                },
-            ),
-            // host 2 does NOT have httpd
-        ];
-
-        let result = merge_items(
-            items,
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &ClassPaths::default(),
-        );
-        assert_eq!(result.len(), 1);
-        let pkg = &result[0];
-        assert!(
-            !pkg.disposition.is_included(),
-            "non-universal package must have include=false after narrowing"
-        );
-        assert_eq!(pkg.aggregate.as_ref().unwrap().count, 2);
-    }
-
-    #[test]
-    fn aggregate_merge_narrowing_universal_item_stays_included() {
-        // All 3 hosts have the same package
-        let items: Vec<(usize, PackageEntry)> = vec![
-            (
-                0,
-                PackageEntry {
-                    name: "bash".into(),
-                    arch: "x86_64".into(),
-                    ..Default::default()
-                },
-            ),
-            (
-                1,
-                PackageEntry {
-                    name: "bash".into(),
-                    arch: "x86_64".into(),
-                    ..Default::default()
-                },
-            ),
-            (
-                2,
-                PackageEntry {
-                    name: "bash".into(),
-                    arch: "x86_64".into(),
-                    ..Default::default()
-                },
-            ),
-        ];
-
-        let result = merge_items(
-            items,
-            3,
-            &["host-a".into(), "host-b".into(), "host-c".into()],
-            &ClassPaths::default(),
-        );
-        assert_eq!(result.len(), 1);
-        let pkg = &result[0];
-        assert!(
-            pkg.disposition.is_included(),
-            "universal package must remain include=true"
-        );
-        assert_eq!(pkg.aggregate.as_ref().unwrap().count, 3);
-    }
-
-    #[test]
-    fn leaf_filter_preserves_partial_packages_with_include_false() {
-        // Scenario: 3 hosts, all authoritative for leaf classification.
-        //   - "vim" is a leaf on all 3 hosts (universal leaf) → kept, include=true
-        //   - "htop" is a leaf on hosts A and B only (partial leaf) → kept, include=false
-        //   - "glibc" is on all 3 hosts but NOT a leaf (transitive) → filtered out
-        use crate::types::rpm::{PackageEntry, PackageState, RpmSection};
-
-        let make_section = |pkgs: Vec<(&str, &str)>, leaves: Vec<&str>| -> RpmSection {
-            RpmSection {
-                packages_added: pkgs
-                    .into_iter()
-                    .map(|(name, arch)| PackageEntry {
-                        name: name.into(),
-                        arch: arch.into(),
-                        state: PackageState::Added,
-                        disposition: Disposition::included(),
-                        ..Default::default()
-                    })
-                    .collect(),
-                leaf_packages: Some(leaves.into_iter().map(String::from).collect()),
-                leaf_dep_tree: serde_json::json!({}),
-                ..Default::default()
-            }
-        };
-
-        // Host A: has vim, htop, glibc; leaves are vim and htop
-        let host_a = make_section(
-            vec![("vim", "x86_64"), ("htop", "x86_64"), ("glibc", "x86_64")],
-            vec!["vim.x86_64", "htop.x86_64"],
-        );
-        // Host B: has vim, htop, glibc; leaves are vim and htop
-        let host_b = make_section(
-            vec![("vim", "x86_64"), ("htop", "x86_64"), ("glibc", "x86_64")],
-            vec!["vim.x86_64", "htop.x86_64"],
-        );
-        // Host C: has vim, glibc (NO htop); leaves are vim only
-        let host_c = make_section(
-            vec![("vim", "x86_64"), ("glibc", "x86_64")],
-            vec!["vim.x86_64"],
-        );
-
-        let hostnames = vec!["host-a".into(), "host-b".into(), "host-c".into()];
-        let (merged, _conflicts) = merge_rpm_sections(
-            vec![Some(host_a), Some(host_b), Some(host_c)],
-            3,
-            &hostnames,
-            None,
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .expect("merge should succeed");
-
-        // vim: universal leaf → present with include=true
-        let vim = merged
-            .packages_added
-            .iter()
-            .find(|p| p.name == "vim")
-            .expect("vim should survive leaf filter");
-        assert!(
-            vim.disposition.is_included(),
-            "universal leaf vim must have include=true"
-        );
-        assert_eq!(vim.aggregate.as_ref().unwrap().count, 3);
-
-        // htop: partial leaf (2/3 hosts) → present with include=false
-        let htop = merged
-            .packages_added
-            .iter()
-            .find(|p| p.name == "htop")
-            .expect("partial leaf htop must survive leaf filter, not be deleted");
-        assert!(
-            !htop.disposition.is_included(),
-            "partial leaf htop must have include=false (narrow_non_universal)"
-        );
-        assert_eq!(htop.aggregate.as_ref().unwrap().count, 2);
-
-        // glibc: transitive on all hosts (not a leaf anywhere) → filtered out
-        let glibc = merged.packages_added.iter().find(|p| p.name == "glibc");
-        assert!(
-            glibc.is_none(),
-            "transitive package glibc must be filtered out by leaf filter"
-        );
-    }
-
-    #[test]
     fn nonrpm_aggregate_identity_key_composite() {
         use crate::types::nonrpm::NonRpmItem;
 
@@ -4301,88 +3971,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(item.identity_key().as_ref(), "custom-binary");
-    }
-
-    #[test]
-    fn nonrpm_merge_100_pct_prevalence_includes() {
-        use crate::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
-
-        // Two hosts, same environment on both → 100% prevalence → include: true
-        let section_a = Some(NonRpmSoftwareSection {
-            items: vec![NonRpmItem {
-                name: "myapp-venv".to_string(),
-                path: "/opt/myapp/venv".to_string(),
-                method: "venv".to_string(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            env_files: vec![],
-        });
-        let section_b = Some(NonRpmSoftwareSection {
-            items: vec![NonRpmItem {
-                name: "myapp-venv".to_string(),
-                path: "/opt/myapp/venv".to_string(),
-                method: "venv".to_string(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            env_files: vec![],
-        });
-
-        let merged = merge_nonrpm_sections(
-            vec![section_a, section_b],
-            2,
-            &["host-a".into(), "host-b".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .unwrap();
-
-        let item = &merged.items[0];
-        let agg = item.aggregate.as_ref().unwrap();
-        assert_eq!(agg.count, 2);
-        assert_eq!(agg.total, 2);
-        assert!(
-            item.disposition.is_included(),
-            "100% prevalence should default to include: true"
-        );
-    }
-
-    #[test]
-    fn nonrpm_merge_partial_prevalence_excludes() {
-        use crate::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
-
-        // Two hosts, environment on only one → 50% prevalence → include: false
-        let section_a = Some(NonRpmSoftwareSection {
-            items: vec![NonRpmItem {
-                name: "myapp-venv".to_string(),
-                path: "/opt/myapp/venv".to_string(),
-                method: "venv".to_string(),
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            env_files: vec![],
-        });
-        let section_b = Some(NonRpmSoftwareSection {
-            items: vec![],
-            env_files: vec![],
-        });
-
-        let merged = merge_nonrpm_sections(
-            vec![section_a, section_b],
-            2,
-            &["host-a".into(), "host-b".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .unwrap();
-
-        let item = &merged.items[0];
-        let agg = item.aggregate.as_ref().unwrap();
-        assert_eq!(agg.count, 1);
-        assert_eq!(agg.total, 2);
-        assert!(
-            !item.disposition.is_included(),
-            "partial prevalence should default to include: false"
-        );
     }
 
     // -----------------------------------------------------------------------
@@ -4533,7 +4121,6 @@ mod tests {
                 .expect("the digested row");
             assert_eq!(hashed.variant_selection, VariantSelection::Selected);
             assert_eq!(hashed.aggregate.as_ref().unwrap().count, 1);
-            assert!(!hashed.disposition.is_included(), "not universal");
         }
     }
 
@@ -4626,103 +4213,11 @@ mod tests {
                     let agg = f.aggregate.as_ref().unwrap();
                     assert_eq!(agg.aggregate_count, Some(3), "{f:#?}");
                     assert_eq!(agg.payload_hosts, None, "{f:#?}");
-                    assert!(!f.disposition.is_included(), "not universal: {f:#?}");
                 }
                 results.push(merged.items);
             }
             assert_eq!(results[0], results[1], "host order changes nothing");
         }
-    }
-
-    #[test]
-    fn unmanaged_file_merge_100_pct_prevalence_includes() {
-        use crate::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
-
-        // File present on all hosts -> 100% -> include: true
-        let section_a = Some(UnmanagedFileSection {
-            items: vec![UnmanagedFile {
-                path: "/opt/app/server".to_string(),
-                size: 10_000,
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            usr_entries: Vec::new(),
-            total_size: 10_000,
-            total_count: 1,
-            withheld: Vec::new(),
-        });
-        let section_b = Some(UnmanagedFileSection {
-            items: vec![UnmanagedFile {
-                path: "/opt/app/server".to_string(),
-                size: 10_000,
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            usr_entries: Vec::new(),
-            total_size: 10_000,
-            total_count: 1,
-            withheld: Vec::new(),
-        });
-
-        let merged = merge_unmanaged_file_sections(
-            vec![section_a, section_b],
-            2,
-            &["host-a".into(), "host-b".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .unwrap();
-
-        let file = &merged.items[0];
-        let agg = file.aggregate.as_ref().unwrap();
-        assert_eq!(agg.count, 2);
-        assert_eq!(agg.total, 2);
-        assert!(
-            file.disposition.is_included(),
-            "100% prevalence should default to include: true"
-        );
-    }
-
-    #[test]
-    fn unmanaged_file_merge_partial_prevalence_excludes() {
-        use crate::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
-
-        // File on 1 of 2 hosts -> 50% -> include: false
-        let section_a = Some(UnmanagedFileSection {
-            items: vec![UnmanagedFile {
-                path: "/opt/app/server".to_string(),
-                size: 10_000,
-                disposition: Disposition::included(),
-                ..Default::default()
-            }],
-            usr_entries: Vec::new(),
-            total_size: 10_000,
-            total_count: 1,
-            withheld: Vec::new(),
-        });
-        let section_b = Some(UnmanagedFileSection {
-            items: vec![],
-            usr_entries: Vec::new(),
-            total_size: 0,
-            total_count: 0,
-            withheld: Vec::new(),
-        });
-
-        let merged = merge_unmanaged_file_sections(
-            vec![section_a, section_b],
-            2,
-            &["host-a".into(), "host-b".into()],
-            &crate::aggregate::merge::ClassPaths::default(),
-        )
-        .unwrap();
-
-        let file = &merged.items[0];
-        let agg = file.aggregate.as_ref().unwrap();
-        assert_eq!(agg.count, 1);
-        assert_eq!(agg.total, 2);
-        assert!(
-            !file.disposition.is_included(),
-            "partial prevalence should default to include: false"
-        );
     }
 
     #[test]

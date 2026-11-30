@@ -716,6 +716,7 @@ fn an_ostree_default_grub_is_settled_and_never_copied() {
 
     let (merged, _) = inspectah_core::aggregate::merge_snapshots(hosts.to_vec(), None, None)
         .expect("the two hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = crate::sysctl_hosts::reload(&merged);
     let rows = grub_rows(&merged);
     assert!(!rows.is_empty(), "the merge keeps the advisory row");

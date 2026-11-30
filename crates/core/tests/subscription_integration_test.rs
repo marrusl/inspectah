@@ -99,6 +99,7 @@ fn aggregate_merge_picks_latest_expiry() {
 
     let (merged, warnings) =
         merge_snapshots(vec![snap_a, snap_b], None, None).expect("merge should succeed");
+    let merged = merged.rows().clone();
 
     assert!(
         warnings.is_empty()
@@ -132,6 +133,7 @@ fn aggregate_merge_subscription_hostname_tiebreak_on_equal_expiry() {
 
     let (merged, _) =
         merge_snapshots(vec![snap_z, snap_a], None, None).expect("merge should succeed");
+    let merged = merged.rows().clone();
 
     let sub = merged.subscription.expect("should have subscription");
     assert_eq!(
@@ -159,6 +161,7 @@ fn aggregate_merge_subscription_mixed_presence() {
 
     let (merged, _) =
         merge_snapshots(vec![snap_a, snap_b, snap_c], None, None).expect("merge should succeed");
+    let merged = merged.rows().clone();
 
     assert!(merged.preserved_subscription, "OR across hosts");
     assert!(merged.sensitive_snapshot, "OR across hosts");
@@ -185,6 +188,7 @@ fn aggregate_merge_subscription_skips_incomplete() {
 
     let (merged, _) =
         merge_snapshots(vec![snap_a, snap_b], None, None).expect("merge should succeed");
+    let merged = merged.rows().clone();
 
     let sub = merged.subscription.expect("should have subscription");
     // host-b wins because host-a is incomplete
@@ -209,6 +213,7 @@ fn aggregate_merge_subscription_carries_entitlement_pairs() {
 
     let (merged, _) =
         merge_snapshots(vec![snap, snap_b], None, None).expect("merge should succeed");
+    let merged = merged.rows().clone();
 
     let sub = merged.subscription.expect("should have subscription");
     assert_eq!(sub.entitlement_certs.len(), 2, "cert + key");
@@ -276,6 +281,7 @@ fn aggregate_merge_three_hosts_picks_latest() {
 
     let (merged, _) =
         merge_snapshots(vec![snap_a, snap_b, snap_c], None, None).expect("merge should succeed");
+    let merged = merged.rows().clone();
 
     let sub = merged.subscription.expect("should have subscription");
     assert_eq!(sub.source_hostname.as_deref(), Some("host-c"));

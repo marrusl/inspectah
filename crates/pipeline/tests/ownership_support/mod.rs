@@ -1031,8 +1031,9 @@ pub fn matrix_snapshots() -> Vec<Built> {
 
     let acl = acl_host();
     let acl_snapshot = scan(&acl);
-    let (mut aggregate, _) = merge_snapshots(vec![acl_snapshot.clone(), main.clone()], None, None)
+    let (aggregate, _) = merge_snapshots(vec![acl_snapshot.clone(), main.clone()], None, None)
         .unwrap_or_else(|e| panic!("the matrix hosts merge: {e:?}"));
+    let mut aggregate = inspectah_pipeline::defaults::decide_fleet(aggregate);
     set_user(
         &mut aggregate,
         "appuser",

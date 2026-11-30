@@ -2125,7 +2125,7 @@ fn hosts_differing_only_in_a_redacted_secret_are_one_fleet_variant() {
             .collect();
         let (merged, _) =
             inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
-        merged
+        inspectah_pipeline::defaults::decide_fleet(merged)
             .unmanaged_files
             .expect("a section")
             .items

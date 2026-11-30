@@ -137,6 +137,7 @@ fn test_e2e_three_hosts_shared_packages_config_variants() {
     with_services(&mut s3, &["httpd.service", "postgresql.service"]);
 
     let (merged, warnings) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     // aggregate_meta populated correctly
     let meta = merged.aggregate_meta.as_ref().unwrap();
@@ -339,6 +340,7 @@ fn test_e2e_missing_section_uses_global_denominator() {
     with_configs(&mut s3, &[("/etc/app.conf", "v1")]);
 
     let (merged, _) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     // aggregate_meta should show rpm present on 2 hosts
     let meta = merged.aggregate_meta.as_ref().unwrap();
@@ -384,6 +386,7 @@ fn test_e2e_host_missing_services_still_counted_in_aggregate() {
     // No services section
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let meta = merged.aggregate_meta.as_ref().unwrap();
     assert_eq!(meta.section_host_counts.get("units"), Some(&1));
@@ -432,6 +435,7 @@ fn test_e2e_baseline_provisional_when_multiple_target_images() {
     with_rpms(&mut s3, &["httpd"]);
 
     let (merged, warnings) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let meta = merged.aggregate_meta.as_ref().unwrap();
     assert!(
@@ -465,6 +469,7 @@ fn test_e2e_baseline_not_provisional_when_unanimous() {
     with_rpms(&mut s2, &["httpd"]);
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let meta = merged.aggregate_meta.as_ref().unwrap();
     assert!(
@@ -508,10 +513,12 @@ fn test_e2e_deterministic_output_regardless_of_input_order() {
     // Forward order
     let (s1a, s2a, s3a) = build_aggregate();
     let (merged_fwd, warnings_fwd) = merge_snapshots(vec![s1a, s2a, s3a], None, None).unwrap();
+    let merged_fwd = merged_fwd.rows().clone();
 
     // Reversed order
     let (s1b, s2b, s3b) = build_aggregate();
     let (merged_rev, warnings_rev) = merge_snapshots(vec![s3b, s2b, s1b], None, None).unwrap();
+    let merged_rev = merged_rev.rows().clone();
 
     // Compare aggregate_meta (except merged_at timestamp)
     let meta_fwd = merged_fwd.aggregate_meta.as_ref().unwrap();
@@ -628,6 +635,7 @@ fn test_e2e_merged_snapshot_serialization_roundtrip() {
     with_services(&mut s2, &["httpd.service", "nginx.service"]);
 
     let (merged, _) = merge_snapshots(vec![s1, s2], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let json = serde_json::to_string_pretty(&merged).unwrap();
     let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();
@@ -694,6 +702,7 @@ fn test_e2e_heterogeneous_section_coverage() {
     // Need at least one section, config provides it
 
     let (merged, _) = merge_snapshots(vec![s1, s2, s3], None, None).unwrap();
+    let merged = merged.rows().clone();
 
     let meta = merged.aggregate_meta.as_ref().unwrap();
     assert_eq!(meta.host_count, 3);

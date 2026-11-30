@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::defaults::reasons::DefaultReason;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VariantSelection {
     #[default]
@@ -29,6 +31,37 @@ pub struct AggregatePrevalence {
     /// `hosts` had the same payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_hosts: Option<Vec<String>>,
+    /// Of the hosts that have the item, how many included it: an untouched
+    /// row no host-fact rule excluded, or an operator's include (spec
+    /// § 4.4). Counted over the item, every content variant together.
+    #[serde(default)]
+    pub included_on: u32,
+    /// How many of the `included_on` hosts included it by an operator's
+    /// edit ("included on 15, 3 by an edit").
+    #[serde(default)]
+    pub edited_on: u32,
+    /// How many of the hosts that have the item made no decision on it: an
+    /// informational row there.
+    #[serde(default)]
+    pub no_decision: u32,
+    /// For a package, the number of hosts on which it is explicit. Absent
+    /// on every other kind, and on a package until the merge records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_on: Option<u32>,
+    /// The hosts that excluded the item, untouched, by a host-fact rule or
+    /// as a runtime updater, grouped by that reason in the order the
+    /// reasons were first seen in host order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<ReasonHosts>,
+}
+
+/// The hosts that gave one exclusion reason for a fleet item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReasonHosts {
+    /// The reason each of `hosts` excluded the item for.
+    pub reason: DefaultReason,
+    /// The hosts, in the merge's host order.
+    pub hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -11,9 +11,12 @@
             "host-b"
           ],
           "count": 1,
+          "edited_on": 0,
           "hosts": [
             "host-b"
           ],
+          "included_on": 2,
+          "no_decision": 0,
           "total": 2
         },
         "category": "sysctl",
@@ -53,9 +56,12 @@
             "host-b"
           ],
           "count": 1,
+          "edited_on": 0,
           "hosts": [
             "host-a"
           ],
+          "included_on": 2,
+          "no_decision": 0,
           "total": 2
         },
         "category": "sysctl",

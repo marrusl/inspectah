@@ -1447,6 +1447,7 @@ fn t18_d_a_shadow_with_two_variants_declines_the_command() {
         None,
     )
     .expect("the two hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     assert!(
@@ -1521,6 +1522,7 @@ fn t18_d_a_shadow_with_two_variants_declines_the_command() {
         None,
     )
     .expect("the two hosts merge");
+    let same = inspectah_pipeline::defaults::decide_fleet(same);
     let same = reload(&same);
     assert_eq!(variants(&same).len(), 1, "one variant");
     let mut same_session = session(&same);
@@ -3466,6 +3468,7 @@ fn t18_b_a_runtime_updater_merges_excluded_and_can_be_included() {
     };
     let (merged, _) =
         merge_snapshots(vec![host("host-a"), host("host-b")], None, None).expect("merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     let row = change(&merged, UNIT);
@@ -3514,6 +3517,7 @@ fn named(host: UnitHost, hostname: &str) -> InspectionSnapshot {
 /// The two hosts merged, written and read back.
 fn merged(a: InspectionSnapshot, b: InspectionSnapshot) -> InspectionSnapshot {
     let (merged, _) = merge_snapshots(vec![a, b], None, None).expect("the two hosts merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     merged
@@ -13237,6 +13241,7 @@ fn t39_the_member_off_note_fits_a_host_and_a_fleet() {
     let single = host("host-a");
     let (merged, _) =
         merge_snapshots(vec![host("host-a"), host("host-b")], None, None).expect("merge");
+    let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     for (label, snap) in [("single host", &single), ("fleet", &merged)] {

@@ -5,6 +5,7 @@ use inspectah_core::aggregate::merge::{
     merge_service_sections, merge_storage_sections, merge_usersgroups_sections,
 };
 use inspectah_core::aggregate::merge_snapshots;
+use inspectah_core::defaults::rules::fleet_include;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
@@ -55,14 +56,13 @@ fn test_package_entry_aggregate_mut() {
     assert!(pkg.aggregate_mut().is_none());
 }
 
+/// The fleet pass writes a row's include through `disposition_mut`.
 #[test]
-fn test_package_entry_set_include() {
+fn test_package_entry_disposition_accessors() {
     let mut pkg = PackageEntry::default();
-    assert!(pkg.disposition.is_included());
-    pkg.set_include(false);
+    assert!(pkg.disposition().unwrap().is_included());
+    *pkg.disposition_mut().unwrap() = Disposition::excluded();
     assert!(!pkg.disposition.is_included());
-    pkg.set_include(true);
-    assert!(pkg.disposition.is_included());
 }
 
 // ---------------------------------------------------------------------------
@@ -261,37 +261,34 @@ fn test_nm_connection_identity_is_path() {
     );
 }
 
+/// The fleet pass sets an include with `fleet_include`, which keeps an
+/// informational row as it is.
 #[test]
-fn test_nm_connection_set_include_preserves_inventory() {
-    // NMConnection defaults to Inventory — set_include must preserve
-    // that semantic rather than collapsing to Actionable.
+fn test_nm_connection_fleet_include_preserves_inventory() {
     let mut n = NMConnection::default();
     assert!(n.disposition.is_inventory());
-    n.set_include(true);
-    assert!(
-        n.disposition.is_inventory(),
-        "Inventory must not be coerced to Actionable by set_include"
-    );
-    n.set_include(false);
-    assert!(
-        n.disposition.is_inventory(),
-        "Inventory must not be coerced to Actionable by set_include"
-    );
+    for include in [true, false] {
+        let decided = fleet_include(n.disposition().unwrap(), include);
+        *n.disposition_mut().unwrap() = decided;
+        assert!(
+            n.disposition.is_inventory(),
+            "Inventory must not be coerced to a decision by fleet_include"
+        );
+    }
 }
 
 #[test]
-fn test_nm_connection_actionable_set_include() {
-    // An NMConnection with explicit Actionable disposition should
-    // still have its include flag toggled normally.
+fn test_nm_connection_decided_fleet_include() {
     let mut n = NMConnection {
         disposition: Disposition::included(),
         ..Default::default()
     };
     assert!(n.disposition.is_included());
-    n.set_include(false);
-    assert!(!n.disposition.is_included());
-    n.set_include(true);
-    assert!(n.disposition.is_included());
+    for include in [false, true] {
+        let decided = fleet_include(n.disposition().unwrap(), include);
+        *n.disposition_mut().unwrap() = decided;
+        assert_eq!(n.disposition.is_included(), include);
+    }
 }
 
 #[test]
@@ -857,43 +854,6 @@ fn test_merge_items_mixed_paths_with_variants() {
 }
 
 #[test]
-fn test_merge_items_all_variants_included() {
-    // With aggregate narrowing, per-variant prevalence determines include.
-    // Each variant appears on 1/2 hosts (non-universal), so include=false.
-    let items: Vec<(usize, ConfigFileEntry)> = vec![
-        (
-            0,
-            ConfigFileEntry {
-                path: "/etc/foo.conf".into(),
-                content: "aaa".into(),
-                ..Default::default()
-            },
-        ),
-        (
-            1,
-            ConfigFileEntry {
-                path: "/etc/foo.conf".into(),
-                content: "bbb".into(),
-                ..Default::default()
-            },
-        ),
-    ];
-    let hostnames = vec!["h1".into(), "h2".into()];
-    let merged = merge_items(
-        items,
-        2,
-        &hostnames,
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
-    );
-    for item in &merged {
-        assert!(
-            !item.disposition.is_included(),
-            "non-universal variant (1/2 hosts) must have include=false"
-        );
-    }
-}
-
-#[test]
 fn test_merge_items_variant_total_reflects_aggregate_size() {
     let items: Vec<(usize, ConfigFileEntry)> = vec![
         (
@@ -969,24 +929,21 @@ fn test_fstab_entry_identity_is_mount_point() {
 /// A timer is a description with no include flag: the merge's include
 /// step leaves it as it was.
 #[test]
-fn test_systemd_timer_set_include_changes_nothing() {
-    let before = SystemdTimer {
+fn test_systemd_timer_has_no_disposition() {
+    let mut t = SystemdTimer {
         name: "backup.timer".into(),
         on_calendar: "daily".into(),
         ..Default::default()
     };
-    let mut t = before.clone();
-    t.set_include(false);
-    assert_eq!(t, before);
+    assert!(t.disposition().is_none());
+    assert!(t.disposition_mut().is_none());
 }
 
 #[test]
-fn test_fstab_entry_set_include() {
+fn test_fstab_entry_disposition_accessors() {
     let mut f = FstabEntry::default();
-    f.set_include(false);
-    assert!(!f.disposition.is_included());
-    f.set_include(true);
-    assert!(f.disposition.is_included());
+    *f.disposition_mut().unwrap() = Disposition::excluded();
+    assert!(!f.disposition().unwrap().is_included());
 }
 
 // ===========================================================================
@@ -1138,61 +1095,6 @@ fn test_merge_rpm_sections_keeps_gpgkey_references() {
         Some(2),
         "the reference does not split the key's prevalence"
     );
-}
-
-/// A key is left to the base image in an aggregate only when every host
-/// that has it left it there. One host that carries it (modified, or its
-/// owner not in that host's base) makes the fleet carry it.
-#[test]
-fn test_merge_rpm_sections_leaves_a_key_to_the_base_only_when_every_host_does() {
-    const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release";
-    let host = |shipped: bool| RpmSection {
-        repo_files: vec![RepoFile {
-            path: "/etc/yum.repos.d/r.repo".into(),
-            content: format!("[r]\nbaseurl=https://example.invalid/r\ngpgkey=file://{KEY}\n"),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }],
-        gpg_keys: vec![RepoFile {
-            path: KEY.into(),
-            content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nrh\n".into(),
-            disposition: Disposition::from_bool(!shipped),
-            shipped_by_base: shipped.then(|| "redhat-release".to_string()),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-    let hostnames: Vec<String> = vec!["a".into(), "b".into()];
-    let cases = [
-        (
-            "both hosts leave it",
-            [true, true],
-            Some("redhat-release"),
-            false,
-        ),
-        ("one host carries it", [true, false], None, true),
-        ("both hosts carry it", [false, false], None, true),
-    ];
-    for (name, shipped, expect_shipped, expect_included) in cases {
-        let (result, _) = merge_rpm_sections(
-            shipped.iter().map(|&s| Some(host(s))).collect(),
-            2,
-            &hostnames,
-            None,
-            &inspectah_core::aggregate::merge::ClassPaths::default(),
-        )
-        .unwrap();
-        // The base-shipped exclusion is the repo ownership pass's, which
-        // `merge_snapshots` runs over the merged sections.
-        let mut merged = inspectah_core::snapshot::InspectionSnapshot::new();
-        merged.rpm = Some(result);
-        inspectah_core::repo_ownership::settle_repo_ownership(&mut merged);
-        let result = merged.rpm.unwrap();
-        assert_eq!(result.gpg_keys.len(), 1, "{name}");
-        let key = &result.gpg_keys[0];
-        assert_eq!(key.shipped_by_base.as_deref(), expect_shipped, "{name}");
-        assert_eq!(key.disposition.is_included(), expect_included, "{name}");
-    }
 }
 
 #[test]
@@ -1607,6 +1509,7 @@ fn test_merge_inventory_tie_follows_hostname_not_argument_order() {
                 vec![bravo, alpha]
             };
             let (merged, _) = merge_snapshots(snapshots, None, None).unwrap();
+            let merged = merged.rows().clone();
             let units = merged.units.expect("the merge keeps the units section");
             assert_eq!(
                 inventory_summary(&units),
@@ -2259,35 +2162,7 @@ fn test_merge_selinux_fcontext_order_and_disposition() {
         "one row per key, the first content seen in hostname order"
     );
 
-    let included = |rule: &FcontextRule| match rule {
-        FcontextRule::Label { disposition, .. } => disposition.is_included(),
-        other => panic!("expected Label, got {:?}", other),
-    };
-
-    // "/opt/a" and "/opt/c" each sit on only 1 of 2 hosts -- narrowing
-    // (count == total across the whole run) excludes these, where round
-    // 1's per-host-disposition rule included them (the only host carrying
-    // each had included it). This is the behaviour round 2 changed;
-    // assert it directly rather than letting it ride on an existing
-    // assertion.
-    assert!(
-        !included(&result.fcontext_rules[0]),
-        "/opt/a is on 1 of 2 hosts, must be excluded"
-    );
-    assert!(
-        !included(&result.fcontext_rules[2]),
-        "/opt/c is on 1 of 2 hosts, must be excluded"
-    );
-
-    // "/opt/shared" the key is universal, but the hosts disagree on its
-    // content -- narrowing is computed on content, matching the engine, so
-    // the surviving row is excluded even though every host carries the key.
-    // An included row would render as an active `semanage fcontext -a`,
-    // silently imposing h1's content on h2.
-    assert!(
-        !included(&result.fcontext_rules[1]),
-        "shared key's content disagrees across hosts, must be excluded"
-    );
+    // Every row's include is the fleet pass's (`decide_fleet`).
 
     // The surviving row is h1's (first in hostname order); its count/hosts
     // describe only h1, who shares that exact content. The disagreement
@@ -2368,20 +2243,12 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
 
     match &result.fcontext_rules[0] {
         FcontextRule::Label {
-            spec,
-            disposition,
-            aggregate,
-            ..
+            spec, aggregate, ..
         } => {
             assert_eq!(
                 spec, "/opt/x",
                 "h1's Label survives, first in hostname order"
             );
-            // The key itself is universal, but the hosts disagree on
-            // content (Label vs Unlabel) -- narrowing is computed on
-            // content, matching the engine, so the surviving row is
-            // excluded even though every host carries the key.
-            assert!(!disposition.is_included());
             let agg = aggregate.as_ref().expect("aggregate must be populated");
             // count/hosts describe only the hosts sharing the surviving
             // row's exact content: h1 alone.
@@ -3591,24 +3458,7 @@ fn test_aggregate_leaf_intersection_host_absent_package() {
     assert_eq!(merged.leaf_packages, Some(vec!["vim.x86_64".into()]));
     // Both packages survive: vim (intersection leaf) + git (union leaf, partial)
     assert_eq!(merged.packages_added.len(), 2);
-    let vim = merged
-        .packages_added
-        .iter()
-        .find(|p| p.name == "vim")
-        .unwrap();
-    let git = merged
-        .packages_added
-        .iter()
-        .find(|p| p.name == "git")
-        .unwrap();
-    assert!(
-        vim.disposition.is_included(),
-        "intersection leaf vim must have include=true"
-    );
-    assert!(
-        !git.disposition.is_included(),
-        "partial leaf git must have include=false"
-    );
+    // Their includes are the fleet pass's (`decide_fleet`).
 }
 
 #[test]
@@ -3806,11 +3656,10 @@ fn test_aggregate_leaf_triplet_coherence() {
 }
 
 #[test]
-fn test_aggregate_leaf_survivor_not_suppressed_by_non_universal_narrowing() {
+fn test_aggregate_leaf_survivor_kept_beside_a_degraded_host() {
     // host_a (authoritative): vim is leaf, present
     // host_b (degraded): vim absent, leaf_packages: None
-    // narrow_non_universal sets include=false (count=1, total=2)
-    // BUT vim survived the leaf intersection -> include must be true
+    // vim survives the leaf filter; its include is the fleet pass's.
     let host_a = Some(RpmSection {
         packages_added: vec![PackageEntry {
             name: "vim".into(),
@@ -3840,10 +3689,6 @@ fn test_aggregate_leaf_survivor_not_suppressed_by_non_universal_narrowing() {
     // vim must be in packages_added AND include=true
     assert_eq!(merged.packages_added.len(), 1);
     assert_eq!(merged.packages_added[0].name, "vim");
-    assert!(
-        merged.packages_added[0].disposition.is_included(),
-        "leaf intersection survivor must have include=true despite non-universal narrowing"
-    );
 }
 
 #[test]
@@ -3916,62 +3761,6 @@ fn test_carried_unit(
     };
     CarriedUnit::try_from(UnitSubject::new(name, fragment).expect("file is the unit"))
         .expect("a test unit is carried")
-}
-
-/// § 12 "The exception", T18 (b): `merge_items` includes every row on
-/// every host, so a runtime updater each host excluded would come out
-/// included. The merge applies the updater default after it: the merged
-/// `dnf-automatic.timer` row is excluded with the reason and not locked.
-/// Control: an ordinary unit excluded on both hosts merges included, as
-/// every merged row does today.
-#[test]
-fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
-    use inspectah_core::defaults::reasons::DefaultReason;
-    use inspectah_core::defaults::rules::apply_runtime_updater_default;
-    let make_sc = |unit: &str| {
-        let mut change = UnitStateChange::new(
-            test_carried_unit(unit.to_owned().try_into().unwrap(), None),
-            UnitState::Enabled,
-            Some(PresetDefault::Disable),
-        )
-        .unwrap();
-        apply_runtime_updater_default(&mut change);
-        change.disposition = Disposition::excluded();
-        change
-    };
-    let section = || UnitSection {
-        state_changes: vec![make_sc("dnf-automatic.timer"), make_sc("httpd.service")],
-        inventory: vec![],
-        drop_ins: vec![],
-        mount_findings: Vec::new(),
-        manual_links: Vec::new(),
-        undetermined_installs: Vec::new(),
-        default_target: None,
-        enabled_on_any_host: Vec::new(),
-    };
-    let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
-    let result = merge_service_sections(
-        vec![Some(section()), Some(section())],
-        2,
-        &hostnames,
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
-    )
-    .unwrap();
-    let row = |unit: &str| {
-        result
-            .state_changes
-            .iter()
-            .find(|c| c.unit().name().as_str() == unit)
-            .unwrap_or_else(|| panic!("no merged row for {unit}"))
-    };
-    let updater = row("dnf-automatic.timer");
-    assert_eq!(
-        updater.disposition,
-        Disposition::decided(false, Some(DefaultReason::RuntimeUpdater)),
-        "{updater:?}"
-    );
-    assert_eq!(updater.aggregate.as_ref().map(|a| a.count), Some(2));
-    assert!(row("httpd.service").disposition.is_included());
 }
 
 /// An administrator's mount finding for `unit`, written in `/etc`.
@@ -4574,12 +4363,11 @@ fn target_section(name: Option<&str>) -> Option<UnitSection> {
     })
 }
 
-/// § 12: `default_target` takes the most prevalent target, and is excluded
-/// when the hosts do not all agree, the rule `narrow_non_universal`
-/// applies. Three hosts, two agreeing: their target, prevalence two of
-/// three, excluded. Every host agreeing: included. A tie goes to the first
-/// host in hostname order. A host with no default target disagrees too. No
-/// host with one: none.
+/// § 12: `default_target` takes the most prevalent target. Three hosts,
+/// two agreeing: their target, prevalence two of three. Every host
+/// agreeing: two of two. A tie goes to the first host in hostname order. A
+/// host with no default target disagrees too. No host with one: none. The
+/// fleet pass decides its include from the prevalence.
 #[test]
 fn the_default_target_merges_to_the_most_prevalent_one() {
     let merged = |names: &[Option<&str>]| {
@@ -4596,7 +4384,6 @@ fn the_default_target_merges_to_the_most_prevalent_one() {
         target.map(|t| {
             (
                 t.target.name().as_unit_name().as_str().to_owned(),
-                t.disposition.is_included(),
                 prevalence(&t.aggregate),
             )
         })
@@ -4609,33 +4396,25 @@ fn the_default_target_merges_to_the_most_prevalent_one() {
             Some("graphical.target"),
             Some("graphical.target"),
         ])),
-        Some((
-            "graphical.target".to_owned(),
-            false,
-            (2, 3, hosts(&["h2", "h3"]))
-        ))
+        Some(("graphical.target".to_owned(), (2, 3, hosts(&["h2", "h3"]))))
     );
     assert_eq!(
         summary(merged(&[
             Some("graphical.target"),
             Some("graphical.target")
         ])),
-        Some(("graphical.target".to_owned(), true, (2, 2, host_names(2))))
+        Some(("graphical.target".to_owned(), (2, 2, host_names(2))))
     );
     assert_eq!(
         summary(merged(&[
             Some("multi-user.target"),
             Some("graphical.target")
         ])),
-        Some((
-            "multi-user.target".to_owned(),
-            false,
-            (1, 2, hosts(&["h1"]))
-        ))
+        Some(("multi-user.target".to_owned(), (1, 2, hosts(&["h1"]))))
     );
     assert_eq!(
         summary(merged(&[Some("graphical.target"), None])),
-        Some(("graphical.target".to_owned(), false, (1, 2, hosts(&["h1"]))))
+        Some(("graphical.target".to_owned(), (1, 2, hosts(&["h1"]))))
     );
     assert_eq!(summary(merged(&[None, None])), None);
 }

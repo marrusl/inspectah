@@ -2001,6 +2001,7 @@ mod tests {
                 aggregate_count: None,
                 aggregate_hosts: None,
                 payload_hosts: None,
+                ..Default::default()
             }),
             ..Default::default()
         };
@@ -2952,6 +2953,7 @@ mod tests {
                                 "host-c".into(),
                             ]),
                             payload_hosts: None,
+                            ..Default::default()
                         }),
                         ..Default::default()
                     },
@@ -2984,6 +2986,7 @@ mod tests {
                                 "host-c".into(),
                             ]),
                             payload_hosts: None,
+                            ..Default::default()
                         }),
                         ..Default::default()
                     },
@@ -3153,6 +3156,7 @@ mod tests {
                                 "host-c".into(),
                             ]),
                             payload_hosts: None,
+                            ..Default::default()
                         }),
                         ..Default::default()
                     },
@@ -3172,6 +3176,7 @@ mod tests {
                                 "host-c".into(),
                             ]),
                             payload_hosts: None,
+                            ..Default::default()
                         }),
                         ..Default::default()
                     },

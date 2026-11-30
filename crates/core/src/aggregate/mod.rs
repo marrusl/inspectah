@@ -1,5 +1,8 @@
+pub mod facts;
 pub mod merge;
 pub mod validate;
+
+pub use facts::{Contribution, HostContribution, ItemKey, MergedFacts, RowKind};
 
 use std::collections::BTreeMap;
 
@@ -32,10 +35,13 @@ pub fn classify_zone(prevalence: &AggregatePrevalence) -> PrevalenceZone {
     }
 }
 
-/// Merge multiple host snapshots into a single aggregate snapshot.
+/// Merge multiple host snapshots into the facts of one fleet.
 ///
 /// Validates inputs first — returns hard errors if validation fails.
-/// On success, returns the merged snapshot and any non-fatal warnings.
+/// On success, returns the merged facts and any non-fatal warnings. The
+/// merge records what each host has and decided and decides no default:
+/// `inspectah_pipeline::defaults::decide_fleet` turns the facts into the
+/// aggregate snapshot.
 ///
 /// - `label`: Optional label for the aggregate (defaults to `"aggregate"`).
 /// - `target_image_override`: If provided, overrides auto-detected target image with `CliOverride` strategy.
@@ -43,7 +49,7 @@ pub fn merge_snapshots(
     snapshots: Vec<InspectionSnapshot>,
     label: Option<&str>,
     target_image_override: Option<&str>,
-) -> Result<(InspectionSnapshot, Vec<AggregateWarning>), Vec<AggregateValidationError>> {
+) -> Result<(MergedFacts, Vec<AggregateWarning>), Vec<AggregateValidationError>> {
     let validation = validate::validate_snapshots(&snapshots);
     if !validation.errors.is_empty() {
         return Err(validation.errors);
@@ -268,14 +274,13 @@ pub fn merge_snapshots(
         .collect();
     merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames);
 
-    // Repo ownership does not survive the merge on its own: repo files and
-    // keys pick their representatives independently, and the config merge
-    // clones one host's entry per content variant without reconciling its
-    // shadow. Settled once over the merged sections, before anything reads
-    // them.
-    crate::repo_ownership::settle_repo_ownership(&mut merged);
+    let contributions = facts::record_contributions(&sorted_snapshots, &hostnames, &class);
+    facts::write_tallies(&mut merged, &contributions);
 
-    Ok((merged, validation.warnings))
+    Ok((
+        MergedFacts::new(merged, &sorted_snapshots, &hostnames, contributions),
+        validation.warnings,
+    ))
 }
 
 type SectionChecker = (&'static str, fn(&InspectionSnapshot) -> bool);
@@ -767,6 +772,7 @@ mod tests {
 
         let (merged, _) =
             merge_snapshots(vec![degraded, found], None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
 
         let section = merged.ownership.expect("ownership section");
         assert_eq!(
@@ -796,6 +802,7 @@ mod tests {
     fn detection_merge_without_ownership_is_none() {
         let (merged, _) = merge_snapshots(vec![valid_snap("a"), valid_snap("b")], None, None)
             .expect("merge should succeed");
+        let merged = merged.rows().clone();
         assert_eq!(merged.ownership, None);
     }
 
@@ -818,6 +825,7 @@ mod tests {
         ];
 
         let (merged, _) = merge_snapshots(snapshots, None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
         let meta = merged.aggregate_meta.expect("aggregate meta");
         assert_eq!(
             meta.hostnames,
@@ -878,6 +886,7 @@ mod tests {
         let mut results = Vec::new();
         for inputs in [vec![a(), b()], vec![b(), a()]] {
             let (merged, _) = merge_snapshots(inputs, None, None).expect("merge should succeed");
+            let merged = merged.rows().clone();
             let hostnames = merged
                 .aggregate_meta
                 .as_ref()
@@ -965,6 +974,7 @@ mod tests {
 
         let (merged, _warnings) =
             merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
         assert_eq!(
             merged.meta.get("aggregate_source"),
             Some(&serde_json::json!("aggregate")),
@@ -980,6 +990,7 @@ mod tests {
         s2.meta.insert("env".into(), serde_json::json!("staging"));
 
         let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
         // First-writer-wins for hostname: host-a sorts before host-b
         assert_eq!(
             merged.meta.get("hostname"),
@@ -1002,6 +1013,7 @@ mod tests {
         s2.system_type = SystemType::PackageMode;
 
         let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
         assert_eq!(merged.system_type, SystemType::PackageMode);
     }
 
@@ -1040,6 +1052,7 @@ mod tests {
         ];
 
         let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
         // 2 from s1 + 1 unique from s2 = 3 (the duplicate is dropped)
         assert_eq!(merged.warnings.len(), 3);
         assert!(
@@ -1120,6 +1133,7 @@ mod tests {
         ];
 
         let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
         // Redactions: 1 from s1 + 1 unique from s2 = 2
         assert_eq!(merged.redactions.len(), 2);
         assert!(
@@ -1176,6 +1190,7 @@ mod tests {
         });
 
         let (merged, _warnings) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let merged = merged.rows().clone();
         assert!(merged.preserved_subscription);
         assert!(merged.sensitive_snapshot);
         let sub = merged.subscription.unwrap();
@@ -1221,6 +1236,7 @@ mod tests {
         });
 
         let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let merged = merged.rows().clone();
         let sub = merged.subscription.unwrap();
         // Alphabetical tiebreak — host-alpha wins
         assert_eq!(sub.source_hostname.as_deref(), Some("host-alpha"));
@@ -1247,6 +1263,7 @@ mod tests {
         });
 
         let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let merged = merged.rows().clone();
         assert!(merged.preserved_subscription);
         assert!(merged.subscription.is_some());
     }
@@ -1262,6 +1279,7 @@ mod tests {
         let snap2 = valid_snap("host-b");
 
         let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let merged = merged.rows().clone();
         assert!(merged.redaction_skipped);
         assert!(merged.sensitive_snapshot);
         // redaction_state is dropped for merged snapshots
@@ -1274,6 +1292,7 @@ mod tests {
         let snap2 = valid_snap("host-b");
 
         let (merged, _) = merge_snapshots(vec![snap1, snap2], None, None).unwrap();
+        let merged = merged.rows().clone();
         assert!(!merged.redaction_skipped);
     }
 }

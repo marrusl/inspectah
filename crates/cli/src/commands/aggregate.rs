@@ -12,6 +12,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_pipeline::defaults::decide_fleet;
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
 use inspectah_pipeline::render::tarball::{create_tarball, get_output_stamp};
@@ -143,8 +144,11 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         );
     }
 
-    let (merged, warnings) = merge_snapshots(snapshots, Some(&label), args.target_image.as_deref())
+    let (facts, warnings) = merge_snapshots(snapshots, Some(&label), args.target_image.as_deref())
         .map_err(|errors| format_validation_errors(&errors))?;
+    // Both output paths, the JSON and the tarball, write exactly what the
+    // fleet pass returns.
+    let merged = decide_fleet(facts);
 
     // --- Step 4: Collect all warnings (core + CLI-layer) ---
     let mut all_warnings: Vec<String> = Vec::new();
@@ -764,6 +768,24 @@ mod tests {
         );
     }
 
+    /// A schema-35 input is refused by version, whether a host scan or an
+    /// aggregate: the merge reads only current snapshots.
+    #[test]
+    fn schema_35_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let json: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../testdata/fixtures/snapshot/schema-35-aggregate-without-tallies.json"
+        ))
+        .unwrap();
+        let tarball = make_test_tarball(dir.path(), "host-a.tar.gz", &json);
+
+        let err = load_snapshot_from_tarball(&tarball).expect_err("schema 35 is refused");
+        assert!(
+            format!("{err:#}").contains("unsupported schema version: 35"),
+            "expected the schema refusal, got: {err:#}"
+        );
+    }
+
     /// A schema-31 host tarball sets a per-user Containerfile strategy
     /// nothing reads any more. The aggregate loader refuses it by version,
     /// not with a field error.
@@ -890,13 +912,13 @@ mod tests {
     /// distinct hostnames to avoid the duplicate-hostname error.
     fn make_aggregate_pair(dir: &Path) -> (PathBuf, PathBuf) {
         let json_a = serde_json::json!({
-            "schema_version": 35,
+            "schema_version": 36,
             "meta": {"hostname": "host-a.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"}
         });
         let json_b = serde_json::json!({
-            "schema_version": 35,
+            "schema_version": 36,
             "meta": {"hostname": "host-b.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"}
@@ -970,6 +992,69 @@ mod tests {
         assert!(parsed.is_object(), "parsed JSON should be an object");
     }
 
+    /// Both output paths write exactly the snapshot `decide_fleet` returns
+    /// for the inputs: a package on one of two hosts comes out excluded, as
+    /// the fleet pass decides, and the merge's own rows are never written.
+    #[test]
+    fn both_output_paths_write_the_decided_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = |name: &str, packages: &[&str]| {
+            serde_json::json!({
+                "schema_version": inspectah_core::snapshot::SCHEMA_VERSION,
+                "meta": {"hostname": name},
+                "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
+                "rpm": {"packages_added": packages.iter().map(|p| serde_json::json!({
+                    "name": p, "arch": "x86_64", "state": "added"
+                })).collect::<Vec<_>>()},
+            })
+        };
+        let inputs = vec![
+            make_test_tarball(dir.path(), "a.tar.gz", &host("host-a", &["httpd", "vim"])),
+            make_test_tarball(dir.path(), "b.tar.gz", &host("host-b", &["httpd"])),
+        ];
+        let expected = {
+            let hosts = inputs
+                .iter()
+                .map(|t| load_snapshot_from_tarball(t).unwrap())
+                .collect();
+            let (facts, _) = merge_snapshots(hosts, Some("aggregate"), None).unwrap();
+            decide_fleet(facts)
+        };
+        let vim = |snapshot: &InspectionSnapshot| {
+            snapshot
+                .rpm
+                .as_ref()
+                .unwrap()
+                .packages_added
+                .iter()
+                .find(|p| p.name == "vim")
+                .map(|p| p.disposition.clone())
+        };
+        assert_eq!(
+            vim(&expected),
+            Some(inspectah_core::types::Disposition::excluded())
+        );
+        let without_time = |mut snapshot: InspectionSnapshot| {
+            snapshot.aggregate_meta.as_mut().unwrap().merged_at.clear();
+            snapshot
+        };
+
+        let json_out = dir.path().join("fleet.json");
+        let mut args = make_aggregate_args(Some(json_out.clone()), None, true);
+        args.inputs = inputs.clone();
+        run_aggregate(&args).expect("the JSON path");
+        let written =
+            InspectionSnapshot::load(&std::fs::read_to_string(&json_out).unwrap()).unwrap();
+        assert_eq!(without_time(written), without_time(expected.clone()));
+
+        let tarball_out = dir.path().join("fleet.tar.gz");
+        let mut args = make_aggregate_args(Some(tarball_out.clone()), None, false);
+        args.inputs = inputs;
+        run_aggregate(&args).expect("the tarball path");
+        let written = load_snapshot_from_tarball(&tarball_out).unwrap();
+        assert_eq!(without_time(written), without_time(expected));
+    }
+
     // -----------------------------------------------------------------------
     // --ack-sensitive export gate tests
     // -----------------------------------------------------------------------
@@ -980,7 +1065,7 @@ mod tests {
 
         // Create one normal snapshot and one sensitive snapshot
         let json_normal = serde_json::json!({
-            "schema_version": 35,
+            "schema_version": 36,
             "meta": {"hostname": "host-normal.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -988,7 +1073,7 @@ mod tests {
         });
 
         let json_sensitive = serde_json::json!({
-            "schema_version": 35,
+            "schema_version": 36,
             "meta": {"hostname": "host-sensitive.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1038,7 +1123,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let json_sensitive = serde_json::json!({
-            "schema_version": 35,
+            "schema_version": 36,
             "meta": {"hostname": "host-a.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
@@ -1049,7 +1134,7 @@ mod tests {
         });
 
         let json_b = serde_json::json!({
-            "schema_version": 35,
+            "schema_version": 36,
             "meta": {"hostname": "host-b.example.com"},
             "os_release": {"name": "RHEL", "version_id": "9.6", "id": "rhel"},
             "target_image": {"image_ref": "registry.example.com/img:1", "strategy": "bootc-status"},
