@@ -402,6 +402,7 @@ Operator edits in a refined host tarball are read in step 6 only. Steps 3 to 5 d
 | `not_on_every_host` | `narrow_non_universal`; the prevalence gates of `normalize_config_defaults` and `normalize_package_defaults`; `merge_default_target`, `merge_fcontext_rules` and the tuned gate, where a host lacks the item | Never | Step 5, after `value_differs_across_hosts`; on a repo-less package, step 7's `unknown_provenance` takes its place | Final: no edit includes the row | Step 5 decides a state row a host lacks, before step 8 |
 | `value_differs_across_hosts` | `merge_fcontext_rules`, where hosts set a rule differently | Never | Step 5, first, whether or not every host has the rule | Final: no edit includes the row | Not a unit row |
 | `entry_kinds_differ` | `narrow_non_universal`, which excludes every entry at such a path with no reason | Never | Step 5 | Final: no edit includes the row | Not a unit row |
+| `unwritable_kernel_argument` | § 6.6, a kernel argument whose winning value no spelling on the fleet line can hold (an occurrence with an unclosed double quote), set when step 5 would otherwise carry it | `plain` |
 | `per_host_content` | None | Never | Step 5 | Final | Step 5, as for any payload (§ 6.8) |
 | `not_included_on_every_host` | None | Never | Step 6, when the hosts that excluded the row did not all give one reason (§ 4.4) | Set by host agreement | An edited state row, in step 6 |
 | `unit_not_in_image { package }` | None | Never | Step 8 | Not set: step 6 decides an edited state row | Step 8 |
@@ -678,7 +679,7 @@ These add to § 4.5's tables. Each is a wire name with a catalog sentence.
 | `per_host_content` | § 6.2 | `plain` |
 | `not_included_on_every_host` | § 4.4, when no other reason names why | `plain` |
 | `installed_with { parents }` | § 6.3 | `plain` |
-| `unit_not_in_image { package }` | § 4.6 step 8, § 6.4 | `plain` |
+| `unit_not_in_image { package }` | § 4.6 step 8, § 6.4; `package` is omitted when no owner is established (an ownerless local, shadowed or unrecorded unit whose file is not carried) | `plain` |
 | `stock_tuned_profile` | A stock tuned profile in a fleet, kept from today's merge (`is_stock_tuned_profile`), set in § 4.6 step 7. A single host keeps including its active profile, as today (*author's call*: unchanged behavior). | `plain` |
 | `machine_state { member }` | § 6.9, same content on every host | By member, as on a single host, except that a member that names the machine is at `warn` (decision 37) |
 | `value_differs_across_hosts` | § 6.8, a SELinux file-context rule that hosts set differently, whether or not every host has it, set first in § 4.6 step 5, before `not_on_every_host` (decision 53) | `warn` (decision 43) |
