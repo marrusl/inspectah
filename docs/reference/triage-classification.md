@@ -357,8 +357,9 @@ UI. Locked items display their include/exclude state but the toggle is
 disabled. A reason string explains why the item is locked. Reasons in use
 include "host state — not image-portable" (every fstab entry),
 "merge-hostile — fights bootc /etc 3-way merge" (`/etc/fstab` and
-`/etc/crypttab` as config files), and services and drop-ins
-that are incompatible with image mode. Platform-plumbing packages installed by
+`/etc/crypttab` as config files), and a service state row that would
+enable a package-manager service incompatible with image mode (a row
+that disables or masks one, and a drop-in for one, are ordinary rows). Platform-plumbing packages installed by
 Anaconda are locked too.
 
 Locked items are set during classification and normalization, before refine

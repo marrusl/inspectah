@@ -46,8 +46,11 @@ service, or the `@reboot` service. When the stager withheld one as
 unit's own section; when one is missing for any other reason it is
 declined with `UnitFileNotStaged`, an `# Omitted:` line. A generated unit
 whose row is excluded, or whose cron job's row is excluded, is no
-request at all, so it is never declined: refine's session excludes the
-units of an excluded cron job in every projected snapshot, and refuses
+request at all, so it is never declined: the generated-timer
+reconciliation (`exclude_timers_of_excluded_cron_jobs` in
+`crates/pipeline/src/defaults/reconcile.rs`) excludes the units of an
+excluded cron job with `cron_job_excluded`, keeping their `edited`, in
+`finish_scan` and in every refine projection, and refine refuses
 including one of them while the cron job stays excluded. Declines are in
 `UnitPlan.generated_declined` with their `GeneratedSource` (the cron
 row's name, or the flatpak provisioning service), which refine projects
@@ -316,9 +319,17 @@ would set instead: the package half is not checked for a `Shadowed`
 target, so its package may be excluded too, and then `set-default` would
 find no file and fail.
 
-Runtime package updaters (`RUNTIME_UPDATERS` in `core/baseline.rs`) are
-excluded by default at collect and in the fleet merge, and can be
-included in refine. An excluded updater's row is not declined: the
+Runtime package updaters (`RUNTIME_UPDATERS` in `core/defaults/tables.rs`)
+are excluded by default with `runtime_updater`: on a single host by
+`decide_host` (the units collector records the row as it records any
+other), in a fleet by the merge until `decide_fleet` replaces it. They
+can be included in refine.
+
+A state row that enables an incompatible service (`INCOMPATIBLE_SERVICES`
+in the same file) is `Locked { incompatible_service }`; one that disables
+or masks it, and a drop-in for it, are ordinary rows that carry (spec
+§ 6.5, decision 13). The unit never counts as enabled when the export
+decides which packages to carry. An excluded updater's row is not declined: the
 section names it in an `# Omitted:` line from `excluded_updater_line`.
 
 ## Omission versus advisory
@@ -605,9 +616,9 @@ installs it with the package that needs it: its unit command is kept,
 guarded. One of several providers of a capability may or may not be
 installed: with the base image or another installed package
 providing it too, dnf need not install it, and with only added ones it
-picks one. Its command is guarded. That covers refine's default exclusion
-of a non-leaf package (the scan tarball leaves the same package included,
-and unnamed) and an operator's explicit exclusion alike.
+picks one. Its command is guarded. That covers the scan's default
+exclusion of a non-leaf package (`installed_with`) and an operator's
+explicit exclusion alike.
 
 The collector's `dep_closures` hold real requirements only, a dependency
 exactly one installed package provides; the providers dnf may pick among
@@ -639,7 +650,8 @@ cannot tell one provider from several, so it records every dependency in
 ### The not-carried class is this rule applied to auto packages
 
 An auto package that no included package may pull in is excluded by
-default on the scan path, so tier 4 omits its unit. `classify_auto_carriage`
+default (`not_needed`, written by `decide_host`), so tier 4 omits its
+unit. `classify_auto_carriage`
 in `not_carried.rs` decides the class from `pulled_in_by_default_roots`;
 see `not-carried-auto-packages.md`. The `/var` evidence in `var_dirs.rs`
 asks `pulled_in_by_included`, so a package a leaf the export installs

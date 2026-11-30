@@ -9,10 +9,17 @@ shows up in the migration scope, creating enormous noise.
 ## How It Works
 
 The classifier (`inspectah_pipeline::classify::classify_packages`) returns
-each package's triage tag; `package_disposition` gives the disposition the
-tag's reason sets, and refine's normalization applies it during
-`RefineSession::new()`, before any user ops are replayed. The classifier
-examines each package's `source_repo` field:
+each package's triage tag and decides no disposition.
+`TriageReason::anaconda_class` maps a tier to core's `AnacondaClass`, and
+the scan's `decide_host` writes the default from it with the package's
+other facts (core's `installer_platform` and `installer_default` rules):
+a platform package is `Locked { installer_platform }`, an installer
+default is excluded with `installer_default`, a promoted or ambiguous one
+is included with no reason, and a repo-less one of either of the last two
+kinds takes `unknown_provenance` at `warn`. Refine opens a single host
+with these and recomputes none; its fleet normalizer maps the class the
+same way until `decide_fleet` replaces it. The classifier examines each
+package's `source_repo` field:
 
 1. **`source_repo == "anaconda"`** triggers classification
 2. Packages with active services or modified configs are **promoted**
@@ -38,10 +45,14 @@ examines each package's `source_repo` field:
 ## Where to Find It
 
 - Classification logic: `crates/pipeline/src/classify/mod.rs`
-  (`apply_anaconda_classification`, `package_disposition`)
+  (`apply_anaconda_classification`); the class, `TriageReason::anaconda_class`
+  in `types.rs`
+- The default: `crates/core/src/defaults/rules.rs` (`installer_platform`,
+  `installer_default`), applied by `decide_host`
+  (`crates/pipeline/src/defaults/host.rs`)
 - Triage reason enum: `crates/pipeline/src/classify/types.rs`
-- Where refine applies it: `normalize_package_defaults` in
-  `crates/refine/src/normalize.rs`
+- Where a fleet applies it: `normalize_package_defaults` in
+  `crates/refine/src/normalize.rs`, fleet snapshots only
 - Web handler mapping: `crates/web/src/aggregate_handlers.rs` (search
   for `package_platform_plumbing`)
 - Tests: `crates/pipeline/src/classify/tests.rs` (`anaconda_classification`),

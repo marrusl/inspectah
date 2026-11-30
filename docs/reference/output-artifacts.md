@@ -350,9 +350,8 @@ configs. A file copied into the image also hides later package updates to
 it. Review the Configuration Files section in refine and exclude any you
 do not want in the image.
 
-An export with no decisions still differs from the scan in other ways: it
-drops `epel-release`, which refine excludes by default, and enables
-`sshd.service`.
+An export with no decisions still differs from the scan in one other
+way: it enables `sshd.service`.
 
 ### Excluded from refine export
 

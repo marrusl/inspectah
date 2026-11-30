@@ -129,15 +129,18 @@ no closure in its certain set; the `/var` evidence
 is what the leaf pulled in on the host (`RpmDepGraph::held`: each `or`
 by its first operand present, each conditional evaluated there), auto
 packages only: within the auto part of the leaf's two entries joined,
-never wider. The routing reads it, and refine's
-`normalize_package_defaults` reads a leaf listed in it as a dependency of
-another leaf. Pulled-in membership is transitive in the closures
+never wider. The routing reads it, and `decide_host` reads it for a
+package's leaves (`installed_with { parents }`) and treats a leaf listed
+in it as a dependency of another leaf as no leaf. Pulled-in membership is transitive in the closures
 already, so a pulled-in package's own closure adds nothing.
 
 The class (`pulled_in_by_default_roots`) reads `Reach::Possible`, as it
 always counted every provider: an auto package a default root may pull
-in stays included by default, as the source host had it. It is not
-named on an install line, so its commands are guarded. So is every
+in is `PulledIn`, never listed as not carried, and in the image when its
+root is, as the source host had it. Its row is excluded by default as
+`installed_with`, since it is no leaf, and the exclusion removes nothing:
+dnf installs it with its root. It is not named on an install line, so
+its commands are guarded. So is every
 package a named one requires: `httpd-core`'s `httpd.service`, which the
 leaf `httpd` brings, runs only if its unit file is in the image
 (`the_fixture_guards_only_a_dependencys_command`).
@@ -239,12 +242,11 @@ install line, while the install predicate counted it installed and its
 `/var` directories read as carried
 (`a_stale_upload_flag_does_not_spare_an_owner_installed_by_name`).
 
-An included `RepoExcluded` owner did not necessarily come from the
-operator. The scan classifies `PulledIn` before it asks about holds, so
-an owner a leaf may pull in, a recommendation among them, stays included
-whatever its hold, and a repo the stager refuses (a `.repo` file name
-with a control character, which dnf still reads) is lost in a fresh
-scan's own export. Naming that owner turns a weak dependency dnf may
+The scan's defaults exclude a held owner as `unit_owner_held { hold }`
+whether or not a leaf may pull it in, a recommendation among them, and a
+repo the stager refuses (a `.repo` file name with a control character,
+which dnf still reads) is lost in a fresh scan's own export. Naming that
+owner, as the install line names an included one, turns a weak dependency dnf may
 skip into a requested package whose missing requirement fails the build
 under dnf's default `strict=True`
 (`a_held_owner_the_operator_never_included_is_not_named`). So the
@@ -256,8 +258,8 @@ refine's open-time default (the repo was carried then), so the install
 line's include-changed test does not name it; `named_unit_owners`, the
 carried owners plus the operator's `RepoExcluded` ones, is what the
 install line and refine's package list key off.
-`default_carried_unit_owners` stays the default set (normalize, scan
-defaults, unit guards). A refine-projected snapshot rendered outside
+`default_carried_unit_owners` stays the default set (`decide_host`, unit
+guards). A refine-projected snapshot rendered outside
 refine has lost its operator includes with the session, as it has its
 group states.
 
@@ -270,9 +272,8 @@ is the ones with none. A held owner is `AutoCarriage::HeldOwner`,
 excluded by default and listed with the hold's reason
 (`OwnerHold::reason`: "needs a repo disabled on the host", "needs a
 package no enabled repo serves", "may need a package the host did not
-have", "needs a package from a repo excluded in this export"). Refine's
-leaf default excludes it
-too, since it is not in the carried set. Included by the operator, it
+have", "needs a package from a repo excluded in this export"). The
+scan's defaults write the hold as the reason, `unit_owner_held { hold }`. Included by the operator, it
 installs as any auto package an operator includes does, as in beta.6.
 
 "Owns" and "enabled" are `enabled_units_by_owner`. A unit is enabled
@@ -285,22 +286,22 @@ to the owner of its template's vendor file (`worker@blue.service` loads
 enabled as its preset says, so without the template step its owner went
 unseen. A row decides on its own, since its fragment names the file
 that loads, a local replacement included. Units in
-`INCOMPATIBLE_SERVICES` never count, because refine's `load_for_refine`
-drops them from the inventory and the two paths would then disagree.
+`INCOMPATIBLE_SERVICES` never count (spec § 6.5): `decide_host` drops
+their enabled entries from the inventory, as refine's fleet loader does,
+and this reader skips them besides, for a fleet's `enabled_on_any_host`.
 
-Three places must carry one, and each asks
-`default_carried_unit_owners` rather than deciding it:
+Two places must carry one, and each asks the unit-owner set rather than
+deciding it:
 
 | Where | What it does |
 |---|---|
-| `apply_scan_package_defaults` | excludes only `Unneeded` and `HeldOwner`, so the scan keeps a carried unit owner included |
-| refine `normalize_package_defaults` | includes a Site-bucket unit owner after the leaf default, pulled in or not |
+| `decide_host` (`crates/pipeline/src/defaults/host.rs`) | reads `unit_owner_holds` as the package's `UnitOwnerFact`: a carried owner gets no reason and stays included, pulled in or not, and is never `installed_with`; a held one is `unit_owner_held { hold }`. Refine opens a single host with these and computes none; its `normalize_package_defaults` runs on a fleet only. |
 | Containerfile leaf filter (`packages_section_lines`) | names an included unit owner in `dnf install` although it is no leaf, unless an installed leaf pulls it in (`pulled_in_by_installed_leaves`) |
 
 The Containerfile asks the leaves only, not every root: two owners that
 need each other would each read as pulled in by the other, and neither
 would be named. The refine view's leaf filter (`session.rs`) shows the
-owners too, so the operator can exclude one. Miss any of the three and
+owners too, so the operator can exclude one. Miss either and
 the two exports disagree (`the_install_names_match`) or neither installs
 the package (`the_fixture_is_baseline_backed_and_has_a_not_carried_list`).
 `excluding_the_leaf_keeps_the_unit_owner_it_pulled_in` pins the
@@ -317,15 +318,15 @@ collector output.
 ## The one decider
 
 `crates/pipeline/src/render/not_carried.rs` decides membership, through
-`classify_auto_carriage`. `apply_scan_package_defaults` excludes the
-`Unneeded` and `HeldOwner` parts and `not_carried_packages` lists every
-excluded `Unneeded`, `UnitOwner` or `HeldOwner` package nothing installed
-pulls in; both reach
-the class through the classifier. No function outside the module decides
+`classify_auto_carriage`. `decide_host` reads the class as each
+package's `AutoCarriageFact` and excludes the `Unneeded` part as
+`not_needed`, and the held owners as above; `not_carried_packages` lists
+every excluded `Unneeded`, `UnitOwner` or `HeldOwner` package nothing
+installed pulls in. Both reach the class through the classifier. No function outside the module decides
 membership, and the module calls `pulled_in_by_default_roots` and never copies
 it. The aggregate guard lives only in `classify_auto_carriage`.
 
-The scan path calls `apply_scan_package_defaults` right after the dnf-cache
+The scan path calls `decide_host` (in `finish_scan`) right after the dnf-cache
 repo-less pass (on the scan path the only writer of `repoless_annotation`,
 which the classifier reads; refine's `demote_lost_routes` also
 writes it, but runs later, in a session) and before the `--inspect-only` branch, so the JSON
@@ -337,7 +338,7 @@ scan does.
 
 ## The fallback
 
-`classify_auto_carriage` returns `None`, and so nothing is excluded and
+`classify_auto_carriage` returns `None`, and so nothing is `not_needed` and
 no list is emitted, when the list below holds. The unit owners are still
 carried in every case but the first and the last. The collector's graph
 fallback, for a host where dnf could not name the user-installed
@@ -527,8 +528,8 @@ than one arch of that name. All reason wording comes from the constant
 - When several added packages provide a capability and the export
   installs none of them itself, dnf installs one: each one's commands
   are guarded, so whichever dnf picks keeps its own. The class counts
-  every provider, so an auto package that is only one choice stays
-  included by default.
+  every provider, so an auto package that is only one choice is
+  `PulledIn`, never listed.
 - Providers of a capability are matched by name, as `--whatprovides`
   matches a plain requirement: two arches of one package both count, so
   neither is certain.
@@ -538,8 +539,8 @@ than one arch of that name. All reason wording comes from the constant
   unit file in `file_ownership`) record the owner by name, so every arch of
   a name is credited with the same units.
 - Refine has no code of its own for the class: it reads the dispositions
-  its tier defaults produce, and its view shows `not_carried_packages`
-  as built here. `crates/cli/tests/not_carried_parity_test.rs`
+  the scan wrote, and its view shows `not_carried_packages` as built
+  here. `crates/cli/tests/not_carried_parity_test.rs`
   holds the two exports equal only for a classified, baseline-backed host;
   read its scope note before claiming more.
 

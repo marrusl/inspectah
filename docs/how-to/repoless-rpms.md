@@ -56,23 +56,18 @@ Repo-less packages fall into two groups:
 | **Cached** | A matching `.rpm` was found under `/var/cache/dnf/`, or you uploaded one in refine | A `COPY` of the RPM, installed from that file in the package install step, with the RPM bundled under `repoless-packages/` |
 | **Missing** | No cached `.rpm` and no upload | A `MANUAL` comment block, all lines commented out |
 
-Whether the cached rendering is active or commented out depends on which
-path produced the Containerfile:
-
-- **The scan tarball** writes a cached RPM as an active `COPY` and
-  install, even though the package's own annotation says
-  "pre-excluded".
-- **`inspectah refine`** starts every repo-less package excluded, so the
-  preview and an untouched export show the cached block commented out.
-  Including the package makes the lines active. The one exception is a
-  package from a disabled repository whose `.repo` file the export
-  carries (see
-  [A package from a disabled repository](#a-package-from-a-disabled-repository)).
+The scan excludes every repo-less package by default, because nothing
+vouches for where it came from, so the scan tarball, refine's preview and
+an untouched refine export all show the cached block commented out.
+Including the package in refine makes the lines active. The one
+exception is a package from a disabled repository whose `.repo` file the
+export carries (see
+[A package from a disabled repository](#a-package-from-a-disabled-repository)).
 
 ### Cached RPM
 
-This is the block the scan tarball writes for the cached `dos2unix`
-package from the RHEL 9.8 host:
+This is the block an export writes for the cached `dos2unix` package
+from the RHEL 9.8 host once you include it in refine:
 
 ```dockerfile
 # === Repo-less RPM installs (1) ===
@@ -94,8 +89,8 @@ so dnf resolves the two together whichever depends on the other. That
 step runs before the main `dnf install` list and before any
 `systemctl` line.
 
-Refine's first preview of the same package shows the lines commented
-out:
+The scan tarball, and refine before you include the package, show the
+lines commented out:
 
 ```dockerfile
 # Repo-less package: dos2unix (cached RPM, no repository provenance)
@@ -106,7 +101,9 @@ out:
 #     && rm /tmp/dos2unix-7.4.2-4.el9.aarch64.rpm
 ```
 
-Cached RPMs are bundled in the tarball under `repoless-packages/`.
+Cached RPMs are bundled in the scan tarball under `repoless-packages/`,
+included or not, so a refine export can install one once you include
+it.
 
 ### Missing RPM
 

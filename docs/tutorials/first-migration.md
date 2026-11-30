@@ -479,9 +479,9 @@ Compare it with the Containerfile inside the scan tarball from Step 1:
   `tcpdump`, `tmux`, `bat`, `fd-find`, and `the_silver_searcher`).
 - Configs: the scan tarball's Containerfile captures 57 config files. The
   export captures 56: the 57, less `/etc/nsswitch.conf.bak`.
-- Repositories: the scan tarball's Containerfile installs `epel-release`
-  as a repo-enabling package. refine excludes it by default, so the export
-  does not install it, and the EPEL repo files still ship.
+- Repositories: `epel-release` is repo-less on this host, so the scan
+  excludes it by default and neither Containerfile installs it unless you
+  include it in refine. The EPEL repo files still ship.
 - Services: the export enables and masks the same units as the scan
   tarball's Containerfile. The recorded excerpt above also enables
   `sshd.service`, because refine used to add an enable for a unit file

@@ -202,7 +202,7 @@ Notice: 5 packages that own a unit enabled on the source host are not carried: a
   `### Not carried` table and the `# Not carried` block, and
   `the_scan_prints_a_notice_for_not_carried_unit_owners` asserts both
   next to the line. The command needs root and a real host, so that
-  test runs the layer under it (collect, `apply_scan_package_defaults`,
+  test runs the layer under it (collect, `decide_host`,
   `render_all`) and the same `not_carried_notice` and `Display`.
 
 ## It is not the record
