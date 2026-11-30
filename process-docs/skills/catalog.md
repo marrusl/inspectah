@@ -38,9 +38,12 @@ A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType` or
    written by hand and read, not generated and trusted.
 
 A key whose enum lives outside core, which core cannot name, is listed in
-`KEYS_OUTSIDE_CORE` in `crates/core/src/catalog/tests.rs`, and the enum's
-own crate tests that its wire name equals the key and has a label. One
-does today: `unresolved_redaction_hint`, the
+`KEYS_OUTSIDE_CORE` in `crates/core/src/catalog/tests.rs`. Core reads it as
+a field-free reason message, `{"kind": "<key>"}`: the placeholder test holds
+its sentence to no placeholders, and the fixture needs a case for that
+message, as for any example. The enum's own crate tests that its wire name
+equals the key, has a label and renders as the fixture's case. One does
+today: `unresolved_redaction_hint`, the
 `inspectah_pipeline::classify::TriageReason` variant
 (`unresolved_redaction_hint_is_a_catalog_key`).
 

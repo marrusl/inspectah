@@ -36,6 +36,17 @@ const RENDER_FIXTURE: &str =
 /// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
 const KEYS_OUTSIDE_CORE: &[&str] = &["unresolved_redaction_hint"];
 
+/// The message for each key outside core, as the catalog reads it: a
+/// reason tagged `kind` with no fields. The placeholder test holds each
+/// sentence to that empty field set, and the render fixture must have a
+/// case for each.
+fn outside_core_messages() -> Vec<Value> {
+    KEYS_OUTSIDE_CORE
+        .iter()
+        .map(|key| serde_json::json!({ "kind": key }))
+        .collect()
+}
+
 /// Every unit variant of a field enum. The inner exhaustive match fails to
 /// compile when the enum gains a variant this list does not name.
 macro_rules! every_unit_variant {
@@ -405,6 +416,7 @@ fn every_message() -> Vec<Value> {
     let mut out: Vec<Value> = default_reason_examples().iter().map(json).collect();
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
+    out.extend(outside_core_messages());
     out
 }
 
@@ -647,13 +659,16 @@ fn catalog_render_fixture() {
 #[test]
 fn catalog_render_examples_match_fixture_messages() {
     // The fixture's messages are wire values the types accept, so it cannot
-    // drift from the types it claims to cover.
+    // drift from the types it claims to cover. A key outside core is
+    // accepted only as its field-free message; its own crate ties that to
+    // the enum.
     let fixture: Value = serde_json::from_str(RENDER_FIXTURE).expect("the fixture parses");
     for case in fixture["sentences"].as_array().expect("a sentences list") {
         let message = case["message"].clone();
         let accepted = serde_json::from_value::<DefaultReason>(message.clone()).is_ok()
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
-            || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok();
+            || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
+            || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }
 }

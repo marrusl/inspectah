@@ -110,6 +110,11 @@ fn tuned_rows(snap: &InspectionSnapshot) -> Vec<TunedRow> {
         .collect()
 }
 
+/// The catalog's shared render fixture, which the Rust and the
+/// TypeScript lookups both render.
+const RENDER_FIXTURE: &str =
+    include_str!("../../../web/ui/src/__tests__/fixtures/contract/catalog-render.json");
+
 #[test]
 fn unresolved_redaction_hint_is_a_catalog_key() {
     let wire = serde_json::to_value(TriageReason::UnresolvedRedactionHint).unwrap();
@@ -117,6 +122,20 @@ fn unresolved_redaction_hint_is_a_catalog_key() {
     assert!(
         inspectah_core::catalog::label(UNRESOLVED_REDACTION_HINT).is_some_and(|l| !l.is_empty()),
         "{UNRESOLVED_REDACTION_HINT} has a catalog label"
+    );
+    // Its catalog message is the wire name tagged `kind`, with no fields;
+    // the shared fixture renders exactly that message.
+    let message = serde_json::json!({ "kind": wire });
+    let fixture: serde_json::Value = serde_json::from_str(RENDER_FIXTURE).unwrap();
+    let case = fixture["sentences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["message"] == message)
+        .unwrap_or_else(|| panic!("the render fixture has no case for {message}"));
+    assert_eq!(
+        inspectah_core::catalog::sentence(&message),
+        case["sentence"].as_str().unwrap()
     );
 }
 

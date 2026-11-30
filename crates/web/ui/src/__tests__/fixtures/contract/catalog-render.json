@@ -657,6 +657,12 @@
         "name": "redis"
       },
       "sentence": "No id was left to pin redis to, so the image creates it without a fixed id. Its ids on the hosts: 995 (cache1) and 996 (cache2)."
+    },
+    {
+      "message": {
+        "kind": "unresolved_redaction_hint"
+      },
+      "sentence": "Redaction flagged a possible secret in this file that it could not resolve. Review the file before you include it."
     }
   ],
   "lists": [
