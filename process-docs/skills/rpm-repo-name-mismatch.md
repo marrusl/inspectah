@@ -280,8 +280,12 @@ of the two questions that ask it. Never resolve an id by walking
   mark only where every host has it. And (3) the build's definition of that
   exact spelling does not serve, a key counting only when dnf checks
   signatures for it. In a fleet the definition is read from the selected
-  variant of each path, and else from an `Alternative` one, with (1) and
-  (2) judged on the copies that define it: a section only one host's
+  variant of each path, and else from the `Alternative` ones, with (1) and
+  (2) judged on the copies that define it. Alternatives are other hosts'
+  copies, so each keeps its own definition and any one that its host read
+  by name and the base image does not supply counts; resolving them into
+  one definition let a disabled copy hide an enabled one
+  (`an_alternative_enabling_a_section_keeps_its_route_lost`): a section only one host's
   `redhat.repo` defines is still the base image's to provide. Variant
   selection decides what the export ships, never where a package came from
   (`per_host_repo_file_keeps_its_packages_routes`). A package the collector attributed (`Exact` or

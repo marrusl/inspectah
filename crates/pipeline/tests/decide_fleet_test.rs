@@ -2957,3 +2957,59 @@ fn kept_anaconda_unit_owner_carried() {
         "the install line names it"
     );
 }
+
+/// A section only Alternative variants define, disabled in one host's copy
+/// and enabled in another's, is one the enabled host's dnf installed from.
+/// The export ships the selected `company.repo`, which lacks it, so the
+/// package captured from it loses its route (spec § 6.8): the disabled
+/// copy does not stand for the enabled one, whatever their order.
+#[test]
+fn an_alternative_enabling_a_section_keeps_its_route_lost() {
+    use inspectah_core::types::repo::{RepoAttribution, RepoId, SectionId};
+    use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
+    const COMPANY_REPO: &str = "/etc/yum.repos.d/company.repo";
+    const BASE: &str =
+        "[company]\nname=Company\nenabled=1\nbaseurl=https://repo.example.com/company\n";
+    let host = |vendor: Option<&str>, packages: Vec<PackageEntry>| RpmSection {
+        packages_added: packages,
+        repo_files: vec![RepoFile {
+            path: COMPANY_REPO.into(),
+            content: match vendor {
+                None => BASE.to_string(),
+                Some(enabled) => format!(
+                    "{BASE}[vendor]\nname=Vendor\nbaseurl=https://repo.example.com/vendor\n\
+                     enabled={enabled}\n"
+                ),
+            },
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let vendor_tool = PackageEntry {
+        source_repo: "vendor".into(),
+        repo_attribution: RepoAttribution::Exact {
+            id: RepoId::new("vendor"),
+        },
+        ..package("vendor-tool", Disposition::included())
+    };
+    let fleet = rpm_fleet(&[
+        ("a", host(None, Vec::new())),
+        ("b", host(None, Vec::new())),
+        ("c", host(Some("0"), Vec::new())),
+        ("d", host(Some("1"), vec![vendor_tool])),
+    ]);
+    let rpm = fleet.rpm.as_ref().unwrap();
+    assert!(
+        rpm.selected_repo_files()
+            .all(|f| !f.content.contains("[vendor]")),
+        "precondition: only Alternatives define [vendor]: {:?}",
+        rpm.repo_files
+    );
+    let repos = InstallRepos::of(&fleet, &Default::default());
+    let tool = package_row(&fleet, "vendor-tool");
+    assert_eq!(
+        route_for(rpm, &repos, tool),
+        PackageRoute::LostRepo(SectionId::new("vendor")),
+    );
+}

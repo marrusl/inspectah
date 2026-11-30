@@ -318,13 +318,14 @@ impl InstallRepos {
                     .map(|f| (f.path.as_str(), f.content.as_str())),
             )
         });
-        // A fleet's other variants of a path: a section only one of them
-        // defines is still one its host's dnf installed from, attributed
-        // and judged as any other. The selected variant decides what the
+        // A fleet's other variants of a path: a section only they define
+        // is still one their hosts' dnf installed from, attributed and
+        // judged as any other. The selected variant decides what the
         // export ships, never where a package came from.
-        let alternatives = snap.rpm.as_ref().map_or_else(SectionDefs::new, |rpm| {
-            section_defs(alternative_repo_files(rpm).map(|f| (f.path.as_str(), f.content.as_str())))
-        });
+        let alternatives = snap
+            .rpm
+            .as_ref()
+            .map_or_else(AlternativeDefs::new, alternative_defs);
         let spellings = host
             .keys()
             .chain(alternatives.keys())
@@ -463,12 +464,26 @@ impl InstallRepos {
 /// ([`effective_sections`]).
 type SectionDefs<'a> = BTreeMap<SectionId, (&'a str, RepoSectionDef)>;
 
-/// A fleet's repo file variants that do not stand for their path
-/// (`VariantSelection::Alternative`); none on a single host.
-fn alternative_repo_files(rpm: &RpmSection) -> impl Iterator<Item = &RepoFile> {
-    rpm.repo_files
+/// Each section a fleet's Alternative repo file variants define, with
+/// every variant that defines it and that variant's own effective
+/// definition. The variants are other hosts' copies of one path, so they
+/// are kept apart rather than resolved into one definition.
+type AlternativeDefs<'a> = BTreeMap<SectionId, Vec<(&'a RepoFile, RepoSectionDef)>>;
+
+/// [`AlternativeDefs`] for `rpm`, each variant parsed once; empty on a
+/// single host.
+fn alternative_defs(rpm: &RpmSection) -> AlternativeDefs<'_> {
+    let mut defs = AlternativeDefs::new();
+    for file in rpm
+        .repo_files
         .iter()
         .filter(|f| f.variant_selection == VariantSelection::Alternative)
+    {
+        for (id, (_, def)) in section_defs([(file.path.as_str(), file.content.as_str())]) {
+            defs.entry(id).or_default().push((file, def));
+        }
+    }
+    defs
 }
 
 /// [`effective_sections`] over `files` (`(path, content)`), each parsed
@@ -494,7 +509,8 @@ fn section_defs<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Sect
 /// 1. **The host installed by name from it.** The definition the host's
 ///    dnf used, among every `.repo` file the snapshot holds (`host`, the
 ///    selected variant of each path, and else `alternatives`, a fleet's
-///    other variants, for a section only another host's copy defines), is
+///    other variants, for a section only other hosts' copies define, any
+///    one of which counts), is
 ///    enabled and has a source. A section no stored file defines counts
 ///    too: the collector attributed a package to it from the files as
 ///    captured, before redaction, and nothing the export copies can
@@ -520,27 +536,31 @@ fn route_lost(
     rpm: &RpmSection,
     repos: &InstallRepos,
     host: &SectionDefs<'_>,
-    alternatives: &SectionDefs<'_>,
+    alternatives: &AlternativeDefs<'_>,
     staged: &SectionDefs<'_>,
     section: &SectionId,
 ) -> bool {
-    // The definition's own variants: the evidence about the file that
-    // defines it, read from the copies that do.
-    let (&(path, ref host), alternative) = match (host.get(section), alternatives.get(section)) {
-        (Some(def), _) => (def, false),
-        (None, Some(def)) => (def, true),
-        (None, None) => return true,
-    };
-    let variants = || {
-        rpm.repo_files.iter().filter(move |f| {
-            f.path == path && (f.variant_selection == VariantSelection::Alternative) == alternative
-        })
-    };
     // A definition redaction changed is not the host's, and nothing is
     // read from its scrubbed text: the collector attributed a package to
     // the section from the files as captured, as for one no file defines.
-    let unknown = variants().any(|f| f.redaction_changed.contains(section));
-    if !(unknown || (host.enabled && host.has_source)) || variants().any(base_supplies) {
+    let read_by_name =
+        |redacted: bool, def: &RepoSectionDef| redacted || (def.enabled && def.has_source);
+    let installed_from = match (host.get(section), alternatives.get(section)) {
+        (Some(&(path, ref def)), _) => {
+            let copies = || rpm.selected_repo_files().filter(move |f| f.path == path);
+            read_by_name(copies().any(|f| f.redaction_changed.contains(section)), def)
+                && !copies().any(base_supplies)
+        }
+        // Each Alternative is another host's own copy, and the hosts'
+        // copies exclude one another: the section counts when any one of
+        // them is a copy its host's dnf read by name and the base image
+        // does not supply, whatever the others say or their order.
+        (None, Some(defs)) => defs.iter().any(|(file, def)| {
+            read_by_name(file.redaction_changed.contains(section), def) && !base_supplies(file)
+        }),
+        (None, None) => return true,
+    };
+    if !installed_from {
         return false;
     }
     !staged
