@@ -1,6 +1,7 @@
 use crate::types::{RefineError, RefinedConfig, RefinedPackage, TriageBucket, TriageReason};
 use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
 use inspectah_core::defaults::reasons::LockReason;
+use inspectah_core::repo_ownership::is_inspectah_own_repo_path;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::units::UnitState;
@@ -278,7 +279,7 @@ pub fn normalize_inspectah_repo_files(snapshot: &mut InspectionSnapshot) {
         None => return,
     };
     for rf in &mut rpm.repo_files {
-        if is_inspectah_repo_file(&rf.path) {
+        if is_inspectah_own_repo_path(&rf.path) {
             rf.disposition = Disposition::excluded();
         }
     }
@@ -320,23 +321,6 @@ pub fn normalize_language_env_defaults(snapshot: &mut InspectionSnapshot) {
 /// base image already provides them. Tier 2 (Informational) configs
 /// are included unless orphaned. Tier 3 (NeedsReview/user-modified)
 /// configs are always included.
-/// Path segment that identifies inspectah's own COPR repo file.
-/// Matches paths like `/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:...:inspectah.repo`.
-const INSPECTAH_COPR_MARKER: &str = "inspectah";
-
-/// Returns true if a config file path is inspectah's own COPR repo definition.
-/// These should never be carried over to the target image.
-fn is_inspectah_repo_file(path: &str) -> bool {
-    // Only repo files in yum.repos.d
-    if !path.starts_with("/etc/yum.repos.d/") {
-        return false;
-    }
-    let filename = path.rsplit('/').next().unwrap_or("");
-    // COPR repo files start with `_copr:` or `_copr_`
-    let is_copr = filename.starts_with("_copr");
-    is_copr && filename.contains(INSPECTAH_COPR_MARKER)
-}
-
 pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[RefinedConfig]) {
     let config = match snapshot.config.as_mut() {
         Some(c) => c,
@@ -352,7 +336,7 @@ pub fn normalize_config_defaults(snapshot: &mut InspectionSnapshot, configs: &[R
         // that already offers no decision is kept as it is, so a capture
         // failure stays one and a later aggregate of this export never
         // counts its empty content as the file's.
-        if is_inspectah_repo_file(&config.files[i].path) {
+        if is_inspectah_own_repo_path(&config.files[i].path) {
             if config.files[i].disposition.is_decided() {
                 config.files[i].disposition = Disposition::Locked {
                     reason: LockReason::InspectahOwnRepo,

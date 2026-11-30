@@ -6,6 +6,7 @@
 
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::machine_state::is_class_disposition;
+use inspectah_core::repo_ownership::RepoOwnershipViolation;
 use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION, SnapshotError};
 use inspectah_core::types::advisory::{ReportAdvisory, ReportAdvisoryType};
 use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
@@ -620,40 +621,76 @@ fn validate_rules_single_host() {
 }
 
 /// inspectah's own COPR repo file, locked, as a config row and as a repo
-/// file row. Rules 2, 3 and 8 never reach the lock, so both rows at one
-/// path pass machine-state validation and the validated writer. The
-/// loader also checks repo ownership, which never lets a config row at a
-/// path a repo file records be anything but informational, so each row
-/// is loaded from a snapshot of its own and keeps the lock. refine's
-/// loader has the same check in
+/// file row at one path: written by the validated writer and loaded
+/// again, both rows keep the lock. Rules 2, 3 and 8 never reach the lock,
+/// and the repo ownership check allows exactly this pair. refine's loader
+/// has the same check in
 /// `serde_test::inspectah_own_repo_survives_load_for_refine`.
 #[test]
 fn inspectah_own_repo_survives_validated_write_and_load() {
     let lock = Disposition::Locked {
         reason: LockReason::InspectahOwnRepo,
     };
-    let both = snapshot(
+    let snap = snapshot(
         vec![config_row(OWN_REPO, lock.clone())],
         Vec::new(),
         vec![repo_row(OWN_REPO, lock.clone())],
     );
-    inspectah_core::machine_state::validate(&both).expect("no machine-state rule reaches the lock");
-    both.to_validated_json()
-        .expect("the writer accepts both rows");
-
-    let config = config_only(vec![config_row(OWN_REPO, lock.clone())]);
-    let json = config.to_validated_json().expect("the writer accepts it");
+    let json = snap.to_validated_json().expect("the writer accepts it");
     let loaded = InspectionSnapshot::load(&json).expect("the loader accepts it");
     assert_eq!(loaded.config.as_ref().unwrap().files[0].disposition, lock);
-
-    let repo = snapshot(
-        Vec::new(),
-        Vec::new(),
-        vec![repo_row(OWN_REPO, lock.clone())],
-    );
-    let json = repo.to_validated_json().expect("the writer accepts it");
-    let loaded = InspectionSnapshot::load(&json).expect("the loader accepts it");
     assert_eq!(loaded.rpm.as_ref().unwrap().repo_files[0].disposition, lock);
+}
+
+/// The same two-row layout is still refused for any other pair: another
+/// repo file with the same lock, inspectah's own file with only one row
+/// locked, or another repo file with ordinary dispositions.
+#[test]
+fn other_repo_file_as_config_and_repo_rows_is_refused() {
+    let lock = Disposition::Locked {
+        reason: LockReason::InspectahOwnRepo,
+    };
+    let other = "/etc/yum.repos.d/epel.repo";
+    let cases = [
+        (
+            "another file, both locked",
+            other,
+            lock.clone(),
+            lock.clone(),
+        ),
+        (
+            "another file, ordinary rows",
+            other,
+            Disposition::included(),
+            Disposition::included(),
+        ),
+        (
+            "own file, repo row not locked",
+            OWN_REPO,
+            lock.clone(),
+            Disposition::excluded(),
+        ),
+        (
+            "own file, config row not locked",
+            OWN_REPO,
+            Disposition::included(),
+            lock.clone(),
+        ),
+    ];
+    for (name, path, config, repo) in cases {
+        let snap = snapshot(
+            vec![config_row(path, config)],
+            Vec::new(),
+            vec![repo_row(path, repo)],
+        );
+        let json = serde_json::to_string(&snap).unwrap();
+        match InspectionSnapshot::load(&json) {
+            Err(SnapshotError::RepoOwnership(RepoOwnershipViolation::UnshadowedConfig {
+                path: got,
+            })) => assert_eq!(got, path, "{name}"),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
 }
 
 /// A preserved subscription holding an entitlement certificate and its

@@ -18,9 +18,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::defaults::reasons::LockReason;
 use crate::snapshot::InspectionSnapshot;
 use crate::types::Disposition;
-use crate::types::config::{ConfigShadow, shadow_matching_config_entries};
+use crate::types::config::{ConfigFileEntry, ConfigShadow, shadow_matching_config_entries};
 use crate::types::destination::Destination;
 use crate::types::repo::{SectionId, parse_repo_sections};
 use crate::types::rpm::{KeyRejection, RepoFile, RpmSection};
@@ -262,6 +263,48 @@ fn exempt_from_shadow(kind: &Disposition) -> bool {
     kind.is_advisory() || kind.is_machine_state()
 }
 
+/// Path segment that identifies inspectah's own COPR repo file.
+/// Matches paths like `/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:...:inspectah.repo`.
+const INSPECTAH_COPR_MARKER: &str = "inspectah";
+
+/// Whether `path` is inspectah's own COPR repo definition, which is never
+/// carried into the target image.
+pub fn is_inspectah_own_repo_path(path: &str) -> bool {
+    // Only repo files in yum.repos.d
+    if !path.starts_with("/etc/yum.repos.d/") {
+        return false;
+    }
+    let filename = path.rsplit('/').next().unwrap_or("");
+    // COPR repo files start with `_copr:` or `_copr_`
+    let is_copr = filename.starts_with("_copr");
+    is_copr && filename.contains(INSPECTAH_COPR_MARKER)
+}
+
+/// Whether config row `entry` is inspectah's own COPR repo file locked as
+/// such, beside a repo file row at its destination locked the same way.
+/// The two file rows at one path are allowed (spec § 7.1, lock table): the
+/// lock already keeps the file out of the image, so neither row needs the
+/// Repositories shadow.
+fn own_repo_pair(rpm: &RpmSection, entry: &ConfigFileEntry) -> bool {
+    let own_lock = |d: &Disposition| {
+        matches!(
+            d,
+            Disposition::Locked {
+                reason: LockReason::InspectahOwnRepo
+            }
+        )
+    };
+    let Ok(dest) = Destination::new(&entry.path) else {
+        return false;
+    };
+    own_lock(&entry.disposition)
+        && is_inspectah_own_repo_path(&entry.path)
+        && rpm
+            .repo_files
+            .iter()
+            .any(|r| own_lock(&r.disposition) && Destination::new(&r.path).is_ok_and(|d| d == dest))
+}
+
 /// A snapshot that breaks the repo ownership invariants.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RepoOwnershipViolation {
@@ -364,7 +407,7 @@ pub fn check_repo_ownership(snapshot: &InspectionSnapshot) -> Result<(), RepoOwn
         for entry in &config.files {
             let owned = Destination::new(&entry.path).is_ok_and(|d| ownership.contains(&d));
             let shadowed = entry.shadowed_by == Some(ConfigShadow::Repositories);
-            if owned && !exempt_from_shadow(&entry.disposition) {
+            if owned && !exempt_from_shadow(&entry.disposition) && !own_repo_pair(rpm, entry) {
                 if !(shadowed && entry.disposition.is_inventory()) {
                     note(
                         &entry.path,
