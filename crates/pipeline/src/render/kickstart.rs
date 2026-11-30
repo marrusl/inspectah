@@ -91,8 +91,10 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
             lines.push(String::new());
         }
 
-        // /etc/hosts additions
-        if !network.hosts_additions.is_empty() {
+        // /etc/hosts additions, a single host's only: on a fleet
+        // `/etc/hosts` is ordinary config, and per-site lines belong to
+        // configuration management (spec § 6.7).
+        if snap.aggregate_meta.is_none() && !network.hosts_additions.is_empty() {
             lines.push("# --- /etc/hosts additions ---".into());
             // Single quotes keep `$(...)` and backquotes inert in the
             // %post shell. A line break is refused: inside the quotes the

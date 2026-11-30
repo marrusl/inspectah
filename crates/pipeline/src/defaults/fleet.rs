@@ -38,7 +38,7 @@ use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
-use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs};
+use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq, operator_kargs};
 use crate::render::unit_plan::{etc_unit_path, export_installs};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -546,6 +546,18 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
 /// keeps its `=` and quoting is kept. A redacted argument is tallied and
 /// carried like any other; the kargs file leaves it out and the owed
 /// notice names it, as on a single host.
+///
+/// A host's line puts each argument where the host had it, but the fleet's
+/// line puts it beside arguments from other hosts, so a spelling is kept
+/// only where the kernel reads it back as the same name and value with
+/// another argument after it ([`spelling`]). An unclosed quote
+/// (`audit="1` at the end of a host's line) would read to the end of the
+/// fleet's line and swallow what follows, so that occurrence is written in
+/// a canonical spelling of its parsed value, which is what § 6.6 compares.
+/// A value no spelling can close (one holding an odd number of `"`) can
+/// only stand last on a line, so the occurrence is left out before the
+/// tally, as [`operator_kargs`] leaves out an argument the kernel would
+/// split differently.
 fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String, String)]) {
     let Some(kernel) = snapshot.kernel_boot.as_mut() else {
         return;
@@ -554,12 +566,21 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
         .aggregate_meta
         .as_ref()
         .map_or(0, |m| u32::try_from(m.host_count).unwrap_or(u32::MAX));
-    let hosts: Vec<(&str, Vec<KernelArg<'_>>)> = host_cmdlines
+    let hosts: Vec<(&str, Vec<Spelled<'_>>)> = host_cmdlines
         .iter()
-        .map(|(host, cmdline)| (host.as_str(), operator_kargs(cmdline)))
+        .map(|(host, cmdline)| {
+            let args = operator_kargs(cmdline)
+                .into_iter()
+                .filter_map(|arg| {
+                    let text = spelling(&arg)?;
+                    Some(Spelled { arg, text })
+                })
+                .collect();
+            (host.as_str(), args)
+        })
         .collect();
     let mut names: Vec<&str> = Vec::new();
-    for arg in hosts.iter().flat_map(|(_, args)| args) {
+    for Spelled { arg, .. } in hosts.iter().flat_map(|(_, args)| args) {
         if !names.iter().any(|n| kernel_name_eq(n, arg.name())) {
             names.push(arg.name());
         }
@@ -571,7 +592,7 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
             .iter()
             .filter_map(|(host, args)| {
                 let value: ArgumentValue = occurrences(args, name)
-                    .map(|a| a.value().map(str::to_string))
+                    .map(|a| a.arg.value().map(str::to_string))
                     .collect();
                 (!value.is_empty()).then(|| (host.to_string(), value))
             })
@@ -583,7 +604,7 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
                 .iter()
                 .find(|(host, _)| winner.hosts.first().is_some_and(|h| h == host))
         {
-            carried.extend(occurrences(args, name).map(KernelArg::raw));
+            carried.extend(occurrences(args, name).map(|a| a.text.as_str()));
         }
         tallies.push(tally);
     }
@@ -591,12 +612,51 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
     kernel.argument_tallies = Some(tallies);
 }
 
+/// One host's argument and how the fleet's line writes it.
+struct Spelled<'a> {
+    arg: KernelArg<'a>,
+    text: String,
+}
+
 /// The occurrences of `name` among one host's arguments, in order.
 fn occurrences<'a, 'b>(
-    args: &'b [KernelArg<'a>],
+    args: &'b [Spelled<'a>],
     name: &'b str,
-) -> impl Iterator<Item = &'b KernelArg<'a>> {
-    args.iter().filter(move |a| kernel_name_eq(a.name(), name))
+) -> impl Iterator<Item = &'b Spelled<'a>> {
+    args.iter()
+        .filter(move |a| kernel_name_eq(a.arg.name(), name))
+}
+
+/// An argument that ends a line for [`reads_back_as`]: any plain word.
+const NEXT_ARG_PROBE: &str = "next";
+
+/// How the fleet's line writes `arg`: its own spelling when that reads
+/// back as itself beside another argument, else `name=value`, else
+/// `name="value"`. `None` when none does: a value with an odd number of
+/// `"` keeps the quote open to the end of any line.
+fn spelling(arg: &KernelArg<'_>) -> Option<String> {
+    let canonical = match arg.value() {
+        None => vec![arg.name().to_string()],
+        Some(value) => vec![
+            format!("{}={value}", arg.name()),
+            format!("{}=\"{value}\"", arg.name()),
+        ],
+    };
+    std::iter::once(arg.raw().to_string())
+        .chain(canonical)
+        .find(|text| reads_back_as(text, arg))
+}
+
+/// Whether the kernel reads `text`, followed by another argument, as one
+/// argument with `arg`'s name and value, and then that other argument.
+fn reads_back_as(text: &str, arg: &KernelArg<'_>) -> bool {
+    let line = format!("{text} {NEXT_ARG_PROBE}");
+    matches!(
+        kernel_args(&line).as_slice(),
+        [only, next] if only.name() == arg.name()
+            && only.value() == arg.value()
+            && next.raw() == NEXT_ARG_PROBE
+    )
 }
 
 /// Step 7: the context rules and the fleet-only default on the merged

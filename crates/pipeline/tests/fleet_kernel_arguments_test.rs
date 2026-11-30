@@ -12,6 +12,7 @@ use inspectah_core::types::os::OsRelease;
 use inspectah_pipeline::defaults::decide_fleet;
 use inspectah_pipeline::render::configtree::{Destination, owed_kernel_arguments, staged_writes};
 use inspectah_pipeline::render::kickstart::render_kickstart;
+use inspectah_pipeline::render::safety::kernel_args;
 
 /// A host snapshot that passes aggregate validation, with `cmdline`.
 fn host(name: &str, cmdline: &str) -> InspectionSnapshot {
@@ -152,22 +153,116 @@ fn section_6_6_examples() {
         kernel(&fleet).cmdline,
         "mitigations=auto,nosmt audit=1 rd.md.uuid=A rd.md.uuid=B"
     );
-    let kargs = staged_writes(&fleet)
-        .writes
-        .get(&Destination::new(KARGS).expect("a valid destination"))
-        .expect("the fleet writes its kargs file")
-        .content
-        .to_string();
-    assert!(
-        kargs.contains(
-            r#"kargs = ["mitigations=auto,nosmt", "audit=1", "rd.md.uuid=A", "rd.md.uuid=B"]"#
-        ),
-        "{kargs}"
+    assert_eq!(
+        kargs_file(&fleet),
+        Some(strings(&[
+            "mitigations=auto,nosmt",
+            "audit=1",
+            "rd.md.uuid=A",
+            "rd.md.uuid=B"
+        ]))
     );
 }
 
 /// Where the export writes the kernel arguments inspectah migrates.
 const KARGS: &str = "/usr/lib/bootc/kargs.d/inspectah-migrated.toml";
+
+/// bootc's kargs.d file as its parser reads it: a top-level `kargs` array
+/// of strings and no other key.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KargsFile {
+    kargs: Vec<String>,
+}
+
+/// The `kargs` array of the fleet's kargs file, parsed as TOML; `None`
+/// when the export writes no kargs file.
+fn kargs_file(fleet: &InspectionSnapshot) -> Option<Vec<String>> {
+    let staged = staged_writes(fleet);
+    let write = staged
+        .writes
+        .get(&Destination::new(KARGS).expect("a valid destination"))?;
+    let file: KargsFile = toml::from_str(&write.content).expect("the kargs file is bootc's TOML");
+    Some(file.kargs)
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+/// Each argument of `line` as the kernel reads it: `(name, value)`.
+fn reparsed(line: &str) -> Vec<(String, Option<String>)> {
+    kernel_args(line)
+        .iter()
+        .map(|a| (a.name().to_string(), a.value().map(str::to_string)))
+        .collect()
+}
+
+/// Every carried tally's winning value, occurrence by occurrence, in the
+/// order the fleet writes them: what reparsing the fleet's line must give.
+fn carried_occurrences(fleet: &InspectionSnapshot) -> Vec<(String, Option<String>)> {
+    tallies(fleet)
+        .iter()
+        .filter(|t| t.carried)
+        .flat_map(|t| {
+            t.values[0]
+                .value
+                .iter()
+                .map(|v| (t.name.clone(), v.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A carried spelling that would not survive beside other arguments (an
+/// unclosed quote reads to the end of the line) is written in a canonical
+/// spelling instead, so reparsing the fleet's line, and the kargs file's
+/// arguments joined as bootc joins them, gives every carried name and its
+/// winning value and nothing else.
+#[test]
+fn carried_spellings_survive_reparsing() {
+    let fleet = fleet(&[
+        ("host-a", "audit=0 nosmt"),
+        ("host-b", r#"nosmt audit="1"#),
+        ("host-c", r#"nosmt audit="1"#),
+    ]);
+    assert_eq!(tally(&fleet, "audit").values[0].value, value(&[Some("1")]));
+    let expected = carried_occurrences(&fleet);
+    assert_eq!(
+        expected,
+        vec![
+            ("audit".to_string(), Some("1".to_string())),
+            ("nosmt".to_string(), None)
+        ]
+    );
+    assert_eq!(reparsed(&kernel(&fleet).cmdline), expected);
+    let file = kargs_file(&fleet).expect("the fleet writes its kargs file");
+    assert_eq!(reparsed(&file.join(" ")), expected, "{file:?}");
+    for arg in &file {
+        assert_eq!(kernel_args(arg).len(), 1, "{arg} is one argument");
+    }
+}
+
+/// A value holding an odd number of double quotes reads to the end of
+/// any line it stands in, so no spelling can carry it beside another
+/// argument: the fleet leaves that occurrence out before it tallies, as
+/// `operator_kargs` leaves out an argument the kernel would split
+/// differently. Here each host's `opt=` reads to the end of its line.
+#[test]
+fn an_unspellable_value_is_left_out() {
+    let fleet = fleet(&[
+        ("host-a", r#"nosmt opt=a"b"#),
+        ("host-b", r#"nosmt opt=a"b"#),
+        ("host-c", r#"nosmt opt=a"b"#),
+    ]);
+    let names: Vec<&str> = tallies(&fleet).iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["nosmt"]);
+    assert_eq!(kernel(&fleet).cmdline, "nosmt");
+    assert_eq!(
+        reparsed(&kernel(&fleet).cmdline),
+        carried_occurrences(&fleet)
+    );
+}
 
 /// A repeated argument is one value of several parts, and each host votes
 /// once per name, so a host with one occurrence holds a different value
@@ -294,14 +389,7 @@ fn redacted_argument_left_out_and_owed() {
         owed_kernel_arguments(&fleet),
         vec!["rd.iscsi.password=<value>".to_string()]
     );
-    let kargs = staged_writes(&fleet)
-        .writes
-        .get(&Destination::new(KARGS).expect("a valid destination"))
-        .expect("nosmt is carried")
-        .content
-        .to_string();
-    assert!(kargs.contains(r#"kargs = ["nosmt"]"#), "{kargs}");
-    assert!(!kargs.contains("REDACTED"), "{kargs}");
+    assert_eq!(kargs_file(&fleet), Some(strings(&["nosmt"])));
 }
 
 /// § 6.7: `/etc/hosts` is ordinary config, so the merged snapshot holds no
@@ -391,5 +479,170 @@ fn argument_tallies_store_facts_not_advisories() {
             .any(|a| matches!(a, CarryAdvisory::TiedWinner { tied_count: 1, .. })),
         "{:?}",
         tie.advisories(total)
+    );
+}
+
+/// § 7: the merged snapshot holds no `network.hosts_additions`: the key is
+/// absent from a serialized fleet, not an empty list.
+#[test]
+fn fleet_json_has_no_hosts_additions_key() {
+    let with_hosts = |name: &str, line: &str| {
+        let mut s = host(name, "");
+        s.network = Some(NetworkSection {
+            hosts_additions: vec![line.into()],
+            ..Default::default()
+        });
+        s
+    };
+    let (facts, _) = merge_snapshots(
+        vec![
+            with_hosts("host-a", "10.0.0.5 db.internal"),
+            with_hosts("host-b", "10.0.0.6 cache.internal"),
+        ],
+        None,
+        None,
+    )
+    .expect("the hosts merge");
+    let json = decide_fleet(facts)
+        .to_validated_json()
+        .expect("the fleet writes");
+    let raw: serde_json::Value = serde_json::from_str(&json).expect("the fleet is JSON");
+    let network = raw["network"].as_object().expect("a network section");
+    assert!(!network.contains_key("hosts_additions"), "{network:?}");
+}
+
+/// The kickstart writes `/etc/hosts` lines for a single host only: a fleet
+/// snapshot that holds a list anyway (written by hand, or by an older
+/// build) gets no `%post` block, and a single host's output is unchanged.
+#[test]
+fn kickstart_writes_hosts_lines_for_a_single_host_only() {
+    let mut single = host("host-a", "");
+    single.network = Some(NetworkSection {
+        hosts_additions: vec!["10.0.0.5 db.internal".into()],
+        ..Default::default()
+    });
+    let kickstart = render_kickstart(&single);
+    assert!(
+        kickstart.contains(
+            "# --- /etc/hosts additions ---\n%post\nprintf '%s\\n' '10.0.0.5 db.internal' >> /etc/hosts\n%end\n"
+        ),
+        "{kickstart}"
+    );
+
+    let (facts, _) = merge_snapshots(vec![single.clone(), host("host-b", "")], None, None)
+        .expect("the hosts merge");
+    let mut fleet = decide_fleet(facts);
+    fleet
+        .network
+        .as_mut()
+        .expect("a network section")
+        .hosts_additions = vec!["10.0.0.5 db.internal".into()];
+    let kickstart = render_kickstart(&fleet);
+    assert!(!kickstart.contains("/etc/hosts"), "{kickstart}");
+    assert!(!kickstart.contains("db.internal"), "{kickstart}");
+}
+
+/// § 6.7: `/etc/hosts` drift is an ordinary config row's (§ 6.2): each
+/// content is a variant with its hosts, the most prevalent wins and is
+/// included, a tie is shown as a tie, and content that differs on every
+/// host of three or more is per-host.
+#[test]
+fn etc_hosts_drift_follows_config_variants() {
+    use inspectah_core::aggregate::advisories::item_advisories;
+    use inspectah_core::aggregate::{ItemKey, RowKind};
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+
+    let hosts_file = |name: &str, content: &str| {
+        let mut s = host(name, "");
+        s.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: "/etc/hosts".into(),
+                kind: ConfigFileKind::RpmOwnedModified,
+                package: Some("setup".into()),
+                content: content.into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            withheld: Vec::new(),
+        });
+        s
+    };
+    let item = ItemKey {
+        kind: RowKind::ConfigFile,
+        key: "/etc/hosts".into(),
+    };
+    let decide = |hosts: Vec<InspectionSnapshot>| {
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        decide_fleet(facts)
+    };
+    let common = "127.0.0.1 localhost\n10.0.0.5 db.internal\n";
+    let other = "127.0.0.1 localhost\n10.0.0.9 db.internal\n";
+
+    // Two of three hold one content: it wins, is included, and is a
+    // variant beside the other.
+    let fleet = decide(vec![
+        hosts_file("host-a", common),
+        hosts_file("host-b", other),
+        hosts_file("host-c", common),
+    ]);
+    let files = &fleet.config.as_ref().unwrap().files;
+    assert_eq!(files.len(), 2, "{files:#?}");
+    let winner = files
+        .iter()
+        .find(|f| f.disposition.is_included())
+        .expect("the winner is included");
+    assert_eq!(winner.content, common);
+    assert_eq!(
+        winner.aggregate.as_ref().unwrap().hosts,
+        vec!["host-a", "host-c"]
+    );
+    assert_eq!(
+        files.iter().filter(|f| f.disposition.is_included()).count(),
+        1
+    );
+    assert_eq!(item_advisories(&fleet, &item), vec![]);
+    assert!(fleet.network.is_none() || fleet.network.as_ref().unwrap().hosts_additions.is_empty());
+
+    // One each on two hosts: a tie, carried, shown as a tie.
+    let fleet = decide(vec![
+        hosts_file("host-a", common),
+        hosts_file("host-b", other),
+    ]);
+    assert!(
+        item_advisories(&fleet, &item)
+            .iter()
+            .any(|a| matches!(a, CarryAdvisory::TiedWinner { .. })),
+        "{:?}",
+        item_advisories(&fleet, &item)
+    );
+    assert_eq!(
+        fleet
+            .config
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .filter(|f| f.disposition.is_included())
+            .count(),
+        1
+    );
+
+    // Different on each of three hosts: per-host, excluded.
+    let fleet = decide(vec![
+        hosts_file("host-a", common),
+        hosts_file("host-b", other),
+        hosts_file("host-c", "127.0.0.1 localhost\n"),
+    ]);
+    let files = &fleet.config.as_ref().unwrap().files;
+    assert!(
+        files.iter().all(|f| !f.disposition.is_included()),
+        "{files:#?}"
+    );
+    assert!(
+        files
+            .iter()
+            .any(|f| f.disposition
+                == Disposition::decided(false, Some(DefaultReason::PerHostContent)))
     );
 }

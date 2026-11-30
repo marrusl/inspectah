@@ -104,7 +104,9 @@ pub struct NetworkSection {
     pub ip_rules: Vec<String>,
     #[serde(default)]
     pub resolv_provenance: String,
-    #[serde(default)]
+    /// A single host's added `/etc/hosts` lines. Empty, and not written,
+    /// on a fleet: `/etc/hosts` is ordinary config there (spec § 6.7).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts_additions: Vec<String>,
     #[serde(default)]
     pub proxy: Vec<ProxyEntry>,

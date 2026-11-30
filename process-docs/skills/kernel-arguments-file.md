@@ -123,6 +123,15 @@ because the parser and the boot loader filter live in pipeline:
   the first host in host order that holds the winning value, all its
   occurrences in order. The rest of this file then applies to the fleet's
   line unchanged: `kargs_toml` writes it and a redacted argument is owed.
+- **A raw spelling must survive a neighbour.** On its host an argument
+  with an unclosed quote (`audit="1`) may sit last, where it reads to the
+  end of the line harmlessly; on the fleet's line it would swallow every
+  argument after it. `spelling` keeps the raw text only when `kernel_args`
+  reads it back, followed by another word, as the same name and value;
+  otherwise it writes `name=value` or `name="value"`. A value holding an
+  odd number of `"` has no such spelling, so that occurrence is left out
+  before the tally, like the arguments `operator_kargs` drops. Test a
+  carried line by reparsing it, never by comparing text alone.
 
 `kernel_boot.argument_tallies` stores each argument's facts only (`name`,
 `carried`, `reason`, `values` with their hosts, winner first). Its
