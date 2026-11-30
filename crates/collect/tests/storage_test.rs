@@ -77,6 +77,16 @@ fn happy_path() {
 
     // fstab entries parsed (7 non-comment, non-empty lines)
     assert_eq!(section.fstab_entries.len(), 7);
+    // A mount is host state and never ships, so no entry offers a
+    // decision (spec § 5.3).
+    for entry in &section.fstab_entries {
+        assert!(
+            entry.disposition.is_informational(),
+            "{}: {:?}",
+            entry.mount_point,
+            entry.disposition
+        );
+    }
 
     // Check root entry
     let root = section

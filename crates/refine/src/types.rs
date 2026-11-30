@@ -757,6 +757,18 @@ pub enum RefineError {
     /// [`StagedFileRefusal::public_message`].
     #[error("refusing to remove a staged file: {}", .0.log_detail())]
     StagedFileRefused(StagedFileRefusal),
+    /// An op on a locked row, which offers no decision (spec § 9.1).
+    /// Nothing is recorded.
+    #[error("row is locked: {0:?}")]
+    RowLocked(ItemId),
+    /// The snapshot's locks contradict the lock rules (spec § 9.1, "The
+    /// lock check"): refused at load, at resume and before an export.
+    #[error("the snapshot's locks contradict the lock rules: {0}")]
+    LocksContradicted(inspectah_pipeline::defaults::LockViolation),
+    /// Replaying a saved timeline stopped at an entry, counted from one,
+    /// holding an op on a locked row.
+    #[error("saved timeline entry {entry} is refused: row {item_id:?} is locked")]
+    ReplayRefused { entry: usize, item_id: ItemId },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

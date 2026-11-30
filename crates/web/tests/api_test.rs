@@ -3383,9 +3383,8 @@ async fn fallback_serves_spa_for_unknown_paths() {
 
 // --- Locked-item API contract test -------------------------------------------
 
-/// Build an AppState with an anaconda-sourced platform-plumbing package.
-/// The package is NOT pre-locked — it enters as a normal PackageEntry and
-/// must be locked by the anaconda classifier during RefineSession::new().
+/// Build an AppState with an anaconda-sourced platform-plumbing package,
+/// which the scan's defaults lock as `installer_platform`.
 fn locked_package_state() -> Arc<AppState> {
     let mut snap = InspectionSnapshot::new();
     snap.rpm = Some(RpmSection {
@@ -3418,60 +3417,46 @@ fn locked_package_state() -> Arc<AppState> {
     })
 }
 
+/// Every op on a locked row is refused with 422 and
+/// `{"error": "row_locked", "item_id": ...}`, and changes nothing:
+/// `SetInclude` either way and the three variant ops (spec § 9.1).
 #[tokio::test]
-async fn locked_package_rejects_set_include_via_api() {
-    let state = locked_package_state();
-    let app = app(state.clone());
-
-    // POST SetInclude(true) on a locked package — should succeed (200) but be a no-op
-    let (status, _json) = post_json(
-        &app,
-        "/api/op",
+async fn op_on_locked_row_is_422() {
+    let item_id = serde_json::json!({
+        "kind": "Package",
+        "key": {"name": "grub2-efi-aa64-cdboot", "arch": "aarch64"}
+    });
+    let hash = "0".repeat(64);
+    let ops = [
+        serde_json::json!({"op": "SetInclude", "target": {"item_id": item_id, "include": true}}),
+        serde_json::json!({"op": "SetInclude", "target": {"item_id": item_id, "include": false}}),
+        serde_json::json!({"op": "SelectVariant", "target": {"item_id": item_id, "target": hash}}),
         serde_json::json!({
-            "kind": "Op",
-            "op": "SetInclude",
-            "target": {
-                "item_id": {"kind": "Package", "key": {"name": "grub2-efi-aa64-cdboot", "arch": "aarch64"}},
-                "include": true
-            }
+            "op": "EditVariant",
+            "target": {"item_id": item_id, "content": "x\n", "based_on": null}
         }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "SetInclude on locked item must return 200"
-    );
+        serde_json::json!({"op": "DiscardVariant", "target": {"item_id": item_id, "variant": hash}}),
+    ];
+    for op in ops {
+        let state = locked_package_state();
+        let app = app(state.clone());
+        let mut entry = op.clone();
+        entry["kind"] = "Op".into();
+        let (status, json) = post_json(&app, "/api/op", entry).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{op}: {json}");
+        assert_eq!(
+            json,
+            serde_json::json!({"error": "row_locked", "item_id": item_id}),
+            "{op}"
+        );
 
-    // GET /api/view and verify the package is still excluded
-    let (view_status, view_json) = get_json(&app, "/api/view").await;
-    assert_eq!(view_status, StatusCode::OK);
-
-    // Generation must be 0 — the op was a no-op, so no mutation occurred
-    assert_eq!(
-        view_json["generation"], 0,
-        "generation must stay 0 after no-op on locked item"
-    );
-
-    // Verify via the underlying session that the package is still excluded
-    let session = state.session.lock().unwrap();
-    let projected = session.snapshot_projected();
-    let pkg = projected
-        .rpm
-        .as_ref()
-        .unwrap()
-        .packages_added
-        .iter()
-        .find(|p| p.name == "grub2-efi-aa64-cdboot")
-        .unwrap();
-    assert!(
-        !pkg.disposition.is_included(),
-        "API: locked package must stay excluded after SetInclude(true)"
-    );
-    assert!(
-        pkg.disposition.is_locked(),
-        "API: locked flag must be preserved"
-    );
+        let (_, view) = get_json(&app, "/api/view").await;
+        assert_eq!(view["generation"], 0, "{op}: nothing changed");
+        let session = state.session.lock().unwrap();
+        let projected = session.snapshot_projected();
+        let pkg = &projected.rpm.as_ref().unwrap().packages_added[0];
+        assert!(pkg.disposition.is_locked(), "{op}: the lock stands");
+    }
 }
 
 // --- Package group and provenance API tests ---------------------------------

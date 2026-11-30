@@ -26,12 +26,49 @@ after the dnf cache pass and before the reconciliation passes
   runs during collection and must treat a class member specially asks
   `ConfigFileEntry::is_machine_state`, which reads the path as well as
   the disposition, because the class's default lands after collection.
-- **Refine writes no single-host default.** `load_for_refine` and
-  `RefineSession::new` run their normalizers on a fleet snapshot only. A
-  test that opens refine on a hand-built single-host snapshot must give it
-  the scan's dispositions first (`decide_host` in an integration test,
-  the disposition written by hand in a `src` unit test, since refine and
-  web source must not name `decide_host`).
+- **Refine writes no single-host default and repairs no lock.**
+  `load_for_refine` and `RefineSession::new` run their normalizers on a
+  fleet snapshot only, until the fleet pass exists. A test that opens
+  refine on a hand-built single-host snapshot must give it the scan's
+  dispositions first (`decide_host` in an integration test, the
+  disposition written by hand in a `src` unit test). Refine and web
+  source must not name `decide_host` or `decide_fleet`, comments
+  included: `refine_and_web_name_neither_pass` scans for both words.
+
+## The lock check
+
+`inspectah_pipeline::defaults::check_locks` (`defaults/locks.rs`) runs
+in `load_for_refine`, in `resume_from` after the replay, and in
+`export_plan`. It writes nothing and refuses the first contradiction as
+`RefineError::LocksContradicted` (409 `locks_contradicted` at the export
+route):
+
+- A row a name or path rule locks (an enabling state row of an
+  incompatible service, inspectah's own repo as a config row or a repo
+  file, an anaconda platform package) that is `Decided` is `NotLocked`.
+  An `Informational` row there is accepted: `decide_host` leaves one as
+  the collector wrote it, so a capture failure at the COPR path is legal.
+- A `Locked` row whose rule gives no lock, or another reason, is
+  `LockedWithoutRule`. Every other locked row is found by walking the
+  serialized snapshot for any `disposition` or `*_disposition` field of
+  kind `locked`, and named by its JSON pointer (`LockedRow::Other`), so a
+  new section with a disposition is covered without a change here.
+- On a fleet the anaconda platform rule is not checked: refine's own
+  fleet normalizer still writes those locks after load, from the merged
+  classification. `MixedLockAtPath` and `IdentityVariantsUnlocked` are
+  declared and not yet evaluated: no fleet pass writes those locks yet.
+- Core's loader runs first and refuses an own-repo config row and repo
+  file at one path that are not locked alike, so a test of a single
+  own-repo contradiction keeps only one of the two rows.
+
+Every op naming a locked row (`SetInclude` either way and the three
+variant ops) is refused with `RefineError::RowLocked` before any target
+check, and the web layer answers 422 `{"error": "row_locked",
+"item_id": ...}`. A batch, a group switch and a repo cascade skip a
+locked row. Resume refuses a saved timeline at the first entry, counted
+from one, holding an op on a locked row (`ReplayRefused`), the redo tail
+included: no op can change a lock, so the opened snapshot answers for
+every point of the timeline.
 
 ## One reason per row
 

@@ -252,10 +252,13 @@ impl Inspector for ConfigInspector {
                     if admit::readable(exec, &abs_path) == Err(admit::Unreadable::Special) {
                         continue;
                     }
-                    // Skip excluded unowned files, dev artifacts and
-                    // DHCP connections.
+                    // Skip excluded unowned files, dev artifacts, DHCP
+                    // connections and storage's files.
                     if located.spellings().any(|p| {
-                        is_excluded_unowned(exec, p) || is_dev_artifact(p) || dhcp_paths.contains(p)
+                        is_excluded_unowned(exec, p)
+                            || is_dev_artifact(p)
+                            || dhcp_paths.contains(p)
+                            || is_storage_file(p)
                     }) {
                         continue;
                     }
@@ -1278,6 +1281,13 @@ fn parse_removed_packages(output: &str) -> Vec<String> {
     packages
 }
 
+/// Whether `path` is one of storage's files, `/etc/fstab` and
+/// `/etc/crypttab`: host mount state, never a configuration row on any
+/// branch (spec § 5.3), as the RPM branch's ghost pass leaves them out.
+fn is_storage_file(path: &str) -> bool {
+    crate::inspectors::storage::OWNED_ETC_FILES.contains(&path)
+}
+
 /// Ostree/bootc config detection.
 ///
 /// Diffs /usr/etc against /etc overlays to find modified and unowned configs.
@@ -1319,6 +1329,9 @@ fn run_ostree_config(exec: &dyn Executor, collector: &mut ConfigCollector<'_>) {
 
             let etc_path = format!("{etc}/{rel_path}");
             tier1_paths.insert(etc_path.clone());
+            if is_storage_file(&etc_path) {
+                continue;
+            }
 
             if !exec.file_exists(Path::new(&etc_path)) {
                 continue; // Only in /usr/etc — normal ostree behavior
@@ -1356,7 +1369,10 @@ fn run_ostree_config(exec: &dyn Executor, collector: &mut ConfigCollector<'_>) {
             }
 
             let basename = rel_path.rsplit('/').next().unwrap_or(&rel_path);
-            if volatile_names.contains(basename) || skip_basenames.contains(basename) {
+            if volatile_names.contains(basename)
+                || skip_basenames.contains(basename)
+                || is_storage_file(&abs_path)
+            {
                 continue;
             }
 

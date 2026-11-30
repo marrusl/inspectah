@@ -565,9 +565,9 @@ pub struct RefConfigRef {
     pub path: String,
     pub category: ConfigCategory,
     pub disposition: Disposition,
-    /// A locked entry's `SetInclude` is refused as a silent no-op, so a
-    /// pointer row that dropped this would render a live control whose
-    /// activation does nothing and says nothing.
+    /// Every op on a locked entry is refused, so a pointer row that
+    /// dropped this would render a live control whose activation always
+    /// fails.
     pub locked: bool,
     pub shadowed_by: Option<ConfigShadow>,
 }

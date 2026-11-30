@@ -399,6 +399,93 @@ fn a_content_changed_rpm_config_is_included_at_collect() {
     }
 }
 
+/// `/etc/fstab` and `/etc/crypttab` are storage's, never configuration
+/// rows, on either branch: on the RPM branch as the `%ghost` files RHEL
+/// 9.8 and 10.2 ship them as, edited, and as files no package owns, which
+/// the unowned walk finds; on the ostree branch as an `/etc` file that
+/// differs from its `/usr/etc` copy and as an `/etc`-only file. A control
+/// file beside them is collected each time.
+#[test]
+fn fstab_and_crypttab_are_never_config_rows() {
+    const STORAGE: [&str; 2] = ["/etc/fstab", "/etc/crypttab"];
+    const CONTROL: &str = "/etc/app.conf";
+    const FSTAB: &str = "UUID=1 / xfs defaults 0 0\n";
+    const CRYPTTAB: &str = "luks-1 UUID=2 none\n";
+    let ghosts = "setup cmng '/etc/fstab'\nsystemd-udev cng '/etc/crypttab'\n";
+
+    let rpm_exec = with_ghosts(MockExecutor::new(), ghosts)
+        .with_dir("/etc", vec!["fstab", "crypttab", "app.conf"])
+        .with_file("/etc/fstab", FSTAB)
+        .with_file("/etc/crypttab", CRYPTTAB)
+        .with_file(CONTROL, "k=v\n");
+    let rpm_state = RpmState {
+        verification_results: Some(Vec::new()),
+        owned_paths: STORAGE.iter().map(PathBuf::from).collect(),
+        ..Default::default()
+    };
+    // The ostree branch: fstab differs from its `/usr/etc` copy, and
+    // crypttab is only in `/etc`.
+    let ostree_exec = MockExecutor::new()
+        .with_dir("/etc", vec!["fstab", "crypttab", "app.conf"])
+        .with_file("/etc/fstab", FSTAB)
+        .with_file("/etc/crypttab", CRYPTTAB)
+        .with_file(CONTROL, "k=v\n")
+        .with_dir("/usr/etc", vec!["fstab"])
+        .with_file("/usr/etc/fstab", "# empty\n");
+    let ostree_source = SourceSystem::Bootc {
+        os_release: OsRelease {
+            name: "Red Hat Enterprise Linux".into(),
+            version_id: "9.4".into(),
+            id: "rhel".into(),
+            ..Default::default()
+        },
+        booted_image: "quay.io/example/os:latest".into(),
+        staged_image: None,
+    };
+
+    for (branch, exec, source, state) in [
+        ("rpm", &rpm_exec, pkg_source(), rpm_state),
+        ("rpm, unowned", &rpm_exec, pkg_source(), RpmState::default()),
+        ("ostree", &ostree_exec, ostree_source, RpmState::default()),
+    ] {
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: Some(&state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let output = ConfigInspector::new()
+            .inspect(&ctx, &NullProgress)
+            .expect("the inspector succeeds");
+        let SectionData::Config(section) = &output.section else {
+            panic!("{branch}: expected a config section");
+        };
+        // Compared without the leading `/`: the ostree branch records its
+        // rows as `etc/...`.
+        let rooted = |p: &str| p.trim_start_matches('/').to_owned();
+        let paths: Vec<String> = section.files.iter().map(|f| rooted(&f.path)).collect();
+        assert!(
+            paths.contains(&rooted(CONTROL)),
+            "{branch}: the control: {paths:?}"
+        );
+        for path in STORAGE {
+            assert!(
+                !paths.contains(&rooted(path)),
+                "{branch}: {path} is a config row"
+            );
+            assert!(
+                section
+                    .withheld
+                    .iter()
+                    .all(|w| rooted(&w.path) != rooted(path)),
+                "{branch}: {path} is withheld"
+            );
+        }
+    }
+}
+
 /// An edited `/etc/anacrontab` with a job of its own is an ordinary
 /// modified config, included by default: the image's anacron reads it as
 /// the host's did, so the edit is carried, not held back as an advisory

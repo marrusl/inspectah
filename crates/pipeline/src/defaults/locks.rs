@@ -1,0 +1,294 @@
+//! `check_locks`: whether a snapshot's locks are the ones the lock rules
+//! give (spec § 9.1, "The lock check").
+//!
+//! Refine runs it when it loads a snapshot, when it resumes a session
+//! after replaying the saved ops, and before it writes an export. It
+//! refuses a snapshot that contradicts a rule and never repairs one, so
+//! refine still decides no default.
+
+use std::collections::HashSet;
+
+use inspectah_core::defaults::reasons::LockReason;
+use inspectah_core::defaults::rules::{
+    AnacondaClass, Candidate, ConfigFacts, RepoFileFacts, UnitFacts, incompatible_service,
+    inspectah_own_repo_config, inspectah_own_repo_file,
+};
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
+use serde::Serialize;
+
+use crate::classify::classify_packages;
+
+/// The serialized `kind` of a locked disposition.
+const LOCKED_KIND: &str = "locked";
+
+/// A row a lock violation names, as typed data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LockedRow {
+    /// An added package, by `name.arch`.
+    Package { name: String, arch: String },
+    /// A configuration file row.
+    Config { path: String },
+    /// An `rpm.repo_files` row.
+    RepoFile { path: String },
+    /// A unit state row.
+    Unit { unit: String },
+    /// Any other row, by its JSON pointer in the snapshot. No lock rule
+    /// covers these rows, so the only violation they can be in is a lock.
+    Other { pointer: String },
+}
+
+impl std::fmt::Display for LockedRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Package { name, arch } => write!(f, "package {name}.{arch}"),
+            Self::Config { path } => write!(f, "config file {path}"),
+            Self::RepoFile { path } => write!(f, "repo file {path}"),
+            Self::Unit { unit } => write!(f, "unit {unit}"),
+            Self::Other { pointer } => write!(f, "row {pointer}"),
+        }
+    }
+}
+
+/// How a snapshot's locks contradict the lock rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LockViolation {
+    /// A rule locks this row, and the row offers a decision.
+    #[error("{item} must be locked, and the snapshot offers a decision on it")]
+    NotLocked { item: LockedRow },
+    /// The row is locked, and no rule locks it, or none with its reason.
+    #[error("{item} is locked, and no lock rule locks it")]
+    LockedWithoutRule { item: LockedRow },
+    /// A fleet path where one row is locked and another is not. Checked
+    /// once the fleet pass writes path-wide locks.
+    #[error("the rows at {path} are locked at some variants and not at others")]
+    MixedLockAtPath { path: String },
+    /// A fleet machine-identity path whose variants differ and are not
+    /// locked. Checked once the fleet pass writes identity locks.
+    #[error("the differing variants at machine-identity path {path} are not locked")]
+    IdentityVariantsUnlocked { path: String },
+}
+
+/// Check every lock rule keyed on a name or a path against `snapshot`'s
+/// dispositions, and refuse the first contradiction.
+///
+/// For each row a rule covers: a decided row the rule locks is
+/// [`LockViolation::NotLocked`], and a locked row the rule does not lock
+/// with the row's reason is [`LockViolation::LockedWithoutRule`]. An
+/// informational row is accepted either way: it ships nothing and offers
+/// no decision, and the scan's defaults keep it as the collector recorded
+/// it (a repo file whose content was not captured). A locked row anywhere
+/// else is `LockedWithoutRule`, since no rule locks one there.
+///
+/// On a fleet snapshot the anaconda platform rule is not checked: refine
+/// still writes a fleet's package defaults after it loads the snapshot,
+/// from the merged classification, until the fleet pass decides them.
+/// The fleet's path-wide and machine-identity locks are not written yet,
+/// so [`LockViolation::MixedLockAtPath`] and
+/// [`LockViolation::IdentityVariantsUnlocked`] are not yet checked.
+///
+/// Writes nothing.
+pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
+    let mut covered: HashSet<String> = HashSet::new();
+    let fleet = snapshot.aggregate_meta.is_some();
+
+    if let Some(rpm) = snapshot.rpm.as_ref() {
+        // Covered on a fleet too, where the rule is not checked, so the
+        // walk below does not take a fleet's package lock as one no rule
+        // gives.
+        covered.extend((0..rpm.packages_added.len()).map(|i| format!("/rpm/packages_added/{i}")));
+        if !fleet {
+            for (pkg, classified) in rpm.packages_added.iter().zip(classify_packages(snapshot)) {
+                let lock = (classified.tag.primary_reason.anaconda_class()
+                    == Some(AnacondaClass::Platform))
+                .then_some(LockReason::InstallerPlatform);
+                judge(
+                    &pkg.disposition,
+                    lock,
+                    LockedRow::Package {
+                        name: pkg.name.clone(),
+                        arch: pkg.arch.clone(),
+                    },
+                )?;
+            }
+        }
+        for (i, file) in rpm.repo_files.iter().enumerate() {
+            covered.insert(format!("/rpm/repo_files/{i}"));
+            judge(
+                &file.disposition,
+                lock_of(inspectah_own_repo_file(&RepoFileFacts { path: &file.path })),
+                LockedRow::RepoFile {
+                    path: file.path.clone(),
+                },
+            )?;
+        }
+    }
+
+    for (i, entry) in snapshot
+        .config
+        .iter()
+        .flat_map(|c| c.files.iter())
+        .enumerate()
+    {
+        covered.insert(format!("/config/files/{i}"));
+        let facts = ConfigFacts {
+            path: &entry.path,
+            kind: entry.kind.clone(),
+            package: entry.package.as_deref(),
+            unresolved_hint: false,
+        };
+        judge(
+            &entry.disposition,
+            lock_of(inspectah_own_repo_config(&facts)),
+            LockedRow::Config {
+                path: entry.path.clone(),
+            },
+        )?;
+    }
+
+    for (i, change) in snapshot
+        .units
+        .iter()
+        .flat_map(|u| u.state_changes.iter())
+        .enumerate()
+    {
+        covered.insert(format!("/units/state_changes/{i}"));
+        judge(
+            &change.disposition,
+            lock_of(incompatible_service(&UnitFacts::of(change))),
+            LockedRow::Unit {
+                unit: change.unit().name().as_str().to_owned(),
+            },
+        )?;
+    }
+
+    // Every other locked row, wherever its section keeps it.
+    let value =
+        serde_json::to_value(snapshot).expect("a snapshot serializes: every map key is a string");
+    let mut locked = Vec::new();
+    locked_rows(&value, String::new(), &mut locked);
+    if let Some(pointer) = locked.into_iter().find(|p| !covered.contains(p)) {
+        return Err(LockViolation::LockedWithoutRule {
+            item: LockedRow::Other { pointer },
+        });
+    }
+    Ok(())
+}
+
+/// A rule's lock, when it gives one.
+fn lock_of(candidate: Option<Candidate>) -> Option<LockReason> {
+    match candidate {
+        Some(Candidate::Lock(reason)) => Some(reason),
+        _ => None,
+    }
+}
+
+/// One rule-covered row against the lock its rule gives.
+fn judge(
+    disposition: &Disposition,
+    rule: Option<LockReason>,
+    item: LockedRow,
+) -> Result<(), LockViolation> {
+    match (disposition, rule) {
+        (Disposition::Decided { .. }, Some(_)) => Err(LockViolation::NotLocked { item }),
+        (Disposition::Locked { reason }, rule) if rule.as_ref() != Some(reason) => {
+            Err(LockViolation::LockedWithoutRule { item })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Push the JSON pointer of every object under `value` that holds a
+/// locked disposition (`disposition`, or a named one such as
+/// `tuned_disposition`), in document order.
+fn locked_rows(value: &serde_json::Value, pointer: String, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            let holds_lock = map.iter().any(|(key, field)| {
+                (key == "disposition" || key.ends_with("_disposition"))
+                    && field.get("kind").and_then(|k| k.as_str()) == Some(LOCKED_KIND)
+            });
+            if holds_lock {
+                out.push(pointer.clone());
+            }
+            for (key, field) in map {
+                // RFC 6901 escaping, so a map key holding `/` names one step.
+                let step = key.replace('~', "~0").replace('/', "~1");
+                locked_rows(field, format!("{pointer}/{step}"), out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                locked_rows(item, format!("{pointer}/{i}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+    use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+
+    fn with_package(disposition: Disposition, fleet: bool) -> InspectionSnapshot {
+        InspectionSnapshot {
+            rpm: Some(RpmSection {
+                packages_added: vec![PackageEntry {
+                    name: "tool".into(),
+                    arch: "x86_64".into(),
+                    disposition,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            aggregate_meta: fleet.then(|| AggregateSnapshotMeta {
+                label: "fleet".into(),
+                host_count: 2,
+                hostnames: vec!["a".into(), "b".into()],
+                merged_at: String::new(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// The package rule is checked on a single host only: a fleet's
+    /// package locks are refine's fleet normalizer's until the fleet pass.
+    #[test]
+    fn a_fleet_package_lock_is_not_checked() {
+        let lock = Disposition::Locked {
+            reason: LockReason::InstallerPlatform,
+        };
+        assert_eq!(
+            check_locks(&with_package(lock.clone(), false)),
+            Err(LockViolation::LockedWithoutRule {
+                item: LockedRow::Package {
+                    name: "tool".into(),
+                    arch: "x86_64".into(),
+                },
+            })
+        );
+        assert_eq!(check_locks(&with_package(lock, true)), Ok(()));
+        assert_eq!(
+            check_locks(&with_package(Disposition::included(), false)),
+            Ok(())
+        );
+    }
+
+    /// The walk names a row by an RFC 6901 pointer.
+    #[test]
+    fn the_walk_escapes_pointer_steps() {
+        let value = serde_json::json!({
+            "a/b": [{"tuned_disposition": {"kind": "locked"}}],
+            "c~d": {"disposition": {"kind": "decided"}},
+        });
+        let mut out = Vec::new();
+        locked_rows(&value, String::new(), &mut out);
+        assert_eq!(out, vec!["/a~1b/0".to_string()]);
+    }
+}

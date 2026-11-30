@@ -1,8 +1,8 @@
 use crate::types::{RefineError, RefinedConfig, RefinedPackage};
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::defaults::rules::{
-    AnacondaClass, AutoCarriageFact, PackageFacts, UnitFacts, UnitOwnerFact, decide_package,
-    incompatible_service,
+    AnacondaClass, AutoCarriageFact, Candidate, PackageFacts, RepoFileFacts, UnitFacts,
+    UnitOwnerFact, decide_package, incompatible_service, inspectah_own_repo_file,
 };
 use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::repo_ownership::is_inspectah_own_repo_path;
@@ -11,14 +11,14 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::classify::TriageBucket;
+use inspectah_pipeline::defaults::check_locks;
 use inspectah_pipeline::render::language_packages::is_language_env;
 use inspectah_pipeline::render::not_carried::default_carried_unit_owners;
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
 
 /// The default core's package rules give an anaconda class, with no other
-/// fact about the package: the fleet pass's anaconda default until
-/// `decide_fleet` replaces it. A scan's packages take theirs from
-/// `decide_host`.
+/// fact about the package: a fleet's anaconda default until the fleet
+/// pass decides it. A single host's packages take theirs from the scan.
 fn anaconda_default(class: AnacondaClass) -> Disposition {
     decide_package(&PackageFacts {
         explicit: None,
@@ -43,8 +43,12 @@ fn canonical_package_id(name: &str, arch: &str) -> String {
 /// every other loader's. A row whose `disposition` is absent takes its
 /// field's named serde default, as on every other load path.
 ///
-/// A single host's defaults are the scan's (`decide_host`), so the
-/// incompatible-service pass runs on a fleet snapshot only.
+/// A single host's defaults are the scan's, and refine writes none, so
+/// the incompatible-service pass runs on a fleet snapshot only, until the
+/// fleet pass decides a fleet's defaults.
+///
+/// Then the lock check (spec § 9.1): a snapshot whose locks contradict
+/// the lock rules is refused, never repaired.
 pub fn load_for_refine(raw_json: &str) -> Result<InspectionSnapshot, RefineError> {
     let mut snap =
         InspectionSnapshot::load(raw_json).map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
@@ -52,7 +56,7 @@ pub fn load_for_refine(raw_json: &str) -> Result<InspectionSnapshot, RefineError
     if snap.aggregate_meta.is_some() {
         normalize_incompatible_services(&mut snap);
     }
-    normalize_merge_hostile_configs(&mut snap);
+    check_locks(&snap).map_err(RefineError::LocksContradicted)?;
 
     Ok(snap)
 }
@@ -213,39 +217,6 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
     }
 }
 
-/// Paths that fight bootc's /etc 3-way merge or carry host-specific state
-/// that is never image-portable.
-const MERGE_HOSTILE_PATHS: &[&str] = &["/etc/fstab", "/etc/crypttab"];
-
-/// Lock merge-hostile configs and all fstab entries.
-///
-/// Fstab entries are host-specific mount state — never image-portable.
-/// Config files matching `MERGE_HOSTILE_PATHS` fight bootc's /etc 3-way
-/// merge and must not be included in a Containerfile.
-pub fn normalize_merge_hostile_configs(snapshot: &mut InspectionSnapshot) {
-    // Every fstab entry is host state, never image-portable: it offers no
-    // decision.
-    if let Some(ref mut storage) = snapshot.storage {
-        for entry in &mut storage.fstab_entries {
-            entry.disposition = Disposition::informational();
-        }
-    }
-    // /etc/crypttab (and any future merge-hostile path) in config files
-    // offers no decision either. No lock reason names it, and an
-    // informational row ships nothing. An informational row is kept as it
-    // is: rewriting a `ContentNotCaptured` advisory would let a later
-    // aggregate of this export count the empty content as the file's.
-    if let Some(ref mut config) = snapshot.config {
-        for file in &mut config.files {
-            if MERGE_HOSTILE_PATHS.contains(&file.path.as_str())
-                && !file.disposition.is_informational()
-            {
-                file.disposition = Disposition::informational();
-            }
-        }
-    }
-}
-
 /// Lock the state rows that would enable a service incompatible with an
 /// image-based host, on a fleet snapshot, by core's rule (spec § 6.5,
 /// decision 13): a row that disables or masks one, and a drop-in for one,
@@ -270,19 +241,23 @@ pub fn normalize_incompatible_services(snapshot: &mut InspectionSnapshot) {
         .retain(|e| !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str())));
 }
 
-/// Exclude inspectah's own COPR repo file from the RPM repo files list.
+/// Lock inspectah's own COPR repo file in the RPM repo files list, on a
+/// fleet snapshot, by core's rule; a row that offers no decision is kept.
 ///
 /// The inspectah tool's own COPR repo definition should never be carried
 /// over to the target image. This is the RPM-level counterpart to the
-/// config-level filtering in `normalize_config_defaults`.
+/// config-level lock in `normalize_config_defaults`.
 pub fn normalize_inspectah_repo_files(snapshot: &mut InspectionSnapshot) {
     let rpm = match snapshot.rpm.as_mut() {
         Some(r) => r,
         None => return,
     };
     for rf in &mut rpm.repo_files {
-        if is_inspectah_own_repo_path(&rf.path) {
-            rf.disposition = Disposition::excluded();
+        if rf.disposition.is_decided()
+            && let Some(Candidate::Lock(reason)) =
+                inspectah_own_repo_file(&RepoFileFacts { path: &rf.path })
+        {
+            rf.disposition = Disposition::Locked { reason };
         }
     }
 }
@@ -899,21 +874,7 @@ mod tests {
         );
     }
 
-    // --- merge-hostile config tests ---
-
-    fn snap_with_fstab(
-        entries: Vec<inspectah_core::types::storage::FstabEntry>,
-    ) -> InspectionSnapshot {
-        use inspectah_core::types::storage::StorageSection;
-        InspectionSnapshot {
-            schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
-            storage: Some(StorageSection {
-                fstab_entries: entries,
-                ..Default::default()
-            }),
-            ..Default::default()
-        }
-    }
+    // --- own-repo lock tests (fleet normalizers) ---
 
     fn snap_with_configs(
         files: Vec<inspectah_core::types::config::ConfigFileEntry>,
@@ -929,84 +890,17 @@ mod tests {
         }
     }
 
+    /// inspectah's own COPR repo file as a config row that is already
+    /// informational keeps its disposition, so a capture failure stays one
+    /// and nothing downstream reads the empty content as the file's. A
+    /// decided COPR row is locked as `inspectah_own_repo`.
     #[test]
-    fn merge_hostile_fstab_is_informational() {
-        use inspectah_core::types::storage::FstabEntry;
-        let mut snap = snap_with_fstab(vec![FstabEntry {
-            device: "/dev/sda1".into(),
-            mount_point: "/boot".into(),
-            fstype: "xfs".into(),
-            options: "defaults".into(),
-            disposition: Disposition::included(),
-            ..Default::default()
-        }]);
-        normalize_merge_hostile_configs(&mut snap);
-        let entry = &snap.storage.as_ref().unwrap().fstab_entries[0];
-        assert_eq!(entry.disposition, Disposition::informational());
-    }
-
-    #[test]
-    fn merge_hostile_crypttab_is_informational() {
-        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
-        let mut snap = snap_with_configs(vec![ConfigFileEntry {
-            path: "/etc/crypttab".into(),
-            kind: ConfigFileKind::Unowned,
-            disposition: Disposition::included(),
-            ..Default::default()
-        }]);
-        normalize_merge_hostile_configs(&mut snap);
-        let file = &snap.config.as_ref().unwrap().files[0];
-        assert_eq!(file.disposition, Disposition::informational());
-    }
-
-    /// A merge-hostile config row or inspectah's own COPR repo file that is
-    /// already informational keeps its disposition, so a capture failure
-    /// stays one and nothing downstream reads the empty content as the
-    /// file's. A decided COPR row is locked as `inspectah_own_repo`.
-    #[test]
-    fn config_locks_and_merge_hostile_rows() {
+    fn config_locks_own_repo_rows() {
         use crate::classify::classify_configs;
         use inspectah_core::types::AdvisoryType;
         use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
 
         let copr = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
-        let dispositions: [Disposition; 3] = [
-            Disposition::Informational {
-                advisory: Some(ReportAdvisory::new(
-                    AdvisoryType::ContentNotCaptured,
-                    "permission denied",
-                )),
-            },
-            Disposition::Informational {
-                advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, "port it")),
-            },
-            Disposition::informational(),
-        ];
-        for disposition in dispositions {
-            let mut snap = snap_with_configs(vec![
-                ConfigFileEntry {
-                    path: "/etc/crypttab".into(),
-                    kind: ConfigFileKind::Unowned,
-                    disposition: disposition.clone(),
-                    ..Default::default()
-                },
-                ConfigFileEntry {
-                    path: copr.into(),
-                    kind: ConfigFileKind::Unowned,
-                    disposition: disposition.clone(),
-                    ..Default::default()
-                },
-            ]);
-            normalize_merge_hostile_configs(&mut snap);
-            let configs = classify_configs(&snap);
-            normalize_config_defaults(&mut snap, &configs);
-
-            let files = &snap.config.as_ref().unwrap().files;
-            for file in files {
-                assert_eq!(file.disposition, disposition, "{}", file.path);
-            }
-        }
-
         let copr_row = |disposition: Disposition| {
             let mut snap = snap_with_configs(vec![ConfigFileEntry {
                 path: copr.into(),
@@ -1018,6 +912,21 @@ mod tests {
             normalize_config_defaults(&mut snap, &configs);
             snap.config.unwrap().files[0].disposition.clone()
         };
+        let informational: [Disposition; 3] = [
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::ContentNotCaptured,
+                    "permission denied",
+                )),
+            },
+            Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(AdvisoryType::Modernization, "port it")),
+            },
+            Disposition::informational(),
+        ];
+        for disposition in informational {
+            assert_eq!(copr_row(disposition.clone()), disposition);
+        }
         assert_eq!(
             copr_row(Disposition::included()),
             Disposition::Locked {
@@ -1026,80 +935,43 @@ mod tests {
         );
     }
 
+    /// The repo-file half: a decided COPR repo file is locked, as the lock
+    /// check requires, and an informational one is kept.
     #[test]
-    fn non_hostile_config_untouched() {
-        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind};
-        let mut snap = snap_with_configs(vec![ConfigFileEntry {
-            path: "/etc/httpd/conf/httpd.conf".into(),
-            kind: ConfigFileKind::RpmOwnedModified,
-            disposition: Disposition::included(),
-            ..Default::default()
-        }]);
-        normalize_merge_hostile_configs(&mut snap);
-        let file = &snap.config.as_ref().unwrap().files[0];
-        assert!(file.disposition.is_included());
-        assert!(!file.disposition.is_locked());
-    }
-
-    #[test]
-    fn merge_hostile_no_storage_no_config_is_noop() {
-        let mut snap = InspectionSnapshot {
-            schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
-            ..Default::default()
-        };
-        normalize_merge_hostile_configs(&mut snap);
-        assert!(snap.storage.is_none());
-        assert!(snap.config.is_none());
-    }
-
-    #[test]
-    fn merge_hostile_fstab_locked_also_sets_crypttab() {
-        use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
-        use inspectah_core::types::storage::{FstabEntry, StorageSection};
-        let mut snap = InspectionSnapshot {
-            schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
-            storage: Some(StorageSection {
-                fstab_entries: vec![FstabEntry {
-                    device: "/dev/sda1".into(),
-                    mount_point: "/boot".into(),
-                    disposition: Disposition::included(),
+    fn repo_file_locks_own_repo_rows() {
+        use inspectah_core::types::rpm::{RepoFile, RpmSection};
+        let copr = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
+        for (before, after) in [
+            (
+                Disposition::included(),
+                Disposition::Locked {
+                    reason: LockReason::InspectahOwnRepo,
+                },
+            ),
+            (Disposition::informational(), Disposition::informational()),
+        ] {
+            let mut snap = InspectionSnapshot {
+                rpm: Some(RpmSection {
+                    repo_files: vec![
+                        RepoFile {
+                            path: copr.into(),
+                            disposition: before,
+                            ..Default::default()
+                        },
+                        RepoFile {
+                            path: "/etc/yum.repos.d/epel.repo".into(),
+                            ..Default::default()
+                        },
+                    ],
                     ..Default::default()
-                }],
+                }),
                 ..Default::default()
-            }),
-            config: Some(ConfigSection {
-                withheld: Vec::new(),
-                files: vec![
-                    ConfigFileEntry {
-                        path: "/etc/crypttab".into(),
-                        kind: ConfigFileKind::Unowned,
-                        disposition: Disposition::included(),
-                        ..Default::default()
-                    },
-                    ConfigFileEntry {
-                        path: "/etc/httpd/conf/httpd.conf".into(),
-                        kind: ConfigFileKind::RpmOwnedModified,
-                        disposition: Disposition::included(),
-                        ..Default::default()
-                    },
-                ],
-            }),
-            ..Default::default()
-        };
-        normalize_merge_hostile_configs(&mut snap);
-
-        // fstab offers no decision
-        let fstab = &snap.storage.as_ref().unwrap().fstab_entries[0];
-        assert_eq!(fstab.disposition, Disposition::informational());
-
-        // nor does crypttab
-        let crypttab = &snap.config.as_ref().unwrap().files[0];
-        assert_eq!(crypttab.disposition, Disposition::informational());
-
-        // httpd.conf untouched
-        let httpd = &snap.config.as_ref().unwrap().files[1];
-        assert!(httpd.disposition.is_included());
-        assert!(!httpd.disposition.is_locked());
+            };
+            normalize_inspectah_repo_files(&mut snap);
+            let files = &snap.rpm.unwrap().repo_files;
+            assert_eq!(files[0].disposition, after);
+            assert_eq!(files[1].disposition, Disposition::included());
+        }
     }
 
     #[test]

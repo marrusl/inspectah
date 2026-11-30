@@ -7505,51 +7505,62 @@ fn two_records_of_one_name(locked_at: Option<usize>) -> InspectionSnapshot {
 }
 
 /// Two records of one generated name with only one of them locked, in
-/// both orders. The session enforces a lock when any record of the name
-/// is locked: `SetInclude(true)` on the name is a silent no-op
-/// (`RefineSession::apply`), so after an exclusion the row cannot be
-/// included again. The generated-timer row in refine's decisions must say
-/// `locked` too, so the UI offers no toggle the server ignores. Control:
-/// with no record locked, the same sequence includes the row again and
-/// the view reports it unlocked.
+/// both orders. No lock rule locks a generated timer, so refine refuses to
+/// open such a scan (spec § 9.1). A session built on it anyway shows the
+/// name locked when any record is, and refuses an op on it, so the view
+/// agrees with what the session enforces. Control: with no record locked,
+/// the scan opens, an exclusion applies and an inclusion brings the row
+/// back, and the view reports it unlocked.
 #[test]
 fn a_generated_name_is_shown_locked_when_any_of_its_records_is() {
-    for locked_at in [Some(1), Some(0), None] {
+    let row = |refine: &RefineSession| {
+        refine
+            .decisions()
+            .generated_timers
+            .iter()
+            .find(|row| row.name == CRON_BACKUP)
+            .cloned()
+            .expect("the generated-timer row")
+    };
+    for locked_at in [Some(1), Some(0)] {
         let snap = two_records_of_one_name(locked_at);
-        let mut refine = session(&snap);
-        let row = |refine: &RefineSession| {
-            refine
-                .decisions()
-                .generated_timers
-                .iter()
-                .find(|row| row.name == CRON_BACKUP)
-                .cloned()
-                .expect("the generated-timer row")
-        };
-        let shown_locked = row(&refine).locked;
-        refine
-            .apply(set_include(generated_item(CRON_BACKUP), false))
-            .unwrap_or_else(|e| panic!("{e:?}"));
-        assert!(!row(&refine).include, "presence: the exclusion applies");
-        refine
-            .apply(set_include(generated_item(CRON_BACKUP), true))
-            .unwrap_or_else(|e| panic!("{e:?}"));
-        let enforced_locked = !row(&refine).include;
-        assert_eq!(
-            enforced_locked,
-            locked_at.is_some(),
-            "{locked_at:?} locked: the session keeps the name excluded only when a record is locked"
+        let tree = render_export(&snap);
+        let packed = tempfile::tempdir().expect("tempdir");
+        let tarball = packed.path().join("scan.tar.gz");
+        render::tarball::create_tarball(tree.path(), &tarball, unit_hosts::TARBALL_PREFIX)
+            .expect("the scan tarball packs");
+        assert!(
+            matches!(
+                inspectah_refine::tarball::from_tarball(&tarball),
+                Err(RefineError::LocksContradicted(_))
+            ),
+            "{locked_at:?} locked: refine refuses a lock no rule gives"
         );
-        assert_eq!(
-            shown_locked, enforced_locked,
-            "{locked_at:?} locked: the view agrees with the session"
-        );
-        assert_eq!(
-            row(&refine).locked,
-            locked_at.is_some(),
-            "{locked_at:?} locked"
-        );
+
+        let mut refine = RefineSession::new(snap);
+        assert!(row(&refine).locked, "{locked_at:?} locked: the view");
+        for include in [false, true] {
+            assert!(
+                matches!(
+                    refine.apply(set_include(generated_item(CRON_BACKUP), include)),
+                    Err(RefineError::RowLocked(_))
+                ),
+                "{locked_at:?} locked: the session refuses include={include}"
+            );
+        }
     }
+
+    let mut refine = session(&two_records_of_one_name(None));
+    assert!(!row(&refine).locked, "control: the view");
+    refine
+        .apply(set_include(generated_item(CRON_BACKUP), false))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!row(&refine).include, "control: the exclusion applies");
+    refine
+        .apply(set_include(generated_item(CRON_BACKUP), true))
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(row(&refine).include, "control: the inclusion applies");
+    assert!(!row(&refine).locked, "control: the view after the ops");
 }
 
 // ---------------------------------------------------------------------

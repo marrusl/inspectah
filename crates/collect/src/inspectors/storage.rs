@@ -380,7 +380,9 @@ fn parse_fstab(content: &str) -> (Vec<FstabEntry>, Vec<CredentialRef>, Vec<Redac
             mount_point,
             fstype,
             options,
-            disposition: Disposition::included(),
+            // A mount is host state and never ships: the entry offers no
+            // decision (spec § 5.3).
+            disposition: Disposition::informational(),
             acknowledged: false,
             aggregate: None,
         });

@@ -41,6 +41,7 @@ use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::classify::{TriageBucket, TriageReason};
+use inspectah_pipeline::defaults::check_locks;
 
 pub struct RefineSession {
     original: InspectionSnapshot,
@@ -360,8 +361,28 @@ fn withheld_target(snapshot: &InspectionSnapshot, item_id: &ItemId) -> Option<St
     })
 }
 
-/// Check whether an item is locked in the original (normalized) snapshot.
-/// Locked items cannot be re-included via SetInclude ops.
+/// The row an op decides on, when it names one: the target of
+/// `SetInclude` and of the three variant ops. An op on a locked row is
+/// refused (spec § 9.1).
+fn decision_target(op: &RefinementOp) -> Option<&ItemId> {
+    match op {
+        RefinementOp::SetInclude { item_id, .. }
+        | RefinementOp::SelectVariant { item_id, .. }
+        | RefinementOp::EditVariant { item_id, .. }
+        | RefinementOp::DiscardVariant { item_id, .. } => Some(item_id),
+        _ => None,
+    }
+}
+
+/// The row `op` names, when that row is locked in `snapshot`.
+fn locked_target<'a>(snapshot: &InspectionSnapshot, op: &'a RefinementOp) -> Option<&'a ItemId> {
+    decision_target(op).filter(|item_id| is_item_locked(snapshot, item_id))
+}
+
+/// Check whether an item is locked in the original snapshot. No op may
+/// name a locked row: ops can never change a lock, so the original's
+/// answer holds at every point of the timeline. A config path is locked
+/// when any variant at it is.
 fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
     match item_id {
         ItemId::Package { name, arch } => snapshot
@@ -374,12 +395,11 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
             })
             .map(|e| e.disposition.is_locked())
             .unwrap_or(false),
-        ItemId::Config { path } => snapshot
-            .config
-            .as_ref()
-            .and_then(|c| c.files.iter().find(|e| e.path == *path))
-            .map(|e| e.disposition.is_locked())
-            .unwrap_or(false),
+        ItemId::Config { path } => snapshot.config.as_ref().is_some_and(|c| {
+            c.files
+                .iter()
+                .any(|e| e.path == *path && e.disposition.is_locked())
+        }),
         ItemId::Unit { unit } => snapshot
             .units
             .as_ref()
@@ -469,8 +489,8 @@ impl RefineSession {
 
         // A fleet snapshot: classify then normalize, which materializes
         // tier-aware defaults into the snapshot BEFORE the op stack
-        // begins. A single host's defaults are the scan's (`decide_host`),
-        // and refine writes none.
+        // begins, until the fleet pass decides a fleet's defaults. A
+        // single host's defaults are the scan's, and refine writes none.
         //
         // Config and repo-file defaults settle first: the package trust
         // gate asks which repo files and keys the export stages
@@ -733,6 +753,10 @@ impl RefineSession {
         // migrated to v3 on load (see autosave::load_session).
         session.timeline = saved.timeline;
         session.cursor = saved.cursor.min(session.timeline.len()); // clamp to valid range
+        // Replay stops at the first entry holding an op on a locked row,
+        // and names it (spec § 9.1). Ops never change a lock, so each is
+        // judged against the opened snapshot, the redo tail's included.
+        session.refuse_locked_replay()?;
         session.cached_view = None;
         session.cached_render_context = None;
         session.cached_decisions = None;
@@ -742,13 +766,35 @@ impl RefineSession {
         // carry an op the op check would refuse. The projection it gives
         // must pass machine-state validation, or the session file is
         // refused as a stale tarball hash is.
-        inspectah_core::machine_state::validate(&session.snapshot_projected())
+        let projected = session.snapshot_projected();
+        inspectah_core::machine_state::validate(&projected)
             .map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
+        // The lock check after the replay (spec § 9.1).
+        check_locks(&projected).map_err(RefineError::LocksContradicted)?;
 
         // Single autosave to confirm restored state
         session.try_autosave();
 
         Ok(Some(session))
+    }
+
+    /// The first timeline entry, counted from one, that holds an op on a
+    /// locked row, refused with the row it names.
+    fn refuse_locked_replay(&self) -> Result<(), RefineError> {
+        for (i, entry) in self.timeline.iter().enumerate() {
+            let ops = match entry {
+                TimelineEntry::Op(op) => std::slice::from_ref(op),
+                TimelineEntry::Batch { ops } => ops.as_slice(),
+                TimelineEntry::View(_) => &[],
+            };
+            if let Some(item_id) = ops.iter().find_map(|op| locked_target(&self.original, op)) {
+                return Err(RefineError::ReplayRefused {
+                    entry: i + 1,
+                    item_id: item_id.clone(),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Enable auto-save for an existing session by setting the tarball path.
@@ -1358,20 +1404,16 @@ impl RefineSession {
     }
 
     pub fn apply(&mut self, op: RefinementOp) -> Result<(), RefineError> {
+        // A locked row offers no decision: every op on one is refused and
+        // nothing is recorded (spec § 9.1). A locked row exists, so this
+        // runs before the target checks, which may refuse a variant op
+        // for another reason.
+        if let Some(item_id) = locked_target(&self.original, &op) {
+            return Err(RefineError::RowLocked(item_id.clone()));
+        }
+
         // Validate target exists
         self.validate_target(&op)?;
-
-        // Short-circuit: locked items cannot be re-included.
-        // Must happen before the op is recorded to prevent stale ops
-        // from persisting in autosaved history.
-        if let RefinementOp::SetInclude {
-            ref item_id,
-            include: true,
-        } = op
-            && is_item_locked(&self.original, item_id)
-        {
-            return Ok(()); // silent no-op — op never recorded
-        }
 
         // Groups are refused, not silently no-opped, when the op would
         // change nothing: a 200 that records nothing reads as "the button
@@ -1467,22 +1509,12 @@ impl RefineSession {
 
     /// Apply multiple refinement ops as a single undo/redo step.
     /// Used by batch-toggle so "Include all" / "Exclude all" undoes atomically.
-    /// Locked and noop ops are silently filtered out.
+    /// An op on a locked row is skipped, not refused: the batch acts on
+    /// every row that offers a decision (spec § 9.1).
     pub fn apply_batch(&mut self, ops: Vec<RefinementOp>) -> Result<(), RefineError> {
         let valid_ops: Vec<RefinementOp> = ops
             .into_iter()
-            .filter(|op| {
-                // Skip locked items (same guard as apply())
-                if let RefinementOp::SetInclude {
-                    item_id,
-                    include: true,
-                } = op
-                    && is_item_locked(&self.original, item_id)
-                {
-                    return false;
-                }
-                true
-            })
+            .filter(|op| locked_target(&self.original, op).is_none())
             .collect();
 
         if valid_ops.is_empty() {
@@ -1981,8 +2013,12 @@ impl RefineSession {
             });
         }
 
+        // The lock check before an export is written (spec § 9.1).
+        let projected = self.project_snapshot();
+        check_locks(&projected).map_err(RefineError::LocksContradicted)?;
+
         Ok(ExportPlan {
-            projected: self.project_snapshot(),
+            projected,
             original_includes: self
                 .original
                 .rpm
@@ -2909,11 +2945,6 @@ impl RefineSession {
             for op in timeline_ops.chain(extra) {
                 match op {
                     RefinementOp::SetInclude { item_id, include } => {
-                        // Defense-in-depth: skip stale SetInclude(true) ops
-                        // from pre-locked autosaved sessions.
-                        if *include && is_item_locked(&self.original, item_id) {
-                            continue;
-                        }
                         match item_id {
                             ItemId::Package { name, arch } => {
                                 if let Some(ref mut rpm) = snap.rpm
@@ -6728,14 +6759,20 @@ mod tests {
 
         let mut session = RefineSession::new(snap);
 
-        // Attempting to re-include a locked service must be a silent no-op
+        // Re-including a locked service is refused, naming the row.
         let result = session.apply(RefinementOp::SetInclude {
             item_id: ItemId::Unit {
                 unit: unit_name("httpd.service"),
             },
             include: true,
         });
-        assert!(result.is_ok(), "locked set-include must not error");
+        assert!(
+            matches!(
+                &result,
+                Err(RefineError::RowLocked(ItemId::Unit { unit })) if unit.as_str() == "httpd.service"
+            ),
+            "locked set-include must be refused: {result:?}"
+        );
 
         // The service must remain excluded
         let projected = session.snapshot_projected();
@@ -6968,9 +7005,8 @@ mod tests {
     #[test]
     fn locked_platform_plumbing_package_rejects_set_include() {
         // The package enters as the scan's defaults leave an anaconda
-        // platform package (`decide_host`): locked as `installer_platform`.
-        // Refine keeps the lock, and SetInclude(true) must be a silent
-        // no-op.
+        // platform package: locked as `installer_platform`. Refine keeps
+        // the lock, and SetInclude(true) is refused.
         use inspectah_core::types::config::ConfigSection;
         use inspectah_core::types::units::UnitSection;
         let snap = InspectionSnapshot {
@@ -7007,7 +7043,7 @@ mod tests {
 
         let mut session = RefineSession::new(snap);
 
-        // Attempt to include a locked package — must succeed (Ok) but be a no-op
+        // Including a locked package is refused and records nothing.
         let result = session.apply(RefinementOp::SetInclude {
             item_id: ItemId::Package {
                 name: "grub2-efi-aa64-cdboot".into(),
@@ -7015,7 +7051,10 @@ mod tests {
             },
             include: true,
         });
-        assert!(result.is_ok(), "apply on locked item must return Ok");
+        assert!(
+            matches!(result, Err(RefineError::RowLocked(_))),
+            "apply on locked item must be refused: {result:?}"
+        );
 
         // View: the package must still be excluded
         let view = session.view();

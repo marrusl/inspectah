@@ -167,7 +167,7 @@ Artifact generators invoked after triage decisions finalized:
 
 **Pipeline orchestration:** `crates/pipeline/src/orchestrate.rs`: `run_pipeline` chains collect, validate, redact, render and tarball. `finish_scan` is the scan's last snapshot change after redaction (repo-less cache annotation, then `decide_host`, then the reconciliation passes `settle_repo_ownership` and `exclude_timers_of_excluded_cron_jobs`), called by both `run_pipeline` and the scan command; nothing after it writes a disposition.
 
-**Scan defaults:** `crates/pipeline/src/defaults/`: `host.rs` (`decide_host`: fills each row's facts from the classifier, the install route, the auto-carriage class and the unit-owner holds, and writes core's result on decided rows a rule matched; configs, repo files, units and language environments first, packages last; a fleet snapshot is left alone) and `reconcile.rs` (`exclude_timers_of_excluded_cron_jobs`, run by `finish_scan` and by refine's projection). Collectors write no default; refine computes none on a single host and runs its normalizers on a fleet only. Inspector execution itself is `crates/pipeline/src/collect.rs`.
+**Scan defaults:** `crates/pipeline/src/defaults/`: `host.rs` (`decide_host`: fills each row's facts from the classifier, the install route, the auto-carriage class and the unit-owner holds, and writes core's result on decided rows a rule matched; configs, repo files, units and language environments first, packages last; a fleet snapshot is left alone) `reconcile.rs` (`exclude_timers_of_excluded_cron_jobs`, run by `finish_scan` and by refine's projection) and `locks.rs` (`check_locks`, `LockViolation`, `LockedRow`: refine's lock check at load, resume and export, which writes nothing). Collectors write no default; refine computes none on a single host, runs its normalizers on a fleet only, and refuses every op on a locked row. Inspector execution itself is `crates/pipeline/src/collect.rs`.
 
 **Classifier:** `crates/pipeline/src/classify/`: `classify_packages`, `classify_configs`, `classify_services`, `classify_containers` and `classify_tuned`, each returning one `Classified { key, tag }` per row in the snapshot's row order, keyed by the row's natural key (`name.arch`, path, unit name, app id, active profile); the triage types (`TriageTag`, `TriageBucket`, `TriageReason`, `TriageAnnotation`, `Triage` and the aggregate bucket types) in `types.rs`; `TriageReason::anaconda_class` and `TriageTag::needs_review_cause`, the facts `decide_host` reads from a tag; the classifier writes no disposition
 
@@ -215,7 +215,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 - `classify.rs`: builds the `Refined*` display rows from the pipeline classifier's result, adding ownership; decides nothing
 - `session.rs` — Session state persistence and loading
 - `aggregate/` — Aggregate-specific logic (classify, diff, variant operations)
-- `normalize.rs` — Data normalization for comparison
+- `normalize.rs`: `load_for_refine` (core's loader, the fleet incompatible-service pass, then the lock check) and the fleet-only default normalizers
 - `autosave.rs` — Periodic auto-save during interactive triage
 - `projection/` — Decision projection for renderer consumption
 - `tarball.rs`, `repo_index.rs` — Snapshot archive I/O

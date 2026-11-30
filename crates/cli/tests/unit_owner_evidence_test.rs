@@ -646,6 +646,27 @@ fn excluding_the_repo_holds_the_owner(path: &str, content: &str, repo: &str) {
         );
 
         set_repo(&mut session, repo, false);
+        // The projection holds the owner with the reason the scan's
+        // defaults write for the same hold.
+        let agent = session
+            .snapshot_projected()
+            .rpm
+            .into_iter()
+            .flat_map(|rpm| rpm.packages_added)
+            .find(|p| p.name == "agent")
+            .expect("agent is an added package");
+        assert_eq!(
+            agent.disposition,
+            inspectah_core::types::Disposition::decided(
+                false,
+                Some(
+                    inspectah_core::defaults::reasons::DefaultReason::UnitOwnerHeld {
+                        hold: inspectah_core::defaults::reasons::OwnerHold::RepoExcluded
+                    }
+                )
+            ),
+            "{repo}, {opened}: {repo} excluded, agent is held"
+        );
         let refine = surfaces_of(&session);
         let scan_dir = tempfile::tempdir().expect("tempdir");
         scan_export(session.snapshot_projected(), scan_dir.path());

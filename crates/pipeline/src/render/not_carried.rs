@@ -84,7 +84,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use inspectah_core::defaults::reasons::OwnerHold;
+use inspectah_core::defaults::reasons::{DefaultReason, OwnerHold};
 use inspectah_core::defaults::tables::INCOMPATIBLE_SERVICES;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -575,8 +575,10 @@ fn loses_its_repo(rpm: &RpmSection, repos: &InstallRepos, entry: &PackageEntry) 
 }
 
 /// Exclude every included unit owner this export holds because it may
-/// pull in a package whose repo the export does not carry
-/// ([`OwnerHold::RepoExcluded`]), except those in `operator`, which the
+/// pull in a package whose repo the export does not carry, with the
+/// reason `unit_owner_held { hold: repo_excluded }` and the row's `edited`
+/// kept, as the scan's defaults write a held owner's (spec § 4.2), except
+/// those in `operator`, which the
 /// operator included: by the package's own toggle, or by its repo's or a
 /// group's, whichever reached it last.
 ///
@@ -633,8 +635,20 @@ pub fn hold_owners_losing_a_repo(snap: &mut InspectionSnapshot, operator: &Opera
         return;
     };
     for pkg in &mut rpm.packages_added {
-        if pkg.disposition.is_included() && held.contains(&format!("{}.{}", pkg.name, pkg.arch)) {
-            pkg.disposition = Disposition::excluded();
+        if let Disposition::Decided {
+            include: true,
+            edited,
+            ..
+        } = pkg.disposition
+            && held.contains(&format!("{}.{}", pkg.name, pkg.arch))
+        {
+            pkg.disposition = Disposition::Decided {
+                include: false,
+                reason: Some(DefaultReason::UnitOwnerHeld {
+                    hold: OwnerHold::RepoExcluded,
+                }),
+                edited,
+            };
         }
     }
 }

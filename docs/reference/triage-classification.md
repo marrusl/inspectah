@@ -355,16 +355,18 @@ loaded modules, and excluded for `tuned_disposition`.
 Some items carry a `locked: true` flag that prevents toggling in the refine
 UI. Locked items display their include/exclude state but the toggle is
 disabled. A reason string explains why the item is locked. Reasons in use
-include "host state — not image-portable" (every fstab entry),
-"merge-hostile — fights bootc /etc 3-way merge" (`/etc/fstab` and
-`/etc/crypttab` as config files), and a service state row that would
-enable a package-manager service incompatible with image mode (a row
-that disables or masks one, and a drop-in for one, are ordinary rows). Platform-plumbing packages installed by
-Anaconda are locked too.
+include a service state row that would enable a package-manager service
+incompatible with image mode (a row that disables or masks one, and a
+drop-in for one, are ordinary rows), inspectah's own COPR repo file, and
+platform-plumbing packages installed by Anaconda. Fstab entries are not
+locked: they are shown for reference and offer no decision, and
+`/etc/fstab` and `/etc/crypttab` are never configuration files.
 
-Locked items are set during classification and normalization, before refine
-opens the snapshot. They represent non-negotiable decisions: items where
-toggling would produce an invalid or broken Containerfile.
+Locked items are set by the scan, before refine opens the snapshot. They
+represent non-negotiable decisions: items where toggling would produce an
+invalid or broken Containerfile. Refine refuses every change to a locked
+item, and refuses to open a snapshot whose locks are not the ones the scan
+writes.
 
 A lock on a config file keeps it out of the image and leaves an Advisory or
 Inventory disposition as it is. A locked config file whose content the scan

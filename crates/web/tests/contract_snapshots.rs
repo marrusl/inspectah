@@ -451,9 +451,9 @@ async fn grouped_view_contract() {
 
 /// An excluded, locked kernel-module config entry decides on its Kernel
 /// & Boot pointer row through `ItemId::Config`, carrying the entry's real
-/// include and lock state. A locked `Config` target is refused as a
-/// silent no-op, so a row that dropped the lock would report an enabled
-/// control whose activation does nothing.
+/// include and lock state. An op on a locked `Config` target is refused,
+/// so a row that dropped the lock would report an enabled control whose
+/// activation always fails.
 #[test]
 fn a_locked_excluded_config_pointer_row_decides_as_config() {
     const MODPROBE: &str = "/etc/modprobe.d/driftify.conf";
@@ -494,8 +494,8 @@ fn a_locked_excluded_config_pointer_row_decides_as_config() {
     assert!(!decision.include);
     assert!(
         decision.locked,
-        "a locked Config target is refused as a silent no-op, so the row \
-         must not report an enabled control"
+        "an op on a locked Config target is refused, so the row must not \
+         report an enabled control"
     );
 }
 

@@ -1953,17 +1953,14 @@ fn a_fleet_config_no_host_could_read_is_one_advisory() {
     run.assert_fleet_config_not_staged("unreadable on both hosts");
 }
 
-// ── Configs refine locks, which the collector could not capture ──────
+// ── Configs the scan locks, which the collector could not capture ────
 
-/// A merge-hostile config: refine locks it out of the image on load.
-const CRYPTTAB: &str = "/etc/crypttab";
-/// inspectah's own COPR repo file: refine locks it out of the image when
-/// it sets its config defaults.
+/// inspectah's own COPR repo file: the scan locks it out of the image, and
+/// a fleet's refine pass locks it on a fleet.
 const INSPECTAH_COPR_REPO: &str =
     "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:example:inspectah.repo";
-/// Both of the above. Each is held out by a different refine pass, as a row
-/// that offers no decision.
-const LOCKED_CONFIGS: &[&str] = &[CRYPTTAB, INSPECTAH_COPR_REPO];
+/// The configs held out as rows that offer no decision.
+const LOCKED_CONFIGS: &[&str] = &[INSPECTAH_COPR_REPO];
 
 /// The host from [`host_mock`], named `hostname`, with unowned copies of
 /// [`LOCKED_CONFIGS`] the collector reads only when `captured` is set.
@@ -1973,9 +1970,8 @@ fn locked_config_host_mock(hostname: &str, captured: bool) -> MockExecutor {
         .expect("an absolute path");
     let mut mock = host_mock()
         .with_file("/etc/hostname", &format!("{hostname}\n"))
-        .with_dir("/etc", vec!["httpd", "crypttab", "yum.repos.d"])
+        .with_dir("/etc", vec!["httpd", "yum.repos.d"])
         .with_dir(repo_dir, vec![repo_file])
-        .with_file(CRYPTTAB, "luks-0000 UUID=0000 none discard\n")
         .with_file(
             INSPECTAH_COPR_REPO,
             "[copr:copr.fedorainfracloud.org:example:inspectah]\nbaseurl=https://example.invalid/\n",

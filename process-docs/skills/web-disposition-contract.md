@@ -41,6 +41,10 @@ fallback is what shipped advisories to the browser as items the user had
 chosen to bake into the image, with toggles the session refuses.
 `crates/web/src/error.rs` maps both refusals to 422, so a UI that still
 offers the toggle produces a visible error rather than a silent no-op.
+An op on a `Locked` row (`SetInclude` either way, `SelectVariant`,
+`EditVariant`, `DiscardVariant`) is refused the same way, with the body
+`{"error": "row_locked", "item_id": ...}`: keys and typed data, no
+message.
 
 ## 1a. `ContextItem` — the reference-row decision path
 
@@ -341,18 +345,23 @@ and once as a config row.
 normalization (no default rule touches a row that is not decided), so the
 original is safe to read.
 
-**A config hold never rewrites an informational row.** The merge-hostile
-pass (`normalize_merge_hostile_configs`) makes a decided `/etc/crypttab`
-row informational, and the inspectah COPR repo rule
-(`normalize_config_defaults`) locks a decided COPR row as
-`inspectah_own_repo`; either keeps a row that is already informational
-as it is. Rewriting a `content_not_captured` advisory as an ordinary
-exclusion makes the refine export carry empty content as if it were the
-file's, and `inspectah aggregate` over two such exports included it and
-staged an empty `/etc/crypttab`.
+**A config lock never rewrites an informational row.** The inspectah
+COPR repo rule locks a decided COPR row as `inspectah_own_repo` (the
+scan's `decide_config`, and on a fleet refine's `normalize_config_defaults`
+and `normalize_inspectah_repo_files`), and keeps a row that is already
+informational as it is. Rewriting a `content_not_captured` advisory as an
+ordinary exclusion makes the refine export carry empty content as if it
+were the file's, and `inspectah aggregate` over two such exports included
+it and staged an empty file.
 `a_locked_uncaptured_config_survives_refine_export_and_aggregation`
 in `crates/cli/tests/not_carried_parity_test.rs` holds this. A locked row
 cannot be included, so there is no clamp pass.
+
+`/etc/fstab` and `/etc/crypttab` are never config rows: the config
+collector leaves storage's files out on both branches and in the unowned
+walk (`fstab_and_crypttab_are_never_config_rows`), and every fstab entry
+is `Informational` from the storage collector. Refine has no pass for
+them.
 
 ## 4. `SectionStats` — three buckets, and `excluded` means a decision
 

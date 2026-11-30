@@ -15,6 +15,29 @@ fn log_line(err: &RefineError) -> String {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
+        // Refusals whose body is a key and typed fields, not a message.
+        match &self.0 {
+            // An op on a locked row, which offers no decision (spec § 9.1).
+            RefineError::RowLocked(item_id) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "error": "row_locked", "item_id": item_id })),
+                )
+                    .into_response();
+            }
+            // The session's locks contradict the lock rules, found before
+            // an export is written: the session's state refuses the
+            // request, as a stale generation does.
+            RefineError::LocksContradicted(violation) => {
+                eprintln!("{}", log_line(&self.0));
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({ "error": "locks_contradicted", "violation": violation })),
+                )
+                    .into_response();
+            }
+            _ => {}
+        }
         let (status, message) = match &self.0 {
             RefineError::UnknownTarget(t) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -101,6 +124,34 @@ mod tests {
         assert_eq!(
             body,
             r#"{"error":"not carried: /etc/krb5.keytab is withheld"}"#
+        );
+    }
+
+    /// A lock refusal is a key and typed fields: the row an op named, or
+    /// the contradiction an export found.
+    #[tokio::test]
+    async fn lock_refusals_are_keys_and_typed_fields() {
+        use inspectah_pipeline::defaults::{LockViolation, LockedRow};
+        use inspectah_refine::types::ItemId;
+        let (status, body) = respond(RefineError::RowLocked(ItemId::Config {
+            path: "/etc/a.conf".into(),
+        }))
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body,
+            r#"{"error":"row_locked","item_id":{"key":{"path":"/etc/a.conf"},"kind":"Config"}}"#
+        );
+        let (status, body) = respond(RefineError::LocksContradicted(LockViolation::NotLocked {
+            item: LockedRow::Unit {
+                unit: "packagekit.service".into(),
+            },
+        }))
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            body,
+            r#"{"error":"locks_contradicted","violation":{"item":{"kind":"unit","unit":"packagekit.service"},"kind":"not_locked"}}"#
         );
     }
 

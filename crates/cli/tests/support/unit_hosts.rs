@@ -92,7 +92,7 @@ const STATES_WITHOUT_PRESET: &[&str] = &["alias", "static", "generated", "transi
 /// The path a `/dev/null` mask resolves to.
 const DEV_NULL: &str = "/dev/null";
 /// The hostname the scan tarball is packed under.
-const TARBALL_PREFIX: &str = "unit-host";
+pub const TARBALL_PREFIX: &str = "unit-host";
 
 /// A host for the scan path, built over [`MockExecutor`].
 ///
