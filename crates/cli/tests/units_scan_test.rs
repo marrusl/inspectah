@@ -1604,22 +1604,25 @@ fn a_merged_vendor_row_beside_a_local_or_shadowed_row_in_both_orders() {
             let merged = merged(matrix_host("host-a", first), matrix_host("host-b", second));
             let mut session = session(&merged);
             // These hosts have no leaf data or baseline, so the fleet
-            // excludes `sockpkg`, and with it a `Vendor` state row, whose
-            // file the package installs (`unit_not_in_image`, spec § 6.4);
-            // a `Local` or `Shadowed` row does not need its package. The
-            // operator includes both: the unit's package is in the image
-            // here.
-            let expected = if vendor_first {
+            // excludes `sockpkg`, and the `/etc` file on one host only is
+            // not on every host, so the export carries neither. The unit
+            // is not in the image (`unit_not_in_image`, spec § 6.4): a
+            // `Vendor` or `Shadowed` row names the package its file comes
+            // from, and a `Local` row, which no package provides, names
+            // none. The operator includes both the package and the row.
+            let not_in_image = |package: Option<&str>| {
                 Disposition::decided(
                     false,
                     Some(
                         inspectah_core::defaults::reasons::DefaultReason::UnitNotInImage {
-                            package: "sockpkg".into(),
+                            package: package.map(Into::into),
                         },
                     ),
                 )
-            } else {
-                Disposition::included()
+            };
+            let expected = match (vendor_first, &other) {
+                (false, MatrixOther::Local) => not_in_image(None),
+                (true, _) | (false, MatrixOther::Shadowed) => not_in_image(Some("sockpkg")),
             };
             assert_eq!(
                 change(&merged, MATRIX_UNIT).disposition,
@@ -3763,7 +3766,7 @@ fn t18_c_a_mask_beside_another_hosts_unit_file_is_t16() {
             false,
             Some(
                 inspectah_core::defaults::reasons::DefaultReason::UnitNotInImage {
-                    package: "kexec-tools".into()
+                    package: Some("kexec-tools".into())
                 }
             )
         )
@@ -3859,10 +3862,24 @@ fn t18_c_with_the_local_host_first_the_row_is_the_local_unit() {
         "host-a's row"
     );
 
+    // The local unit file is on one host only, so the fleet does not
+    // carry it, and no package provides a `Local` unit: the row is not in
+    // the image (spec § 4.6 step 8). The operator includes both.
+    assert_eq!(
+        change(&merged, UNIT).disposition,
+        Disposition::decided(
+            false,
+            Some(
+                inspectah_core::defaults::reasons::DefaultReason::UnitNotInImage { package: None }
+            )
+        )
+    );
     let mut session = session(&merged);
-    session
-        .apply(set_include(config_item(&path), true))
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    for item in [config_item(&path), unit_item(UNIT)] {
+        session
+            .apply(set_include(item, true))
+            .unwrap_or_else(|e| panic!("{e:?}"));
+    }
     let tree = export_session(&session);
     assert_eq!(
         std::fs::read_to_string(tree.path().join("config").join(&path[1..])).ok(),

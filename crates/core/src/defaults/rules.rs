@@ -369,6 +369,65 @@ pub fn decide_unit(f: &UnitFacts<'_>) -> Disposition {
     )
 }
 
+/// Where a fleet unit's file in the image would come from, as § 4.6
+/// step 8 reads it (spec § 6.4, decision 28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitFileSource<'a> {
+    /// The unit needs no file: a mask on a name with no unit file, which
+    /// the image carries as a mask.
+    NoneNeeded,
+    /// The unit's own file under `/etc` (a local or shadowed unit), and
+    /// the package file under it, if any.
+    Own {
+        /// Whether the export carries the `/etc` file.
+        carried: bool,
+        /// The package file the unit loads when the `/etc` file is not
+        /// carried; `None` for a local unit, which no package provides.
+        package: Option<PackageFile<'a>>,
+    },
+    /// A package's file only (a vendor unit or a package-owned storage
+    /// unit).
+    Package(PackageFile<'a>),
+}
+
+/// A unit file a package provides, and whether the image will have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageFile<'a> {
+    /// The image has it: the package will be installed, is the base
+    /// image's, or is not known.
+    InImage,
+    /// The package, named here, will not be in the image.
+    Missing(&'a str),
+}
+
+/// § 4.6 step 8: a fleet unit state row no earlier step decided is
+/// excluded with `unit_not_in_image` when its unit will not exist in the
+/// image, naming the package its file would come from, or no package when
+/// none provides it.
+pub fn unit_not_in_image(source: UnitFileSource<'_>) -> Option<Candidate> {
+    let package = match source {
+        UnitFileSource::NoneNeeded
+        | UnitFileSource::Own { carried: true, .. }
+        | UnitFileSource::Own {
+            package: Some(PackageFile::InImage),
+            ..
+        }
+        | UnitFileSource::Package(PackageFile::InImage) => return None,
+        UnitFileSource::Own { package: None, .. } => None,
+        UnitFileSource::Own {
+            package: Some(PackageFile::Missing(name)),
+            ..
+        }
+        | UnitFileSource::Package(PackageFile::Missing(name)) => Some(name.to_string()),
+    };
+    Some(Candidate::Reason(DefaultReason::UnitNotInImage { package }))
+}
+
+/// A fleet unit state row's default in § 4.6 step 8.
+pub fn decide_fleet_unit_state(source: UnitFileSource<'_>) -> Disposition {
+    resolve(unit_not_in_image(source))
+}
+
 /// The facts the language environment rule reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LanguageEnvFacts {
@@ -941,5 +1000,64 @@ mod tests {
             }),
             excluded(DefaultReason::LowConfidence)
         );
+    }
+
+    /// § 4.6 step 8: a unit is in the image when it needs no file, when
+    /// its own file is carried, or when the package file it loads is in
+    /// the image; otherwise the row names the missing package, or none.
+    #[test]
+    fn unit_not_in_image_table() {
+        use PackageFile::{InImage, Missing};
+        let missing = |package: Option<&str>| {
+            excluded(DefaultReason::UnitNotInImage {
+                package: package.map(Into::into),
+            })
+        };
+        let cases = [
+            (UnitFileSource::NoneNeeded, Disposition::included()),
+            (
+                UnitFileSource::Own {
+                    carried: true,
+                    package: None,
+                },
+                Disposition::included(),
+            ),
+            (
+                UnitFileSource::Own {
+                    carried: false,
+                    package: None,
+                },
+                missing(None),
+            ),
+            (
+                UnitFileSource::Own {
+                    carried: true,
+                    package: Some(Missing("rhc")),
+                },
+                Disposition::included(),
+            ),
+            (
+                UnitFileSource::Own {
+                    carried: false,
+                    package: Some(InImage),
+                },
+                Disposition::included(),
+            ),
+            (
+                UnitFileSource::Own {
+                    carried: false,
+                    package: Some(Missing("rhc")),
+                },
+                missing(Some("rhc")),
+            ),
+            (UnitFileSource::Package(InImage), Disposition::included()),
+            (
+                UnitFileSource::Package(Missing("rhc")),
+                missing(Some("rhc")),
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(decide_fleet_unit_state(source), expected, "{source:?}");
+        }
     }
 }

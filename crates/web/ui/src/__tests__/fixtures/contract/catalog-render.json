@@ -243,6 +243,12 @@
     },
     {
       "message": {
+        "kind": "unit_not_in_image"
+      },
+      "sentence": "The image will not have this unit: no package provides it, and its unit file is not carried."
+    },
+    {
+      "message": {
         "kind": "stock_tuned_profile"
       },
       "sentence": "This is a stock tuned profile that the tuned package ships."

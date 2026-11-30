@@ -97,7 +97,10 @@
   },
   "unit_not_in_image": {
     "label": "Unit not in image",
-    "sentence": "The image will not have this unit: its package {package} is not carried."
+    "sentence": "The image will not have this unit: its package {package} is not carried.",
+    "without": {
+      "package": "The image will not have this unit: no package provides it, and its unit file is not carried."
+    }
   },
   "stock_tuned_profile": {
     "label": "Stock tuned profile",

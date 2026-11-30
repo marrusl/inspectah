@@ -62,7 +62,7 @@ fn every_default_reason() -> Vec<DefaultReason> {
         DefaultReason::PerHostContent,
         DefaultReason::NotIncludedOnEveryHost,
         DefaultReason::UnitNotInImage {
-            package: "chrony.x86_64".into(),
+            package: Some("chrony.x86_64".into()),
         },
         DefaultReason::StockTunedProfile,
         DefaultReason::ValueDiffersAcrossHosts,

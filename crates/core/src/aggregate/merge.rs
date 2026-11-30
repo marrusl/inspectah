@@ -2318,6 +2318,21 @@ fn unit_state_tie_rank(state: UnitState) -> u8 {
     }
 }
 
+/// A host's preset votes (spec § 6.4): its inventory entries for units at
+/// their preset ([`UnitInventoryEntry::matches_preset`]) for which it has
+/// no state row. The merge counts such a host present on the unit's row
+/// and votes its state, and the tallies record it as making no decision
+/// (§ 4.4).
+pub(super) fn preset_votes(section: &UnitSection) -> impl Iterator<Item = &UnitInventoryEntry> {
+    section.inventory.iter().filter(|entry| {
+        entry.matches_preset()
+            && !section
+                .state_changes
+                .iter()
+                .any(|row| *row.unit().name() == entry.unit)
+    })
+}
+
 /// Merge the hosts' unit state rows: one row per unit, carrying the
 /// winning state (spec § 6.4).
 ///
@@ -2334,10 +2349,13 @@ fn unit_state_tie_rank(state: UnitState) -> u8 {
 ///
 /// The merged row is the first host's row, in host order, with the winning
 /// state. When the winning state comes only from hosts at their preset, it
-/// is the first host's row given that state ([`UnitStateChange::new`]),
-/// with its decision fields fresh; a state the unit's fragment cannot take
-/// is passed over for the next in rank, so the row always holds a state
-/// the hosts voted for. A unit no host has a row for has no merged row.
+/// is the first row, in host order, whose unit can take that state
+/// ([`UnitStateChange::new`]), given that state with its decision fields
+/// fresh. When no row can (every row is a mask on a name with no unit
+/// file), the unit has no merged row: no row is evidence of the file the
+/// winning state needs, a losing state is never carried in its place, and
+/// the image keeps the unit's preset, which is the winning state. A unit
+/// no host has a row for has no merged row.
 fn merge_unit_states(
     sections: &[Option<UnitSection>],
     observed: &[(usize, UnitStateChange)],
@@ -2361,11 +2379,8 @@ fn merge_unit_states(
                 .find(|(host, _)| *host == idx)
                 .map(|(_, row)| row.current_state())
                 .or_else(|| {
-                    section
-                        .as_ref()?
-                        .inventory
-                        .iter()
-                        .find(|entry| entry.unit.as_str() == name && entry.matches_preset())
+                    preset_votes(section.as_ref()?)
+                        .find(|entry| entry.unit.as_str() == name)
                         .map(|entry| entry.state)
                 });
             let Some(state) = state else {
@@ -2383,31 +2398,29 @@ fn merge_unit_states(
                 .cmp(&a_hosts.len())
                 .then_with(|| unit_state_tie_rank(*a).cmp(&unit_state_tie_rank(*b)))
         });
-        let representative = |state: UnitState| {
-            rows.iter()
-                .find(|(_, row)| row.current_state() == state)
-                .map(|(_, row)| (*row).clone())
-                .or_else(|| {
-                    let (_, first) = rows[0];
-                    UnitStateChange::new(first.unit().clone(), state, first.default_state).ok()
-                })
+        let Some(((winner, winner_hosts), losers)) = votes.split_first() else {
+            continue;
         };
-        let Some((w, mut row)) = votes
+        let winner = *winner;
+        let representative = rows
             .iter()
-            .enumerate()
-            .find_map(|(i, (state, _))| representative(*state).map(|row| (i, row)))
-        else {
+            .find(|(_, row)| row.current_state() == winner)
+            .map(|(_, row)| (*row).clone())
+            .or_else(|| {
+                rows.iter().find_map(|(_, row)| {
+                    UnitStateChange::new(row.unit().clone(), winner, row.default_state).ok()
+                })
+            });
+        let Some(mut row) = representative else {
             continue;
         };
         let mut hosts: Vec<String> = votes.iter().flat_map(|(_, h)| h.clone()).collect();
         hosts.sort();
-        let mut winner_hosts = votes[w].1.clone();
+        let mut winner_hosts = winner_hosts.clone();
         winner_hosts.sort();
-        let other_payload_counts = votes
+        let other_payload_counts = losers
             .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != w)
-            .map(|(_, (_, h))| u32::try_from(h.len()).unwrap_or(u32::MAX))
+            .map(|(_, h)| u32::try_from(h.len()).unwrap_or(u32::MAX))
             .collect();
         row.aggregate = Some(AggregatePrevalence {
             count: hosts.len() as i32,
@@ -2558,10 +2571,10 @@ fn merge_by_first_host<T: Clone>(
 /// Merge the unit inventories of every host into one entry per unit name,
 /// sorted by name.
 ///
-/// The entry keeps the state the most hosts have. A tie goes to the state
-/// seen first, which is the first host by hostname since sections are
-/// pre-sorted, as in [`most_prevalent_scalar`]. The preset is the one the
-/// first host with the winning state recorded.
+/// The entry keeps the state the most hosts have. A tie is broken as the
+/// state rows break it ([`unit_state_tie_rank`]: enabled, then disabled,
+/// then masked), so the inventory and a tied state row agree. The preset
+/// is the one the first host with the winning state recorded.
 fn merge_unit_inventory(sections: &[Option<UnitSection>]) -> Vec<UnitInventoryEntry> {
     let mut by_unit: BTreeMap<&UnitName, Vec<&UnitInventoryEntry>> = BTreeMap::new();
     for entry in sections.iter().flatten().flat_map(|s| &s.inventory) {
@@ -2578,8 +2591,10 @@ fn merge_unit_inventory(sections: &[Option<UnitSection>]) -> Vec<UnitInventoryEn
                     None => counts.push((entry.state, 1)),
                 }
             }
-            // Stable: highest count first; ties keep first-seen order.
-            counts.sort_by(|(_, a), (_, b)| b.cmp(a));
+            counts.sort_by(|(a, a_n), (b, b_n)| {
+                b_n.cmp(a_n)
+                    .then_with(|| unit_state_tie_rank(*a).cmp(&unit_state_tie_rank(*b)))
+            });
             let winner = counts[0].0;
             entries
                 .into_iter()

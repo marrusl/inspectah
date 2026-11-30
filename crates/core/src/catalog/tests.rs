@@ -230,8 +230,9 @@ fn default_reason_examples() -> Vec<DefaultReason> {
         DefaultReason::PerHostContent,
         DefaultReason::NotIncludedOnEveryHost,
         DefaultReason::UnitNotInImage {
-            package: "chrony".into(),
+            package: Some("chrony".into()),
         },
+        DefaultReason::UnitNotInImage { package: None },
         DefaultReason::StockTunedProfile,
         DefaultReason::ValueDiffersAcrossHosts,
         DefaultReason::EntryKindsDiffer,
@@ -567,11 +568,26 @@ fn catalog_placeholders_equal_fields() {
     // Variant templates seen per (key, field), to check both directions.
     let mut seen_variants: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut seen_items: BTreeSet<(String, String)> = BTreeSet::new();
+    // `without` sentences used, and the fields they stand in for seen
+    // present, per (key, field).
+    let mut without_used: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut without_present: BTreeSet<(String, String)> = BTreeSet::new();
     for message in every_message() {
         let (key, fields) = split(&message);
         let entry = entry_for(&key);
         let field_names: BTreeSet<String> = fields.keys().cloned().collect();
-        for form in sentence_forms(entry) {
+        let omitted = entry.without.iter().find(|(f, _)| !fields.contains_key(*f));
+        for field in entry.without.keys().filter(|f| fields.contains_key(*f)) {
+            without_present.insert((key.clone(), field.clone()));
+        }
+        let forms = match omitted {
+            Some((field, form)) => {
+                without_used.insert((key.clone(), field.clone()));
+                vec![form.as_str()]
+            }
+            None => sentence_forms(entry),
+        };
+        for form in forms {
             assert_eq!(placeholders(form), field_names, "{key}: {form}");
         }
         match (&entry.sentence, &entry.plural_on) {
@@ -598,6 +614,13 @@ fn catalog_placeholders_equal_fields() {
             assert!(
                 seen_items.contains(&(key.clone(), field.clone())),
                 "{key}.items.{field} is never used"
+            );
+        }
+        for field in entry.without.keys() {
+            let pair = (key.clone(), field.clone());
+            assert!(
+                without_used.contains(&pair) && without_present.contains(&pair),
+                "{key}.without.{field} needs an example with the field and one without"
             );
         }
     }

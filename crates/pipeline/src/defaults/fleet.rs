@@ -20,10 +20,10 @@ use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, I
 use inspectah_core::aggregate::{MergedFacts, MergedRows};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
-    Candidate, ConfigFacts, ContentFacts, PackageFacts, RepoFileFacts, UnitFacts,
-    content_and_presence, fleet_installer_platform, fleet_package_rules, host_agreement,
-    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, stock_tuned_profile,
-    unknown_provenance,
+    Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts, UnitFacts,
+    UnitFileSource, content_and_presence, decide_fleet_unit_state, fleet_installer_platform,
+    fleet_package_rules, host_agreement, incompatible_service, inspectah_own_repo_config,
+    inspectah_own_repo_file, stock_tuned_profile, unknown_provenance,
 };
 use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::repo_ownership::settle_repo_ownership;
@@ -31,12 +31,13 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
 use inspectah_core::types::selinux::FcontextRule;
-use inspectah_core::types::units::UnitState;
+use inspectah_core::types::units::{CarriedUnit, UnitFragment, UnitState};
 
 use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
+use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
-use crate::render::unit_plan::{export_installs, needs_its_package};
+use crate::render::unit_plan::{etc_unit_path, export_installs};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 /// Decide a fleet's defaults on the merge's facts, and return the
@@ -596,19 +597,19 @@ fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stag
 }
 
 /// Step 8: the unit state rows no earlier step decided (spec § 6.4,
-/// decision 28). A row is included when its unit will exist in the image,
-/// and otherwise excluded with `unit_not_in_image` naming the package.
+/// decision 28). Core's rule decides each row from where its unit's file
+/// in the image would come from ([`UnitFileSource`]); this computes that.
 ///
-/// The unit will not exist only when its file comes from its package (a
-/// `Vendor` unit or a package-owned storage unit, as the unit plan asks:
-/// [`needs_its_package`]), the fleet added that package, and no row of it
-/// is in what the export may install: neither included by steps 6 and 7
-/// nor something an installed package may pull in
-/// ([`export_installs`]'s `possible`). A unit the plan does not tie to
-/// its package (a local or shadowed file, a mask on a name with no file)
-/// and one whose owner no host added, which the base image provides, are
-/// in the image. Reading `possible`, not `certain`, matches the plan,
-/// which omits a unit's commands only outside it.
+/// - A local or shadowed unit's own file is carried when the export
+///   stages it under `/etc` (the stager's own answer, [`is_staged`]).
+/// - A package's file is missing only when the fleet added the package
+///   and no row of it is in what the export may install: neither included
+///   by steps 6 and 7 nor something an installed package may pull in
+///   ([`export_installs`]'s `possible`). An owner no host added is the
+///   base image's, and an unknown owner is taken to be too. Reading
+///   `possible`, not `certain`, matches the plan, which omits a unit's
+///   commands only outside it.
+/// - A mask on a name with no unit file needs no file.
 fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey, Stage>) {
     let possible = export_installs(
         snapshot,
@@ -620,6 +621,24 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
         let in_image = possible.contains(&format!("{}.{}", pkg.name, pkg.arch));
         *added.entry(pkg.name.clone()).or_default() |= in_image;
     }
+    let carried: Vec<String> = {
+        let staged = staged_writes(snapshot);
+        snapshot
+            .units
+            .iter()
+            .flat_map(|u| &u.state_changes)
+            .filter_map(|change| match change.unit() {
+                CarriedUnit::Ordinary(unit) => match unit.fragment() {
+                    UnitFragment::Local { file } | UnitFragment::Shadowed { file, .. } => {
+                        Some(etc_unit_path(file))
+                    }
+                    UnitFragment::Vendor { .. } | UnitFragment::Absent => None,
+                },
+                CarriedUnit::PackagedStorage(_) => None,
+            })
+            .filter(|path| is_staged(&staged, path))
+            .collect()
+    };
     for change in snapshot
         .units
         .iter_mut()
@@ -632,19 +651,40 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
         if stages.get(&item) != Some(&Stage::UnitState) {
             continue;
         }
-        let missing = needs_its_package(change.unit())
-            .then(|| change.unit().owning_package())
-            .flatten()
-            .filter(|owner| added.get(*owner) == Some(&false));
-        change.disposition = match missing {
-            Some(package) => Disposition::decided(
-                false,
-                Some(DefaultReason::UnitNotInImage {
-                    package: package.to_string(),
-                }),
-            ),
-            None => Disposition::included(),
+        let unit = change.unit();
+        let source = match unit {
+            CarriedUnit::PackagedStorage(_) => {
+                UnitFileSource::Package(package_file(unit.owning_package(), &added))
+            }
+            CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
+                UnitFragment::Absent => UnitFileSource::NoneNeeded,
+                UnitFragment::Vendor { owning_package, .. } => {
+                    UnitFileSource::Package(package_file(owning_package.as_deref(), &added))
+                }
+                UnitFragment::Local { file } => UnitFileSource::Own {
+                    carried: carried.contains(&etc_unit_path(file)),
+                    package: None,
+                },
+                UnitFragment::Shadowed {
+                    file,
+                    owning_package,
+                } => UnitFileSource::Own {
+                    carried: carried.contains(&etc_unit_path(file)),
+                    package: Some(package_file(owning_package.as_deref(), &added)),
+                },
+            },
         };
+        change.disposition = decide_fleet_unit_state(source);
+    }
+}
+
+/// A package's unit file in the image (step 8): missing only when the
+/// fleet added `owner` and none of its rows is in the image (`added` maps
+/// each added package to whether one is).
+fn package_file<'a>(owner: Option<&'a str>, added: &BTreeMap<String, bool>) -> PackageFile<'a> {
+    match owner {
+        Some(owner) if added.get(owner) == Some(&false) => PackageFile::Missing(owner),
+        Some(_) | None => PackageFile::InImage,
     }
 }
 

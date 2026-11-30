@@ -28,7 +28,7 @@ use crate::types::users::UserGroupSection;
 use crate::types::warnings::Warning;
 use std::collections::HashMap;
 
-use super::merge::{AggregateMergeable, ClassPaths, fcontext_rule_key};
+use super::merge::{AggregateMergeable, ClassPaths, fcontext_rule_key, preset_votes};
 use crate::defaults::leaves::{LeafFacts, leaf_facts};
 use crate::defaults::reasons::DefaultReason;
 use crate::snapshot::InspectionSnapshot;
@@ -547,6 +547,10 @@ struct Recorder<'a> {
 impl Recorder<'_> {
     fn record(&mut self, item: ItemKey, disposition: &Disposition) {
         let contribution = self.contribution(&item, disposition);
+        self.push(item, contribution);
+    }
+
+    fn push(&mut self, item: ItemKey, contribution: Contribution) {
         let hosts = self.contributions.entry(item).or_default();
         if hosts.last().is_some_and(|c| c.host == self.host) {
             return;
@@ -576,6 +580,19 @@ impl Recorder<'_> {
                 }
             }
             _ => contribution,
+        }
+    }
+
+    /// A host at its preset for a unit has no state row and is present on
+    /// the unit's merged row (spec § 6.4): it contributes no decision
+    /// (§ 4.4). The merge counts the same hosts ([`preset_votes`]).
+    fn record_preset_votes(&mut self, host: &InspectionSnapshot) {
+        for entry in host.units.iter().flat_map(preset_votes) {
+            let item = ItemKey {
+                kind: RowKind::UnitState,
+                key: entry.unit.as_str().to_string(),
+            };
+            self.push(item, Contribution::NoDecision);
         }
     }
 
@@ -643,6 +660,7 @@ pub(super) fn record_contributions(
         };
         visit_rows(host, &mut recorder);
         recorder.record_own_mergers(host);
+        recorder.record_preset_votes(host);
         contributions = recorder.contributions;
     }
     join_installed_with_parents(&mut contributions);

@@ -23,6 +23,8 @@
 //! - `sentence`: the text on the row and in the reports, either one
 //!   string or `one` and `other` forms chosen by the count field
 //!   `plural_on` being 1.
+//! - `without` (optional): per optional field, the sentence used when the
+//!   message omits that field, in place of `sentence`.
 //! - `variants` (optional): per field, the text for each value of an enum
 //!   field, or, for a field holding an object tagged `kind`, a template
 //!   rendered with that object's fields.
@@ -60,6 +62,8 @@ struct Entry {
     variants: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default)]
     items: BTreeMap<String, String>,
+    #[serde(default)]
+    without: BTreeMap<String, String>,
 }
 
 /// A sentence, with plural forms when the entry names a count field.
@@ -110,9 +114,14 @@ pub fn sentence_with<T: Serialize>(message: &T, escape: &dyn Fn(&str) -> String)
     let Some(entry) = catalog().get(key) else {
         return key.to_string();
     };
-    let template = match &entry.sentence {
-        Sentence::Plain(text) => text,
-        Sentence::Plural { one, other } => {
+    let omitted = entry
+        .without
+        .iter()
+        .find(|(field, _)| !fields.contains_key(field.as_str()));
+    let template = match (omitted, &entry.sentence) {
+        (Some((_, text)), _) => text,
+        (None, Sentence::Plain(text)) => text,
+        (None, Sentence::Plural { one, other }) => {
             let count = entry
                 .plural_on
                 .as_deref()

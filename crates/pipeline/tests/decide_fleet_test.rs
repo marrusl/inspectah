@@ -3359,7 +3359,7 @@ fn state_row_follows_its_package() {
     assert_eq!(
         state_row(&fleet, "rhcd.service").disposition,
         excluded_with(DefaultReason::UnitNotInImage {
-            package: "rhc".into()
+            package: Some("rhc".into())
         }),
         "not in the image"
     );
@@ -3610,4 +3610,207 @@ fn fleet_rule_precedence_matrix_unit_rows() {
         excluded_with(DefaultReason::RuntimeUpdater),
         "row 6"
     );
+}
+
+/// A state row on a unit whose file is `fragment`.
+fn fragment_row(name: &str, fragment: UnitFragment, state: UnitState) -> UnitStateChange {
+    use inspectah_core::defaults::rules::{UnitFacts, decide_unit};
+    let unit = CarriedUnit::try_from(UnitSubject::new(unit_name(name), fragment).unwrap())
+        .expect("a test unit is carried");
+    let mut change = UnitStateChange::new(unit, state, Some(preset_against(state))).unwrap();
+    change.disposition = decide_unit(&UnitFacts::of(&change));
+    change
+}
+
+/// The merged inventory entry of `unit`.
+fn inventory_state(fleet: &InspectionSnapshot, unit: &str) -> UnitState {
+    fleet
+        .units
+        .as_ref()
+        .expect("the fleet has a unit section")
+        .inventory
+        .iter()
+        .find(|e| e.unit.as_str() == unit)
+        .unwrap_or_else(|| panic!("no inventory entry for {unit}"))
+        .state
+}
+
+/// § 6.4: a state that wins only by preset hosts' votes is the row's
+/// state, whichever host's row the merged row is built from. A row whose
+/// unit has no file (a mask) cannot carry an enable, so the merged row
+/// comes from a row that can; with none, the fleet has no row to carry
+/// the enable on, and none carries the losing mask: the image keeps the
+/// unit's preset, which is the winning state.
+#[test]
+fn a_preset_winner_is_never_replaced_by_a_losing_state() {
+    use UnitState::{Disabled, Enabled, Masked};
+    let mask = || {
+        unit_section(
+            vec![fragment_row("app.service", UnitFragment::Absent, Masked)],
+            &[],
+        )
+    };
+    let at_preset = || unit_section(Vec::new(), &[("app.service", Enabled)]);
+    let disabled = || unit_section(vec![unit_row("app.service", None, Disabled)], &[]);
+
+    // One host masks the name with no unit file, two are at an enabled
+    // preset: enabled wins 2 to 1, and no row carries the mask.
+    for names in [["a", "b", "c"], ["c", "a", "b"]] {
+        let fleet = units_fleet(&[
+            (names[0], mask()),
+            (names[1], at_preset()),
+            (names[2], at_preset()),
+        ]);
+        let rows: Vec<&UnitStateChange> = fleet
+            .units
+            .iter()
+            .flat_map(|u| &u.state_changes)
+            .filter(|c| c.unit().name().as_str() == "app.service")
+            .collect();
+        assert!(rows.is_empty(), "{names:?}: {rows:#?}");
+        assert_eq!(inventory_state(&fleet, "app.service"), Enabled, "{names:?}");
+    }
+
+    // The first row by hostname is the mask; another host's disabled row
+    // has a unit file, so the enable is carried on it: 5/5, enabled on 3.
+    let fleet = units_fleet(&[
+        ("a", mask()),
+        ("b", disabled()),
+        ("c", at_preset()),
+        ("d", at_preset()),
+        ("e", at_preset()),
+    ]);
+    let row = state_row(&fleet, "app.service");
+    assert_eq!(row.current_state(), Enabled);
+    assert!(matches!(
+        row.unit(),
+        CarriedUnit::Ordinary(unit) if matches!(unit.fragment(), UnitFragment::Vendor { .. })
+    ));
+    let p = row.aggregate.as_ref().unwrap();
+    assert_eq!((p.count, p.total), (5, 5), "{p:?}");
+    assert_eq!(p.payload_hosts, Some(hosts(&["c", "d", "e"])));
+    assert_eq!(p.other_payload_counts, vec![1, 1]);
+}
+
+/// § 4.4: a host at its preset has no state row and is present, so it
+/// makes no decision and does not veto. The row's tallies count it.
+#[test]
+fn a_preset_host_counts_as_no_decision() {
+    use UnitState::{Disabled, Enabled};
+    let enabled = || unit_section(vec![unit_row("app.service", None, Enabled)], &[]);
+    let at_preset = || unit_section(Vec::new(), &[("app.service", Disabled)]);
+    let fleet = units_fleet(&[("a", enabled()), ("b", enabled()), ("c", at_preset())]);
+    let row = state_row(&fleet, "app.service");
+    let p = row.aggregate.as_ref().unwrap();
+    assert_eq!((p.count, p.total), (3, 3), "{p:?}");
+    assert_eq!(tallies(p), (2, 0, 1, None, Vec::new()), "{p:?}");
+    assert_eq!(row.disposition, Disposition::included());
+}
+
+/// § 4.6 step 8 reads presence from the packages and from the unit files
+/// the export carries: a local or shadowed unit whose own file is excluded
+/// is in the image only when a package in the image provides it.
+#[test]
+fn step_8_reads_the_carried_unit_file() {
+    use UnitState::Enabled;
+    let local = || UnitFragment::Local {
+        file: unit_name("app.service"),
+    };
+    let shadowed = || UnitFragment::Shadowed {
+        file: unit_name("app.service"),
+        owning_package: Some("rhc".into()),
+    };
+    let unit_file = |include: bool| ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: "/etc/systemd/system/app.service".into(),
+            content: "[Service]\nExecStart=/usr/bin/app\n[Install]\nWantedBy=multi-user.target\n"
+                .into(),
+            disposition: Disposition::included().with_edit(include),
+            ..Default::default()
+        }],
+        withheld: Vec::new(),
+    };
+    let rpm = |owner_in: bool| {
+        let mut rpm = leaf_rpm(&["rhc"], &["rhc"], &[("rhc", &[])]);
+        if !owner_in {
+            for pkg in &mut rpm.packages_added {
+                pkg.disposition = pkg.disposition.with_edit(false);
+            }
+        }
+        rpm
+    };
+    let decided = |fragment: UnitFragment, file_in: bool, owner_in: bool| {
+        let host = || {
+            (
+                rpm(owner_in),
+                unit_file(file_in),
+                unit_section(
+                    vec![fragment_row("app.service", fragment.clone(), Enabled)],
+                    &[],
+                ),
+            )
+        };
+        let fleet = rows_fleet(
+            &[("a", host()), ("b", host())],
+            |s, (rpm, config, units)| {
+                s.rpm = Some(rpm);
+                s.config = Some(config);
+                s.units = Some(units);
+            },
+        );
+        state_row(&fleet, "app.service").disposition.clone()
+    };
+    let not_in_image = |package: Option<&str>| {
+        excluded_with(DefaultReason::UnitNotInImage {
+            package: package.map(Into::into),
+        })
+    };
+    assert_eq!(
+        decided(local(), true, true),
+        Disposition::included(),
+        "local, carried"
+    );
+    assert_eq!(
+        decided(local(), false, true),
+        not_in_image(None),
+        "local, not carried"
+    );
+    assert_eq!(
+        decided(shadowed(), true, false),
+        Disposition::included(),
+        "shadow carried"
+    );
+    assert_eq!(
+        decided(shadowed(), false, true),
+        Disposition::included(),
+        "shadow excluded, the package's file is in the image"
+    );
+    assert_eq!(
+        decided(shadowed(), false, false),
+        not_in_image(Some("rhc")),
+        "shadow excluded, package out"
+    );
+}
+
+/// The merged unit inventory, which the README's service counts and
+/// refine's reference view read, breaks a tie as the state rows do:
+/// enabled, then disabled, then masked, in either hostname order.
+#[test]
+fn the_merged_inventory_breaks_ties_as_the_state_rows_do() {
+    use UnitState::{Disabled, Enabled, Masked};
+    let preset = |state| unit_section(Vec::new(), &[("app.service", state)]);
+    for (first, second, winner) in [
+        (Disabled, Enabled, Enabled),
+        (Masked, Enabled, Enabled),
+        (Masked, Disabled, Disabled),
+    ] {
+        for (a, b) in [(first, second), (second, first)] {
+            let fleet = units_fleet(&[("a", preset(a)), ("b", preset(b))]);
+            assert_eq!(
+                inventory_state(&fleet, "app.service"),
+                winner,
+                "{a:?} beside {b:?}"
+            );
+        }
+    }
 }

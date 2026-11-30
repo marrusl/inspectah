@@ -46,8 +46,14 @@ pub enum DefaultReason {
     /// A fleet row whose hosts did not all include it, for differing or no
     /// stated reasons.
     NotIncludedOnEveryHost,
-    /// A fleet unit row whose unit will not exist in the image.
-    UnitNotInImage { package: String },
+    /// A fleet unit row whose unit will not exist in the image. `package`
+    /// names the package its file would come from, and is omitted when no
+    /// package provides the unit (a local unit file the export does not
+    /// carry).
+    UnitNotInImage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        package: Option<String>,
+    },
     /// A stock tuned profile in a fleet.
     StockTunedProfile,
     /// A SELinux file-context rule that a fleet's hosts set differently.

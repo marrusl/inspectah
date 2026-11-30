@@ -11,7 +11,8 @@
 // entry's `variants` map for that field when it has one and as is
 // otherwise, an object tagged `kind` through its `variants` template, and a
 // list through `formatList`, each object item through the entry's `items`
-// template for the field.
+// template for the field. A message that omits a field named in the
+// entry's `without` map takes that sentence in place of `sentence`.
 
 import raw from "./en.json";
 
@@ -21,6 +22,7 @@ interface CatalogEntry {
   plural_on?: string;
   variants?: Record<string, Record<string, string>>;
   items?: Record<string, string>;
+  without?: Record<string, string>;
 }
 
 /** A serialized reason (tag `kind`) or advisory (tag `key`). */
@@ -136,8 +138,13 @@ export function catalogSentence(message: CatalogMessage): string {
     logUnknown(key ?? "(untagged)");
     return FALLBACK_LABEL[set];
   }
+  const omitted = Object.entries(entry.without ?? {}).find(
+    ([field]) => !Object.prototype.hasOwnProperty.call(message, field),
+  );
   let template: string;
-  if (typeof entry.sentence === "string") {
+  if (omitted !== undefined) {
+    template = omitted[1];
+  } else if (typeof entry.sentence === "string") {
     template = entry.sentence;
   } else {
     const count = entry.plural_on !== undefined ? message[entry.plural_on] : undefined;

@@ -1372,11 +1372,11 @@ fn test_merge_inventory_keeps_most_prevalent_state() {
     );
 }
 
-/// A tie between states goes to the first host in hostname order, as
-/// the other most-prevalent merges break ties, and the preset comes from
-/// the first host that has the winning state.
+/// A tie between states is broken as the state rows break it (spec
+/// § 6.4): enabled beats disabled, though a disabled host comes first.
+/// The preset comes from the first host that has the winning state.
 #[test]
-fn test_merge_inventory_tie_goes_to_first_host() {
+fn test_merge_inventory_tie_follows_the_state_rank() {
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into(), "h4".into()];
     let sections = vec![
         inventory_section(vec![inv("a.service", UnitState::Disabled, None)]),
@@ -1402,7 +1402,11 @@ fn test_merge_inventory_tie_goes_to_first_host() {
 
     assert_eq!(
         inventory_summary(&result),
-        vec![("a.service", UnitState::Disabled, None)]
+        vec![(
+            "a.service",
+            UnitState::Enabled,
+            Some(PresetDefault::Disable)
+        )]
     );
 }
 
@@ -1465,12 +1469,10 @@ fn inventory_host(
     snap
 }
 
-/// Through `merge_snapshots()`, a tie goes to the first host by hostname
-/// whatever order the snapshots are given in: `alpha` wins whether it is
-/// passed first or second. Giving `alpha` the other state flips the
-/// result, so the winner is the host, not a fixed state.
+/// Through `merge_snapshots()`, a tie goes to the enabled host whichever
+/// host it is and whatever order the snapshots are given in.
 #[test]
-fn test_merge_inventory_tie_follows_hostname_not_argument_order() {
+fn test_merge_inventory_tie_follows_state_not_host_order() {
     let pairs = [
         (
             (UnitState::Disabled, Some(PresetDefault::Enable)),
@@ -1481,6 +1483,7 @@ fn test_merge_inventory_tie_follows_hostname_not_argument_order() {
             (UnitState::Disabled, Some(PresetDefault::Enable)),
         ),
     ];
+    let enabled = (UnitState::Enabled, Some(PresetDefault::Disable));
     for ((alpha_state, alpha_preset), (bravo_state, bravo_preset)) in pairs {
         for alpha_first in [false, true] {
             let alpha = inventory_host("alpha", alpha_state, alpha_preset);
@@ -1495,8 +1498,8 @@ fn test_merge_inventory_tie_follows_hostname_not_argument_order() {
             let units = merged.units.expect("the merge keeps the units section");
             assert_eq!(
                 inventory_summary(&units),
-                vec![("a.service", alpha_state, alpha_preset)],
-                "alpha passed first: {alpha_first}"
+                vec![("a.service", enabled.0, enabled.1)],
+                "alpha {alpha_state:?}, passed first: {alpha_first}"
             );
         }
     }
