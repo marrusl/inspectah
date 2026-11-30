@@ -201,7 +201,11 @@ Eleven bumps, two different arguments, all landing on "reject":
 - 35 -> 36 gave a fleet item's `AggregatePrevalence` what each host
   decided on it: `included_on`, `edited_on` (of those, by an edit),
   `no_decision` and `reasons` (the hosts per host-fact exclusion
-  reason), with `explicit_on` reserved for packages. A schema-35
+  reason), with `explicit_on` reserved for packages. In the same
+  version, `anaconda_on` (a package's hosts that installed it with
+  anaconda, which the fleet platform lock and the lock check read) and
+  `other_payload_counts` (a one-payload item's competing payloads, for
+  `tied_winner`) were added; both are skipped when empty. A schema-35
   aggregate parses with every tally zero, which reads as a fleet that
   included nothing, and the merged rows cannot rebuild them: each keeps
   one host's disposition. **Semantic staleness.** The refusal tests
