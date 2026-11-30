@@ -554,10 +554,10 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
 /// (`audit="1` at the end of a host's line) would read to the end of the
 /// fleet's line and swallow what follows, so that occurrence is written in
 /// a canonical spelling of its parsed value, which is what § 6.6 compares.
-/// A value no spelling can close (one holding an odd number of `"`) can
-/// only stand last on a line, so the occurrence is left out before the
-/// tally, as [`operator_kargs`] leaves out an argument the kernel would
-/// split differently.
+/// Every occurrence is tallied as the host's line holds it. A value no
+/// spelling can close (one holding an odd number of `"`) can only stand
+/// last on a line, so when the winning value holds one, the argument is
+/// not carried, with `unwritable_kernel_argument`.
 fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String, String)]) {
     let Some(kernel) = snapshot.kernel_boot.as_mut() else {
         return;
@@ -571,9 +571,9 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
         .map(|(host, cmdline)| {
             let args = operator_kargs(cmdline)
                 .into_iter()
-                .filter_map(|arg| {
-                    let text = spelling(&arg)?;
-                    Some(Spelled { arg, text })
+                .map(|arg| Spelled {
+                    text: spelling(&arg),
+                    arg,
                 })
                 .collect();
             (host.as_str(), args)
@@ -597,14 +597,20 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
                 (!value.is_empty()).then(|| (host.to_string(), value))
             })
             .collect();
-        let tally = fleet_kernel_argument(name.to_string(), observed, total);
+        // The occurrences of the first host, in host order, that holds a
+        // value: the ones the fleet's line writes when that value wins.
+        let first_holder = |winner: &ValueEntry<ArgumentValue>| {
+            let first = winner.hosts.first()?;
+            let (_, args) = hosts.iter().find(|(host, _)| host == first)?;
+            Some(occurrences(args, name))
+        };
+        let tally = fleet_kernel_argument(name.to_string(), observed, total, |winner| {
+            first_holder(winner).is_some_and(|mut occ| occ.all(|a| a.text.is_some()))
+        });
         if tally.carried
-            && let Some(winner) = tally.values.first()
-            && let Some((_, args)) = hosts
-                .iter()
-                .find(|(host, _)| winner.hosts.first().is_some_and(|h| h == host))
+            && let Some(occ) = tally.values.first().and_then(first_holder)
         {
-            carried.extend(occurrences(args, name).map(|a| a.text.as_str()));
+            carried.extend(occ.filter_map(|a| a.text.as_deref()));
         }
         tallies.push(tally);
     }
@@ -612,10 +618,11 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
     kernel.argument_tallies = Some(tallies);
 }
 
-/// One host's argument and how the fleet's line writes it.
+/// One host's argument and how the fleet's line writes it: `None` when
+/// no spelling stands beside another argument ([`spelling`]).
 struct Spelled<'a> {
     arg: KernelArg<'a>,
-    text: String,
+    text: Option<String>,
 }
 
 /// The occurrences of `name` among one host's arguments, in order.

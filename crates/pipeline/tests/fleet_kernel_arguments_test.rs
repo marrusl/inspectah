@@ -243,20 +243,47 @@ fn carried_spellings_survive_reparsing() {
     }
 }
 
-/// A value holding an odd number of double quotes reads to the end of
-/// any line it stands in, so no spelling can carry it beside another
-/// argument: the fleet leaves that occurrence out before it tallies, as
-/// `operator_kargs` leaves out an argument the kernel would split
-/// differently. Here each host's `opt=` reads to the end of its line.
+/// Every occurrence a host's line holds is an observed fact and is
+/// tallied, even one no spelling can close: three hosts that each end
+/// `opt=` differently hold three values, so the argument is per-host and
+/// `opt=x` alone is never carried.
 #[test]
-fn an_unspellable_value_is_left_out() {
+fn unspellable_occurrences_are_tallied() {
+    let fleet = fleet(&[
+        ("host-a", r#"nosmt opt=x opt=a"b"#),
+        ("host-b", r#"nosmt opt=x opt=c"d"#),
+        ("host-c", r#"nosmt opt=x opt=e"f"#),
+    ]);
+    let opt = tally(&fleet, "opt");
+    assert_eq!(opt.values.len(), 3, "{:?}", opt.values);
+    assert!(
+        opt.values
+            .iter()
+            .any(|v| v.value == value(&[Some("x"), Some(r#"a"b"#)]))
+    );
+    assert!(!opt.carried);
+    assert_eq!(opt.reason, Some(DefaultReason::PerHostContent));
+    assert_eq!(kernel(&fleet).cmdline, "nosmt");
+}
+
+/// A winning value holding an odd number of double quotes reads to the
+/// end of any line it stands in, so no spelling carries it beside another
+/// argument: the argument is tallied with its value and hosts, and not
+/// carried, with `unwritable_kernel_argument`.
+#[test]
+fn an_unspellable_winner_is_not_carried() {
     let fleet = fleet(&[
         ("host-a", r#"nosmt opt=a"b"#),
         ("host-b", r#"nosmt opt=a"b"#),
         ("host-c", r#"nosmt opt=a"b"#),
     ]);
-    let names: Vec<&str> = tallies(&fleet).iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["nosmt"]);
+    let opt = tally(&fleet, "opt");
+    assert_eq!(
+        opt.values,
+        vec![entry(&[Some(r#"a"b"#)], &["host-a", "host-b", "host-c"])]
+    );
+    assert!(!opt.carried);
+    assert_eq!(opt.reason, Some(DefaultReason::UnwritableKernelArgument));
     assert_eq!(kernel(&fleet).cmdline, "nosmt");
     assert_eq!(
         reparsed(&kernel(&fleet).cmdline),

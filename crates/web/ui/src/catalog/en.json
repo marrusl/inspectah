@@ -130,6 +130,10 @@
     "label": "Cron job excluded",
     "sentence": "This timer was generated from the cron job {cron_job}, which is excluded."
   },
+  "unwritable_kernel_argument": {
+    "label": "Cannot be written",
+    "sentence": "A value of this argument holds an unclosed double quote, so written beside other arguments it would take them into its value."
+  },
   "incompatible_service": {
     "label": "Incompatible service",
     "sentence": "This service does not work on an image-based host."

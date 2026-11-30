@@ -129,9 +129,12 @@ because the parser and the boot loader filter live in pipeline:
   argument after it. `spelling` keeps the raw text only when `kernel_args`
   reads it back, followed by another word, as the same name and value;
   otherwise it writes `name=value` or `name="value"`. A value holding an
-  odd number of `"` has no such spelling, so that occurrence is left out
-  before the tally, like the arguments `operator_kargs` drops. Test a
-  carried line by reparsing it, never by comparing text alone.
+  odd number of `"` has no such spelling. Never drop such an occurrence
+  before the tally: it is an observed fact, and dropping it changes the
+  host's value (`opt=x opt=a"b` would vote as `opt=x`). The tally keeps
+  it; only when the winning value holds one is the argument not carried,
+  with `unwritable_kernel_argument`. Test a carried line by reparsing it,
+  never by comparing text alone.
 
 `kernel_boot.argument_tallies` stores each argument's facts only (`name`,
 `carried`, `reason`, `values` with their hosts, winner first). Its

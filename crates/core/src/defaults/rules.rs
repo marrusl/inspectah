@@ -94,6 +94,7 @@ pub fn table_rank(reason: &DefaultReason) -> u8 {
         DefaultReason::EntryKindsDiffer => 17,
         DefaultReason::RepoOwnership { .. } => 18,
         DefaultReason::CronJobExcluded { .. } => 19,
+        DefaultReason::UnwritableKernelArgument => 20,
     }
 }
 
@@ -594,10 +595,15 @@ pub type ArgumentValue = Vec<Option<String>>;
 /// [`value_hash`]. The argument is carried unless § 4.6 step 5 excludes
 /// it: `not_on_every_host`, or `per_host_content` when every host has it,
 /// the fleet has at least three, and its winning value is held by one.
+/// Every observed value is tallied and ranked as given. Only then, an
+/// argument step 5 would carry whose winner `writable` refuses (the
+/// winning host's spelling cannot stand beside other arguments) is not
+/// carried, with `unwritable_kernel_argument`.
 pub fn fleet_kernel_argument(
     name: String,
     observed: Vec<(String, ArgumentValue)>,
     total: u32,
+    writable: impl FnOnce(&ValueEntry<ArgumentValue>) -> bool,
 ) -> ArgumentTally {
     let mut values: Vec<ValueEntry<ArgumentValue>> = Vec::new();
     for (host, value) in observed {
@@ -622,6 +628,12 @@ pub fn fleet_kernel_argument(
         entry_kinds_differ: false,
         per_host_rule: true,
         winner_hosts: count(values.first().map_or(0, |v| v.hosts.len())),
+    })
+    .or_else(|| {
+        values
+            .first()
+            .filter(|winner| !writable(winner))
+            .map(|_| DefaultReason::UnwritableKernelArgument)
     });
     ArgumentTally {
         name,

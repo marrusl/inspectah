@@ -302,6 +302,12 @@
     },
     {
       "message": {
+        "kind": "unwritable_kernel_argument"
+      },
+      "sentence": "A value of this argument holds an unclosed double quote, so written beside other arguments it would take them into its value."
+    },
+    {
+      "message": {
         "kind": "incompatible_service"
       },
       "sentence": "This service does not work on an image-based host."
