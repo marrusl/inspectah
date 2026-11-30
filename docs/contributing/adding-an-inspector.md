@@ -65,8 +65,8 @@ is `Decided { include, reason, edited }`, `Locked { reason }` or
 `Informational { advisory }`. The scan's default rules write it through
 the constructors in `crates/core/src/types/finding.rs`:
 `Disposition::included()`, `Disposition::excluded()` and
-`Disposition::decided(include, reason)`, where `reason` is the
-`DefaultReason` that set the default. An operator's change in refine goes
+`Disposition::decided(include, Some(reason))`, where `reason` is the
+`DefaultReason` that set the default (`None` sets no reason). An operator's change in refine goes
 through `with_edit`, which keeps the reason and sets `edited`. There is no
 separate `locked` flag: a locked row is `Disposition::Locked` with its
 `LockReason`, and it offers no decision.

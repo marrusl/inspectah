@@ -348,7 +348,8 @@ it. Review the Configuration Files section in refine and exclude any you
 do not want in the image.
 
 An export with no decisions equals the scan tarball it came from, apart
-from the three files only the scan writes and a repo-less RPM you uploaded.
+from the three files only the scan writes, `compose/`, which only the
+export writes, and a repo-less RPM you uploaded.
 
 ### Excluded from refine export
 

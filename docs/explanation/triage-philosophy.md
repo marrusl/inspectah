@@ -116,7 +116,8 @@ when included, with a reason when a rule set the default; **Locked** findings
 are on the host but never ship, because including them would break the image,
 and offer no toggle; and **Informational** findings are displayed for
 awareness, with an advisory when there is something to tell you, and never
-reach the Containerfile. The two properties are independent: a bucket says where a
+reach the Containerfile, apart from the unbacked `/var` directories the
+export provisions. The two properties are independent: a bucket says where a
 finding came from, a disposition says what happens next. For the full rules,
 see the
 [Triage Classification Reference](../reference/triage-classification.md).
