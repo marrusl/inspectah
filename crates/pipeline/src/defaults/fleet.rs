@@ -530,7 +530,8 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
 ///   excludes only a row host agreement included untouched (§ 4.6 step 7).
 /// - The package rules of § 6.3 ([`fleet_package_rules`]): an owner of an
 ///   enabled unit is carried, or held with `unit_owner_held`, and an auto
-///   package nothing included pulls in is `not_needed`.
+///   package host agreement included that nothing included pulls in is
+///   `not_needed`.
 /// - `stock_tuned_profile` when the winning tuned profile is a stock one.
 ///
 /// The package facts are read once, before any package is written, and

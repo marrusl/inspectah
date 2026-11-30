@@ -479,29 +479,29 @@ pub fn host_agreement(contributions: &[HostContribution]) -> Disposition {
 /// - the owner of a unit enabled on the source hosts is carried (included
 ///   with no reason) when the image can install it, whatever pulls it in;
 /// - one the image cannot install as it stands is `unit_owner_held`;
-/// - an auto package nothing included pulls in is `not_needed`.
+/// - an auto package nothing included pulls in is `not_needed`, on a row
+///   host agreement included only: step 7 may exclude an included row,
+///   and a row excluded with `installed_with` keeps that reason and its
+///   parents, even when no included package pulls it in (§ 6.3).
 ///
-/// Anything else keeps what host agreement gave it, `installed_with` and
-/// its parents included.
+/// Anything else keeps what host agreement gave it.
 pub fn fleet_package_rules(f: &PackageFacts, decided: &Disposition) -> Option<Disposition> {
-    let judged = match decided {
+    let included = match decided {
         Disposition::Decided { include: true, .. } => true,
         Disposition::Decided {
             include: false,
             reason: Some(DefaultReason::InstalledWith { .. }),
             ..
-        } => true,
+        } => false,
         Disposition::Decided { .. }
         | Disposition::Locked { .. }
-        | Disposition::Informational { .. } => false,
+        | Disposition::Informational { .. } => return None,
     };
-    if !judged {
-        return None;
-    }
     let candidate = match f.unit_owner {
         UnitOwnerFact::Carried => return Some(Disposition::included()),
         UnitOwnerFact::Held(_) => unit_owner_held(f),
-        UnitOwnerFact::NotOwner => not_needed(f),
+        UnitOwnerFact::NotOwner if included => not_needed(f),
+        UnitOwnerFact::NotOwner => None,
     };
     match candidate {
         Some(Candidate::Reason(reason)) => Some(Disposition::decided(false, Some(reason))),

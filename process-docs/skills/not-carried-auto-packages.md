@@ -337,9 +337,12 @@ scan does.
 
 ## The fallback
 
-`classify_auto_carriage` returns `None`, and so nothing is `not_needed` and
-no list is emitted, when the list below holds. The unit owners are still
-carried in every case but the first and the last. The collector's graph
+`classify_auto_carriage` returns `None`, and so nothing is `not_needed`,
+when the list below holds. The unit owners are still carried, or held, in
+every case but the first and the last, and `not_carried_packages` still
+lists the excluded ones from `unit_owner_holds`, which reads no tree: a
+held owner is excluded whatever the tree holds, so its notice, block and
+table must not depend on the class. The collector's graph
 fallback, for a host where dnf could not name the user-installed
 packages, reads the edges that held on the host and classifies as beta.6
 did: a package nothing reaches is a leaf, and every member of a
@@ -356,7 +359,8 @@ installs (`the_graph_fallback_still_carries_a_unit_owner`). The cases:
 - `leaf_dep_tree` is not a JSON object;
 - `leaf_dep_tree` is `{}` while `auto_packages` is not empty, since
   reading that as "no leaf needs anything" would put every auto package in
-  the class.
+  the class. A fleet whose hosts share no explicit package has this tree
+  (`held_owner_is_noticed_in_a_fleet_with_no_common_leaves`).
 
 An aggregate is classed like a host. Refine clears an aggregate's
 `leaf_packages` when it opens one, until its fleet default passes go, so
@@ -394,7 +398,15 @@ The fleet pass decides the defaults (`decide_fleet`, § 4.6):
   host agreement included or excluded with `installed_with` and that no
   host edited: an owner of a unit enabled on any host
   (`units.enabled_on_any_host`) is carried, or `unit_owner_held` with its
-  hold; an auto package nothing included pulls in is `not_needed`. The
+  hold; an auto package nothing included pulls in is `not_needed`, but
+  only on a row host agreement included. A row excluded `installed_with`
+  keeps that reason and its parents even when nothing the fleet installs
+  pulls it in, as when its parent is explicit on only some hosts and so
+  is no fleet leaf (`installed_with_survives_a_parent_explicit_on_some_hosts`).
+  The fleet's owner discovery does not apply the anaconda exemption of a
+  host (`ExistingHandling::keeps_owner`): host agreement decides an
+  anaconda-sourced package the installer rules kept, so the owner
+  exception must reach it (`kept_anaconda_unit_owner_carried`). The
   facts are read on the snapshot with every decided package included, as
   the scan reads them, so an operator's edit to a parent in a host's
   tarball does not change its dependency's row (no intent cascade).

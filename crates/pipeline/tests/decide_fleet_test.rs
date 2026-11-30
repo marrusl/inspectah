@@ -2627,7 +2627,8 @@ fn rpm_and_units_fleet(named: &[(&str, (RpmSection, UnitSection))]) -> Inspectio
 
 /// A package that owns a unit enabled on the source hosts is carried by
 /// default although it is explicit on no host (spec § 6.3, § 4.6 step 7);
-/// without the unit it is an auto package nothing pulls in.
+/// without the unit it keeps the `installed_with` host agreement gave it,
+/// with no parent: `not_needed` excludes only an included row.
 #[test]
 fn unit_owner_carried() {
     let host = || with_enabled_rhcd(leaf_rpm(&["httpd", "rhc"], &["httpd"], &[("httpd", &[])]));
@@ -2639,10 +2640,7 @@ fn unit_owner_carried() {
 
     let no_unit = || leaf_rpm(&["httpd", "rhc"], &["httpd"], &[("httpd", &[])]);
     let fleet = rpm_fleet(&[("a", no_unit()), ("b", no_unit())]);
-    assert_eq!(
-        package_row(&fleet, "rhc").disposition,
-        excluded_with(DefaultReason::NotNeeded)
-    );
+    assert_eq!(package_row(&fleet, "rhc").disposition, installed_with(&[]));
 }
 
 /// A unit owner the image cannot install as it stands, here one whose
@@ -2791,5 +2789,171 @@ fn per_host_repo_file_keeps_its_packages_routes() {
             .lines()
             .any(|l| l.starts_with('#') && l.contains("tmux")),
         "no FIXME, TODO or manual step names tmux:\n{containerfile}"
+    );
+
+    // One host enabled a section the others' `redhat.repo` lacks, so only
+    // an Alternative variant defines it. The file is still the base
+    // image's to provide, so its packages keep their install route.
+    const EXTRA: &str = "rhel-9-for-x86_64-supplementary-rpms";
+    let mut extra = host("shared");
+    extra.repo_files[0].content.push_str(&format!(
+        "[{EXTRA}]\nname=Supplementary\nenabled=1\n\
+         baseurl=https://cdn.redhat.com/content/dist/rhel9/9/x86_64/supplementary/os\n"
+    ));
+    extra.packages_added.push(PackageEntry {
+        source_repo: EXTRA.into(),
+        repo_attribution: RepoAttribution::Exact {
+            id: RepoId::new(EXTRA),
+        },
+        ..package("virtio-win", Disposition::included())
+    });
+    let fleet = rpm_fleet(&[("a", host("shared")), ("b", host("shared")), ("c", extra)]);
+    let rpm = fleet.rpm.as_ref().unwrap();
+    assert!(
+        rpm.selected_repo_files()
+            .all(|f| !f.content.contains(EXTRA)),
+        "precondition: only the Alternative defines {EXTRA}"
+    );
+    let repos = InstallRepos::of(&fleet, &Default::default());
+    let virtio = package_row(&fleet, "virtio-win");
+    assert!(
+        matches!(route_for(rpm, &repos, virtio), PackageRoute::ByName),
+        "virtio-win keeps its route: {:?}",
+        route_for(rpm, &repos, virtio)
+    );
+    assert_eq!(
+        virtio.disposition,
+        excluded_with(DefaultReason::NotOnEveryHost),
+        "on one host of three, and not repo-less"
+    );
+}
+
+/// Step 7's `not_needed` excludes only a row host agreement included: a
+/// row host agreement excluded with `installed_with` keeps it and its
+/// parents (spec § 4.6 step 7, § 6.3). Here `apr`'s parent `mod_ssl` is
+/// explicit on host a only, so it is no fleet leaf and nothing the fleet
+/// installs pulls `apr` in, yet `apr` was installed with `mod_ssl`.
+#[test]
+fn installed_with_survives_a_parent_explicit_on_some_hosts() {
+    let fleet = rpm_fleet(&[
+        (
+            "a",
+            leaf_rpm(
+                &["httpd", "mod_ssl", "apr"],
+                &["httpd", "mod_ssl"],
+                &[("httpd", &[]), ("mod_ssl", &["apr"])],
+            ),
+        ),
+        (
+            "b",
+            leaf_rpm(&["httpd", "mod_ssl", "apr"], &["httpd"], &[("httpd", &[])]),
+        ),
+    ]);
+    assert_eq!(
+        package_row(&fleet, "apr").disposition,
+        installed_with(&["mod_ssl"])
+    );
+    assert_eq!(
+        package_row(&fleet, "mod_ssl").disposition,
+        installed_with(&[]),
+        "explicit on some hosts and pulled in by nothing: still installed_with"
+    );
+}
+
+/// A fleet with no common leaves (each host installed a different package
+/// explicitly) cannot support the auto class, but a unit owner the image
+/// cannot install is still held, and the not-carried list, notice and
+/// Containerfile block still name it (spec § 6.3, § 10).
+#[test]
+fn held_owner_is_noticed_in_a_fleet_with_no_common_leaves() {
+    use inspectah_core::defaults::reasons::OwnerHold;
+    use inspectah_pipeline::render::not_carried::{not_carried_notice, not_carried_packages};
+    let host = |leaf: &str| {
+        let mut rpm = leaf_rpm(
+            &["httpd", "git", "rhc", "vendor-lib"],
+            &[leaf],
+            &[(leaf, &[])],
+        );
+        for pkg in &mut rpm.packages_added {
+            if pkg.name == "vendor-lib" {
+                pkg.source_repo = String::new();
+            }
+        }
+        rpm.dep_closures = Some(
+            [
+                ("httpd.x86_64".to_string(), Vec::new()),
+                ("git.x86_64".to_string(), Vec::new()),
+                ("rhc.x86_64".to_string(), vec!["vendor-lib.x86_64".into()]),
+                ("vendor-lib.x86_64".to_string(), Vec::new()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        with_enabled_rhcd(rpm)
+    };
+    let fleet = rpm_and_units_fleet(&[("a", host("httpd")), ("b", host("git"))]);
+    let rpm = fleet.rpm.as_ref().unwrap();
+    assert_eq!(
+        rpm.leaf_packages.as_deref(),
+        Some(&[][..]),
+        "no common leaves"
+    );
+    assert_eq!(
+        package_row(&fleet, "rhc").disposition,
+        excluded_with(DefaultReason::UnitOwnerHeld {
+            hold: OwnerHold::NoRepo
+        })
+    );
+
+    let uploads = Default::default();
+    let list = not_carried_packages(&fleet, &uploads);
+    assert_eq!(
+        list.iter()
+            .map(|p| (p.display_name(), p.hold))
+            .collect::<Vec<_>>(),
+        vec![("rhc".to_string(), Some(OwnerHold::NoRepo))]
+    );
+    let notice = not_carried_notice(&fleet, &uploads).expect("a notice names the held owner");
+    assert!(format!("{notice:?}").contains("rhc"), "{notice:?}");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    inspectah_pipeline::render::render_all(
+        &fleet,
+        &inspectah_core::traits::renderer::RenderContext { target: None },
+        dir.path(),
+    )
+    .expect("the fleet renders");
+    let containerfile =
+        std::fs::read_to_string(dir.path().join("Containerfile")).expect("a Containerfile");
+    assert!(
+        containerfile.contains("# Not carried: ") && containerfile.contains("#   rhc ("),
+        "the not-carried block names rhc:\n{containerfile}"
+    );
+}
+
+/// The fleet's owner exception reaches an anaconda-installed package the
+/// installer rules kept: not explicit on any host, it contributes
+/// `installed_with` (spec § 4.4), and as the owner of an enabled unit it
+/// is carried by default (spec § 6.3).
+#[test]
+fn kept_anaconda_unit_owner_carried() {
+    use inspectah_pipeline::render::not_carried::default_carried_unit_owners;
+    let host = || {
+        let mut rpm = leaf_rpm(&["httpd", "rhc"], &["httpd"], &[("httpd", &[])]);
+        for pkg in &mut rpm.packages_added {
+            if pkg.name == "rhc" {
+                pkg.source_repo = "anaconda".into();
+            }
+        }
+        with_enabled_rhcd(rpm)
+    };
+    let fleet = rpm_and_units_fleet(&[("a", host()), ("b", host())]);
+    assert_eq!(
+        package_row(&fleet, "rhc").disposition,
+        Disposition::included()
+    );
+    assert!(
+        default_carried_unit_owners(&fleet, &Default::default()).contains("rhc.x86_64"),
+        "the install line names it"
     );
 }

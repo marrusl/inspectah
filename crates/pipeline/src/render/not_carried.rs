@@ -13,19 +13,24 @@
 //!
 //! Some packages keep their existing handling and are never in the class:
 //! a locked package, one with `source_repo == "anaconda"` (the anaconda
-//! rules decide those), one whose name is in
+//! rules decide those on a host; in a fleet such a package that owns an
+//! enabled unit is a unit owner like any other, [`unit_owner_holds`]),
+//! one whose name is in
 //! `baseline_package_names`, one with an upload the export proved, and one
 //! that routes as [`PackageRoute::Repoless`]. The `uploaded` flag alone is
 //! not an upload: a package with it set and no proved upload is classified
 //! by its route, as one without it is.
 //!
-//! **Fallback.** [`classify_auto_carriage`] returns `None`, and so
-//! nothing is excluded and no list is emitted, when the snapshot cannot
-//! support the judgement: `leaf_packages` or `auto_packages` is `None`
-//! (the collector's unavailable or degraded state), `leaf_dep_tree` is
-//! not a JSON object, the tree is an empty object while `auto_packages`
-//! is not empty (reading that as "no leaf needs anything" would put every
-//! auto package in the class).
+//! **Fallback.** [`classify_auto_carriage`] returns `None`, and so no
+//! package is excluded as unneeded, when the snapshot cannot support the
+//! judgement: `leaf_packages` or `auto_packages` is `None` (the
+//! collector's unavailable or degraded state), `leaf_dep_tree` is not a
+//! JSON object, the tree is an empty object while `auto_packages` is not
+//! empty (reading that as "no leaf needs anything" would put every auto
+//! package in the class). A fleet whose hosts share no explicit package
+//! has that empty tree. The unit owners do not depend on the tree
+//! ([`unit_owner_holds`]), so a held owner is still excluded under the
+//! fallback, and [`not_carried_packages`] still lists the owners.
 //!
 //! **Unit owners are carried by default.** An auto package that owns a
 //! unit enabled on the source host is in [`default_carried_unit_owners`],
@@ -187,10 +192,12 @@ pub fn classify_auto_carriage(
                 AutoCarriage::NotAuto
             } else if pulled_in.contains(&id) {
                 AutoCarriage::PulledIn
+            } else if let Some(hold) = unit_owners.get(&id) {
+                // Never a package `existing` keeps, except a fleet's
+                // anaconda-sourced owner (`unit_owner_holds`).
+                hold.map_or(AutoCarriage::UnitOwner, AutoCarriage::HeldOwner)
             } else if existing.keeps(pkg) {
                 AutoCarriage::NotAuto
-            } else if let Some(hold) = unit_owners.get(&id) {
-                hold.map_or(AutoCarriage::UnitOwner, AutoCarriage::HeldOwner)
             } else {
                 AutoCarriage::Unneeded
             };
@@ -225,8 +232,16 @@ impl<'a> ExistingHandling<'a> {
     /// Locked, anaconda-sourced, named in the baseline, with a proved
     /// upload, or routed repo-less.
     fn keeps(&self, pkg: &PackageEntry) -> bool {
+        pkg.source_repo == ANACONDA_SOURCE_REPO || self.keeps_owner(pkg)
+    }
+
+    /// [`Self::keeps`] without the anaconda exemption, for a fleet's unit
+    /// owners. On a host the anaconda rules decide an
+    /// anaconda-sourced package. A fleet decides one the installer rules
+    /// kept by host agreement (§ 4.4), so the owner exception (§ 6.3)
+    /// must reach it as it reaches any package.
+    fn keeps_owner(&self, pkg: &PackageEntry) -> bool {
         pkg.disposition.is_locked()
-            || pkg.source_repo == ANACONDA_SOURCE_REPO
             || self.baseline.contains(pkg.name.as_str())
             || matches!(
                 route_for(self.rpm, self.repos, pkg),
@@ -306,8 +321,8 @@ pub(crate) const VENDOR_UNIT_DIR: &str = "/usr/lib/systemd/system";
 /// this list.
 ///
 /// Packages owning an enabled unit come first, then the rest; each part
-/// is sorted by name, then arch. Empty under the [`classify_auto_carriage`]
-/// fallback.
+/// is sorted by name, then arch. Under the [`classify_auto_carriage`]
+/// fallback, only the excluded unit owners ([`unit_owner_holds`]).
 ///
 /// Which enabled units are a package's is `enabled_units_by_owner`'s
 /// answer. Ownership is recorded by name, not `name.arch`, so every arch
@@ -318,9 +333,18 @@ pub fn not_carried_packages(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> Vec<NotCarriedPackage> {
-    let Some(classes) = classify_auto_carriage(snap, uploads) else {
-        return Vec::new();
-    };
+    // Under the class's fallback only the unit owners are known, and a
+    // held one is excluded whatever the tree holds, so they are still
+    // listed.
+    let classes = classify_auto_carriage(snap, uploads).unwrap_or_else(|| {
+        unit_owner_holds(snap, uploads)
+            .into_iter()
+            .map(|(id, hold)| {
+                let class = hold.map_or(AutoCarriage::UnitOwner, AutoCarriage::HeldOwner);
+                (id, class)
+            })
+            .collect()
+    });
     let Some(rpm) = snap.rpm.as_ref() else {
         return Vec::new();
     };
@@ -447,8 +471,10 @@ pub fn named_unit_owners(
 /// `name.arch` id, with the [`owner_hold`] that keeps it from being
 /// carried by default, if any: an auto package, not a leaf, outside the
 /// existing handling, that owns an enabled unit: on any host, for an
-/// aggregate. Empty when the snapshot has no leaf list
-/// ([`default_carried_unit_owners`]).
+/// aggregate. In an aggregate the anaconda exemption does not apply
+/// ([`ExistingHandling::keeps_owner`]). Empty when the snapshot has no
+/// leaf list ([`default_carried_unit_owners`]). The leaf tree is not
+/// read, so the answer stands under the class's fallback.
 pub(crate) fn unit_owner_holds(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
@@ -465,6 +491,14 @@ pub(crate) fn unit_owner_holds(
     let repos = InstallRepos::of(snap, uploads);
     let existing = ExistingHandling::of(rpm, &repos);
     let owners = enabled_units_by_owner(snap);
+    let fleet = snap.aggregate_meta.is_some();
+    let kept = |pkg: &PackageEntry| {
+        if fleet {
+            existing.keeps_owner(pkg)
+        } else {
+            existing.keeps(pkg)
+        }
+    };
     let added: HashMap<String, &PackageEntry> = rpm
         .packages_added
         .iter()
@@ -472,7 +506,7 @@ pub(crate) fn unit_owner_holds(
         .collect();
     rpm.packages_added
         .iter()
-        .filter(|pkg| owners.contains_key(pkg.name.as_str()) && !existing.keeps(pkg))
+        .filter(|pkg| owners.contains_key(pkg.name.as_str()) && !kept(pkg))
         .map(|pkg| (format!("{}.{}", pkg.name, pkg.arch), pkg))
         .filter(|(id, _)| auto.contains(id.as_str()) && !leaves.contains(id.as_str()))
         .map(|(id, pkg)| {

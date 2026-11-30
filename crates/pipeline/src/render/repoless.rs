@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use inspectah_core::rpm_filename::StagedName;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::group_render::RenderContext;
 use inspectah_core::types::repo::{
     BuildDnf, RepoAttribution, RepoId, RepoSectionDef, SectionId, effective_definition,
     effective_sections, parse_repo_sections, section_spelling,
 };
-use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 
 use super::configtree::{StagedWrites, is_staged, staged_writes};
@@ -317,7 +318,18 @@ impl InstallRepos {
                     .map(|f| (f.path.as_str(), f.content.as_str())),
             )
         });
-        let spellings = host.keys().map(|id| id.as_str().to_owned()).collect();
+        // A fleet's other variants of a path: a section only one of them
+        // defines is still one its host's dnf installed from, attributed
+        // and judged as any other. The selected variant decides what the
+        // export ships, never where a package came from.
+        let alternatives = snap.rpm.as_ref().map_or_else(SectionDefs::new, |rpm| {
+            section_defs(alternative_repo_files(rpm).map(|f| (f.path.as_str(), f.content.as_str())))
+        });
+        let spellings = host
+            .keys()
+            .chain(alternatives.keys())
+            .map(|id| id.as_str().to_owned())
+            .collect();
         let mut repos = Self {
             custom,
             files,
@@ -344,7 +356,7 @@ impl InstallRepos {
             );
             let lost = candidates
                 .into_iter()
-                .filter(|section| route_lost(rpm, &repos, &host, &staged, section))
+                .filter(|section| route_lost(rpm, &repos, &host, &alternatives, &staged, section))
                 .collect();
             repos.lost = lost;
         }
@@ -451,6 +463,14 @@ impl InstallRepos {
 /// ([`effective_sections`]).
 type SectionDefs<'a> = BTreeMap<SectionId, (&'a str, RepoSectionDef)>;
 
+/// A fleet's repo file variants that do not stand for their path
+/// (`VariantSelection::Alternative`); none on a single host.
+fn alternative_repo_files(rpm: &RpmSection) -> impl Iterator<Item = &RepoFile> {
+    rpm.repo_files
+        .iter()
+        .filter(|f| f.variant_selection == VariantSelection::Alternative)
+}
+
 /// [`effective_sections`] over `files` (`(path, content)`), each parsed
 /// once.
 fn section_defs<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> SectionDefs<'a> {
@@ -472,7 +492,9 @@ fn section_defs<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Sect
 /// Lost exactly when every one of these holds:
 ///
 /// 1. **The host installed by name from it.** The definition the host's
-///    dnf used, among every `.repo` file the snapshot holds (`host`), is
+///    dnf used, among every `.repo` file the snapshot holds (`host`, the
+///    selected variant of each path, and else `alternatives`, a fleet's
+///    other variants, for a section only another host's copy defines), is
 ///    enabled and has a source. A section no stored file defines counts
 ///    too: the collector attributed a package to it from the files as
 ///    captured, before redaction, and nothing the export copies can
@@ -498,19 +520,27 @@ fn route_lost(
     rpm: &RpmSection,
     repos: &InstallRepos,
     host: &SectionDefs<'_>,
+    alternatives: &SectionDefs<'_>,
     staged: &SectionDefs<'_>,
     section: &SectionId,
 ) -> bool {
-    let Some(&(path, ref host)) = host.get(section) else {
-        return true;
+    // The definition's own variants: the evidence about the file that
+    // defines it, read from the copies that do.
+    let (&(path, ref host), alternative) = match (host.get(section), alternatives.get(section)) {
+        (Some(def), _) => (def, false),
+        (None, Some(def)) => (def, true),
+        (None, None) => return true,
+    };
+    let variants = || {
+        rpm.repo_files.iter().filter(move |f| {
+            f.path == path && (f.variant_selection == VariantSelection::Alternative) == alternative
+        })
     };
     // A definition redaction changed is not the host's, and nothing is
     // read from its scrubbed text: the collector attributed a package to
     // the section from the files as captured, as for one no file defines.
-    let unknown = rpm
-        .selected_repo_files()
-        .any(|f| f.path == path && f.redaction_changed.contains(section));
-    if !(unknown || (host.enabled && host.has_source)) || base_supplies(rpm, path) {
+    let unknown = variants().any(|f| f.redaction_changed.contains(section));
+    if !(unknown || (host.enabled && host.has_source)) || variants().any(base_supplies) {
         return false;
     }
     !staged
@@ -518,8 +548,8 @@ fn route_lost(
         .is_some_and(|(_, export)| serves(rpm, repos, export))
 }
 
-/// Whether the base image has its own copy of the repo file at `path`,
-/// defining what the host's copy defines, so a section the host's dnf read
+/// Whether the base image has its own copy of the repo file `file` is a
+/// stored copy of, defining what the host's copy defines, so a section the host's dnf read
 /// from it is the base image's to provide whatever the export does with
 /// the host's copy:
 ///
@@ -541,10 +571,8 @@ fn route_lost(
 /// file counts.
 ///
 /// [`RepoFile::verified_base_owner`]: inspectah_core::types::rpm::RepoFile::verified_base_owner
-fn base_supplies(rpm: &RpmSection, path: &str) -> bool {
-    rpm.selected_repo_files()
-        .find(|f| f.path == path)
-        .is_some_and(|file| file.is_default_repo || file.verified_base_owner.is_some())
+fn base_supplies(file: &RepoFile) -> bool {
+    file.is_default_repo || file.verified_base_owner.is_some()
 }
 
 /// The commented `COPY`/`RUN` pair a pre-excluded cached RPM offers.
@@ -2119,7 +2147,13 @@ mod tests {
             .repo_files
             .iter()
             .any(|f| f.path == path && f.redaction_changed.contains(section));
-        if !(unknown || (host.enabled && host.has_source)) || base_supplies(rpm, path) {
+        if !(unknown || (host.enabled && host.has_source))
+            || rpm
+                .repo_files
+                .iter()
+                .filter(|f| f.path == path)
+                .any(base_supplies)
+        {
             return false;
         }
         let export = (repos.custom > 0)

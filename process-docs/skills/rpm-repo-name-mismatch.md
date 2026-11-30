@@ -279,7 +279,12 @@ of the two questions that ask it. Never resolve an id by walking
   a replaced `fedora.repo` passed for the base image's. A fleet keeps the
   mark only where every host has it. And (3) the build's definition of that
   exact spelling does not serve, a key counting only when dnf checks
-  signatures for it. A package the collector attributed (`Exact` or
+  signatures for it. In a fleet the definition is read from the selected
+  variant of each path, and else from an `Alternative` one, with (1) and
+  (2) judged on the copies that define it: a section only one host's
+  `redhat.repo` defines is still the base image's to provide. Variant
+  selection decides what the export ships, never where a package came from
+  (`per_host_repo_file_keeps_its_packages_routes`). A package the collector attributed (`Exact` or
   `Resolved`) is routed by that captured section, whatever the stored
   files define now: a surviving `[SITE]` never stands in for a `[site]`
   redaction removed or changed, and the lost definition counts as lost.
