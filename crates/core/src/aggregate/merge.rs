@@ -1471,18 +1471,19 @@ pub fn merge_rpm_sections(
         result
     };
 
-    // Dedup rpm_va by path
+    // Dedup rpm_va by the whole row. One path can carry more than one
+    // observation: a replaced owner's all-dots row and the replacing
+    // package's flagged row, or different flags on different hosts. A
+    // path-only key kept whichever came first and dropped the rest.
     let rpm_va = {
-        let mut seen = HashSet::new();
-        let mut result = Vec::new();
-        for s in sections.iter().flatten() {
-            for entry in &s.rpm_va {
-                if seen.insert(entry.path.clone()) {
-                    result.push(entry.clone());
-                }
-            }
-        }
-        result.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut result: Vec<_> = sections
+            .iter()
+            .flatten()
+            .flat_map(|s| s.rpm_va.iter().cloned())
+            .collect();
+        result
+            .sort_by(|a, b| (&a.path, &a.flags, &a.package).cmp(&(&b.path, &b.flags, &b.package)));
+        result.dedup();
         result
     };
 
@@ -3174,6 +3175,68 @@ mod tests {
         assert_eq!(prevalence.count, 3, "every host has the package");
         assert_eq!(prevalence.total, 3);
         assert_eq!(prevalence.hosts, hostnames);
+    }
+
+    /// A replaced owner's all-dots row and the replacing package's flagged
+    /// row share one path. Both observations survive the merge whatever
+    /// order the rows or the hosts come in, and identical rows collapse.
+    #[test]
+    fn rpm_va_keeps_every_distinct_observation_at_a_path() {
+        use crate::types::rpm::RpmVaEntry;
+        let row = |flags: &str| RpmVaEntry {
+            path: "/etc/x".into(),
+            flags: flags.into(),
+            package: None,
+        };
+        let replaced = row(".........");
+        let modified = row("S.5....T.");
+        let section = |rows: &[&RpmVaEntry]| RpmSection {
+            rpm_va: rows.iter().map(|r| (*r).clone()).collect(),
+            ..Default::default()
+        };
+        let merged = |sections: Vec<RpmSection>| {
+            let hostnames: Vec<String> = (0..sections.len()).map(|i| format!("h{i}")).collect();
+            let total = sections.len();
+            merge_rpm_sections(
+                sections.into_iter().map(Some).collect(),
+                total,
+                &hostnames,
+                None,
+                &ClassPaths::default(),
+            )
+            .expect("merge should succeed")
+            .0
+            .rpm_va
+        };
+        let expected = vec![replaced.clone(), modified.clone()];
+        let cases: Vec<(&str, Vec<RpmSection>)> = vec![
+            (
+                "one host, replaced first",
+                vec![section(&[&replaced, &modified])],
+            ),
+            (
+                "one host, modified first",
+                vec![section(&[&modified, &replaced])],
+            ),
+            (
+                "two hosts, each row once",
+                vec![section(&[&replaced]), section(&[&modified])],
+            ),
+            (
+                "two hosts, reversed",
+                vec![section(&[&modified]), section(&[&replaced])],
+            ),
+            (
+                "two hosts, both rows on each",
+                vec![
+                    section(&[&replaced, &modified]),
+                    section(&[&modified, &replaced]),
+                ],
+            ),
+        ];
+        for (name, sections) in cases {
+            assert_eq!(merged(sections), expected, "{name}");
+        }
     }
 
     #[test]

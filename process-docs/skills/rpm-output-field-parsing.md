@@ -479,7 +479,10 @@ A `(replaced)` entry stays in `rpm_va` at its plain path, beside the
 replacing package's entry for the same path. The config section drops it,
 since its flags carry no content change, and the readers that ask whether
 a path is unchanged (`verified_base_owner`, the audit loader check) read
-it as changed. Its fixtures under `testdata/fixtures/rpm-va/` are the
+it as changed. Every reader asks whether any entry names a path, so two
+entries at one path are expected. The fleet merge (`merge_rpm_sections`
+in `crates/core/src/aggregate/merge.rs`) dedupes only identical rows and
+keeps both. Its fixtures under `testdata/fixtures/rpm-va/` are the
 byte-exact captures above.
 
 Before that fix the parser stripped only a `c ` prefix and trimmed the
