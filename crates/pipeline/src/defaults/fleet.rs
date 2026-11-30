@@ -9,6 +9,7 @@ use inspectah_core::defaults::rules::{apply_runtime_updater_default, fleet_inclu
 use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::kernelboot::is_stock_tuned_profile;
 use inspectah_core::types::selinux::FcontextRule;
 
@@ -179,16 +180,31 @@ fn snapshot_of(rows: MergedRows) -> InspectionSnapshot {
 
 /// Every merged row of the generic merge is included, then excluded when
 /// it is not on every host (`count < total`).
+///
+/// A repo file keeps the default it had while the merge kept one
+/// representative per path: the path is on every host when every host has
+/// some version of it (`aggregate_count`), and then its selected variant
+/// is included and every alternative excluded.
 struct NarrowNonUniversal;
 
 impl RowVisitorMut for NarrowNonUniversal {
-    fn rows<T: AggregateMergeable>(&mut self, _kind: RowKind, rows: &mut [T]) {
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &mut [T]) {
         for row in rows {
-            let Some(universal) = row.aggregate_mut().as_ref().map(|p| p.count >= p.total) else {
+            let Some(universal) = row.aggregate_mut().as_ref().map(|p| {
+                let present = match kind {
+                    RowKind::RepoFile => p.aggregate_count.unwrap_or(p.count),
+                    _ => p.count,
+                };
+                present >= p.total
+            }) else {
                 continue;
             };
+            let alternative = kind == RowKind::RepoFile
+                && row
+                    .variant_selection_mut()
+                    .is_some_and(|vs| *vs == VariantSelection::Alternative);
             if let Some(disposition) = row.disposition_mut() {
-                *disposition = fleet_include(disposition, universal);
+                *disposition = fleet_include(disposition, universal && !alternative);
             }
         }
     }
@@ -228,7 +244,9 @@ fn include_leaf_intersection(snapshot: &mut InspectionSnapshot) {
 
 /// A default target that not every host sets is excluded: a host that sets
 /// another target, or none, disagrees. One every host sets keeps its
-/// disposition.
+/// disposition. A host agrees when its target has the selected one's name,
+/// whatever its unit file: the merge keeps each complete target as its own
+/// value (`values`), and this rule reads names, as it did before.
 fn exclude_non_universal_default_target(snapshot: &mut InspectionSnapshot) {
     let Some(target) = snapshot
         .units
@@ -237,7 +255,18 @@ fn exclude_non_universal_default_target(snapshot: &mut InspectionSnapshot) {
     else {
         return;
     };
-    if target.aggregate.as_ref().is_some_and(|p| p.count < p.total) {
+    let Some(total) = target.aggregate.as_ref().map(|p| p.total) else {
+        return;
+    };
+    let agreeing: usize = match &target.values {
+        Some(values) => values
+            .iter()
+            .filter(|v| v.value.name() == target.target.name())
+            .map(|v| v.hosts.len())
+            .sum(),
+        None => target.aggregate.as_ref().map_or(0, |p| p.count as usize),
+    };
+    if (agreeing as i32) < total {
         target.disposition = fleet_include(&target.disposition, false);
     }
 }

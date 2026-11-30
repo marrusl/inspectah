@@ -978,9 +978,10 @@ fn own_merger_tallies_from_serialized_hosts() {
         .collect();
 
     let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    // A fleet has one default-target item, whichever target a host sets.
     let target_key = ItemKey {
         kind: RowKind::DefaultTarget,
-        key: "graphical.target".into(),
+        key: String::new(),
     };
     assert_eq!(
         facts
@@ -1005,10 +1006,9 @@ fn own_merger_tallies_from_serialized_hosts() {
         panic!("expected a Label, got {rule:?}");
     };
     let prevalence = aggregate.clone().unwrap();
-    // The rule merger compares whole rules, disposition included, so the
-    // three hosts are three contents and `count` is the first host's; the
-    // tallies count every host that has the key.
-    assert_eq!((prevalence.count, prevalence.aggregate_count), (1, Some(3)));
+    // The rule merger compares the value a rule sets, never its
+    // disposition, so the three hosts hold one value.
+    assert_eq!((prevalence.count, prevalence.aggregate_count), (3, None));
     assert_eq!(tallies(&prevalence), (2, 1, 1, None, Vec::new()));
 }
 

@@ -1484,3 +1484,137 @@ fn excluding_the_path_excludes_every_variant() {
         assert!(rows.iter().all(|r| !r.2), "{kind:?}: {rows:?}");
     }
 }
+
+// ===========================================================================
+// Repo files: a variant kind with a picker and a diff (spec § 6.8, § 9.2)
+// ===========================================================================
+
+const REPO_PATH: &str = "/etc/yum.repos.d/app.repo";
+
+/// A fleet whose repo file at [`REPO_PATH`] holds `a` on two hosts,
+/// selected and included, and `b` on one, an excluded alternative. A
+/// config row at the same path holds `a` too, as a `.repo` file's
+/// configuration row does.
+fn repo_variant_snapshot(a: &str, b: &str) -> InspectionSnapshot {
+    use inspectah_core::types::rpm::{RepoFile, RpmSection};
+    let mut snap = make_variant_snapshot(REPO_PATH, a, 2, "other config", 1);
+    let row = |content: &str, include: bool, selection, hosts: &[&str]| RepoFile {
+        path: REPO_PATH.into(),
+        content: content.into(),
+        disposition: Disposition::from_bool(include),
+        variant_selection: selection,
+        aggregate: Some(AggregatePrevalence {
+            count: hosts.len() as i32,
+            total: 3,
+            hosts: hosts.iter().map(|h| h.to_string()).collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    snap.rpm = Some(RpmSection {
+        repo_files: vec![
+            row(a, true, VariantSelection::Selected, &["host-0", "host-1"]),
+            row(b, false, VariantSelection::Alternative, &["host-2"]),
+        ],
+        ..Default::default()
+    });
+    snap
+}
+
+/// (content, selection, included) of each repo file at [`REPO_PATH`].
+fn repo_rows(snap: &InspectionSnapshot) -> Vec<(String, VariantSelection, bool)> {
+    snap.rpm
+        .as_ref()
+        .unwrap()
+        .repo_files
+        .iter()
+        .filter(|f| f.path == REPO_PATH)
+        .map(|f| {
+            (
+                f.content.clone(),
+                f.variant_selection,
+                f.disposition.is_included(),
+            )
+        })
+        .collect()
+}
+
+/// Selecting the other repo-file variant moves the selection and the
+/// path's include to it, and leaves the config row at the same path as it
+/// was.
+#[test]
+fn select_variant_on_a_repo_file_moves_selection_and_include() {
+    let (a, b) = ("[app]\nbaseurl=https://a/\n", "[app]\nbaseurl=https://b/\n");
+    let mut session = RefineSession::new(repo_variant_snapshot(a, b));
+    let config_before = variants_for_path(&session.snapshot_projected(), REPO_PATH);
+
+    session
+        .apply(RefinementOp::SelectVariant {
+            item_id: ItemId::RepoFile {
+                path: REPO_PATH.into(),
+            },
+            target: ContentHash::from_content(b.as_bytes()),
+            acknowledged: false,
+        })
+        .expect("a repo-file variant can be selected");
+
+    let proj = session.snapshot_projected();
+    assert_eq!(
+        repo_rows(&proj),
+        vec![
+            (a.to_string(), VariantSelection::Alternative, false),
+            (b.to_string(), VariantSelection::Selected, true),
+        ]
+    );
+    assert_eq!(variants_for_path(&proj, REPO_PATH), config_before);
+}
+
+/// A hash no repo-file variant has is an unknown target; a repo file
+/// offers no edit and no discard, and its include is its repo's switch.
+#[test]
+fn repo_file_ops_other_than_select_are_refused() {
+    use inspectah_refine::types::RefineError;
+    let (a, b) = ("[app]\nbaseurl=https://a/\n", "[app]\nbaseurl=https://b/\n");
+    let mut session = RefineSession::new(repo_variant_snapshot(a, b));
+    let item_id = ItemId::RepoFile {
+        path: REPO_PATH.into(),
+    };
+    let unknown = session.apply(RefinementOp::SelectVariant {
+        item_id: item_id.clone(),
+        target: ContentHash::from_content(b"no host has this"),
+        acknowledged: false,
+    });
+    assert!(
+        matches!(unknown, Err(RefineError::UnknownTarget(_))),
+        "{unknown:?}"
+    );
+    let edit = session.apply(RefinementOp::EditVariant {
+        item_id: item_id.clone(),
+        content: "[app]\n".into(),
+        based_on: None,
+        acknowledged: false,
+    });
+    assert!(matches!(edit, Err(RefineError::BadRequest(_))), "{edit:?}");
+    let discard = session.apply(RefinementOp::DiscardVariant {
+        item_id: item_id.clone(),
+        variant: ContentHash::from_content(b.as_bytes()),
+        acknowledged: false,
+    });
+    assert!(
+        matches!(discard, Err(RefineError::BadRequest(_))),
+        "{discard:?}"
+    );
+    let include = session.apply(RefinementOp::SetInclude {
+        item_id,
+        include: true,
+        acknowledged: false,
+    });
+    assert!(
+        matches!(include, Err(RefineError::BadRequest(_))),
+        "{include:?}"
+    );
+    assert_eq!(
+        repo_rows(&session.snapshot_projected())[0].1,
+        VariantSelection::Selected
+    );
+}

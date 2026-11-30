@@ -45,6 +45,11 @@ pub struct VariantProjectionState {
     /// row and a `SetInclude` name. Applied after replay to one variant
     /// only (`materialize_language_env_variants`).
     pub language_env_include: HashMap<(String, String), bool>,
+    /// selected_repo_file[path] = content hash of the selected repo-file
+    /// variant. Kept apart from `selected`: a `.repo` file is also a config
+    /// row at the same path, and a repo-file selection must not reselect
+    /// the config variants there.
+    pub selected_repo_file: HashMap<String, ContentHash>,
 }
 
 /// Whether `item` is the language environment a `LanguageEnv` or
@@ -74,8 +79,8 @@ fn is_language_env_variant(item: &NonRpmItem, identity: &str) -> bool {
 /// Extract the path from an ItemId for variant-capable item kinds.
 ///
 /// Returns the path for Config, DropIn, Quadlet, Compose, LanguageEnv,
-/// and UnmanagedFile items. Other item kinds do not participate in
-/// variant operations.
+/// UnmanagedFile and RepoFile items. Other item kinds do not participate
+/// in variant operations.
 pub fn item_path(item_id: &ItemId) -> Option<&str> {
     match item_id {
         ItemId::Config { path } => Some(path.as_str()),
@@ -84,6 +89,7 @@ pub fn item_path(item_id: &ItemId) -> Option<&str> {
         ItemId::Compose { path } => Some(path.as_str()),
         ItemId::LanguageEnv { path, .. } => Some(path.as_str()),
         ItemId::UnmanagedFile { path } => Some(path.as_str()),
+        ItemId::RepoFile { path } => Some(path.as_str()),
         _ => None,
     }
 }
@@ -100,6 +106,10 @@ pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target
         state
             .language_env_include
             .insert((ecosystem.clone(), path.clone()), true);
+    } else if let ItemId::RepoFile { path } = item_id {
+        state
+            .selected_repo_file
+            .insert(path.clone(), target.clone());
     } else if let Some(path) = item_path(item_id) {
         state.selected.insert(path.to_string(), target.clone());
     }
@@ -277,6 +287,10 @@ pub fn validate_select(
             .as_ref()
             .map(|ufs| ufs.items.iter().any(|e| e.path == path))
             .unwrap_or(false),
+        ItemId::RepoFile { .. } => snap
+            .rpm
+            .as_ref()
+            .is_some_and(|rpm| rpm.repo_files.iter().any(|e| e.path == path)),
         _ => false,
     };
     if !path_exists {
@@ -361,6 +375,11 @@ pub fn validate_select(
                 })
                 .unwrap_or(false)
         }
+        ItemId::RepoFile { .. } => snap.rpm.as_ref().is_some_and(|rpm| {
+            rpm.repo_files.iter().any(|e| {
+                e.path == path && ContentHash::from_content(e.content.as_bytes()) == *target
+            })
+        }),
         _ => false,
     };
 
@@ -401,6 +420,12 @@ pub fn validate_discard(
     if matches!(item_id, ItemId::Compose { .. }) {
         return Err(RefineError::BadRequest(
             "DiscardVariant not supported for Compose items (structured carrier)".into(),
+        ));
+    }
+    // A repo file offers a choice and a diff, never an edit to discard.
+    if matches!(item_id, ItemId::RepoFile { .. }) {
+        return Err(RefineError::BadRequest(
+            "DiscardVariant not supported for repo files".into(),
         ));
     }
 
@@ -486,6 +511,7 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
     if affected_paths.is_empty()
         && state.selected_language_env.is_empty()
         && state.language_env_include.is_empty()
+        && state.selected_repo_file.is_empty()
     {
         return;
     }
@@ -507,6 +533,39 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
 
     // --- UnmanagedFile section (select-only) ---
     materialize_unmanaged_file_variants(snap, state, &affected_paths);
+
+    // --- Repo files (select-only) ---
+    materialize_repo_file_variants(snap, state);
+}
+
+/// Materialize repo-file selections: at each selected path with more than
+/// one variant, the variant whose content hashes to the selection is
+/// `Selected` and every other `Alternative`.
+fn materialize_repo_file_variants(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
+    let Some(rpm) = snap.rpm.as_mut() else {
+        return;
+    };
+    for (path, selected_hash) in &state.selected_repo_file {
+        let variants: Vec<usize> = rpm
+            .repo_files
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.path == *path)
+            .map(|(i, _)| i)
+            .collect();
+        if variants.len() < 2 {
+            continue;
+        }
+        for idx in variants {
+            let entry = &mut rpm.repo_files[idx];
+            entry.variant_selection =
+                if ContentHash::from_content(entry.content.as_bytes()) == *selected_hash {
+                    VariantSelection::Selected
+                } else {
+                    VariantSelection::Alternative
+                };
+        }
+    }
 }
 
 /// Materialize variant state for the config section.
@@ -993,7 +1052,8 @@ fn materialize_unmanaged_file_variants(
 /// (which the stager would withhold as a conflict).
 ///
 /// Covers every kind with a `variant_selection` field: config files,
-/// drop-ins, quadlets, compose files and unmanaged files. Language
+/// drop-ins, quadlets, compose files, unmanaged files and repo files.
+/// Language
 /// environments carry no such field; `materialize_language_env_variants`
 /// gives their include to one variant. A path with a single
 /// entry, or with no `Selected` entry (a single-host snapshot), is left
@@ -1032,6 +1092,14 @@ pub fn carry_path_include(snap: &mut InspectionSnapshot) {
     if let Some(unmanaged) = snap.unmanaged_files.as_mut() {
         carry_include(
             &mut unmanaged.items,
+            |e| &e.path,
+            |e| e.variant_selection,
+            |e| &mut e.disposition,
+        );
+    }
+    if let Some(rpm) = snap.rpm.as_mut() {
+        carry_include(
+            &mut rpm.repo_files,
             |e| &e.path,
             |e| e.variant_selection,
             |e| &mut e.disposition,

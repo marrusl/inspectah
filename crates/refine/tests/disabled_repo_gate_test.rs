@@ -80,6 +80,7 @@ fn snapshot(source_repo: &str, repo_file: Option<(&str, bool)>) -> InspectionSna
                     verified_base_owner: None,
                     redaction_changed: Default::default(),
                     rejected: None,
+                    variant_selection: Default::default(),
                 }]
             })
             .unwrap_or_default(),

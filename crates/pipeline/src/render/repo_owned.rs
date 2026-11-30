@@ -140,7 +140,8 @@ pub fn shared_file_lines(
 /// One comment line for each shipped entry of `kind` in a fleet aggregate
 /// whose hosts did not all have the copied version (§ 6.5): the version
 /// most hosts have is copied, and the line names the hosts whose file the
-/// image will not match.
+/// image will not match. A key's copied version is its `payload_hosts`; a
+/// repo file's is its variant's `hosts`, of the path's `aggregate_hosts`.
 pub fn version_lines(
     snap: &InspectionSnapshot,
     staged: &StagedWrites<'_>,
@@ -157,12 +158,12 @@ pub fn version_lines(
         .filter(|e| e.disposition.is_included() && ships(staged, e))
         .filter_map(|e| {
             let prevalence = e.aggregate.as_ref()?;
-            let copied = prevalence.payload_hosts.as_ref()?;
-            let different: Vec<&String> = prevalence
-                .hosts
-                .iter()
-                .filter(|h| !copied.contains(h))
-                .collect();
+            let (copied, every) = match (&prevalence.payload_hosts, &prevalence.aggregate_hosts) {
+                (Some(copied), _) => (copied, &prevalence.hosts),
+                (None, Some(every)) => (&prevalence.hosts, every),
+                (None, None) => return None,
+            };
+            let different: Vec<&String> = every.iter().filter(|h| !copied.contains(h)).collect();
             if different.is_empty() {
                 return None;
             }
@@ -171,7 +172,7 @@ pub fn version_lines(
                  different version is on {}",
                 e.path,
                 copied.len(),
-                prevalence.hosts.len(),
+                every.len(),
                 shortened(&different)
             );
             Some(format!("# {}", sanitize_for_comment(&text)))

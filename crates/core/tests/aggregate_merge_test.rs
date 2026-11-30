@@ -215,8 +215,16 @@ fn test_repo_file_identity_is_path() {
 }
 
 #[test]
-fn test_repo_file_has_no_variant_key() {
-    assert!(RepoFile::default().content_variant_key().is_none());
+fn test_repo_file_has_a_content_variant_key() {
+    // Repo files are a variant kind (spec § 6.8): keyed by their content.
+    let file = RepoFile {
+        content: "[app]\n".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        file.content_variant_key().as_deref(),
+        Some(inspectah_core::types::hash::ContentHash::from_content(b"[app]\n").as_str())
+    );
 }
 
 #[test]
@@ -2236,28 +2244,31 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
     )
     .unwrap();
 
-    // One key, one surviving row (round 3 ruling, spec § 3.1: "hosts that
-    // disagree on the context for one key keep the first in hostname
-    // order"). Round 2 had this produce 2 rows; that would let both
-    // render and, under § 3.1 rule 1's replay, the second silently
-    // overwrites the first in the built image -- the exact failure the
-    // shared-key merge exists to prevent, recreated through row count
-    // instead of key count.
+    // One key, one surviving row (round 3 ruling, spec § 3.1). Round 2 had
+    // this produce 2 rows; that would let both render and, under § 3.1
+    // rule 1's replay, the second silently overwrites the first in the
+    // built image -- the exact failure the shared-key merge exists to
+    // prevent, recreated through row count instead of key count. The two
+    // values tie, so the survivor is the value with the lower hash (spec
+    // § 6.8): the Unlabel.
     assert_eq!(result.fcontext_rules.len(), 1);
+    let unlabel = inspectah_core::types::selinux::FcontextValue::Unlabel;
+    let label = fcontext_label("/opt/x").value().expect("a value");
+    assert!(
+        inspectah_core::types::hash::value_hash(&unlabel)
+            < inspectah_core::types::hash::value_hash(&label)
+    );
 
     match &result.fcontext_rules[0] {
-        FcontextRule::Label {
+        FcontextRule::Unlabel {
             spec, aggregate, ..
         } => {
-            assert_eq!(
-                spec, "/opt/x",
-                "h1's Label survives, first in hostname order"
-            );
+            assert_eq!(spec, "/opt/x");
             let agg = aggregate.as_ref().expect("aggregate must be populated");
-            // count/hosts describe only the hosts sharing the surviving
-            // row's exact content: h1 alone.
+            // count/hosts describe only the hosts holding the surviving
+            // value: h2 alone.
             assert_eq!(agg.count, 1);
-            assert_eq!(agg.hosts, vec!["h1".to_string()]);
+            assert_eq!(agg.hosts, vec!["h2".to_string()]);
             // aggregate_count/aggregate_hosts carry the disagreement: both
             // hosts carry the key, across its two variants (Label,
             // Unlabel) -- this is the record a future audit report needs
@@ -2268,7 +2279,7 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
                 Some(vec!["h1".to_string(), "h2".to_string()])
             );
         }
-        other => panic!("expected h1's Label to survive, got {other:?}"),
+        other => panic!("expected h2's Unlabel to survive, got {other:?}"),
     }
 }
 
@@ -2762,10 +2773,10 @@ fn test_merge_items_representative_is_most_prevalent_payload() {
 }
 
 #[test]
-fn test_merge_items_representative_tie_break_first_seen() {
+fn test_merge_items_representative_tie_break_by_payload_hash() {
     // httpd.x86_64 on 4 hosts: 2 have version "1.0", 2 have version "2.0".
-    // Tie-break: first-seen by sorted hostname order wins. host-a (index 0)
-    // has "1.0", so "1.0" should win the tie.
+    // Tie-break: the lower payload hash wins (spec § 6.8), whichever host
+    // sorts first.
     let items: Vec<(usize, PackageEntry)> = vec![
         (
             0,
@@ -2817,8 +2828,20 @@ fn test_merge_items_representative_tie_break_first_seen() {
         &inspectah_core::aggregate::merge::ClassPaths::default(),
     );
     assert_eq!(merged.len(), 1);
-    // Tie: 2x "1.0" vs 2x "2.0". First-seen (host-a, index 0) has "1.0".
-    assert_eq!(merged[0].version, "1.0");
+    let payload = |version: &str| {
+        inspectah_core::types::hash::value_hash(&PackageEntry {
+            name: "httpd".into(),
+            arch: "x86_64".into(),
+            version: version.into(),
+            ..Default::default()
+        })
+    };
+    let expected = if payload("1.0") < payload("2.0") {
+        "1.0"
+    } else {
+        "2.0"
+    };
+    assert_eq!(merged[0].version, expected);
     let agg = merged[0].aggregate.as_ref().unwrap();
     assert_eq!(agg.count, 4);
     assert_eq!(agg.total, 4);
@@ -4370,7 +4393,8 @@ fn target_section(name: Option<&str>) -> Option<UnitSection> {
 
 /// § 12: `default_target` takes the most prevalent target. Three hosts,
 /// two agreeing: their target, prevalence two of three. Every host
-/// agreeing: two of two. A tie goes to the first host in hostname order. A
+/// agreeing: two of two. A tie goes to the lower hash of the complete
+/// target (spec § 6.8), whichever host sorts first. A
 /// host with no default target disagrees too. No host with one: none. The
 /// fleet pass decides its include from the prevalence.
 #[test]
@@ -4410,13 +4434,26 @@ fn the_default_target_merges_to_the_most_prevalent_one() {
         ])),
         Some(("graphical.target".to_owned(), (2, 2, host_names(2))))
     );
-    assert_eq!(
-        summary(merged(&[
-            Some("multi-user.target"),
-            Some("graphical.target")
-        ])),
-        Some(("multi-user.target".to_owned(), (1, 2, hosts(&["h1"]))))
-    );
+    for names in [
+        [Some("multi-user.target"), Some("graphical.target")],
+        [Some("graphical.target"), Some("multi-user.target")],
+    ] {
+        let winner =
+            if inspectah_core::types::hash::value_hash(&default_target("graphical.target").target)
+                < inspectah_core::types::hash::value_hash(
+                    &default_target("multi-user.target").target,
+                )
+            {
+                "graphical.target"
+            } else {
+                "multi-user.target"
+            };
+        let host = if names[0] == Some(winner) { "h1" } else { "h2" };
+        assert_eq!(
+            summary(merged(&names)),
+            Some((winner.to_owned(), (1, 2, hosts(&[host]))))
+        );
+    }
     assert_eq!(
         summary(merged(&[Some("graphical.target"), None])),
         Some(("graphical.target".to_owned(), (1, 2, hosts(&["h1"]))))

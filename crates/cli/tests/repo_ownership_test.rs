@@ -2125,11 +2125,18 @@ fn t7_the_most_common_version_ships_with_a_line_naming_the_others() {
     .unwrap();
     let merged = inspectah_pipeline::defaults::decide_fleet(merged);
     assert_fleet_invariants(&merged);
+    // Repo files are a variant kind: the version on h1 and h2 is the
+    // selected variant, of the path's three hosts.
     let row = &rpm(&merged).repo_files[0];
-    let prevalence = row.aggregate.as_ref().unwrap();
     assert_eq!(
-        prevalence.payload_hosts.as_deref(),
-        Some(&["h1".to_string(), "h2".to_string()][..])
+        row.variant_selection,
+        inspectah_core::types::aggregate::VariantSelection::Selected
+    );
+    let prevalence = row.aggregate.as_ref().unwrap();
+    assert_eq!(prevalence.hosts, ["h1", "h2"]);
+    assert_eq!(
+        prevalence.aggregate_hosts.as_deref(),
+        Some(&["h1".to_string(), "h2".to_string(), "h3".to_string()][..])
     );
     let tree = render_export(&merged);
     let file = containerfile(tree.path());
@@ -2374,9 +2381,10 @@ fn t7_a_key_no_copied_version_names_is_left_out_and_named() {
     );
 }
 
-/// Two hosts' `vendor.repo` name different keys: the representative names
-/// the first host's, which only that host has, so the aggregate narrows it
-/// out while the repo file ships. A package from that repo is not
+/// Two hosts' `vendor.repo` name different keys: the selected version
+/// (the lower content hash, the two tie) names its host's key, which only
+/// that host has, so the aggregate narrows it out while the repo file
+/// ships. A package from that repo is not
 /// installed by name, on the aggregate tarball and the refine export,
 /// until re-including the repo brings the key back.
 #[test]
@@ -2407,9 +2415,18 @@ fn t7_a_package_whose_key_an_aggregate_narrowed_out_renders_the_fixme() {
     let repo_file = rpm(&merged)
         .repo_files
         .iter()
-        .find(|f| f.path == VENDOR_REPO)
+        .find(|f| {
+            f.path == VENDOR_REPO
+                && f.variant_selection
+                    == inspectah_core::types::aggregate::VariantSelection::Selected
+        })
         .unwrap();
     assert!(repo_file.disposition.is_included());
+    let k1 = if repo_file.content.contains(k1) {
+        k1
+    } else {
+        k2
+    };
     assert!(repo_file.content.contains(k1));
     let key = rpm(&merged).gpg_keys.iter().find(|k| k.path == k1).unwrap();
     assert!(!key.disposition.is_included(), "narrowed out");

@@ -6,7 +6,8 @@
 //! of [`DefaultReason`](crate::defaults::reasons::DefaultReason),
 //! [`LockReason`](crate::defaults::reasons::LockReason),
 //! [`ReportAdvisoryType`](crate::types::advisory::ReportAdvisoryType) and
-//! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory), one entry
+//! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory) and
+//! [`InputWarning`](crate::aggregate::validate::InputWarning), one entry
 //! each, and the one triage reason with a key,
 //! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
 //!

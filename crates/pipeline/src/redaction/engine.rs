@@ -297,7 +297,13 @@ pub enum Sensitivity {
 }
 
 /// Counter registry for deterministic redaction tokens.
-/// Same secret value always maps to the same `REDACTED_TYPE_N` token.
+///
+/// Within one stored text, the same secret value always maps to the same
+/// `REDACTED_TYPE_N` token. Each stored text numbers its placeholders
+/// afresh ([`Self::begin_text`], spec § 6.2, decision 39), so a token
+/// depends only on its own text: one file redacted on two hosts reads the
+/// same whatever secrets the hosts' other files hold. `issued` stays
+/// snapshot-wide for the hint check.
 #[derive(Debug, Default)]
 struct CounterRegistry {
     /// Maps (finding_kind_label, secret_value) -> counter
@@ -311,6 +317,14 @@ struct CounterRegistry {
 }
 
 impl CounterRegistry {
+    /// Start a new stored text: its placeholders number from 1. The tokens
+    /// issued so far stay in `issued`.
+    fn begin_text(&mut self) -> &mut Self {
+        self.seen.clear();
+        self.type_counters.clear();
+        self
+    }
+
     /// Get or assign a deterministic token for a secret value.
     fn token_for(&mut self, kind_label: &str, secret_value: &str) -> String {
         let key = (kind_label.to_string(), secret_value.to_string());
@@ -1103,6 +1117,7 @@ fn is_kernel_cmdline(path: Option<&str>) -> bool {
 /// stays. No part of a secret argument's value survives, whatever the
 /// quoting.
 fn redact_kernel_cmdline(cmdline: &str, registry: &mut CounterRegistry) -> String {
+    let registry = registry.begin_text();
     let matches = kernel_cmdline_matches(cmdline);
     let args = kernel_args(cmdline);
     let overlaps = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
@@ -1714,6 +1729,7 @@ pub fn scan_content(content: &str, path: &str) -> Vec<RedactionFinding> {
 /// and `credentials=<value>` containing inline passwords similarly.
 /// Other options are preserved verbatim.
 fn redact_mount_options(options: &str, registry: &mut CounterRegistry) -> String {
+    let registry = registry.begin_text();
     options
         .split(',')
         .map(|opt| {
@@ -1884,6 +1900,8 @@ fn pattern_edits(
     registry: &mut CounterRegistry,
     user_names: &[Range<usize>],
 ) -> Vec<PayloadEdit> {
+    // Each call is one stored text, numbered afresh.
+    let registry = registry.begin_text();
     let mut all_matches: Vec<(usize, EligibleMatch)> = Vec::new();
     for (idx, pat) in PATTERNS.iter().enumerate() {
         for em in collect_eligible_matches(pat, content, Some(source_path)) {
@@ -3186,6 +3204,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
                     }
                     dedup_overlapping_matches(&mut all_matches);
                     all_matches.sort_by_key(|item| std::cmp::Reverse(item.1.start));
+                    let registry = registry.begin_text();
                     for (pat_idx, em) in all_matches {
                         let kind_label =
                             format!("{:?}", PATTERNS[pat_idx].finding_kind).to_lowercase();
@@ -3270,6 +3289,8 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
             .filter(|(_, findings)| !findings.is_empty())
             .collect();
 
+        // The shadow entries are one file, numbered as one text.
+        registry.begin_text();
         for (i, findings) in scan_results {
             if !skip_shadow_redaction {
                 let mut content = users.shadow_entries[i].clone();

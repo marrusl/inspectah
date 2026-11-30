@@ -699,6 +699,19 @@
         "kind": "bulk_include_not_accepted"
       },
       "sentence": "Refine has no Include all. Include rows one by one, or turn on their repo or group."
+    },
+    {
+      "message": {
+        "kind": "redaction_state_differs",
+        "raw_hosts": [
+          "db-1",
+          "db-2"
+        ],
+        "redacted_hosts": [
+          "web-1"
+        ]
+      },
+      "sentence": "Scanned with redaction off: db-1 and db-2. Scanned with it on: web-1. A file can differ between these hosts only because one copy has its secrets replaced."
     }
   ],
   "lists": [

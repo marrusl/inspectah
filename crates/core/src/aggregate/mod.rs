@@ -18,7 +18,9 @@ use self::merge::{
     merge_scheduled_sections, merge_selinux_sections, merge_service_sections,
     merge_storage_sections, merge_unmanaged_file_sections, merge_usersgroups_sections,
 };
-use self::validate::{AggregateValidationError, AggregateWarning, HostIdentity, host_labels};
+use self::validate::{
+    AggregateValidationError, AggregateWarning, HostIdentity, InputWarning, host_labels,
+};
 
 /// Classify an aggregate prevalence into a zone based on its distribution across hosts.
 ///
@@ -277,10 +279,42 @@ pub fn merge_snapshots(
     let contributions = facts::record_contributions(&sorted_snapshots, &hostnames, &class);
     facts::write_tallies(&mut merged, &contributions);
 
+    let mut warnings = validation.warnings;
+    warnings.extend(
+        redaction_state_differs(&sorted_snapshots, &hostnames).map(AggregateWarning::Inputs),
+    );
+
     Ok((
         MergedFacts::new(merged, &sorted_snapshots, &hostnames, contributions),
-        validation.warnings,
+        warnings,
     ))
+}
+
+/// The warning that some inputs were scanned with redaction off and some
+/// with it on (spec § 6.2), naming the hosts in each state in host order.
+/// A host whose state is unknown or unrecorded is in neither list.
+fn redaction_state_differs(
+    hosts: &[InspectionSnapshot],
+    hostnames: &[String],
+) -> Option<InputWarning> {
+    let (mut raw_hosts, mut redacted_hosts) = (Vec::new(), Vec::new());
+    for (host, name) in hosts.iter().zip(hostnames) {
+        match &host.redaction_state {
+            Some(RedactionState::Raw) => raw_hosts.push(name.clone()),
+            Some(
+                RedactionState::FullyRedacted { .. }
+                | RedactionState::PartiallyRedacted { .. }
+                | RedactionState::SensitiveRetained { .. },
+            ) => redacted_hosts.push(name.clone()),
+            Some(RedactionState::Unknown) | None => {}
+        }
+    }
+    (!raw_hosts.is_empty() && !redacted_hosts.is_empty()).then_some(
+        InputWarning::RedactionStateDiffers {
+            raw_hosts,
+            redacted_hosts,
+        },
+    )
 }
 
 type SectionChecker = (&'static str, fn(&InspectionSnapshot) -> bool);

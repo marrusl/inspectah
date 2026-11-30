@@ -2477,6 +2477,14 @@ impl RefineSession {
                     // control: a distro or host-disabled repo that owns a
                     // carriable file or key has a carriage-only switch.
                     ItemId::Repo { .. } => {}
+                    // A repo file's include is its repo's switch (`Repo`);
+                    // its own id names it for the variant picker and diff.
+                    ItemId::RepoFile { path } => {
+                        return Err(RefineError::BadRequest(format!(
+                            "SetInclude not supported for repo file {path}: \
+                             turn its repo on or off instead"
+                        )));
+                    }
                     ItemId::Unit { unit } => {
                         let found = self
                             .original

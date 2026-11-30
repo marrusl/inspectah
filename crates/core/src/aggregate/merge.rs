@@ -1,9 +1,9 @@
-use crate::defaults::rules::fleet_include;
 use crate::types::Disposition;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::types::aggregate::{AggregatePrevalence, RepoSourceEntry, VariantSelection};
+use crate::types::aggregate::{AggregatePrevalence, RepoSourceEntry, ValueEntry, VariantSelection};
+use crate::types::hash::{ContentHash, value_hash};
 
 /// Trait for types that participate in aggregate prevalence tracking.
 ///
@@ -58,6 +58,38 @@ pub trait AggregateMergeable: Clone {
     fn usable_payload(&self) -> bool {
         true
     }
+
+    /// The row's acknowledgement flag, for a type that has one. Like the
+    /// disposition, it is a decision, not part of the payload, so
+    /// [`payload_of`] clears it.
+    fn acknowledged_mut(&mut self) -> Option<&mut bool> {
+        None
+    }
+
+    /// For a row with no [`Self::content_variant_key`], the value spec
+    /// § 6.2's "What is compared" reads, serialized: rows with the same one
+    /// are one entry. `None` compares the whole payload ([`payload_of`]).
+    fn observation_key(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether an entry with no content key can be the winner of a path
+    /// where no entry has content (an unmanaged link, which ships when it
+    /// wins). A row with no payload at all (a placeholder, an unread copy)
+    /// cannot: it is never `Selected`.
+    fn observation_can_win(&self) -> bool {
+        false
+    }
+
+    /// Whether a tie between two payloads goes to the first host's in
+    /// host order, as the units spec's § 12 has it, rather than to the
+    /// lower payload hash (spec § 6.8). Only a unit's state change and a
+    /// mount finding keep that rule: spec § 6.4 gives a unit's state a tie
+    /// rule of its own (enabled, then disabled, then masked), which replaces
+    /// it there.
+    fn tie_to_first_host(&self) -> bool {
+        false
+    }
 }
 
 /// Normalized paths that are a machine-state class row on at least one
@@ -108,6 +140,10 @@ fn class_key(path: &str) -> String {
 use crate::types::rpm::{EnabledModuleStream, PackageEntry, RepoFile, VersionLockEntry};
 
 impl AggregateMergeable for PackageEntry {
+    fn acknowledged_mut(&mut self) -> Option<&mut bool> {
+        Some(&mut self.acknowledged)
+    }
+
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -154,6 +190,54 @@ impl AggregateMergeable for RepoFile {
 
     fn usable_payload(&self) -> bool {
         self.rejected.is_none()
+    }
+
+    fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
+        Some(&mut self.variant_selection)
+    }
+
+    /// SHA-256 of the stored content: repo files are a variant kind (spec
+    /// § 6.8). GPG keys share the type but not the picker: their merge
+    /// wraps each in [`GpgKeyRow`], which has no key.
+    fn content_variant_key(&self) -> Option<Cow<'_, str>> {
+        Some(Cow::Owned(
+            ContentHash::from_content(self.content.as_bytes())
+                .as_str()
+                .to_owned(),
+        ))
+    }
+}
+
+/// A GPG key as the merge groups it: one row per path, the most prevalent
+/// payload kept, as before repo files became a variant kind. Only the
+/// merge sees the wrapper.
+#[derive(Clone, serde::Serialize)]
+#[serde(transparent)]
+struct GpgKeyRow(RepoFile);
+
+impl AggregateMergeable for GpgKeyRow {
+    fn destination(&self) -> Option<&str> {
+        self.0.destination()
+    }
+
+    fn identity_key(&self) -> Cow<'_, str> {
+        self.0.identity_key()
+    }
+
+    fn aggregate_mut(&mut self) -> &mut Option<AggregatePrevalence> {
+        self.0.aggregate_mut()
+    }
+
+    fn disposition(&self) -> Option<&Disposition> {
+        self.0.disposition()
+    }
+
+    fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        self.0.disposition_mut()
+    }
+
+    fn usable_payload(&self) -> bool {
+        self.0.usable_payload()
     }
 }
 
@@ -270,6 +354,10 @@ use crate::types::units::{MountUnitFinding, SystemdDropIn, UnitStateChange};
 /// the whole finding the most hosts recorded, a tie going to the first host
 /// by hostname.
 impl AggregateMergeable for MountUnitFinding {
+    fn tie_to_first_host(&self) -> bool {
+        true
+    }
+
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -295,6 +383,10 @@ impl AggregateMergeable for MountUnitFinding {
 }
 
 impl AggregateMergeable for UnitStateChange {
+    fn tie_to_first_host(&self) -> bool {
+        true
+    }
+
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -459,6 +551,10 @@ impl AggregateMergeable for FlatpakApp {
 use crate::types::network::{FirewallZone, NMConnection};
 
 impl AggregateMergeable for NMConnection {
+    fn acknowledged_mut(&mut self) -> Option<&mut bool> {
+        Some(&mut self.acknowledged)
+    }
+
     /// The host path this row stages at.
     fn destination(&self) -> Option<&str> {
         Some(&self.path)
@@ -566,9 +662,15 @@ impl AggregateMergeable for KernelModule {
 // Non-RPM types
 // ---------------------------------------------------------------------------
 
-use crate::types::nonrpm::{NonRpmItem, UnmanagedFile, UnmanagedFileSection};
+use crate::types::nonrpm::{
+    FileType, NonRpmItem, PayloadRedaction, UnmanagedFile, UnmanagedFileSection,
+};
 
 impl AggregateMergeable for NonRpmItem {
+    fn acknowledged_mut(&mut self) -> Option<&mut bool> {
+        Some(&mut self.acknowledged)
+    }
+
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -672,6 +774,46 @@ impl AggregateMergeable for UnmanagedFile {
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
         Some(&mut self.variant_selection)
     }
+
+    fn acknowledged_mut(&mut self) -> Option<&mut bool> {
+        Some(&mut self.acknowledged)
+    }
+
+    /// Spec § 6.2, "What is compared", for an entry with no key: a link
+    /// shipped as read compares its target, anything else (a withheld
+    /// payload, a link withheld for its target, a row the bundler did not
+    /// write) its `payload_redaction` with its cause. Never its size,
+    /// timestamps, provenance or decision fields.
+    fn observation_key(&self) -> Option<String> {
+        if !self.content_hash.is_empty() {
+            return None;
+        }
+        let compared =
+            if self.file_type == FileType::Symlink && self.payload_redaction.is_unchanged() {
+                UnmanagedObservation::Link {
+                    link_target: &self.link_target,
+                }
+            } else {
+                UnmanagedObservation::NotShipped {
+                    payload_redaction: self.payload_redaction,
+                }
+            };
+        Some(serde_json::to_string(&compared).unwrap_or_default())
+    }
+
+    /// A link ships when it wins a path where no entry is offered.
+    fn observation_can_win(&self) -> bool {
+        true
+    }
+}
+
+/// The one field spec § 6.2 compares for an unmanaged entry with no key,
+/// tagged so a link target never equals a withheld payload's cause.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum UnmanagedObservation<'a> {
+    Link { link_target: &'a str },
+    NotShipped { payload_redaction: PayloadRedaction },
 }
 
 // ---------------------------------------------------------------------------
@@ -782,6 +924,10 @@ impl AggregateMergeable for GeneratedTimerUnit {
 use crate::types::storage::FstabEntry;
 
 impl AggregateMergeable for FstabEntry {
+    fn acknowledged_mut(&mut self) -> Option<&mut bool> {
+        Some(&mut self.acknowledged)
+    }
+
     /// Stages no file.
     fn destination(&self) -> Option<&str> {
         None
@@ -812,10 +958,16 @@ impl AggregateMergeable for FstabEntry {
 /// aggregate prevalence metadata.
 ///
 /// Each input tuple is `(host_index, item)` where `host_index` refers to
-/// the position in `hostnames`. Items are grouped by identity key, and each
-/// group gets a [`AggregatePrevalence`] recording how many hosts (and which ones)
-/// contributed that item. Types that support content variants are further
-/// sub-grouped by content hash (see [`merge_with_variants`]).
+/// the position in `hostnames`, the merge's host order. Items are grouped
+/// by identity key, and each group gets a [`AggregatePrevalence`]
+/// recording how many hosts (and which ones) contributed that item. Types
+/// that support content variants, and rows compared by an observation key,
+/// are further sub-grouped by what they ship (see [`merge_with_variants`]).
+///
+/// Every other kind has one payload per item (spec § 6.8): the row as it
+/// ships ([`payload_of`]). The most prevalent payload wins, a tie broken by
+/// the payload's hash ([`value_hash`]), and the merged row is the winning
+/// payload's first host's row, in host order.
 ///
 /// The returned list is sorted by identity key for deterministic output.
 ///
@@ -848,40 +1000,56 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
         hosts.sort();
         hosts.dedup();
 
-        // Any row with a key: a row without one (an unmanaged file that
-        // shipped no bytes) joins the uncaptured sub-group.
-        let has_variants = group
-            .iter()
-            .any(|(_, item)| item.content_variant_key().is_some());
+        // Any row with a key, or one compared by an observation key (an
+        // unmanaged file that shipped no bytes), takes the variant merge.
+        let has_variants = group.iter().any(|(_, item)| {
+            item.content_variant_key().is_some() || item.observation_key().is_some()
+        });
 
         if has_variants {
             result.extend(merge_with_variants(group, total_hosts, hostnames));
         } else {
-            // Find the most-prevalent payload within same-identity items.
-            // Items share identity_key but may differ in non-key fields
-            // (e.g., same package name+arch but different versions).
-            // `(payload, count, first position, usable, hosts)`.
-            type PayloadCount = (String, usize, usize, bool, Vec<String>);
+            // Same-identity items may differ in their payload (e.g., same
+            // package name+arch but different versions).
+            struct PayloadCount {
+                payload: String,
+                hash: ContentHash,
+                first: usize,
+                usable: bool,
+                hosts: Vec<String>,
+            }
             let mut payload_counts: Vec<PayloadCount> = Vec::new();
             for (pos, (host_idx, item)) in group.iter().enumerate() {
-                let key = normalized_row(item);
+                let payload = payload_of(item);
                 let host = hostnames[*host_idx].clone();
-                if let Some(entry) = payload_counts.iter_mut().find(|(k, ..)| k == &key) {
-                    entry.1 += 1;
-                    entry.4.push(host);
-                } else {
-                    payload_counts.push((key, 1, pos, item.usable_payload(), vec![host]));
+                match payload_counts.iter_mut().find(|p| p.payload == payload) {
+                    Some(entry) => entry.hosts.push(host),
+                    None => payload_counts.push(PayloadCount {
+                        hash: ContentHash::from_content(payload.as_bytes()),
+                        payload,
+                        first: pos,
+                        usable: item.usable_payload(),
+                        hosts: vec![host],
+                    }),
                 }
             }
-            // A usable payload first, then the most prevalent; tie-break by
-            // first-seen (= first by hostname).
+            // A usable payload first, then the most prevalent; a tie goes
+            // to the lower payload hash (spec § 6.8), or for a kind that
+            // keeps the first-host rule to the first host's.
+            let first_host = group[0].1.tie_to_first_host();
             payload_counts.sort_by(|a, b| {
-                b.3.cmp(&a.3)
-                    .then_with(|| b.1.cmp(&a.1))
-                    .then_with(|| a.2.cmp(&b.2))
+                let tie = if first_host {
+                    a.first.cmp(&b.first)
+                } else {
+                    a.hash.cmp(&b.hash)
+                };
+                b.usable
+                    .cmp(&a.usable)
+                    .then_with(|| b.hosts.len().cmp(&a.hosts.len()))
+                    .then(tie)
             });
-            let winner_idx = payload_counts[0].2;
-            let mut winner_hosts = payload_counts[0].4.clone();
+            let winner_idx = payload_counts[0].first;
+            let mut winner_hosts = payload_counts[0].hosts.clone();
             winner_hosts.sort();
             winner_hosts.dedup();
             let payload_hosts = (winner_hosts != hosts).then_some(winner_hosts);
@@ -903,18 +1071,25 @@ pub fn merge_items<T: AggregateMergeable + serde::Serialize>(
     result
 }
 
-/// An observation's row as [`merge_items`] compares it: serialized with
-/// its prevalence cleared and its disposition read as included, its reason
-/// kept and its edit dropped, so two hosts' rows that differ only in those
-/// compare equal. The copy is compared and thrown away; the merge writes no
+/// An observation's payload as the merge compares it (spec § 6.8, "The
+/// payload is what ships"): the row serialized without its decision fields,
+/// which are its disposition, its acknowledgement, its prevalence and its
+/// variant selection. Two hosts' rows that differ only in those are one
+/// payload. The copy is compared and thrown away; the merge writes no
 /// disposition.
-fn normalized_row<T: AggregateMergeable + serde::Serialize>(item: &T) -> String {
-    let mut normalized = item.clone();
-    *normalized.aggregate_mut() = None;
-    if let Some(disposition) = normalized.disposition_mut() {
-        *disposition = fleet_include(disposition, true);
+fn payload_of<T: AggregateMergeable + serde::Serialize>(item: &T) -> String {
+    let mut payload = item.clone();
+    *payload.aggregate_mut() = None;
+    if let Some(disposition) = payload.disposition_mut() {
+        *disposition = Disposition::default();
     }
-    serde_json::to_string(&normalized).unwrap_or_default()
+    if let Some(acknowledged) = payload.acknowledged_mut() {
+        *acknowledged = false;
+    }
+    if let Some(selection) = payload.variant_selection_mut() {
+        *selection = VariantSelection::default();
+    }
+    serde_json::to_string(&payload).unwrap_or_default()
 }
 
 /// The sub-group an observation joins in [`merge_with_variants`].
@@ -928,18 +1103,19 @@ fn normalized_row<T: AggregateMergeable + serde::Serialize>(item: &T) -> String 
 /// could not read.
 ///
 /// An observation with no variant key (an unmanaged file whose export
-/// ships no bytes: a symlink, a withheld payload) is no vote for any
-/// content either, but its row is all there is of it: a link's target, a
-/// withheld payload's reason. So such observations group by the whole
-/// row, as [`merge_items`] compares rows with no key, and each distinct
-/// row is an entry of its own: one host's link target is never reported
-/// as another's, whatever order the hosts come in.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// ships no bytes: a symlink, a withheld payload; a cross-tree symlink
+/// placeholder) is no vote for any content either, but its row is all
+/// there is of it: a link's target, a withheld payload's reason. So such
+/// observations group by what spec § 6.2 compares
+/// ([`AggregateMergeable::observation_key`]), or by their whole payload
+/// ([`payload_of`]) when the type names nothing, and each distinct value
+/// is an entry of its own: one host's link target is never reported as
+/// another's, whatever order the hosts come in.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum VariantKey {
     Captured(String),
     NotCaptured,
-    /// The observation's row as [`normalized_row`] compares it, so rows
-    /// that differ only in prevalence or include are one entry.
+    /// The compared value, serialized.
     NoDigest(String),
 }
 
@@ -948,23 +1124,43 @@ impl VariantKey {
     fn is_content(&self) -> bool {
         matches!(self, Self::Captured(_))
     }
+
+    /// The hash a tie between two sub-groups breaks by: a content key is
+    /// already one; an observation's is its compared value's
+    /// ([`value_hash`] of the value is the SHA-256 of this serialization).
+    fn tie_hash(&self) -> String {
+        match self {
+            Self::Captured(key) => key.clone(),
+            Self::NotCaptured => String::new(),
+            Self::NoDigest(value) => ContentHash::from_content(value.as_bytes())
+                .as_str()
+                .to_owned(),
+        }
+    }
 }
 
 /// Sub-groups variant-capable items by content hash and assigns variant
 /// selection roles.
 ///
-/// - Single content variant across all hosts: [`VariantSelection::Only`]
-/// - Multiple variants: most-prevalent is [`VariantSelection::Selected`],
-///   rest are [`VariantSelection::Alternative`]. Ties are broken by
-///   lexicographic content hash for deterministic output.
+/// - Single sub-group across all hosts: [`VariantSelection::Only`]
+/// - Multiple: ranked by prevalence, a tie broken by the lower hash of
+///   what is compared (the content hash, or an observation's compared
+///   value). The first is [`VariantSelection::Selected`] when it has
+///   content, or when no sub-group has content and it is an observation
+///   that can win ([`AggregateMergeable::observation_can_win`]); every
+///   other sub-group is [`VariantSelection::Alternative`]. A path whose
+///   rows carry no payload at all has no selected entry.
 ///
 /// Observations whose content was not captured form their own entry, and
-/// observations with no variant key an entry per distinct row (see
+/// observations with no variant key an entry per compared value (see
 /// [`VariantKey`]). Both keep the disposition the collector gave them, and
 /// rank after every captured variant, so they are never `Selected` over
 /// real content. Every host they name still counts toward the path's
 /// aggregate host list, so no captured variant reaches `count == total`
 /// while a host could not be read.
+///
+/// Each entry is its first host's row in host order: `group` is sorted by
+/// host index, the merge's host order.
 fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
     group: &mut [(usize, T)],
     total_hosts: usize,
@@ -975,7 +1171,9 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
         let key = match item.content_variant_key() {
             Some(key) if item.content_captured() => VariantKey::Captured(key.into_owned()),
             Some(_) => VariantKey::NotCaptured,
-            None => VariantKey::NoDigest(normalized_row(item)),
+            None => {
+                VariantKey::NoDigest(item.observation_key().unwrap_or_else(|| payload_of(item)))
+            }
         };
         subgroups.entry(key).or_default().push((*idx, item));
     }
@@ -1004,7 +1202,9 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
             hosts,
             ..Default::default()
         });
-        // variant_selection_mut defaults to Only, no change needed
+        if let Some(vs) = item.variant_selection_mut() {
+            *vs = VariantSelection::Only;
+        }
         return vec![item];
     }
 
@@ -1021,27 +1221,28 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
     };
     let aggregate_count = aggregate_hosts.len() as i32;
 
+    let host_count = |subgroup: &[(usize, &T)]| {
+        subgroup
+            .iter()
+            .map(|(i, _)| *i)
+            .collect::<BTreeSet<usize>>()
+            .len()
+    };
     let mut ranked: Vec<(VariantKey, Vec<(usize, &T)>)> = subgroups.into_iter().collect();
     ranked.sort_by(|(key_a, hosts_a), (key_b, hosts_b)| {
-        let count_a = {
-            let mut h: Vec<usize> = hosts_a.iter().map(|(i, _)| *i).collect();
-            h.sort();
-            h.dedup();
-            h.len()
-        };
-        let count_b = {
-            let mut h: Vec<usize> = hosts_b.iter().map(|(i, _)| *i).collect();
-            h.sort();
-            h.dedup();
-            h.len()
-        };
-        let uncaptured_a = !key_a.is_content();
-        let uncaptured_b = !key_b.is_content();
-        uncaptured_a
-            .cmp(&uncaptured_b)
-            .then_with(|| count_b.cmp(&count_a))
-            .then_with(|| key_a.cmp(key_b))
+        (!key_a.is_content())
+            .cmp(&!key_b.is_content())
+            .then_with(|| host_count(hosts_b).cmp(&host_count(hosts_a)))
+            .then_with(|| key_a.tie_hash().cmp(&key_b.tie_hash()))
     });
+
+    // Selected goes only to content, or, on a path with none, to an
+    // observation that can win it.
+    let first_selectable = {
+        let (key, subgroup) = &ranked[0];
+        key.is_content()
+            || (matches!(key, VariantKey::NoDigest(_)) && subgroup[0].1.observation_can_win())
+    };
 
     let mut variant_results = Vec::new();
     for (i, (_key, subgroup)) in ranked.iter().enumerate() {
@@ -1056,7 +1257,7 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
             ..Default::default()
         });
         if let Some(vs) = item.variant_selection_mut() {
-            *vs = if i == 0 {
+            *vs = if i == 0 && first_selectable {
                 VariantSelection::Selected
             } else {
                 VariantSelection::Alternative
@@ -1066,6 +1267,40 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
     }
 
     variant_results
+}
+
+/// Values grouped by equality, each with the indices of the hosts that
+/// hold it in host order, ranked as spec § 6.8 ranks payloads: the most
+/// hosts first, a tie broken by the lower [`value_hash`]. Each group keeps
+/// the first host's own item, the row that stands for it.
+fn rank_values<V: PartialEq + serde::Serialize, I>(
+    observed: impl IntoIterator<Item = (usize, V, I)>,
+) -> Vec<(V, Vec<usize>, I)> {
+    let mut groups: Vec<(V, Vec<usize>, I)> = Vec::new();
+    for (host, value, item) in observed {
+        match groups.iter_mut().find(|(v, _, _)| *v == value) {
+            Some((_, hosts, _)) => hosts.push(host),
+            None => groups.push((value, vec![host], item)),
+        }
+    }
+    groups.sort_by_cached_key(|(value, hosts, _)| {
+        (std::cmp::Reverse(hosts.len()), value_hash(value))
+    });
+    groups
+}
+
+/// The [`ValueEntry`] list of ranked groups, naming each group's hosts.
+fn value_entries<V: Clone, I>(
+    ranked: &[(V, Vec<usize>, I)],
+    hostnames: &[String],
+) -> Vec<ValueEntry<V>> {
+    ranked
+        .iter()
+        .map(|(value, hosts, _)| ValueEntry {
+            value: value.clone(),
+            hosts: hosts.iter().map(|&i| hostnames[i].clone()).collect(),
+        })
+        .collect()
 }
 
 // ===========================================================================
@@ -1112,26 +1347,26 @@ pub(crate) fn fcontext_rule_key(rule: &FcontextRule) -> (u8, String, String) {
 /// silently change which overlapping local expression the target policy
 /// resolves to by recency (see `collect_fcontext_rules`).
 ///
-/// One row survives per key, not one per content variant (spec § 3.1):
-/// "hosts that disagree on the context for one key keep the first in
-/// hostname order." Two surviving `Label` rows on one `(spec, file_type)`
-/// would both render, and under § 3.1 rule 1's `-d`-then-`-a` replay the
-/// second would silently overwrite the first in the built image -- the
-/// precise failure the shared-key merge exists to surface, re-created
-/// through a different door.
+/// One row survives per key, not one per value (spec § 3.1). Two surviving
+/// `Label` rows on one `(spec, file_type)` would both render, and under
+/// § 3.1 rule 1's `-d`-then-`-a` replay the second would silently
+/// overwrite the first in the built image -- the precise failure the
+/// shared-key merge exists to surface, re-created through a different
+/// door.
 ///
-/// The row keeps the first host's disposition: the fleet pass decides it
-/// from `count`, which counts the hosts that share the surviving row's
-/// exact content, not merely the key.
+/// Hosts are compared by the value their rule sets for the key
+/// ([`FcontextRule::value`]): never by its disposition or prevalence, so
+/// two hosts that set one value and decided differently on it hold one
+/// value. The surviving row is the most prevalent value's, a tie broken by
+/// the value's hash (spec § 6.8), as its first host recorded it, with that
+/// host's disposition; the fleet pass decides it.
 ///
-/// A disagreement on content does not vanish, it moves into metadata:
-/// `count`/`hosts` describe the hosts that share the surviving row's exact
-/// content, while `aggregate_count`/`aggregate_hosts` describe every host
-/// carrying the key under any content -- set only when a disagreement
-/// actually exists, per their own doc comments ("only set for items with
-/// content variants"). That gives a future renderer's audit report what it
-/// needs to name both sides of the disagreement, without adding a row that
-/// could itself be replayed.
+/// A disagreement on the value does not vanish, it moves into metadata:
+/// `values` lists every value with its hosts, in rank order; `count`/`hosts`
+/// describe the hosts that hold the surviving value, while
+/// `aggregate_count`/`aggregate_hosts` describe every host carrying the key
+/// under any value -- set only when a disagreement actually exists, per
+/// their own doc comments ("only set for items with content variants").
 fn merge_fcontext_rules(
     sections: &[Option<SelinuxSection>],
     total_hosts: usize,
@@ -1162,8 +1397,15 @@ fn merge_fcontext_rules(
             .remove(&key)
             .expect("key was just recorded in key_order");
 
+        // An unparsed line's key is its whole text: one value, no
+        // prevalence of its own.
+        if matches!(entries[0].1, FcontextRule::Unparsed { .. }) {
+            result.push(entries[0].1.clone());
+            continue;
+        }
+
         // Universality is evaluated over every host carrying the key under
-        // any content.
+        // any value.
         let mut key_host_idxs: Vec<usize> = entries.iter().map(|(idx, _)| *idx).collect();
         key_host_idxs.sort_unstable();
         key_host_idxs.dedup();
@@ -1172,26 +1414,24 @@ fn merge_fcontext_rules(
             .map(|&i| hostnames[i].clone())
             .collect();
         key_hosts.sort();
-        key_hosts.dedup();
 
-        // Sub-group by exact content, in first-seen order. `entries` was
-        // built host-by-host in ascending index order, preserving each
-        // host's own collected order within that, so `variants[0]` is
-        // exactly the first content seen in hostname order -- the
-        // survivor the spec names.
-        let mut variants: Vec<(FcontextRule, Vec<usize>)> = Vec::new();
-        for (host_idx, rule) in entries {
-            match variants.iter_mut().find(|(r, _)| *r == rule) {
-                Some((_, idxs)) => idxs.push(host_idx),
-                None => variants.push((rule, vec![host_idx])),
-            }
-        }
-
-        let has_disagreement = variants.len() > 1;
-        let (mut rule, rep_idxs) = variants.remove(0);
+        // A host that records the key twice holds the value it records
+        // first, as the representative did before.
+        let mut seen_hosts = BTreeSet::new();
+        let ranked = rank_values(entries.into_iter().filter_map(|(host_idx, rule)| {
+            let value = rule.value()?;
+            seen_hosts
+                .insert(host_idx)
+                .then_some((host_idx, value, rule))
+        }));
+        let values = value_entries(&ranked, hostnames);
+        let has_disagreement = ranked.len() > 1;
+        let Some((_, rep_idxs, rule)) = ranked.into_iter().next() else {
+            continue;
+        };
+        let mut rule = rule;
         let mut rep_hosts: Vec<String> = rep_idxs.iter().map(|&i| hostnames[i].clone()).collect();
         rep_hosts.sort();
-        rep_hosts.dedup();
 
         let prevalence = AggregatePrevalence {
             count: rep_hosts.len() as i32,
@@ -1202,10 +1442,23 @@ fn merge_fcontext_rules(
             ..Default::default()
         };
         match &mut rule {
-            FcontextRule::Label { aggregate, .. }
-            | FcontextRule::Unlabel { aggregate, .. }
-            | FcontextRule::Equivalence { aggregate, .. } => {
+            FcontextRule::Label {
+                aggregate,
+                values: rule_values,
+                ..
+            }
+            | FcontextRule::Unlabel {
+                aggregate,
+                values: rule_values,
+                ..
+            }
+            | FcontextRule::Equivalence {
+                aggregate,
+                values: rule_values,
+                ..
+            } => {
                 *aggregate = Some(prevalence);
+                *rule_values = Some(values);
             }
             FcontextRule::Unparsed { .. } => {}
         }
@@ -1456,11 +1709,17 @@ pub fn merge_rpm_sections(
         keep_base_evidence_where_every_host_agrees(
             union_gpgkey_references(collect_items(&sections, |s| &s.gpg_keys)),
             |k| &mut k.shipped_by_base,
-        ),
+        )
+        .into_iter()
+        .map(|(idx, key)| (idx, GpgKeyRow(key)))
+        .collect(),
         total_hosts,
         hostnames,
         class,
-    );
+    )
+    .into_iter()
+    .map(|GpgKeyRow(key)| key)
+    .collect();
     // The fleet pass includes every universal item. A key every host left
     // to the base image, a rejected key, a default repo file and an entry
     // no representative repo file names are excluded by the repo ownership
@@ -2054,46 +2313,41 @@ pub fn merge_service_sections(
     })
 }
 
-/// The default target of an aggregate (§ 12): the target the most hosts
-/// set, a tie going to the first host in hostname order, as that host
-/// recorded it, with its disposition. Its prevalence counts the hosts that
-/// set it; the fleet pass decides it from that count. `None` when no host
-/// sets one.
+/// The default target of an aggregate (§ 12; spec § 6.8): the target the
+/// most hosts set, compared as the complete host-sourced `TargetUnit`, a
+/// tie broken by the target's hash ([`value_hash`]), as its first host
+/// recorded it, with its disposition. `values` lists every target with its
+/// hosts, in rank order. Its prevalence counts the hosts that set the
+/// selected target, and, when hosts set different ones, every host that
+/// sets one in `aggregate_count`; the fleet pass decides it from those.
+/// `None` when no host sets one.
 fn merge_default_target(
     sections: &[Option<UnitSection>],
     total_hosts: usize,
     hostnames: &[String],
 ) -> Option<DefaultTarget> {
-    let mut groups: Vec<(DefaultTarget, Vec<String>)> = Vec::new();
-    for (host_idx, target) in sections.iter().enumerate().filter_map(|(idx, section)| {
-        section
-            .as_ref()
-            .and_then(|s| s.default_target.as_ref())
-            .map(|t| (idx, t))
-    }) {
-        let host = hostnames[host_idx].clone();
-        match groups
-            .iter_mut()
-            .find(|(first, _)| first.target.name() == target.target.name())
-        {
-            Some((_, hosts)) => hosts.push(host),
-            None => groups.push((target.clone(), vec![host])),
-        }
-    }
-    // The first group with the most hosts: `max_by_key` keeps the last of
-    // equals, so the search runs from the end.
-    let (mut target, mut hosts) = groups
-        .into_iter()
-        .rev()
-        .max_by_key(|(_, hosts)| hosts.len())?;
+    let ranked = rank_values(sections.iter().enumerate().filter_map(|(idx, section)| {
+        let target = section.as_ref()?.default_target.as_ref()?;
+        Some((idx, target.target.clone(), target))
+    }));
+    let values = value_entries(&ranked, hostnames);
+    let every: Vec<String> = values.iter().flat_map(|v| v.hosts.clone()).collect();
+    let differs = ranked.len() > 1;
+    let (_, hosts, first) = ranked.into_iter().next()?;
+    let mut target = first.clone();
+    let mut hosts: Vec<String> = hosts.iter().map(|&i| hostnames[i].clone()).collect();
     hosts.sort();
-    let count = hosts.len();
+    let mut every = every;
+    every.sort();
     target.aggregate = Some(AggregatePrevalence {
-        count: count as i32,
+        count: hosts.len() as i32,
         total: total_hosts as i32,
         hosts,
+        aggregate_count: differs.then_some(every.len() as i32),
+        aggregate_hosts: differs.then_some(every),
         ..Default::default()
     });
+    target.values = Some(values);
     Some(target)
 }
 
@@ -2689,7 +2943,18 @@ pub fn merge_kernelboot_sections(
 
     // Most-prevalent scalars
     let cmdline = most_prevalent_scalar(&sections, |s| &s.cmdline);
-    let tuned_active = most_prevalent_scalar(&sections, |s| &s.tuned_active);
+    // The active tuned profile is a payload with a value list (spec
+    // § 6.8); a host with none is in no entry.
+    let tuned_ranked = rank_values(sections.iter().enumerate().filter_map(|(idx, s)| {
+        let profile = &s.as_ref()?.tuned_active;
+        (!profile.is_empty()).then(|| (idx, profile.clone(), ()))
+    }));
+    let tuned_values = (!tuned_ranked.is_empty()).then(|| value_entries(&tuned_ranked, hostnames));
+    let tuned_active = tuned_ranked
+        .into_iter()
+        .next()
+        .map(|(profile, _, ())| profile)
+        .unwrap_or_default();
     // locale/timezone: pass through from first host sorted by hostname (per spec)
     let locale = first_host_option(&sections, hostnames, |s| &s.locale);
     let timezone = first_host_option(&sections, hostnames, |s| &s.timezone);
@@ -2707,7 +2972,7 @@ pub fn merge_kernelboot_sections(
         locale,
         timezone,
         alternatives,
-        tuned_values: None,
+        tuned_values,
     })
 }
 

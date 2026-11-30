@@ -1977,6 +1977,7 @@ fn excluding_the_serving_repo_annotates_the_package_in_the_projection() {
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: None,
+            variant_selection: Default::default(),
         }],
         ..Default::default()
     });

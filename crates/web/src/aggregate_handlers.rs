@@ -342,104 +342,105 @@ pub async fn aggregate_diff(
         }
     };
 
-    let path = match &req.item_id {
-        ItemId::Config { path } => path.clone(),
-        _ => {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "diff is only supported for config items"})),
-            )
-                .into_response();
-        }
-    };
-
     let session = state.session.lock().unwrap();
     let snap = session.snapshot_projected();
 
-    let config = match snap.config.as_ref() {
-        Some(c) => c,
-        None => {
+    // Each variant at the path: its content and its hosts. A repo file is
+    // a variant kind with the picker configs have (spec § 6.8).
+    let hosts_of = |aggregate: &Option<inspectah_core::types::aggregate::AggregatePrevalence>| {
+        aggregate
+            .as_ref()
+            .map(|f| f.hosts.clone())
+            .unwrap_or_default()
+    };
+    let (noun, path, entries): (&str, &str, Vec<(&str, Vec<String>)>) = match &req.item_id {
+        ItemId::Config { path } => {
+            let Some(config) = snap.config.as_ref() else {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"error": "no config section in snapshot"})),
+                )
+                    .into_response();
+            };
+            (
+                "config",
+                path,
+                config
+                    .files
+                    .iter()
+                    .filter(|e| e.path == *path)
+                    .map(|e| (e.content.as_str(), hosts_of(&e.aggregate)))
+                    .collect(),
+            )
+        }
+        ItemId::RepoFile { path } => (
+            "repo file",
+            path,
+            snap.rpm
+                .iter()
+                .flat_map(|rpm| &rpm.repo_files)
+                .filter(|e| e.path == *path)
+                .map(|e| (e.content.as_str(), hosts_of(&e.aggregate)))
+                .collect(),
+        ),
+        _ => {
             return (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "no config section in snapshot"})),
+                Json(json!({"error": "diff is only supported for config and repo file items"})),
             )
                 .into_response();
         }
     };
 
-    // Collect all entries for this path.
-    let entries: Vec<_> = config.files.iter().filter(|e| e.path == path).collect();
     if entries.is_empty() {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({"error": format!("unknown config path: {path}")})),
+            Json(json!({"error": format!("unknown {noun} path: {path}")})),
         )
             .into_response();
     }
 
     // Find entries matching the requested hashes.
-    let base_entry = entries
-        .iter()
-        .find(|e| ContentHash::from_content(e.content.as_bytes()).as_str() == req.base);
-    let target_entry = entries
-        .iter()
-        .find(|e| ContentHash::from_content(e.content.as_bytes()).as_str() == req.target);
-
-    let base_entry = match base_entry {
-        Some(e) => e,
-        None => {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": format!("unknown base hash: {}", req.base)})),
-            )
-                .into_response();
-        }
+    let find = |hash: &str| {
+        entries
+            .iter()
+            .find(|(content, _)| ContentHash::from_content(content.as_bytes()).as_str() == hash)
     };
-    let target_entry = match target_entry {
-        Some(e) => e,
-        None => {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": format!("unknown target hash: {}", req.target)})),
-            )
-                .into_response();
-        }
+    let Some((base_content, base_hosts)) = find(&req.base) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": format!("unknown base hash: {}", req.base)})),
+        )
+            .into_response();
     };
-
-    // Extract host lists from aggregate prevalence.
-    let base_hosts = base_entry
-        .aggregate
-        .as_ref()
-        .map(|f| f.hosts.clone())
-        .unwrap_or_default();
-    let target_hosts = target_entry
-        .aggregate
-        .as_ref()
-        .map(|f| f.hosts.clone())
-        .unwrap_or_default();
+    let Some((target_content, target_hosts)) = find(&req.target) else {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": format!("unknown target hash: {}", req.target)})),
+        )
+            .into_response();
+    };
+    let (base_hosts, target_hosts) = (base_hosts.clone(), target_hosts.clone());
 
     // Compute the diff.
-    let diff_result = match inspectah_refine::aggregate::diff::compute_diff(
-        &base_entry.content,
-        &target_entry.content,
-        3,
-    ) {
-        Ok(r) => r,
-        Err(inspectah_refine::aggregate::diff::DiffError::BinaryContent) => {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "binary content cannot be diffed"})),
-            )
-                .into_response();
-        }
-        Err(inspectah_refine::aggregate::diff::DiffError::InputTooLarge) => {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({"error": "content exceeds size limit for diffing"})),
-            )
-                .into_response();
-        }
-    };
+    let diff_result =
+        match inspectah_refine::aggregate::diff::compute_diff(base_content, target_content, 3) {
+            Ok(r) => r,
+            Err(inspectah_refine::aggregate::diff::DiffError::BinaryContent) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"error": "binary content cannot be diffed"})),
+                )
+                    .into_response();
+            }
+            Err(inspectah_refine::aggregate::diff::DiffError::InputTooLarge) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"error": "content exceeds size limit for diffing"})),
+                )
+                    .into_response();
+            }
+        };
 
     // Map DiffResult to response DTOs.
     let hunks: Vec<AggregateDiffHunk> = diff_result

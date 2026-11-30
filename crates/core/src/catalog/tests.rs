@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Entry, Sentence, catalog, format_list, label, placeholders, sentence};
+use crate::aggregate::validate::InputWarning;
 use crate::defaults::reasons::{
     DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
 };
@@ -270,6 +271,22 @@ fn lock_reason_examples() -> Vec<LockReason> {
 /// Every `CarryAdvisory` variant, with every value of each field enum,
 /// both `AccountRef` forms, and a count of 1 and of more than 1 on every
 /// `plural_on` field.
+fn input_warning_variant(w: &InputWarning) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        w,
+        InputWarning {
+            RedactionStateDiffers
+        }
+    )
+}
+
+fn input_warning_examples() -> Vec<InputWarning> {
+    vec![InputWarning::RedactionStateDiffers {
+        raw_hosts: hosts(&["db-1", "db-2"]),
+        redacted_hosts: hosts(&["web-1"]),
+    }]
+}
+
 fn carry_advisory_examples() -> Vec<CarryAdvisory> {
     let root = AccountRef::Named {
         name: name("root"),
@@ -428,6 +445,7 @@ fn every_message() -> Vec<Value> {
     let mut out: Vec<Value> = default_reason_examples().iter().map(json).collect();
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
+    out.extend(input_warning_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -468,7 +486,7 @@ fn sentence_forms(entry: &Entry) -> Vec<&str> {
 }
 
 /// Every variant has an example, and every wire name is unique across the
-/// four sets and the keys outside core, since one catalog is keyed by
+/// five sets and the keys outside core, since one catalog is keyed by
 /// them all.
 fn every_wire_name() -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
@@ -487,6 +505,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = carry_advisory_variant(&a);
         seen.insert(("CarryAdvisory", variant, all));
         names.push(wire_name(&a));
+    }
+    for w in input_warning_examples() {
+        let (variant, all) = input_warning_variant(&w);
+        seen.insert(("InputWarning", variant, all));
+        names.push(wire_name(&w));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -680,6 +703,7 @@ fn catalog_render_examples_match_fixture_messages() {
         let accepted = serde_json::from_value::<DefaultReason>(message.clone()).is_ok()
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
+            || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
             || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }

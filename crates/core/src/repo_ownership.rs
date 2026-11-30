@@ -140,7 +140,7 @@ pub fn repo_ownership(rpm: &RpmSection) -> RepoOwnership {
         }
     }
 
-    for file in &rpm.repo_files {
+    for file in rpm.selected_repo_files() {
         let Ok(file_dest) = Destination::new(&file.path) else {
             continue;
         };

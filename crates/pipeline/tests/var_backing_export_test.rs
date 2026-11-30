@@ -1000,6 +1000,7 @@ fn a_disabled_repo_package_is_installed_only_while_its_repo_ships() {
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: None,
+            variant_selection: Default::default(),
         }],
         baseline_package_names: Some(vec!["filesystem".into()]),
         ..Default::default()

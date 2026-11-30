@@ -71,6 +71,24 @@ pub enum AggregateWarning {
     SystemTypeMismatch {
         types: Vec<String>,
     },
+    /// A warning about the inputs that has display text in the catalog.
+    Inputs(InputWarning),
+}
+
+/// A warning about a fleet's inputs that the catalog words (spec § 3.5):
+/// tagged `kind` with its wire name, its fields typed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InputWarning {
+    /// Some inputs were scanned with redaction off and others with it on
+    /// (spec § 6.2, decision 11). A file then differs between the two
+    /// groups only because one copy's secrets were replaced. Each list is
+    /// in the merge's host order; a host whose state is unknown is in
+    /// neither.
+    RedactionStateDiffers {
+        raw_hosts: Vec<String>,
+        redacted_hosts: Vec<String>,
+    },
 }
 
 /// Result of aggregate pre-merge validation.

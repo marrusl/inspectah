@@ -472,6 +472,7 @@ fn format_warning(w: &AggregateWarning) -> String {
         AggregateWarning::SystemTypeMismatch { types } => {
             format!("system type mismatch: {}", types.join(", "))
         }
+        AggregateWarning::Inputs(warning) => inspectah_core::catalog::sentence(warning),
     }
 }
 

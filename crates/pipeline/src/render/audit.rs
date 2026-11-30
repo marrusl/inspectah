@@ -1897,6 +1897,7 @@ mod tests {
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: None,
+            variant_selection: Default::default(),
         };
         let snapshot_with = |included: bool| {
             let mut snap = InspectionSnapshot::new();

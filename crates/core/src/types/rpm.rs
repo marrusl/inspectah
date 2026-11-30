@@ -274,6 +274,11 @@ pub struct RepoFile {
     /// image. `None` for a usable key and for a repo file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejected: Option<KeyRejection>,
+    /// For a repo file in a fleet, which content variant at its path this
+    /// row is (spec § 6.8: repo files are a variant kind). `Only` for a
+    /// key and on a single host.
+    #[serde(default)]
+    pub variant_selection: super::aggregate::VariantSelection,
 }
 
 /// Why the scan refused to store a key file a `gpgkey=` named.
@@ -529,6 +534,19 @@ pub struct RpmSection {
     pub file_ownership: Vec<FileOwnershipEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_groups: Option<Vec<InstalledGroup>>,
+}
+
+impl RpmSection {
+    /// The repo files that stand for their path: on a single host every
+    /// one, and in a fleet each path's selected variant, never an
+    /// `Alternative` (spec § 6.8). What a repo file defines is read from
+    /// these, so another host's version of a file does not add sections
+    /// the shipped file lacks.
+    pub fn selected_repo_files(&self) -> impl Iterator<Item = &RepoFile> {
+        self.repo_files
+            .iter()
+            .filter(|f| f.variant_selection != super::aggregate::VariantSelection::Alternative)
+    }
 }
 
 #[cfg(test)]

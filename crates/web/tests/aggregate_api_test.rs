@@ -1289,3 +1289,59 @@ async fn aggregate_scheduled_section_offers_no_timer_include() {
         .unwrap_or_else(|| panic!("no unit row for backup.timer"));
     assert_eq!(unit_row["include"], true, "{unit_row}");
 }
+
+/// A repo file is a variant kind with a diff (spec § 9.2): the diff
+/// endpoint accepts its `RepoFile` id and diffs two of its variants.
+#[tokio::test]
+async fn aggregate_diff_accepts_a_repo_file() {
+    use inspectah_core::types::rpm::{RepoFile, RpmSection};
+    const REPO: &str = "/etc/yum.repos.d/app.repo";
+    let (a, b) = ("[app]\nbaseurl=https://a/\n", "[app]\nbaseurl=https://b/\n");
+    let row = |content: &str, selection, hosts: &[&str]| RepoFile {
+        path: REPO.into(),
+        content: content.into(),
+        disposition: Disposition::included(),
+        variant_selection: selection,
+        aggregate: Some(AggregatePrevalence {
+            count: hosts.len() as i32,
+            total: 3,
+            hosts: hosts.iter().map(|h| h.to_string()).collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "repos".into(),
+        host_count: 3,
+        hostnames: vec!["web-01".into(), "web-02".into(), "web-03".into()],
+        merged_at: "2026-05-21T12:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: BTreeMap::new(),
+    });
+    snap.rpm = Some(RpmSection {
+        repo_files: vec![
+            row(a, VariantSelection::Selected, &["web-01", "web-02"]),
+            row(b, VariantSelection::Alternative, &["web-03"]),
+        ],
+        ..Default::default()
+    });
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    }));
+
+    let (status, json) = post_json(
+        &app,
+        "/api/aggregate/diff",
+        serde_json::json!({
+            "item_id": {"kind": "RepoFile", "key": {"path": REPO}},
+            "base": ContentHash::from_content(a.as_bytes()).as_str(),
+            "target": ContentHash::from_content(b.as_bytes()).as_str(),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["base_hosts"], serde_json::json!(["web-01", "web-02"]));
+    assert_eq!(json["target_hosts"], serde_json::json!(["web-03"]));
+    assert_eq!(json["stats"]["total_changes"], 2);
+}

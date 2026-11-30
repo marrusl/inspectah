@@ -320,5 +320,9 @@
   "bulk_include_not_accepted": {
     "label": "Include all removed",
     "sentence": "Refine has no Include all. Include rows one by one, or turn on their repo or group."
+  },
+  "redaction_state_differs": {
+    "label": "Redaction differs across hosts",
+    "sentence": "Scanned with redaction off: {raw_hosts}. Scanned with it on: {redacted_hosts}. A file can differ between these hosts only because one copy has its secrets replaced."
   }
 }

@@ -114,6 +114,7 @@ pub fn collect_repo_files(exec: &dyn Executor, left_out: &mut Vec<String>) -> Ve
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: None,
+            variant_selection: Default::default(),
         });
     }
 
@@ -294,6 +295,7 @@ pub fn extract_gpg_keys(repo_content: &str, exec: &dyn Executor, vars: &DnfVars)
                     verified_base_owner: None,
                     redaction_changed: Default::default(),
                     rejected: None,
+                    variant_selection: Default::default(),
                 });
                 continue;
             }
@@ -321,6 +323,7 @@ pub fn extract_gpg_keys(repo_content: &str, exec: &dyn Executor, vars: &DnfVars)
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: Some(rejection),
+            variant_selection: Default::default(),
         });
     }
 

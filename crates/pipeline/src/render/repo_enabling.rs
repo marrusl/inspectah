@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use inspectah_core::repo_ownership::{OwnedKind, repo_ownership};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::repo::{
     self as repo, RepoId, RepoSectionDef, SectionId, parse_repo_sections, section_spelling,
@@ -145,8 +146,7 @@ pub(crate) fn serving_loss(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Opt
     let rpm = snap.rpm.as_ref()?;
     let first_id = pkg.repo_enabling_from.first()?;
     let spellings: Vec<String> = rpm
-        .repo_files
-        .iter()
+        .selected_repo_files()
         .flat_map(|f| parse_repo_sections(&f.content))
         .map(|s| s.id.as_str().to_owned())
         .collect();
@@ -160,8 +160,7 @@ pub(crate) fn serving_loss(snap: &InspectionSnapshot, pkg: &PackageEntry) -> Opt
         .flat_map(|entry| entry.paths.iter().map(String::as_str))
         .collect();
     let owned: BTreeSet<String> = rpm
-        .repo_files
-        .iter()
+        .selected_repo_files()
         .filter(|f| owned_paths.contains(&f.path.as_str()))
         .flat_map(|f| parse_repo_sections(&f.content))
         .map(|s| s.id.as_str().to_owned())
@@ -233,7 +232,7 @@ struct RepoSections<'a> {
 impl<'a> RepoSections<'a> {
     fn of(rpm: &'a RpmSection) -> Self {
         Self {
-            effective: repo::effective_sections(rpm.repo_files.iter().flat_map(|f| {
+            effective: repo::effective_sections(rpm.selected_repo_files().flat_map(|f| {
                 parse_repo_sections(&f.content)
                     .into_iter()
                     .map(move |sec| (f.path.as_str(), f.content.as_str(), sec))
@@ -371,7 +370,9 @@ fn toggle_restores(
     ] {
         for entry in list.iter_mut() {
             let at_owned = Destination::new(&entry.path).is_ok_and(|d| owned.contains(&d));
-            if at_owned && ownership.carriable(kind, entry) {
+            // A fleet path's include is carried by its selected variant.
+            let alternative = entry.variant_selection == VariantSelection::Alternative;
+            if at_owned && !alternative && ownership.carriable(kind, entry) {
                 entry.disposition = Disposition::included();
             }
         }

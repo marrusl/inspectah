@@ -128,7 +128,7 @@ impl RepoIndex {
         // Each file is parsed once and every section looked up: asking
         // `effective_definition` per section re-parses every file each
         // time, which is quadratic in a subscribed host's `redhat.repo`.
-        let effective = repo::effective_sections(rpm.repo_files.iter().flat_map(|f| {
+        let effective = repo::effective_sections(rpm.selected_repo_files().flat_map(|f| {
             repo::parse_repo_sections(&f.content)
                 .into_iter()
                 .map(move |sec| (f.path.as_str(), f.content.as_str(), sec))

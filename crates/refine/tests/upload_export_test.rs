@@ -1616,6 +1616,7 @@ fn disabled_repo_snapshot(cache_path: &Path) -> InspectionSnapshot {
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: None,
+            variant_selection: Default::default(),
         }],
         ..Default::default()
     });
@@ -1727,6 +1728,7 @@ fn repo_enabling_snapshot() -> InspectionSnapshot {
             verified_base_owner: None,
             redaction_changed: Default::default(),
             rejected: None,
+            variant_selection: Default::default(),
         }],
         ..Default::default()
     });

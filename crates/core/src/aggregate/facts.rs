@@ -34,7 +34,6 @@ use crate::snapshot::InspectionSnapshot;
 use crate::types::Disposition;
 use crate::types::aggregate::{AggregatePrevalence, ReasonHosts};
 use crate::types::selinux::FcontextRule;
-use crate::types::units::DefaultTarget;
 
 /// The merged rows, as the fleet pass receives them: every field of the
 /// aggregate snapshot, with no fleet default decided on any row. A row
@@ -442,7 +441,7 @@ impl Recorder<'_> {
     /// each SELinux file-context rule.
     fn record_own_mergers(&mut self, host: &InspectionSnapshot) {
         if let Some(target) = host.units.as_ref().and_then(|u| u.default_target.as_ref()) {
-            self.record(default_target_key(target), &target.disposition);
+            self.record(default_target_key(), &target.disposition);
         }
         for rule in host.selinux.iter().flat_map(|s| &s.fcontext_rules) {
             if let Some(disposition) = fcontext_disposition(rule) {
@@ -470,12 +469,13 @@ impl RowVisitor for Recorder<'_> {
     }
 }
 
-/// A default target's item: keyed by the target's name, as its merger
-/// groups hosts.
-fn default_target_key(target: &DefaultTarget) -> ItemKey {
+/// The default target's item. A fleet has one, whichever target each host
+/// sets: its merger keeps every target as a value of it (spec § 6.8), so
+/// its key is empty.
+fn default_target_key() -> ItemKey {
     ItemKey {
         kind: RowKind::DefaultTarget,
-        key: target.target.name().as_unit_name().as_str().to_owned(),
+        key: String::new(),
     }
 }
 
@@ -589,7 +589,7 @@ pub(super) fn write_tallies(
         .as_mut()
         .and_then(|u| u.default_target.as_mut())
     {
-        tallier.tally(&default_target_key(target), target.aggregate.as_mut());
+        tallier.tally(&default_target_key(), target.aggregate.as_mut());
     }
     for rule in merged
         .selinux

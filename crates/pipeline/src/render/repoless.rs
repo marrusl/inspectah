@@ -313,8 +313,7 @@ impl InstallRepos {
         // subscribed RHEL host's `redhat.repo` holds hundreds of sections.
         let host = snap.rpm.as_ref().map_or_else(SectionDefs::new, |rpm| {
             section_defs(
-                rpm.repo_files
-                    .iter()
+                rpm.selected_repo_files()
                     .map(|f| (f.path.as_str(), f.content.as_str())),
             )
         });
@@ -509,8 +508,7 @@ fn route_lost(
     // read from its scrubbed text: the collector attributed a package to
     // the section from the files as captured, as for one no file defines.
     let unknown = rpm
-        .repo_files
-        .iter()
+        .selected_repo_files()
         .any(|f| f.path == path && f.redaction_changed.contains(section));
     if !(unknown || (host.enabled && host.has_source)) || base_supplies(rpm, path) {
         return false;
@@ -544,8 +542,7 @@ fn route_lost(
 ///
 /// [`RepoFile::verified_base_owner`]: inspectah_core::types::rpm::RepoFile::verified_base_owner
 fn base_supplies(rpm: &RpmSection, path: &str) -> bool {
-    rpm.repo_files
-        .iter()
+    rpm.selected_repo_files()
         .find(|f| f.path == path)
         .is_some_and(|file| file.is_default_repo || file.verified_base_owner.is_some())
 }

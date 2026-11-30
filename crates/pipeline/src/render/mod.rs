@@ -395,6 +395,7 @@ mod tests {
             is_default_repo: _,
             disposition: _,
             aggregate: _,
+            variant_selection: _,   // decision
             gpgkey_references: _,   // identifier: the literal spelling of `path`
             shipped_by_base: _,     // identifier: an rpm package name
             verified_base_owner: _, // identifier: an rpm package name

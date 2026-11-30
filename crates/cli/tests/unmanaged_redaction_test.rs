@@ -2213,3 +2213,43 @@ fn dispositions_unchanged_by_unmanaged_bundling() {
     );
     assert_eq!(dispositions(&snap), decided);
 }
+
+/// Spec § 6.2 (decision 39): placeholders are numbered within each stored
+/// text. An `.env` file the snapshot also holds ships the snapshot's
+/// redacted copy; redacted on two hosts whose other files hold different
+/// secrets, it is still one fleet variant.
+#[test]
+fn env_file_redacted_on_two_hosts_is_one_variant() {
+    const OTHER_ENV: &str = "/opt/aaa/.env";
+    let env = |token: &str| format!("API_TOKEN={token}\n").into_bytes();
+    let hosts = [
+        (
+            "host-a",
+            vec![
+                (OTHER_ENV, env("ALPHA_FAKE_TOKEN_98765")),
+                (ENV_PATH, env("ALPHA_FAKE_TOKEN_11111")),
+            ],
+        ),
+        ("host-b", vec![(ENV_PATH, env("BRAVO_FAKE_TOKEN_22222"))]),
+    ]
+    .into_iter()
+    .map(|(name, files)| {
+        let (exec, root) = hashing_host(name, &files);
+        let exported = export(&exec, root.path(), false);
+        let item = unmanaged_item(&exported.snap, ENV_PATH);
+        assert_eq!(item.payload_redaction, PayloadRedaction::Redacted, "{name}");
+        reload(&exported.snap)
+    })
+    .collect();
+    let (merged, _) =
+        inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let rows: Vec<_> = inspectah_pipeline::defaults::decide_fleet(merged)
+        .unmanaged_files
+        .expect("a section")
+        .items
+        .into_iter()
+        .filter(|f| f.path == ENV_PATH)
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].aggregate.as_ref().expect("prevalence").count, 2);
+}

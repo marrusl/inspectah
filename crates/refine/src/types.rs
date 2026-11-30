@@ -43,6 +43,11 @@ pub enum ItemId {
     Repo {
         path: String,
     },
+    /// One repo file, the row its variant picker and diff name (spec
+    /// § 9.2). `Repo` names the repo section its switch turns on and off.
+    RepoFile {
+        path: String,
+    },
     ModuleStream {
         module_stream: String,
     },
