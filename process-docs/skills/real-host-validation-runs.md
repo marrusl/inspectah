@@ -52,10 +52,19 @@ No limit is set. The log is a history. When a time is much larger than
 the last row for the same step on a comparable host, say so in the
 run's report.
 
-This method was written down before it was first used. The first run
-that follows it should correct anything here that does not work as
-written. Unlike the rest of this file, nothing in this section was
-measured.
+Record the wall-clock time of the whole command, not the scan's own
+`Inspected in` line: that counts the inspectors only. On 2026-11-29 a
+scan printed `Inspected in 13s` and took 57 s, most of the rest pulling
+the baseline image on a freshly reverted guest. Say in the row whether
+the image was already in root's podman storage, because that is the
+largest cost on a clean guest. `start=$(date +%s)` before and
+`$(( $(date +%s) - start ))` after, in the same remote shell, is enough
+for a scan (see [Cross-compiling and shipping](#cross-compiling-and-shipping)
+for why not `/usr/bin/time`).
+
+The scan rows of the first run that followed this method (2026-11-29)
+worked as written. The aggregate and refine steps have not been
+followed yet.
 
 ## A unit file directly in `/etc/systemd/system` never reaches `config.files`
 

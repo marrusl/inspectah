@@ -358,11 +358,117 @@ image-based host skips `rpm -Va`, which is not a failure and warns
 nothing. `RpmSection::rpm_va_complete` is `false` in both cases, so it
 cannot tell them apart; read the warning.
 
+## `rpm -Va` line layout: the attribute marker and the path
+
+Measured 2026-11-29 with a probe package on RHEL 9.8 aarch64 (rpm
+4.16.1.3) and RHEL 10.2 aarch64 (rpm 4.19.1.1). Every probe capture was
+byte-identical on the two hosts.
+
+A line is a fixed-width prefix, the path, and an optional state suffix.
+There are two prefixes, and they are not the same width:
+
+```
+S.5....T.  c /etc/acme.conf          verify line: path at byte 13
+.M.......  g /etc/acme/state         a %ghost file, mode changed
+S.5....T.    /etc/acme/plain         no attribute: the marker is a space
+missing   c /etc/acme.conf           missing line: path at byte 12
+missing     /etc/acme/plain
+.........    /etc/acme/old (replaced)
+```
+
+- **Verify line:** 9 flag characters, 2 spaces, 1 marker character, 1
+  space, then the path.
+- **Missing line:** `missing`, 3 spaces, 1 marker character, 1 space, then
+  the path.
+- The marker column is always one character, and a space when the file
+  has none of the attributes below. So a line for a file with no
+  attribute has 4 spaces between the flags and the path (`missing` lines:
+  5).
+
+**The marker is one of `c`, `d`, `g`, `l`, `r`, or a space**, and these
+are the only ones seen. A parser must read it as a single column at a
+fixed offset, not strip a known `c ` prefix: `S.5....T.  d /etc/x` is the
+file `/etc/x`.
+
+| Declared in the spec | `--qf %{FILEFLAGS:fflags}` | Marker printed |
+|---|---|---|
+| `%config`, `%config(noreplace)`, `%config(missingok)`, both | `c`, `cn`, `cm`, `cmn` | `c` |
+| `%ghost %config` | `cg` | `c` |
+| `%config %doc` | `dc` | **`d`** |
+| `%doc` | `d` | `d` |
+| `%ghost` | `g` | `g` |
+| `%license` | `l` | `l` |
+| `%readme` | `r` | `r` |
+| none | empty | space |
+
+`missingok` and `noreplace` never print, so `m` and `n` do not appear in
+the column. `d` wins over `c`: a `%config %doc` file under `/etc` prints
+`d`, so a non-`c` marker can appear on a config file. Precedence among
+`d`, `g`, `l` and `r` together was not tested.
+
+**Stock packages carry non-`c` attributes under `/etc`.** Of the `/etc`
+paths in the rpmdb, 403 of 1021 on RHEL 9.8 and 641 of 1256 on RHEL 10.2
+are `%ghost` without `%config` (crypto-policies state, the extracted CA
+bundles, `/etc/alternatives.admindir`, `.wants` directories), and one is
+`%doc` (`/etc/rc.d/init.d/README`). None was `%config %doc`. rpm verifies
+no digest, size or mtime for a ghost, so a `g` line appears when its mode,
+owner, group or link target changes, which is how a ghost under `/etc`
+reaches the output in practice. `rpm -qa --qf '[%{FILEFLAGS:fflags}
+%{FILENAMES}\n]'` lists the flags of every path.
+
+**A state suffix can follow the path**, as one space and the state in
+parentheses:
+
+| State | How it was produced | Printed by `rpm -V` | Printed by `rpm -Vv` |
+|---|---|---|---|
+| `(replaced)` | a second package installed over the path with `--replacefiles` | yes, flags all dots | yes |
+| `(net shared)` | the path under `_netsharedpath` at install | no | yes |
+| `(not installed)` | `%doc` paths installed with `--excludedocs` | no | yes |
+
+`(no state)` and `(wrong color)` were not produced. A `(replaced)` line
+reaches plain `rpm -Va`, and its flags are `.........`: nothing about the
+file differs from what rpm recorded for this package, because rpm checks
+nothing for a replaced path. The package that took the path over reports
+its own line for it. A parser must remove the suffix before using the path,
+and the parenthesised form is the only way to tell it from a path: a file
+can legally be named `x (replaced)`, so a parser that removes it also
+mis-reads that file. That case was not seen on either host.
+
+**Some missing files print only with `-v`.** Without `-v`, `rpm -V` omits
+a missing `%ghost` file and a missing `%config(missingok)` file. With
+`-v` both print as `missing` lines, and every unchanged file prints with
+flags `.........`.
+
+**Paths are printed raw.** Spaces inside a name (`/etc/x/ lead`,
+`/etc/x/embedded space`) and a trailing space (`/etc/x/trail `) print as
+they are, with nothing quoted or escaped. A path always starts with `/`,
+so a space inside the path never touches the prefix, but a trailing space
+is the last byte of the line. A parser must not `trim()` the line or the
+path.
+
+What a parser must do, then: take the prefix by its fixed width (13 bytes
+for a verify line, 12 for `missing`), read the marker from that prefix,
+take the rest of the line as the path, and remove a recognised
+` (<state>)` suffix. A full `rpm -Va` on both stock hosts printed only
+these two line kinds; no `%verifyscript` output or dependency message
+appeared.
+
+As of `cf5acd1a`, `parse_rpm_va` in `inspectors/rpm/modules.rs` strips
+only `c ` and trims the path. A scan at
+`cf5acd1a` of a host with every probe file modified stored the paths as
+`d /etc/...`, `l /etc/...`, `r /etc/...`, `g /etc/...`,
+`/etc/... (replaced)`, and the trailing-space path without its space, and
+the config section, which takes verify paths that start with `/etc`,
+carried none of the `d`, `l`, `r` or trailing-space files. The ghost file
+reached it by another route, with no verify flags.
+
 ## Where this applies
 
 - `crates/collect/src/inspectors/rpm/mod.rs`: `ProviderIndex`, the
   provides index behind `classify_deps_rpm`, and `parse_sentinel_deps`;
   `rich_dep.rs` for rich dependencies
+- `crates/collect/src/inspectors/rpm/modules.rs`: `parse_rpm_va`, the
+  `rpm -Va` line layout
 - `crates/collect/src/rpm_ownership.rs` — `build_rpm_owned_set`, consumed
   by the `/usr` walk (`inspectors/nonrpm.rs`) and by `/var` directory
   backing analysis (`inspectors/storage.rs`)
