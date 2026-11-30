@@ -14,7 +14,7 @@ use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
-use crate::classify::{TriageBucket, classify_packages};
+use crate::classify::{TriageBucket, TriageReason, classify_configs, classify_packages};
 use crate::render::language_packages::is_language_env;
 use crate::render::not_carried::{AutoCarriage, classify_auto_carriage, unit_owner_holds};
 use crate::render::repoless::{InstallRepos, PackageRoute, route_for};
@@ -62,12 +62,25 @@ fn write(slot: &mut Disposition, decided: Disposition) {
     }
 }
 
+/// A config row's unresolved-hint fact is the classifier's own tag
+/// (`UnresolvedRedactionHint`), so the default and the investigate
+/// bucket refine shows can never disagree about which row holds a hint.
 fn decide_configs(snapshot: &mut InspectionSnapshot) {
-    for entry in snapshot.config.iter_mut().flat_map(|c| c.files.iter_mut()) {
+    let hinted: Vec<bool> = classify_configs(snapshot)
+        .into_iter()
+        .map(|c| c.tag.primary_reason == TriageReason::UnresolvedRedactionHint)
+        .collect();
+    for (entry, unresolved_hint) in snapshot
+        .config
+        .iter_mut()
+        .flat_map(|c| c.files.iter_mut())
+        .zip(hinted)
+    {
         let decided = decide_config(&ConfigFacts {
             path: &entry.path,
             kind: entry.kind.clone(),
             package: entry.package.as_deref(),
+            unresolved_hint,
         });
         write(&mut entry.disposition, decided);
     }

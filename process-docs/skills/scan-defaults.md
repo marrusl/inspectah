@@ -50,6 +50,17 @@ pulls in. A carried unit owner is included with no reason whether or not
 a leaf pulls it in (spec § 5.1). Keep new package rules
 disjoint the same way where order would hide one.
 
+## The redaction-hint exception
+
+A config with an unresolved redaction hint is classed investigate and
+stays included by default (spec § 5.1), an Orphaned one too: the
+`removed_package_leftover` rule does not match when `ConfigFacts`
+carries `unresolved_hint`. `decide_host` reads that fact from the
+classifier's own tag (`TriageReason::UnresolvedRedactionHint`, set for
+`PartiallyRedacted` and `SensitiveRetained` snapshots), so the default
+and refine's investigate bucket mark the same row. A lock or a
+machine-state rule still applies to such a row.
+
 ## Writing
 
 `decide_host` writes only on a `Decided` row a rule matched. A `Locked` or

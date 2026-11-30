@@ -254,6 +254,10 @@ pub struct ConfigFacts<'a> {
     /// The package the collector names for it; for an Orphaned file, the
     /// removed package its name contains.
     pub package: Option<&'a str>,
+    /// Whether the classifier puts it in its investigate bucket for an
+    /// unresolved redaction hint. Such a file stays included by default
+    /// (spec § 5.1), so the orphan default does not apply to it.
+    pub unresolved_hint: bool,
 }
 
 /// A carriable machine-state path is excluded with its member, by path.
@@ -272,9 +276,10 @@ pub fn inspectah_own_repo_config(f: &ConfigFacts<'_>) -> Option<Candidate> {
 }
 
 /// An Orphaned config is excluded with the removed package its name
-/// matched (decision 6).
+/// matched (decision 6), unless it holds an unresolved redaction hint,
+/// which keeps it included (§ 5.1).
 pub fn removed_package_leftover(f: &ConfigFacts<'_>) -> Option<Candidate> {
-    (f.kind == ConfigFileKind::Orphaned).then(|| {
+    (f.kind == ConfigFileKind::Orphaned && !f.unresolved_hint).then(|| {
         Candidate::Reason(DefaultReason::RemovedPackageLeftover {
             package: f.package.unwrap_or_default().to_string(),
         })
@@ -635,6 +640,7 @@ mod tests {
                     path: "/etc/httpd/conf/httpd.conf",
                     kind: ConfigFileKind::RpmOwnedModified,
                     package: Some("httpd"),
+                    unresolved_hint: false,
                 },
                 Disposition::included(),
             ),
@@ -643,6 +649,7 @@ mod tests {
                     path: "/etc/oldapp.conf",
                     kind: ConfigFileKind::Orphaned,
                     package: Some("oldapp"),
+                    unresolved_hint: false,
                 },
                 excluded(DefaultReason::RemovedPackageLeftover {
                     package: "oldapp".into(),
@@ -653,6 +660,7 @@ mod tests {
                     path: own,
                     kind: ConfigFileKind::Unowned,
                     package: None,
+                    unresolved_hint: false,
                 },
                 Disposition::Locked {
                     reason: LockReason::InspectahOwnRepo,
@@ -663,10 +671,42 @@ mod tests {
                     path: "/etc/hostname",
                     kind: ConfigFileKind::Unowned,
                     package: None,
+                    unresolved_hint: false,
                 },
                 excluded(DefaultReason::MachineState {
                     member: CarriableMember::Hostname,
                 }),
+            ),
+            (
+                ConfigFacts {
+                    path: "/etc/oldapp.conf",
+                    kind: ConfigFileKind::Orphaned,
+                    package: Some("oldapp"),
+                    unresolved_hint: true,
+                },
+                Disposition::included(),
+            ),
+            (
+                ConfigFacts {
+                    path: "/etc/hostname",
+                    kind: ConfigFileKind::Orphaned,
+                    package: Some("hostname"),
+                    unresolved_hint: true,
+                },
+                excluded(DefaultReason::MachineState {
+                    member: CarriableMember::Hostname,
+                }),
+            ),
+            (
+                ConfigFacts {
+                    path: own,
+                    kind: ConfigFileKind::Orphaned,
+                    package: Some("inspectah"),
+                    unresolved_hint: true,
+                },
+                Disposition::Locked {
+                    reason: LockReason::InspectahOwnRepo,
+                },
             ),
         ];
         for (facts, want) in cases {

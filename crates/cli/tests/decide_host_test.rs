@@ -184,6 +184,78 @@ fn orphaned_config_takes_removed_package_leftover() {
     );
 }
 
+/// § 5.1: a config with an unresolved redaction hint is classed
+/// investigate and stays included by default, an Orphaned one too. The
+/// hint is matched as the classifier matches it, under both redaction
+/// states that carry hints; an Orphaned file with no hint beside it is
+/// still `removed_package_leftover`.
+#[test]
+fn orphaned_config_with_an_unresolved_hint_stays_included() {
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+    use inspectah_core::types::redaction::{RedactionHint, RedactionState};
+    const HINTED: &str = "/etc/oldapp/oldapp.conf.rpmsave";
+    const PLAIN: &str = "/etc/oldapp/oldapp-extra.conf.rpmsave";
+    let hints = || {
+        vec![RedactionHint {
+            path: HINTED.into(),
+            reason: "possible credential".into(),
+            confidence: None,
+        }]
+    };
+    let states = [
+        (
+            "partially redacted",
+            RedactionState::PartiallyRedacted {
+                redacted_by: "inspectah".into(),
+                config_hash: "0".into(),
+                unresolved_count: 1,
+                unresolved_hints: hints(),
+            },
+        ),
+        (
+            "sensitive retained",
+            RedactionState::SensitiveRetained {
+                redacted_by: "inspectah".into(),
+                config_hash: "0".into(),
+                unresolved_count: 1,
+                unresolved_hints: hints(),
+            },
+        ),
+    ];
+    let orphan = |path: &str| ConfigFileEntry {
+        path: path.into(),
+        kind: ConfigFileKind::Orphaned,
+        package: Some("oldapp".into()),
+        content: "setting=1\n".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    for (label, state) in states {
+        let mut snap = InspectionSnapshot {
+            config: Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![orphan(HINTED), orphan(PLAIN)],
+            }),
+            redaction_state: Some(state),
+            ..Default::default()
+        };
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        inspectah_pipeline::orchestrate::finish_scan(&mut snap, &exec);
+        assert_eq!(
+            config(&snap, HINTED),
+            &Disposition::included(),
+            "{label}: the hinted orphan stays included"
+        );
+        assert_eq!(
+            config(&snap, PLAIN),
+            &excluded(DefaultReason::RemovedPackageLeftover {
+                package: "oldapp".into()
+            }),
+            "{label}: an orphan with no hint keeps its default"
+        );
+    }
+}
+
 /// § 6.5 on the presets Gate A measured. A stock host has no row for
 /// `dnf-makecache.timer` (enabled by preset) or `dnf-makecache.service`
 /// (static); `packagekit.service` has rows only where a host installed
