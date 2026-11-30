@@ -46,7 +46,15 @@ use inspectah_pipeline::defaults::check_locks;
 
 pub struct RefineSession {
     original: InspectionSnapshot,
+    /// The repo index of the current projection: the original snapshot's
+    /// repo files with the repo-file selections up to the cursor applied
+    /// ([`Self::refresh_repo_index`]).
     repo_index: RepoIndex,
+    /// The repo-file selections `repo_index` was built with, by path.
+    repo_index_selections: HashMap<String, ContentHash>,
+    /// The repo index of the original snapshot, with no selection: where
+    /// a replay starts before it applies the timeline's selections.
+    base_repo_index: RepoIndex,
     baseline_available: bool,
     refine_mode: RefineMode,
     timeline: Vec<TimelineEntry>,
@@ -663,6 +671,7 @@ pub struct OpOutcome {
 impl RefineSession {
     pub fn new(mut snapshot: InspectionSnapshot) -> Self {
         let repo_index = RepoIndex::build(&snapshot);
+        let base_repo_index = RepoIndex::build(&snapshot);
         let baseline_available = snapshot
             .rpm
             .as_ref()
@@ -821,6 +830,8 @@ impl RefineSession {
         let mut session = Self {
             original: snapshot,
             repo_index,
+            repo_index_selections: HashMap::new(),
+            base_repo_index,
             baseline_available,
             refine_mode,
             timeline: Vec::new(),
@@ -978,6 +989,7 @@ impl RefineSession {
         let mut refused = Ok(());
         for i in 0..self.timeline.len() {
             self.cursor = i;
+            self.refresh_repo_index();
             let checked = match &self.timeline[i] {
                 TimelineEntry::Op(op) => match locked_target(&self.original, op) {
                     Some(item_id) => Err(RefineError::RowLocked(item_id.clone())),
@@ -997,6 +1009,7 @@ impl RefineSession {
             }
         }
         self.cursor = cursor;
+        self.refresh_repo_index();
         refused
     }
 
@@ -2889,6 +2902,31 @@ impl RefineSession {
         }
     }
 
+    /// Rebuild [`Self::repo_index`] when the repo-file selections up to the
+    /// cursor differ from the ones it was built with, so every repo view
+    /// and check reads the sections and keys of the selected versions.
+    fn refresh_repo_index(&mut self) {
+        let selections = self.build_variant_state().selected_repo_file;
+        if selections == self.repo_index_selections {
+            return;
+        }
+        self.repo_index = if selections.is_empty() {
+            RepoIndex::build(&self.original)
+        } else {
+            let mut rpm = self.original.rpm.clone();
+            if let Some(rpm) = rpm.as_mut() {
+                for (path, target) in &selections {
+                    variant_ops::select_repo_file(rpm, path, target);
+                }
+            }
+            RepoIndex::build(&InspectionSnapshot {
+                rpm,
+                ..Default::default()
+            })
+        };
+        self.repo_index_selections = selections;
+    }
+
     /// Build the variant projection state by replaying ops up to the current cursor.
     /// Used by validate_target to check variant state at the point of validation.
     fn build_variant_state(&self) -> VariantProjectionState {
@@ -3170,8 +3208,10 @@ impl RefineSession {
     /// entry and one with no owner are never moved. The members' exclude
     /// is remembered in `memory` and restored by the next include
     /// (decision 56); a `warn` member the include leaves goes to `left`.
+    #[allow(clippy::too_many_arguments)]
     fn apply_repo_op(
         &self,
+        index: &RepoIndex,
         snap: &mut InspectionSnapshot,
         repo: &str,
         include: bool,
@@ -3179,22 +3219,22 @@ impl RefineSession {
         memory: &mut RepoMemory,
         left: &mut Vec<ItemId>,
     ) {
-        let ownership = self.repo_index.ownership();
+        let ownership = index.ownership();
         let owned = ownership.owned_by(&SectionId::new(repo));
         let moving: Vec<Destination> = owned
             .into_iter()
-            .filter(|dest| include || self.repo_index.kept_by(dest, excluded, snap).is_empty())
+            .filter(|dest| include || index.kept_by(dest, excluded, snap).is_empty())
             .cloned()
             .collect();
         let Some(rpm) = snap.rpm.as_mut() else {
             return;
         };
-        if self.repo_index.is_toggleable(repo) {
+        if index.is_toggleable(repo) {
             let fleet = self.is_fleet();
             if include {
-                include_repo_packages(rpm, &self.repo_index, repo, fleet, memory, left);
+                include_repo_packages(rpm, index, repo, fleet, memory, left);
             } else {
-                exclude_repo_packages(rpm, &self.repo_index, repo, fleet, memory);
+                exclude_repo_packages(rpm, index, repo, fleet, memory);
             }
         }
         for (kind, list) in [
@@ -3296,6 +3336,10 @@ impl RefineSession {
         // decisions made before it, as every cascade rule reads the
         // projection at that point (§ 6.1).
         let mut excluded_repos: HashSet<String> = HashSet::new();
+        // The repo index at this point of the replay: the original's until
+        // a repo-file selection, then rebuilt from the selected versions,
+        // so a repo op reads the sections and keys the selection ships.
+        let mut selected_repo_index: Option<RepoIndex> = None;
         let timeline_ops = self.timeline[..self.cursor]
             .iter()
             .flat_map(|entry| match entry {
@@ -3355,13 +3399,17 @@ impl RefineSession {
                                 // exact spelling: `[site]` and `[SITE]` are
                                 // two repos, and a toggle reaches only the
                                 // packages, files and keys of its own.
-                                let repo = self.repo_index.repo_identity(section_id).to_owned();
+                                let repo_index = selected_repo_index
+                                    .as_ref()
+                                    .unwrap_or(&self.base_repo_index);
+                                let repo = repo_index.repo_identity(section_id).to_owned();
                                 if *include {
                                     excluded_repos.remove(&repo);
                                 } else {
                                     excluded_repos.insert(repo.clone());
                                 }
                                 self.apply_repo_op(
+                                    repo_index,
                                     &mut snap,
                                     &repo,
                                     *include,
@@ -3600,6 +3648,12 @@ impl RefineSession {
                         item_id, target, ..
                     } => {
                         variant_ops::apply_select(&mut variant_state, item_id, target);
+                        if let ItemId::RepoFile { path } = item_id
+                            && let Some(rpm) = snap.rpm.as_mut()
+                        {
+                            variant_ops::select_repo_file(rpm, path, target);
+                            selected_repo_index = Some(RepoIndex::build(&snap));
+                        }
                     }
                     RefinementOp::EditVariant {
                         item_id, content, ..
@@ -4084,6 +4138,7 @@ impl RefineSession {
     }
 
     fn recompute_view(&mut self) {
+        self.refresh_repo_index();
         let projected = self.project_snapshot();
         // Every part of the view that asks what the image installs reads
         // the uploads the export would prove, so the view, the preview

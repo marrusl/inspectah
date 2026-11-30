@@ -1618,3 +1618,212 @@ fn repo_file_ops_other_than_select_are_refused() {
         VariantSelection::Selected
     );
 }
+
+/// Selecting a repo-file variant is an operator's edit of the path: every
+/// entry there is marked `edited`, the path's include and reason stay as
+/// they were, and the selected entry carries the include. Checked on an
+/// included path and on an excluded one.
+#[test]
+fn selecting_a_repo_file_variant_marks_the_path_edited() {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    let (a, b) = ("[app]\nbaseurl=https://a/\n", "[app]\nbaseurl=https://b/\n");
+    let reason = || Some(DefaultReason::NotOnEveryHost);
+    for include in [true, false] {
+        let mut snap = repo_variant_snapshot(a, b);
+        let rpm = snap.rpm.as_mut().unwrap();
+        rpm.repo_files[0].disposition = Disposition::decided(include, reason());
+        rpm.repo_files[1].disposition = Disposition::decided(false, reason());
+        let mut session = RefineSession::new(snap);
+        session
+            .apply(RefinementOp::SelectVariant {
+                item_id: ItemId::RepoFile {
+                    path: REPO_PATH.into(),
+                },
+                target: ContentHash::from_content(b.as_bytes()),
+                acknowledged: false,
+            })
+            .expect("a repo-file variant can be selected");
+        let proj = session.snapshot_projected();
+        let by_content = |content: &str| {
+            proj.rpm
+                .as_ref()
+                .unwrap()
+                .repo_files
+                .iter()
+                .find(|f| f.path == REPO_PATH && f.content == content)
+                .unwrap()
+                .disposition
+                .clone()
+        };
+        let edited = |include| Disposition::Decided {
+            include,
+            reason: reason(),
+            edited: true,
+        };
+        assert_eq!(
+            by_content(b),
+            edited(include),
+            "include {include}: selected"
+        );
+        assert_eq!(by_content(a), edited(false), "include {include}: other");
+    }
+}
+
+/// A `RepoFile` selection names one of the path's recorded repo-file
+/// variants. A config variant the operator wrote at the same path (a
+/// `.repo` file is also a config row) is not one.
+#[test]
+fn a_repo_file_selection_refuses_a_config_variant_at_the_same_path() {
+    use inspectah_refine::types::RefineError;
+    let (a, b) = ("[app]\nbaseurl=https://a/\n", "[app]\nbaseurl=https://b/\n");
+    let written = "[app]\nbaseurl=https://written/\n";
+    let mut session = RefineSession::new(repo_variant_snapshot(a, b));
+    session
+        .apply(RefinementOp::EditVariant {
+            item_id: ItemId::Config {
+                path: REPO_PATH.into(),
+            },
+            content: written.into(),
+            based_on: None,
+            acknowledged: false,
+        })
+        .expect("the config row at the path can be edited");
+    let selected = session.apply(RefinementOp::SelectVariant {
+        item_id: ItemId::RepoFile {
+            path: REPO_PATH.into(),
+        },
+        target: ContentHash::from_content(written.as_bytes()),
+        acknowledged: false,
+    });
+    assert!(
+        matches!(selected, Err(RefineError::UnknownTarget(_))),
+        "{selected:?}"
+    );
+    assert_eq!(
+        repo_rows(&session.snapshot_projected()),
+        vec![
+            (a.to_string(), VariantSelection::Selected, true),
+            (b.to_string(), VariantSelection::Alternative, false),
+        ]
+    );
+}
+
+/// Two versions of a repo file that define different sections naming
+/// different keys. After the other version is selected, the repo
+/// switches, the ownership of the keys and the export follow the selected
+/// version: its section's switch drops the file, its key and its package,
+/// and brings them back, and the section only the unselected version
+/// defines has nothing to decide.
+#[test]
+fn repo_toggles_follow_the_selected_repo_file_version() {
+    use inspectah_core::traits::renderer::RenderContext;
+    use inspectah_core::types::rpm::{PackageEntry, RepoFile};
+    use inspectah_pipeline::render;
+    use inspectah_refine::types::RefineError;
+
+    const KEY_A: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-app-a";
+    const KEY_B: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-app-b";
+    let a = format!(
+        "[app]\nbaseurl=https://a.example.com/\nenabled=1\ngpgcheck=1\ngpgkey=file://{KEY_A}\n"
+    );
+    let b = format!(
+        "[app-b]\nbaseurl=https://b.example.com/\nenabled=1\ngpgcheck=1\ngpgkey=file://{KEY_B}\n"
+    );
+    let mut snap = repo_variant_snapshot(&a, &b);
+    let rpm = snap.rpm.as_mut().unwrap();
+    let key = |path: &str| RepoFile {
+        path: path.into(),
+        content: "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    rpm.gpg_keys = vec![key(KEY_A), key(KEY_B)];
+    let package = |name: &str, repo: &str| PackageEntry {
+        name: name.into(),
+        version: "1".into(),
+        release: "1.el9".into(),
+        arch: "noarch".into(),
+        source_repo: repo.into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    rpm.packages_added = vec![package("tool-a", "app"), package("tool-b", "app-b")];
+    // A baseline without the packages, so the classifier keeps them.
+    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        image_digest: "sha256:test".into(),
+        packages: Default::default(),
+        extracted_at: "2026-11-30T00:00:00Z".into(),
+    });
+
+    let mut session = RefineSession::new(snap);
+    session
+        .apply(RefinementOp::SelectVariant {
+            item_id: ItemId::RepoFile {
+                path: REPO_PATH.into(),
+            },
+            target: ContentHash::from_content(b.as_bytes()),
+            acknowledged: false,
+        })
+        .expect("a repo-file variant can be selected");
+    assert_eq!(session.repo_owns("app-b"), vec![KEY_B, REPO_PATH]);
+    assert!(session.repo_owns("app").is_empty());
+
+    let set_repo = |session: &mut RefineSession, id: &str, include: bool| {
+        session.apply(RefinementOp::SetInclude {
+            item_id: ItemId::Repo { path: id.into() },
+            include,
+            acknowledged: false,
+        })
+    };
+    let stale = set_repo(&mut session, "app", false);
+    assert!(
+        matches!(stale, Err(RefineError::NoopTarget(_))),
+        "the unselected version's section has nothing to decide: {stale:?}"
+    );
+
+    let included = |session: &RefineSession, path: &str| {
+        let rpm = session.snapshot_projected().rpm.unwrap();
+        rpm.repo_files
+            .iter()
+            .chain(rpm.gpg_keys.iter())
+            .any(|f| f.path == path && f.disposition.is_included())
+    };
+    let package_included = |session: &RefineSession, name: &str| {
+        let rpm = session.snapshot_projected().rpm.unwrap();
+        rpm.packages_added
+            .iter()
+            .any(|p| p.name == name && p.disposition.is_included())
+    };
+    let staged = |session: &RefineSession| {
+        let snap = session.snapshot_projected();
+        let dir = tempfile::tempdir().expect("tempdir");
+        render::render_all(&snap, &RenderContext { target: None }, dir.path()).expect("render");
+        std::fs::read_to_string(
+            dir.path()
+                .join("config")
+                .join(REPO_PATH.trim_start_matches('/')),
+        )
+        .ok()
+    };
+    assert!(package_included(&session, "tool-b"));
+    assert_eq!(staged(&session).as_deref(), Some(b.as_str()));
+
+    set_repo(&mut session, "app-b", false).expect("the selected version's repo can be excluded");
+    assert!(!included(&session, REPO_PATH), "the repo file is dropped");
+    assert!(!included(&session, KEY_B), "its key is dropped");
+    assert!(
+        included(&session, KEY_A),
+        "the other version's key has no owner"
+    );
+    assert!(
+        !package_included(&session, "tool-b"),
+        "its package is dropped"
+    );
+    assert_eq!(staged(&session), None, "the export stages no repo file");
+
+    set_repo(&mut session, "app-b", true).expect("the selected version's repo can be included");
+    assert!(included(&session, REPO_PATH));
+    assert!(included(&session, KEY_B));
+    assert!(package_included(&session, "tool-b"));
+    assert_eq!(staged(&session).as_deref(), Some(b.as_str()));
+}

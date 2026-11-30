@@ -14,7 +14,9 @@ pub use repo::DISTRO_REPOS;
 pub use repo::OFFICIAL_OPTIONAL_REPOS;
 
 /// Index mapping repo section IDs to packages, repo file paths, and GPG keys.
-/// Built once at session construction from snapshot data.
+/// Built from the snapshot's selected repo files: once at session
+/// construction, and again when a fleet's repo-file selection changes which
+/// version of a file ships.
 ///
 /// `packages_by_repo` is keyed by [`RepoId`], which folds ASCII case, so a
 /// package's recorded spelling groups with any case of it. Everything a
@@ -25,9 +27,10 @@ pub use repo::OFFICIAL_OPTIONAL_REPOS;
 /// Provenance is judged on the one definition dnf uses, per exact spelling
 /// ([`Self::provenance`]).
 ///
-/// Who owns which file and key is core's [`repo_ownership`], read once:
-/// the session never changes repo file content, so the ownership the
-/// scan's last pass settled is the ownership every projection has.
+/// Who owns which file and key is core's [`repo_ownership`] over the
+/// selected repo files. The session never edits repo file content; only a
+/// repo-file selection changes which recorded version a projection's
+/// ownership is read from.
 pub struct RepoIndex {
     /// Packages grouped by their `source_repo` section ID.
     packages_by_repo: BTreeMap<RepoId, Vec<String>>,

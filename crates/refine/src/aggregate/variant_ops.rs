@@ -19,6 +19,7 @@ use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::nonrpm::NonRpmItem;
+use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::SystemdDropIn;
 use inspectah_pipeline::render::language_packages::language_ecosystem;
 
@@ -48,7 +49,10 @@ pub struct VariantProjectionState {
     /// selected_repo_file[path] = content hash of the selected repo-file
     /// variant. Kept apart from `selected`: a `.repo` file is also a config
     /// row at the same path, and a repo-file selection must not reselect
-    /// the config variants there.
+    /// the config variants there. The projection applies each selection
+    /// as it is replayed ([`select_repo_file`]), since later repo ops read
+    /// the sections the selected version defines; this map is what the
+    /// session builds its current repo index from.
     pub selected_repo_file: HashMap<String, ContentHash>,
 }
 
@@ -383,18 +387,23 @@ pub fn validate_select(
         _ => false,
     };
 
-    let hash_in_user = state
-        .user_variants
-        .get(path)
-        .map(|m| m.contains_key(target))
-        .unwrap_or(false);
+    // A repo file has no user variants or discards: the operator-written
+    // and discarded hashes at a path are the content variants' (config,
+    // drop-in, quadlet), which a `.repo` path shares as a config row. A
+    // repo-file selection names only a recorded repo-file variant.
+    let content_kind = !matches!(item_id, ItemId::RepoFile { .. });
+    let hash_in_user = content_kind
+        && state
+            .user_variants
+            .get(path)
+            .is_some_and(|m| m.contains_key(target));
 
     // Also check it's not discarded
-    let is_discarded = state
-        .discarded
-        .get(path)
-        .map(|d| d.contains(target))
-        .unwrap_or(false);
+    let is_discarded = content_kind
+        && state
+            .discarded
+            .get(path)
+            .is_some_and(|d| d.contains(target));
 
     if (!hash_in_snap && !hash_in_user) || is_discarded {
         return Err(RefineError::UnknownTarget(format!(
@@ -511,7 +520,6 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
     if affected_paths.is_empty()
         && state.selected_language_env.is_empty()
         && state.language_env_include.is_empty()
-        && state.selected_repo_file.is_empty()
     {
         return;
     }
@@ -533,37 +541,34 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
 
     // --- UnmanagedFile section (select-only) ---
     materialize_unmanaged_file_variants(snap, state, &affected_paths);
-
-    // --- Repo files (select-only) ---
-    materialize_repo_file_variants(snap, state);
 }
 
-/// Materialize repo-file selections: at each selected path with more than
-/// one variant, the variant whose content hashes to the selection is
+/// Apply one repo-file selection to `rpm`: at `path`, when it has more
+/// than one variant, the variant whose content hashes to `target` is
 /// `Selected` and every other `Alternative`.
-fn materialize_repo_file_variants(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
-    let Some(rpm) = snap.rpm.as_mut() else {
+///
+/// A selection is an operator's edit of the path (spec § 6.2): every
+/// decided entry there is marked `edited`, keeping its include and reason,
+/// and `carry_path_include` later hands the path's include to the
+/// selected entry. A locked or informational entry is left as it is.
+///
+/// The projection calls this as it replays the op, not after replay, so a
+/// later repo op reads the sections and keys of the version selected at
+/// that point.
+pub fn select_repo_file(rpm: &mut RpmSection, path: &str, target: &ContentHash) {
+    let at_path = || rpm.repo_files.iter().filter(|e| e.path == path);
+    if at_path().count() < 2 {
         return;
-    };
-    for (path, selected_hash) in &state.selected_repo_file {
-        let variants: Vec<usize> = rpm
-            .repo_files
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.path == *path)
-            .map(|(i, _)| i)
-            .collect();
-        if variants.len() < 2 {
-            continue;
-        }
-        for idx in variants {
-            let entry = &mut rpm.repo_files[idx];
-            entry.variant_selection =
-                if ContentHash::from_content(entry.content.as_bytes()) == *selected_hash {
-                    VariantSelection::Selected
-                } else {
-                    VariantSelection::Alternative
-                };
+    }
+    for entry in rpm.repo_files.iter_mut().filter(|e| e.path == path) {
+        entry.variant_selection = if ContentHash::from_content(entry.content.as_bytes()) == *target
+        {
+            VariantSelection::Selected
+        } else {
+            VariantSelection::Alternative
+        };
+        if let Disposition::Decided { edited, .. } = &mut entry.disposition {
+            *edited = true;
         }
     }
 }
