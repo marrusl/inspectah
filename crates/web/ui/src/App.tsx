@@ -449,21 +449,6 @@ function SingleHostApp({
     }
   }, [view.data?.unmanaged_files, mutation]);
 
-  const handleUnmanagedResetAll = useCallback(() => {
-    const allItems = view.data?.unmanaged_files?.flatMap((g) => g.items) ?? [];
-    for (const item of allItems) {
-      if (!item.include) {
-        mutation.mutate({
-          op: "SetInclude",
-          target: {
-            item_id: { kind: "UnmanagedFile", key: { path: item.path } },
-            include: true,
-          },
-        });
-      }
-    }
-  }, [view.data?.unmanaged_files, mutation]);
-
   // --- Language package pin callbacks ---
   // Each returns its request, so the pin control can hold its pending guard
   // until the request settles.
@@ -900,7 +885,6 @@ function SingleHostApp({
                 onToggleUnmanagedFile={handleToggleUnmanagedFile}
                 onToggleUnmanagedGroup={handleToggleUnmanagedGroup}
                 onUnmanagedIncludeNone={handleUnmanagedIncludeNone}
-                onUnmanagedResetAll={handleUnmanagedResetAll}
                 isPending={mutation.isPending}
                 hasUnmanagedScan={view.data?.has_unmanaged_scan ?? false}
                 rpmRowStates={rpmRowStates}

@@ -183,6 +183,7 @@ mod tests {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         };
         session.apply(op).unwrap();
 

@@ -446,17 +446,36 @@ export interface RefinedView {
 /**
  * Rust: #[serde(tag = "op", content = "target")]
  * JSON: {"op": "SetInclude", "target": {"item_id": {...}, "include": true}}
+ *
+ * `acknowledged` (default false) says the operator confirmed an include of
+ * a `warn` row. The server refuses, with 422 `warn_unacknowledged`, an op
+ * that starts a `warn` row shipping or changes what an included one ships
+ * without it. Only a confirmation dialog sets it.
  */
 export type RefinementOp =
-  | { op: "SetInclude"; target: { item_id: ItemId; include: boolean } }
+  | {
+      op: "SetInclude";
+      target: { item_id: ItemId; include: boolean; acknowledged?: boolean };
+    }
   | { op: "UserStrategy"; target: { username: string; strategy: string } }
   | { op: "UserPassword"; target: UserPasswordOp }
-  | { op: "SelectVariant"; target: { item_id: ItemId; target: string } }
+  | {
+      op: "SelectVariant";
+      target: { item_id: ItemId; target: string; acknowledged?: boolean };
+    }
   | {
       op: "EditVariant";
-      target: { item_id: ItemId; content: string; based_on: string | null };
+      target: {
+        item_id: ItemId;
+        content: string;
+        based_on: string | null;
+        acknowledged?: boolean;
+      };
     }
-  | { op: "DiscardVariant"; target: { item_id: ItemId; variant: string } }
+  | {
+      op: "DiscardVariant";
+      target: { item_id: ItemId; variant: string; acknowledged?: boolean };
+    }
   // Legacy ops kept for backward compat during migration
   | { op: "ExcludePackage"; target: PackageTarget }
   | { op: "IncludePackage"; target: PackageTarget }
@@ -1134,6 +1153,12 @@ export interface PackageProvenance {
  * with a `withheld` on each config row, and the decision lists beside them.
  */
 export interface ViewResponse extends RefinedView {
+  /**
+   * On an `/api/op` response: the `warn` rows a repo cascade or a group
+   * switch would have included and left unchanged, since a cascade never
+   * acknowledges. Empty for every other op; absent on other responses.
+   */
+  left_unchanged?: ItemId[];
   repo_groups: RepoGroupInfo[];
   /**
    * One entry per repo-owned file or key, whether or not any owner has a

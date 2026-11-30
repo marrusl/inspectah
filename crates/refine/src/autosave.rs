@@ -196,7 +196,9 @@ mod tests {
         assert_eq!(loaded.cursor, 1);
 
         match &loaded.timeline[0] {
-            TimelineEntry::Op(RefinementOp::SetInclude { item_id, include }) => {
+            TimelineEntry::Op(RefinementOp::SetInclude {
+                item_id, include, ..
+            }) => {
                 assert!(!include);
                 match item_id {
                     ItemId::Package { name, arch } => {
@@ -228,12 +230,14 @@ mod tests {
                         arch: "x86_64".into(),
                     },
                     include: false,
+                    acknowledged: false,
                 }),
                 TimelineEntry::Op(RefinementOp::SetInclude {
                     item_id: ItemId::Config {
                         path: "/etc/httpd/httpd.conf".into(),
                     },
                     include: true,
+                    acknowledged: false,
                 }),
             ],
             cursor: 1,
@@ -324,6 +328,7 @@ mod tests {
                         arch: "x86_64".into(),
                     },
                     include: false,
+                    acknowledged: false,
                 }),
                 TimelineEntry::View(ViewDirective::UngroupGroup {
                     group_name: "web-server".into(),
@@ -333,6 +338,7 @@ mod tests {
                         path: "/etc/httpd/httpd.conf".into(),
                     },
                     include: true,
+                    acknowledged: false,
                 }),
             ],
             cursor: 2,
@@ -406,7 +412,9 @@ mod tests {
 
         // Ops should be wrapped in TimelineEntry::Op
         match &loaded.timeline[0] {
-            TimelineEntry::Op(RefinementOp::SetInclude { item_id, include }) => {
+            TimelineEntry::Op(RefinementOp::SetInclude {
+                item_id, include, ..
+            }) => {
                 assert!(!include);
                 match item_id {
                     ItemId::Package { name, arch } => {
@@ -419,7 +427,9 @@ mod tests {
             other => panic!("expected TimelineEntry::Op(SetInclude), got {:?}", other),
         }
         match &loaded.timeline[1] {
-            TimelineEntry::Op(RefinementOp::SetInclude { item_id, include }) => {
+            TimelineEntry::Op(RefinementOp::SetInclude {
+                item_id, include, ..
+            }) => {
                 assert!(include);
                 match item_id {
                     ItemId::Config { path } => {

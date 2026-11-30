@@ -579,6 +579,7 @@ fn set_repo(session: &mut RefineSession, id: &str, include: bool) {
         .apply(RefinementOp::SetInclude {
             item_id: ItemId::Repo { path: id.into() },
             include,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("set repo {id} include={include}: {e}"));
 }
@@ -854,6 +855,7 @@ fn include_after_losing_vendor(snapshot: InspectionSnapshot, item_id: ItemId) ->
         .apply(RefinementOp::SetInclude {
             item_id,
             include: true,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("include {via}: {e}"));
     let shown = session

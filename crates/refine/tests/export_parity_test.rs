@@ -278,6 +278,7 @@ fn containerfile_repoless_copy_paths_match_export_layout() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -889,6 +890,7 @@ mod ownership {
                     path: SHARED.into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .expect("the include edit applies");
         session

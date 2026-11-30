@@ -1035,6 +1035,7 @@ pub(crate) fn set_package(session: &mut RefineSession, name: &str, arch: &str, i
                 arch: arch.into(),
             },
             include,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("set {name}.{arch} include={include}: {e}"));
 }

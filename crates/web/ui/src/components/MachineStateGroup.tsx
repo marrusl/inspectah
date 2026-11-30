@@ -211,9 +211,14 @@ export interface MachineStateGroupProps {
   filterText?: string;
   /**
    * Sends `SetInclude` with the row's `item_id` verbatim. Called only for
-   * a row with an `item_id`, and for `warn` only after the dialog.
+   * a row with an `item_id`, and for a `warn` include only from the
+   * dialog, which alone passes `acknowledged: true` (spec § 9.1).
    */
-  onSetInclude: (row: MachineStateRowDto, include: boolean) => void;
+  onSetInclude: (
+    row: MachineStateRowDto,
+    include: boolean,
+    acknowledged: boolean,
+  ) => void;
   /** Row item ids whose request is in flight. */
   pendingKeys?: ReadonlySet<string>;
   /** Failures by row item id, held by the owner. */
@@ -330,11 +335,15 @@ export function MachineStateGroup({
 
   const shown = filterMachineStateRows(rows, filterText);
 
-  const send = (row: MachineStateRowDto, include: boolean) => {
+  const send = (
+    row: MachineStateRowDto,
+    include: boolean,
+    acknowledged = false,
+  ) => {
     const key = machineStateItemId(row.path);
     requested.current.set(key, include);
     setFocusAfter(key);
-    onSetInclude(row, include);
+    onSetInclude(row, include, acknowledged);
   };
 
   const handleAction = (row: MachineStateRowDto) => {
@@ -427,7 +436,7 @@ export function MachineStateGroup({
               onClick={() => {
                 const row = confirmRow;
                 setConfirmRow(null);
-                send(row, true);
+                send(row, true, true);
               }}
             >
               Include in image

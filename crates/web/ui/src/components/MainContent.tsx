@@ -10,6 +10,10 @@ import {
   AlertActionCloseButton,
   AlertVariant,
   ExpandableSection,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
 } from "@patternfly/react-core";
 import type {
   ViewResponse,
@@ -21,6 +25,9 @@ import type {
   ContextItem,
   DeclinedGeneratedView,
   DeclinedView,
+  Disposition,
+  ItemId,
+  ItemIdPackage,
   MachineStateRowDto,
 } from "../api/types";
 import { ApiError } from "../api/types";
@@ -54,6 +61,7 @@ import type { MachineStateFailure } from "./MachineStateGroup";
 import { TmpfilesOwnerNotice } from "./TmpfilesOwnerNotice";
 import { buildShadowOwners } from "./shadowOwner";
 import { repoFailure, type RepoFailure } from "./repoControl";
+import { catalogSentence } from "../catalog/catalog";
 import { Content } from "@patternfly/react-core";
 
 /** Maps section IDs to human-readable heading text (mirrors Sidebar labels). */
@@ -127,8 +135,6 @@ export interface MainContentProps {
   onToggleUnmanagedGroup?: (directory: string, include: boolean) => void;
   /** Bulk-exclude all unmanaged files. */
   onUnmanagedIncludeNone?: () => void;
-  /** Reset all unmanaged files to included. */
-  onUnmanagedResetAll?: () => void;
   /** True while an optimistic mutation is in flight. */
   isPending?: boolean;
   /** Whether the snapshot was collected with --include-unmanaged. */
@@ -173,6 +179,38 @@ function refusalReason(err: ApiError, prefix: string): string {
  * about the file, so it is worded as one; anything else says the change
  * did not happen.
  */
+
+/**
+ * Whether including this package needs the operator's confirmation: a
+ * package with no repo source is at `warn` (spec § 9.1), and the server
+ * refuses its include without `acknowledged: true`.
+ */
+function needsIncludeConfirmation(disposition: Disposition): boolean {
+  return (
+    disposition.kind === "decided" &&
+    disposition.reason?.kind === "unknown_provenance"
+  );
+}
+
+/**
+ * The toast for the `warn` rows a repo or group switch left out: a
+ * cascade never acknowledges, so each needs its own include.
+ */
+export function leftUnchangedMessage(left: ItemId[] | undefined): string | null {
+  const names = (left ?? []).flatMap((id) =>
+    id.kind === "Package" ? [`${id.key.name}.${id.key.arch}`] : [],
+  );
+  if (names.length === 0) return null;
+  const subject = names.length === 1 ? "1 package needs" : `${names.length} packages need`;
+  return `${subject} confirmation and stayed excluded: ${names.join(", ")}. Include each from its row.`;
+}
+
+/** A package include waiting on the confirmation dialog. */
+interface PendingPackageConfirm {
+  itemId: ItemIdPackage;
+  label: string;
+  guardKey: string;
+}
 export function machineStateFailure(err: unknown): MachineStateFailure {
   if (err instanceof ApiError && err.status === 422) {
     if (err.message.startsWith(NOT_CARRIED_PREFIX)) {
@@ -236,7 +274,6 @@ export function MainContent({
   onToggleUnmanagedFile,
   onToggleUnmanagedGroup,
   onUnmanagedIncludeNone,
-  onUnmanagedResetAll,
   isPending = false,
   rpmRowStates,
   onUploadClick,
@@ -572,44 +609,19 @@ export function MainContent({
   const runRepo = repoGuard.runGuarded;
   const runGroup = groupGuard.runGuarded;
 
-  // Package toggle: build SetInclude op from "name.arch" string
-  const handlePackageToggle = useCallback(
-    (nameArch: string) => {
-      const pkg = viewData?.packages.find(
-        (p) => `${p.entry.name}.${p.entry.arch}` === nameArch,
-      );
-      if (!pkg) return;
-      const op: RefinementOp = {
-        op: "SetInclude",
-        target: {
-          item_id: {
-            kind: "Package",
-            key: { name: pkg.entry.name, arch: pkg.entry.arch },
-          },
-          include: !isIncluded(pkg.entry.disposition),
-        },
-      };
-      runPackage(nameArch, () =>
-        applyOp(op)
-          .then((updatedView) => onViewUpdate(updatedView))
-          .catch((err) =>
-            onMutationError(
-              err instanceof Error ? err : new Error(String(err)),
-            ),
-          ),
-      );
-    },
-    [viewData, runPackage, onViewUpdate, onMutationError],
-  );
-
-  // Not carried include: the ordinary package op, with the row's item_id
-  // passed back verbatim (Refine projection contract).
-  const handleNotCarriedInclude = useCallback(
-    (row: NotCarriedRow) => {
-      runPackage(notCarriedRowKey(row), () =>
+  // The package op, guarded by `guardKey`. `acknowledged` is true only
+  // from the confirmation dialog below.
+  const sendPackageInclude = useCallback(
+    (
+      guardKey: string,
+      itemId: ItemIdPackage,
+      include: boolean,
+      acknowledged: boolean,
+    ) => {
+      runPackage(guardKey, () =>
         applyOp({
           op: "SetInclude",
-          target: { item_id: row.item_id, include: true },
+          target: { item_id: itemId, include, acknowledged },
         })
           .then((updatedView) => onViewUpdate(updatedView))
           .catch((err) =>
@@ -622,11 +634,79 @@ export function MainContent({
     [runPackage, onViewUpdate, onMutationError],
   );
 
+  // A package with no repo source is at `warn`: its include waits on the
+  // confirmation dialog, which sends the acknowledgement.
+  const [confirmPackage, setConfirmPackage] =
+    useState<PendingPackageConfirm | null>(null);
+  const includeOrConfirm = useCallback(
+    (pending: PendingPackageConfirm, disposition: Disposition | undefined) => {
+      if (disposition && needsIncludeConfirmation(disposition)) {
+        setConfirmPackage(pending);
+      } else {
+        sendPackageInclude(pending.guardKey, pending.itemId, true, false);
+      }
+    },
+    [sendPackageInclude],
+  );
+
+  // Package toggle: build SetInclude op from "name.arch" string
+  const handlePackageToggle = useCallback(
+    (nameArch: string) => {
+      const pkg = viewData?.packages.find(
+        (p) => `${p.entry.name}.${p.entry.arch}` === nameArch,
+      );
+      if (!pkg) return;
+      const itemId: ItemIdPackage = {
+        kind: "Package",
+        key: { name: pkg.entry.name, arch: pkg.entry.arch },
+      };
+      if (isIncluded(pkg.entry.disposition)) {
+        sendPackageInclude(nameArch, itemId, false, false);
+        return;
+      }
+      includeOrConfirm(
+        { itemId, label: nameArch, guardKey: nameArch },
+        pkg.entry.disposition,
+      );
+    },
+    [viewData, sendPackageInclude, includeOrConfirm],
+  );
+
+  // Not carried include: the ordinary package op, with the row's item_id
+  // passed back verbatim (Refine projection contract).
+  const handleNotCarriedInclude = useCallback(
+    (row: NotCarriedRow) => {
+      const { name, arch } = row.item_id.key;
+      const pkg = viewData?.packages.find(
+        (p) => p.entry.name === name && p.entry.arch === arch,
+      );
+      includeOrConfirm(
+        {
+          itemId: row.item_id,
+          label: `${name}.${arch}`,
+          guardKey: notCarriedRowKey(row),
+        },
+        pkg?.entry.disposition,
+      );
+    },
+    [viewData, includeOrConfirm],
+  );
+
+  // A repo or group switch that includes leaves `warn` packages out and
+  // lists them in its response; say so.
+  const announceLeftUnchanged = useCallback((view: ViewResponse) => {
+    const message = leftUnchangedMessage(view.left_unchanged);
+    if (message === null) return;
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev, { id, message, variant: AlertVariant.info }]);
+  }, []);
+
   // Machine-state include or exclude: the ordinary config op, with the
   // row's item_id passed back verbatim. A row without one is never sent.
+  // `acknowledged` is true only from the `warn` confirmation dialog.
   const runMachineState = machineStateGuard.runGuarded;
   const handleMachineStateSetInclude = useCallback(
-    (row: MachineStateRowDto, include: boolean) => {
+    (row: MachineStateRowDto, include: boolean, acknowledged: boolean) => {
       const itemId = row.item_id;
       if (itemId === undefined) return;
       const key = machineStateItemId(row.path);
@@ -634,7 +714,7 @@ export function MainContent({
         const recordFailure = beginMachineStateAttempt(key);
         return applyOp({
           op: "SetInclude",
-          target: { item_id: itemId, include },
+          target: { item_id: itemId, include, acknowledged },
         })
           .then((updatedView) => onViewUpdate(updatedView))
           .catch((err: unknown) => {
@@ -679,7 +759,10 @@ export function MainContent({
       runRepo(sectionId, () => {
         const recordFailure = beginRepoAttempt(sectionId);
         return applyOp(op)
-          .then((updatedView) => onViewUpdate(updatedView))
+          .then((updatedView) => {
+            onViewUpdate(updatedView);
+            announceLeftUnchanged(updatedView);
+          })
           .catch((err: unknown) => {
             const failure = repoFailure(err);
             recordFailure(failure);
@@ -703,7 +786,14 @@ export function MainContent({
           });
       });
     },
-    [viewData, runRepo, beginRepoAttempt, onViewUpdate, onMutationError],
+    [
+      viewData,
+      runRepo,
+      beginRepoAttempt,
+      onViewUpdate,
+      onMutationError,
+      announceLeftUnchanged,
+    ],
   );
 
   // Group toggle: SetInclude with ItemId::Group
@@ -718,7 +808,10 @@ export function MainContent({
       };
       runGroup(groupName, () =>
         applyOp(op)
-          .then((updatedView) => onViewUpdate(updatedView))
+          .then((updatedView) => {
+            onViewUpdate(updatedView);
+            announceLeftUnchanged(updatedView);
+          })
           .catch((err) =>
             onMutationError(
               err instanceof Error ? err : new Error(String(err)),
@@ -726,7 +819,7 @@ export function MainContent({
           ),
       );
     },
-    [runGroup, onViewUpdate, onMutationError],
+    [runGroup, onViewUpdate, onMutationError, announceLeftUnchanged],
   );
 
   // Group ungroup: UngroupGroup directive
@@ -895,6 +988,47 @@ export function MainContent({
           reveal={revealNotCarried}
           onRevealed={onNotCarriedRevealed}
         />
+        {confirmPackage && (
+          <Modal
+            isOpen
+            variant="small"
+            onClose={() => setConfirmPackage(null)}
+            aria-labelledby="package-confirm-title"
+            data-testid="package-confirm"
+          >
+            <ModalHeader
+              title="Include a package with no repo source?"
+              labelId="package-confirm-title"
+            />
+            <ModalBody>
+              <p>
+                <code>{confirmPackage.label}</code>
+              </p>
+              <p>{catalogSentence({ kind: "unknown_provenance" })}</p>
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                variant="primary"
+                isDanger
+                onClick={() => {
+                  const pending = confirmPackage;
+                  setConfirmPackage(null);
+                  sendPackageInclude(
+                    pending.guardKey,
+                    pending.itemId,
+                    true,
+                    true,
+                  );
+                }}
+              >
+                Include in image
+              </Button>
+              <Button variant="link" onClick={() => setConfirmPackage(null)}>
+                Cancel
+              </Button>
+            </ModalFooter>
+          </Modal>
+        )}
         <div style={{ marginTop: "var(--pf-t--global--spacer--lg)" }}>
           <ExpandableSection
             toggleText="Version Changes"
@@ -1236,7 +1370,6 @@ export function MainContent({
             }}
             isPending={isPending}
             onIncludeNone={onUnmanagedIncludeNone}
-            onResetAll={onUnmanagedResetAll}
             revealItemId={revealItemId}
             searchActive={hasFilter}
             hasUnmanagedScan={hasUnmanagedScan}

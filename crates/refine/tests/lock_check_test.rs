@@ -3,7 +3,7 @@
 //! ops on a locked row, cascades and batches that skip one, and a load
 //! that changes no disposition.
 
-use crate::helpers::{make_snap_with_repos, scanned};
+use crate::helpers::{make_snap_with_repos, scanned, write_session, write_tarball};
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -140,40 +140,6 @@ fn locked(reason: LockReason) -> Disposition {
     Disposition::Locked { reason }
 }
 
-/// Write `snap` as a refine tarball's `inspection-snapshot.json`.
-fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
-    let json = serde_json::to_string(snap).unwrap();
-    let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
-    let mut tar = tar::Builder::new(gz);
-    let mut header = tar::Header::new_gnu();
-    header.set_path("inspection-snapshot.json").unwrap();
-    header.set_size(json.len() as u64);
-    header.set_mode(0o644);
-    header.set_cksum();
-    tar.append(&header, json.as_bytes()).unwrap();
-    tar.finish().unwrap();
-}
-
-/// Write a session file for `tarball` holding `timeline`, all active.
-fn write_session(tarball: &std::path::Path, timeline: Vec<TimelineEntry>) {
-    use inspectah_refine::autosave::{SessionState, compute_tarball_hash, session_file_path};
-    let state = SessionState {
-        schema_version: 3,
-        tarball_path: tarball.to_path_buf(),
-        tarball_hash: compute_tarball_hash(tarball).unwrap(),
-        cursor: timeline.len(),
-        timeline,
-        saved_at: "0s".into(),
-    };
-    std::fs::write(
-        session_file_path(tarball),
-        serde_json::to_string(&state).unwrap(),
-    )
-    .unwrap();
-}
-
 fn exclude_httpd() -> RefinementOp {
     RefinementOp::SetInclude {
         item_id: ItemId::Package {
@@ -181,6 +147,7 @@ fn exclude_httpd() -> RefinementOp {
             arch: "x86_64".into(),
         },
         include: false,
+        acknowledged: false,
     }
 }
 
@@ -454,23 +421,28 @@ fn every_op_on_the_own_repo_row_is_refused() {
         RefinementOp::SetInclude {
             item_id: item_id.clone(),
             include: true,
+            acknowledged: false,
         },
         RefinementOp::SetInclude {
             item_id: item_id.clone(),
             include: false,
+            acknowledged: false,
         },
         RefinementOp::SelectVariant {
             item_id: item_id.clone(),
             target: hash.clone(),
+            acknowledged: false,
         },
         RefinementOp::EditVariant {
             item_id: item_id.clone(),
             content: "[other]\n".into(),
             based_on: None,
+            acknowledged: false,
         },
         RefinementOp::DiscardVariant {
             item_id: item_id.clone(),
             variant: hash,
+            acknowledged: false,
         },
     ];
     for op in ops {
@@ -520,32 +492,28 @@ fn batch_and_cascades_skip_locked_rows() {
             .disposition
     };
 
-    // A batch: the locked row's op is dropped, the other recorded.
+    // A batch holding an op on a locked row is refused whole, and records
+    // nothing: only the server builds a batch, and it builds none for a
+    // locked row (spec § 9.1).
     let mut session = RefineSession::new(snap.clone());
-    session
-        .apply_batch(vec![
-            RefinementOp::SetInclude {
-                item_id: pkg(LOCKED_PKG),
-                include: false,
-            },
-            RefinementOp::SetInclude {
-                item_id: pkg("epel-release"),
-                include: false,
-            },
-        ])
-        .expect("the batch applies");
-    assert_eq!(session.timeline_len(), 1, "one step");
-    let recorded: Vec<RefinementOp> = session.ops_history().into_iter().map(|a| a.op).collect();
-    assert_eq!(
-        recorded,
-        vec![RefinementOp::SetInclude {
+    let refused = session.apply_batch(vec![
+        RefinementOp::SetInclude {
             item_id: pkg("epel-release"),
             include: false,
-        }],
-        "only the decided row's op is recorded"
+            acknowledged: false,
+        },
+        RefinementOp::SetInclude {
+            item_id: pkg(LOCKED_PKG),
+            include: false,
+            acknowledged: false,
+        },
+    ]);
+    assert!(
+        matches!(&refused, Err(RefineError::RowLocked(id)) if *id == pkg(LOCKED_PKG)),
+        "{refused:?}"
     );
-    assert!(!disposition_of(&session, "epel-release").is_included());
-    assert!(disposition_of(&session, LOCKED_PKG).is_locked());
+    assert_eq!(session.timeline_len(), 0, "nothing recorded");
+    assert!(disposition_of(&session, "epel-release").is_included());
 
     // A group switch and a repo cascade, each way.
     for item_id in [
@@ -562,6 +530,7 @@ fn batch_and_cascades_skip_locked_rows() {
                 .apply(RefinementOp::SetInclude {
                     item_id: item_id.clone(),
                     include,
+                    acknowledged: false,
                 })
                 .unwrap_or_else(|e| panic!("{item_id:?} {include}: {e}"));
             assert_eq!(
@@ -593,6 +562,7 @@ fn replay_stops_at_refused_op_and_names_it() {
     let on_locked = RefinementOp::SetInclude {
         item_id: locked_unit.clone(),
         include: false,
+        acknowledged: false,
     };
     for second in [
         TimelineEntry::Op(on_locked.clone()),
@@ -605,9 +575,12 @@ fn replay_stops_at_refused_op_and_names_it() {
             vec![TimelineEntry::Op(exclude_httpd()), second.clone()],
         );
         match RefineSession::resume_from(&tarball) {
-            Err(RefineError::ReplayRefused { entry, item_id }) => {
+            Err(RefineError::ReplayRefused { entry, cause }) => {
                 assert_eq!(entry, 2, "{second:?}: the second entry, counted from one");
-                assert_eq!(item_id, locked_unit, "{second:?}");
+                assert!(
+                    matches!(&*cause, RefineError::RowLocked(id) if *id == locked_unit),
+                    "{second:?}: {cause:?}"
+                );
             }
             Err(other) => panic!("{second:?}: expected ReplayRefused, got {other}"),
             Ok(_) => panic!("{second:?}: a refused op must not resume"),

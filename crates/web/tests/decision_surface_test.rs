@@ -526,7 +526,11 @@ fn op_body(op: RefinementOp) -> Value {
 }
 
 fn set_include(item_id: ItemId, include: bool) -> Value {
-    op_body(RefinementOp::SetInclude { item_id, include })
+    op_body(RefinementOp::SetInclude {
+        item_id,
+        include,
+        acknowledged: false,
+    })
 }
 
 fn exclude_config(path: &str) -> Value {
@@ -1057,6 +1061,7 @@ async fn a_resumed_session_serves_the_surfaces_of_its_replayed_timeline() {
             path: APPONE_CONF.to_string(),
         },
         include: false,
+        acknowledged: false,
     });
     save_session(
         &SessionState {

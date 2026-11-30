@@ -11,7 +11,7 @@ import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MainContent } from "../MainContent";
+import { MainContent, leftUnchangedMessage } from "../MainContent";
 import type {
   NotCarriedRow,
   RefinedPackage,
@@ -181,6 +181,7 @@ describe("MainContent: the Not carried group", () => {
             key: { name: "firewalld", arch: "noarch" },
           },
           include: true,
+          acknowledged: false,
         },
       },
     ]);
@@ -219,6 +220,7 @@ describe("MainContent: the Not carried group", () => {
           key: { name: "firewalld", arch: "noarch" },
         },
         include: false,
+        acknowledged: false,
       },
     });
     const group = await screen.findByTestId("not-carried-group");
@@ -290,5 +292,70 @@ describe("MainContent: the Not carried group", () => {
     });
 
     expect(bodies).toHaveLength(1);
+  });
+});
+
+/**
+ * A package with no repo source is at `warn`: its include waits on a
+ * confirmation, and only the confirmation sends `acknowledged: true`
+ * (spec § 9.1). Without it the server refuses the include.
+ */
+describe("MainContent: including a package with no repo source", () => {
+  function unknownSource(): RefinedPackage {
+    const pkg = packageFor(FIREWALLD, false);
+    pkg.entry.disposition = {
+      kind: "decided",
+      include: false,
+      reason: { kind: "unknown_provenance" },
+      edited: false,
+    };
+    return pkg;
+  }
+
+  it("asks first, sends nothing on Cancel, and acknowledges on confirm", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={makeView(ORIGINAL_ROWS, [unknownSource()])} />);
+    await expandGroup(user);
+
+    await user.click(screen.getByRole("button", { name: "Include firewalld" }));
+    const dialog = await screen.findByTestId("package-confirm");
+    expect(within(dialog).getByText("firewalld.noarch")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(server.bodies).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Include firewalld" }));
+    await user.click(
+      within(await screen.findByTestId("package-confirm")).getByRole("button", {
+        name: "Include in image",
+      }),
+    );
+    expect(server.bodies).toEqual([
+      {
+        kind: "Op",
+        op: "SetInclude",
+        target: {
+          item_id: {
+            kind: "Package",
+            key: { name: "firewalld", arch: "noarch" },
+          },
+          include: true,
+          acknowledged: true,
+        },
+      },
+    ]);
+  });
+});
+
+describe("leftUnchangedMessage", () => {
+  it("names each package a cascade left out, and is null for none", () => {
+    expect(leftUnchangedMessage(undefined)).toBeNull();
+    expect(leftUnchangedMessage([])).toBeNull();
+    expect(
+      leftUnchangedMessage([
+        { kind: "Package", key: { name: "mytool", arch: "x86_64" } },
+      ]),
+    ).toBe(
+      "1 package needs confirmation and stayed excluded: mytool.x86_64. Include each from its row.",
+    );
   });
 });

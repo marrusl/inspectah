@@ -577,6 +577,7 @@ fn case_06_sysctl_conf_through_the_symlink() {
                 path: SYSCTL_CONF.into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the exclusion applies");
     let refined_tree = export_session(&refined);
@@ -2863,6 +2864,7 @@ fn case_06_sysctl_conf_through_the_symlink_view() {
                 path: SYSCTL_CONF.into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the exclusion applies");
     let after = sysctl_view(&refined);
@@ -2927,6 +2929,7 @@ fn case_12_one_drifted_key_does_not_drop_the_file_view() {
                 path: TUNING.into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("a sysctl config row is an ordinary toggleable row");
 }
@@ -3455,6 +3458,7 @@ async fn system_tuning_toggle_without_a_tuned_profile_records_nothing_groups() {
             path: SYSCTL_FILE.into(),
         },
         include: false,
+        acknowledged: false,
     })
     .expect("the config op applies");
     held.undo().expect("the op undoes");
@@ -3464,7 +3468,12 @@ async fn system_tuning_toggle_without_a_tuned_profile_records_nothing_groups() {
     let before = history(&state);
     assert!(before.2, "the setup leaves a pending redo");
 
-    for include in [true, false] {
+    // "Exclude all" is accepted and records nothing; an include is
+    // refused outright (spec § 9.1), and records nothing either.
+    for (include, status) in [
+        (true, axum::http::StatusCode::BAD_REQUEST),
+        (false, axum::http::StatusCode::OK),
+    ] {
         let body = serde_json::to_vec(&serde_json::json!({ "include": include })).unwrap();
         let response = inspectah_web::handlers::batch_toggle_group(
             axum::extract::State(state.clone()),
@@ -3473,11 +3482,7 @@ async fn system_tuning_toggle_without_a_tuned_profile_records_nothing_groups() {
         )
         .await
         .into_response();
-        assert_eq!(
-            response.status(),
-            axum::http::StatusCode::OK,
-            "include {include}: the toggle is accepted"
-        );
+        assert_eq!(response.status(), status, "include {include}");
         assert_eq!(
             history(&state),
             before,

@@ -82,7 +82,6 @@ const defaultProps = {
   onToggleUnmanagedFile: vi.fn(),
   onToggleUnmanagedGroup: vi.fn(),
   onUnmanagedIncludeNone: vi.fn(),
-  onUnmanagedResetAll: vi.fn(),
   isPending: false,
 };
 

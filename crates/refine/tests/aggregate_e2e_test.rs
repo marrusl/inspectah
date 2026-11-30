@@ -301,6 +301,7 @@ fn aggregate_refine_full_lifecycle() {
         .apply(RefinementOp::SelectVariant {
             item_id: main_id.clone(),
             target: hash_beta,
+            acknowledged: false,
         })
         .expect("SelectVariant should succeed");
 
@@ -335,6 +336,7 @@ fn aggregate_refine_full_lifecycle() {
             item_id: main_id.clone(),
             content: edited_content.into(),
             based_on: Some(ContentHash::from_content(b"setting=beta")),
+            acknowledged: false,
         })
         .expect("EditVariant should succeed");
 

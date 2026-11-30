@@ -172,6 +172,13 @@ pub enum RefinementOp {
     SetInclude {
         item_id: ItemId,
         include: bool,
+        /// The operator confirmed an include of a `warn` row (spec § 9.1,
+        /// decision 33). Without it, an op after which a `warn` row is
+        /// included and ships something it did not before is refused. A
+        /// repo cascade or a group switch never acknowledges: the field is
+        /// ignored there.
+        #[serde(default)]
+        acknowledged: bool,
     },
 
     /// Set the users section's one delivery switch: whether the
@@ -183,15 +190,27 @@ pub enum RefinementOp {
     SelectVariant {
         item_id: ItemId,
         target: ContentHash,
+        /// As on [`RefinementOp::SetInclude`]: needed when the op changes
+        /// the selected variant of an included `warn` row.
+        #[serde(default)]
+        acknowledged: bool,
     },
     EditVariant {
         item_id: ItemId,
         content: String,
         based_on: Option<ContentHash>,
+        /// As on [`RefinementOp::SetInclude`]: needed when the edit changes
+        /// what an included `warn` row ships (decision 47).
+        #[serde(default)]
+        acknowledged: bool,
     },
     DiscardVariant {
         item_id: ItemId,
         variant: ContentHash,
+        /// As on [`RefinementOp::SetInclude`]: needed when the discard
+        /// moves the selection of an included `warn` row (decision 47).
+        #[serde(default)]
+        acknowledged: bool,
     },
     SetPackagePin {
         item_id: ItemId,
@@ -228,8 +247,10 @@ pub enum UserPasswordOp {
 pub enum TimelineEntry {
     Op(RefinementOp),
     View(ViewDirective),
-    /// Multiple ops applied atomically — one cursor step for undo/redo.
-    /// Used by batch-toggle (Include all / Exclude all).
+    /// Multiple ops applied atomically, one cursor step for undo/redo.
+    /// Only the server builds one, for "Exclude all" (spec § 9.1): it
+    /// holds only `SetInclude { include: false }` on rows that are not
+    /// locked. `/api/op` refuses a posted one.
     Batch {
         ops: Vec<RefinementOp>,
     },
@@ -765,10 +786,18 @@ pub enum RefineError {
     /// lock check"): refused at load, at resume and before an export.
     #[error("the snapshot's locks contradict the lock rules: {0}")]
     LocksContradicted(inspectah_pipeline::defaults::LockViolation),
+    /// An op after which a `warn` row is included and ships something it
+    /// did not before, without `acknowledged: true` (spec § 9.1, decision
+    /// 33). Nothing is recorded.
+    #[error("including {0:?} needs the acknowledgement")]
+    WarnUnacknowledged(ItemId),
     /// Replaying a saved timeline stopped at an entry, counted from one,
-    /// holding an op on a locked row.
-    #[error("saved timeline entry {entry} is refused: row {item_id:?} is locked")]
-    ReplayRefused { entry: usize, item_id: ItemId },
+    /// that the session now refuses, for `cause`.
+    #[error("saved timeline entry {entry} is refused: {cause}")]
+    ReplayRefused {
+        entry: usize,
+        cause: Box<RefineError>,
+    },
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -876,6 +905,7 @@ mod item_id_tests {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         };
         let json = serde_json::to_string(&op).unwrap();
         let back: RefinementOp = serde_json::from_str(&json).unwrap();
@@ -889,6 +919,7 @@ mod item_id_tests {
                 unit: UnitName::try_from("sshd.service".to_string()).unwrap(),
             },
             include: true,
+            acknowledged: false,
         };
         let json = serde_json::to_string(&op).unwrap();
         let back: RefinementOp = serde_json::from_str(&json).unwrap();
@@ -994,6 +1025,7 @@ mod timeline_entry_tests {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         });
         let json = serde_json::to_string(&entry).unwrap();
         let back: TimelineEntry = serde_json::from_str(&json).unwrap();

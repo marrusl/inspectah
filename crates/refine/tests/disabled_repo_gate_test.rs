@@ -298,6 +298,7 @@ fn a_non_leaf_disabled_repo_package_renders_the_same_on_both_paths() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the leaf can be excluded");
     let excluded = export_containerfile(&session);
@@ -386,6 +387,7 @@ fn a_disabled_repo_dependency_of_an_enabled_repo_leaf_installs_from_its_repo() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the leaf can be excluded");
     let excluded = export_containerfile(&session);
@@ -413,6 +415,7 @@ fn a_repo_file_excluded_after_the_gate_falls_back_to_repoless() {
                 path: REPO_ID.into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("a disabled repo's carriage-only switch drops its file");
     assert!(

@@ -9,9 +9,11 @@ pub struct AppError(pub RefineError);
 pub const ROW_LOCKED: &str = "row_locked";
 /// The refusal key of an export whose locks contradict the lock rules.
 pub const LOCKS_CONTRADICTED: &str = "locks_contradicted";
+/// The refusal key of an op that needed the `warn` acknowledgement.
+pub const WARN_UNACKNOWLEDGED: &str = "warn_unacknowledged";
 /// Every refusal whose body is a key and typed fields. Each key has a
 /// catalog entry, which the UI renders as the refusal's text.
-pub const REFUSAL_KEYS: &[&str] = &[ROW_LOCKED, LOCKS_CONTRADICTED];
+pub const REFUSAL_KEYS: &[&str] = &[ROW_LOCKED, LOCKS_CONTRADICTED, WARN_UNACKNOWLEDGED];
 
 /// The server-log line for an error. Its text can carry snapshot paths
 /// and the upload directory, which derives from the tarball's filename,
@@ -30,6 +32,16 @@ impl IntoResponse for AppError {
                 return (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     Json(json!({ "error": ROW_LOCKED, "item_id": item_id })),
+                )
+                    .into_response();
+            }
+            // An op that would start a `warn` row shipping, or change what
+            // an included one ships, without the acknowledgement (spec
+            // § 9.1, decision 33).
+            RefineError::WarnUnacknowledged(item_id) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "error": WARN_UNACKNOWLEDGED, "item_id": item_id })),
                 )
                     .into_response();
             }

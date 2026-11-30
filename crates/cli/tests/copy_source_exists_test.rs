@@ -834,7 +834,8 @@ fn the_refine_web_export_satisfies_every_copy_it_emits() {
     // The scan excludes the `@commandline` one as repo-less and keeps the
     // disabled-repo one. Include the first, so the export has an active
     // COPY to satisfy beside a disabled-repo install whose stale RPM it
-    // must leave behind.
+    // must leave behind. A repo-less package is at `warn`, so the include
+    // carries the acknowledgement.
     session
         .apply(inspectah_refine::types::RefinementOp::SetInclude {
             item_id: inspectah_refine::types::ItemId::Package {
@@ -842,6 +843,7 @@ fn the_refine_web_export_satisfies_every_copy_it_emits() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: true,
         })
         .unwrap_or_else(|e| panic!("custom-tool can be included: {e:?}"));
     session.set_tarball_path(source);
@@ -1205,6 +1207,7 @@ fn an_excluded_quadlet_is_not_carried_back_as_configuration() {
                 path: recorded.into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the quadlet can be excluded");
     let dir = tempfile::tempdir().expect("tempdir");

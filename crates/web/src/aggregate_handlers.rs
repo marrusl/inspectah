@@ -3347,6 +3347,7 @@ mod tests {
                         .apply(RefinementOp::SelectVariant {
                             item_id: item.item_id.clone(),
                             target,
+                            acknowledged: false,
                         })
                         .unwrap_or_else(|e| {
                             panic!("refine refuses offered {:?}: {e}", option.hash)

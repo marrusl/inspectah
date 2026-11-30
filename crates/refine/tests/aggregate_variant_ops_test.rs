@@ -161,6 +161,7 @@ fn select_variant_swaps_selected_and_alternative() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::Config { path: path.into() },
             target: hash_b,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -198,6 +199,7 @@ fn select_variant_already_selected_is_noop_but_harmless() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::Config { path: path.into() },
             target: hash_a,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -230,6 +232,7 @@ fn edit_variant_creates_new_user_variant() {
             item_id: ItemId::Config { path: path.into() },
             content: new_content.into(),
             based_on: Some(hash_a),
+            acknowledged: false,
         })
         .unwrap();
 
@@ -268,6 +271,7 @@ fn edit_variant_converges_with_existing_content() {
             item_id: ItemId::Config { path: path.into() },
             content: content_b.into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -299,6 +303,7 @@ fn edit_variant_based_on_nonexistent_hash_rejected() {
         item_id: ItemId::Config { path: path.into() },
         content: "new-content".into(),
         based_on: Some(bogus_hash),
+        acknowledged: false,
     });
     assert!(
         result.is_err(),
@@ -317,6 +322,7 @@ fn edit_variant_on_only_item_transitions_to_selected_alternative() {
             item_id: ItemId::Config { path: path.into() },
             content: "user-edit".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -360,6 +366,7 @@ fn discard_user_created_variant() {
             item_id: ItemId::Config { path: path.into() },
             content: "user-edit".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -372,6 +379,7 @@ fn discard_user_created_variant() {
         .apply(RefinementOp::DiscardVariant {
             item_id: ItemId::Config { path: path.into() },
             variant: user_hash,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -393,6 +401,7 @@ fn discard_selected_falls_back_to_original_selection() {
             item_id: ItemId::Config { path: path.into() },
             content: "user-content".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -413,6 +422,7 @@ fn discard_selected_falls_back_to_original_selection() {
         .apply(RefinementOp::DiscardVariant {
             item_id: ItemId::Config { path: path.into() },
             variant: user_hash,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -441,6 +451,7 @@ fn discard_host_sourced_variant_fails() {
     let result = session.apply(RefinementOp::DiscardVariant {
         item_id: ItemId::Config { path: path.into() },
         variant: hash_a,
+        acknowledged: false,
     });
     assert!(
         result.is_err(),
@@ -460,6 +471,7 @@ fn discard_leaving_one_variant_becomes_only() {
             item_id: ItemId::Config { path: path.into() },
             content: "user-edit".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -469,6 +481,7 @@ fn discard_leaving_one_variant_becomes_only() {
         .apply(RefinementOp::DiscardVariant {
             item_id: ItemId::Config { path: path.into() },
             variant: user_hash,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -497,6 +510,7 @@ fn undo_select_variant_restores_previous_selection() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::Config { path: path.into() },
             target: hash_b,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -545,6 +559,7 @@ fn undo_edit_variant_removes_user_content() {
             item_id: ItemId::Config { path: path.into() },
             content: "user-edit".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -583,6 +598,7 @@ fn undo_discard_variant_restores_discarded_variant() {
             item_id: ItemId::Config { path: path.into() },
             content: "user-edit".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -591,6 +607,7 @@ fn undo_discard_variant_restores_discarded_variant() {
         .apply(RefinementOp::DiscardVariant {
             item_id: ItemId::Config { path: path.into() },
             variant: user_hash,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -623,6 +640,7 @@ fn select_variant_unknown_path_fails() {
             path: "/etc/nonexistent.conf".into(),
         },
         target: hash,
+        acknowledged: false,
     });
     assert!(result.is_err(), "select on unknown path should fail");
 }
@@ -638,6 +656,7 @@ fn select_variant_unknown_hash_fails() {
             path: "/etc/test.conf".into(),
         },
         target: bogus,
+        acknowledged: false,
     });
     assert!(result.is_err(), "select with unknown hash should fail");
 }
@@ -653,6 +672,7 @@ fn discard_variant_unknown_hash_fails() {
             path: "/etc/test.conf".into(),
         },
         variant: bogus,
+        acknowledged: false,
     });
     assert!(result.is_err(), "discard with unknown hash should fail");
 }
@@ -907,6 +927,7 @@ fn select_variant_dropin_swaps_selection() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::DropIn { path: path.into() },
             target: hash_b,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -944,6 +965,7 @@ fn edit_variant_dropin_creates_user_variant() {
             item_id: ItemId::DropIn { path: path.into() },
             content: new_content.into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -966,6 +988,7 @@ fn discard_variant_dropin_removes_user_variant() {
             item_id: ItemId::DropIn { path: path.into() },
             content: "user-dropin".into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -978,6 +1001,7 @@ fn discard_variant_dropin_removes_user_variant() {
         .apply(RefinementOp::DiscardVariant {
             item_id: ItemId::DropIn { path: path.into() },
             variant: user_hash,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -1010,6 +1034,7 @@ fn select_variant_quadlet_works() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::Quadlet { path: path.into() },
             target: hash_b,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -1046,6 +1071,7 @@ fn edit_variant_quadlet_works() {
             item_id: ItemId::Quadlet { path: path.into() },
             content: new_content.into(),
             based_on: None,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -1077,6 +1103,7 @@ fn select_variant_compose_works() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::Compose { path: path.into() },
             target: hash_b,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -1119,6 +1146,7 @@ fn edit_variant_compose_rejected() {
         item_id: ItemId::Compose { path: path.into() },
         content: "should-not-work".into(),
         based_on: None,
+        acknowledged: false,
     });
     assert!(
         result.is_err(),
@@ -1224,6 +1252,7 @@ fn edit_variant_based_on_hash_from_different_item_rejected() {
         },
         content: "new-content-for-b".into(),
         based_on: Some(hash_from_path_a),
+        acknowledged: false,
     });
     assert!(
         result.is_err(),
@@ -1241,6 +1270,7 @@ fn discard_variant_compose_rejected() {
     let result = session.apply(RefinementOp::DiscardVariant {
         item_id: ItemId::Compose { path: path.into() },
         variant: bogus,
+        acknowledged: false,
     });
     assert!(
         result.is_err(),
@@ -1339,10 +1369,12 @@ fn selected_variant_is_the_one_the_export_ships() {
             let select = RefinementOp::SelectVariant {
                 item_id: kind.item_id(),
                 target: ContentHash::from_content(content_b.as_bytes()),
+                acknowledged: false,
             };
             let include = RefinementOp::SetInclude {
                 item_id: kind.item_id(),
                 include: true,
+                acknowledged: false,
             };
             let ops = match order {
                 PickOrder::SelectThenInclude => [select, include],
@@ -1399,6 +1431,7 @@ fn reselecting_the_winner_moves_the_include_back() {
                 .apply(RefinementOp::SelectVariant {
                     item_id: kind.item_id(),
                     target: ContentHash::from_content(target.as_bytes()),
+                    acknowledged: false,
                 })
                 .unwrap();
             if target == content_b {
@@ -1406,6 +1439,7 @@ fn reselecting_the_winner_moves_the_include_back() {
                     .apply(RefinementOp::SetInclude {
                         item_id: kind.item_id(),
                         include: true,
+                        acknowledged: false,
                     })
                     .unwrap();
             }
@@ -1431,14 +1465,17 @@ fn excluding_the_path_excludes_every_variant() {
             RefinementOp::SetInclude {
                 item_id: kind.item_id(),
                 include: true,
+                acknowledged: false,
             },
             RefinementOp::SelectVariant {
                 item_id: kind.item_id(),
                 target: ContentHash::from_content(content_b.as_bytes()),
+                acknowledged: false,
             },
             RefinementOp::SetInclude {
                 item_id: kind.item_id(),
                 include: false,
+                acknowledged: false,
             },
         ] {
             session.apply(op).unwrap();

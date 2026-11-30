@@ -83,7 +83,11 @@ async fn post_op(
 }
 
 fn set_include(item_id: ItemId, include: bool) -> RefinementOp {
-    RefinementOp::SetInclude { item_id, include }
+    RefinementOp::SetInclude {
+        item_id,
+        include,
+        acknowledged: false,
+    }
 }
 
 fn config(path: &str) -> ItemId {
@@ -143,7 +147,8 @@ async fn a_credential_include_is_refused_over_http() {
 
 /// A carriable row's decision is refused with `nothing to change` when
 /// it already holds, before and after an include, and an include that
-/// changes it records one op.
+/// changes it records one op. The IQN is at `warn`, so its include
+/// carries the acknowledgement, and is refused without it.
 #[tokio::test]
 async fn a_redundant_carriable_decision_is_refused_over_http() {
     let snap = scan_with(
@@ -155,7 +160,13 @@ async fn a_redundant_carriable_decision_is_refused_over_http() {
     );
     let app = app(snap);
     assert_refused(&app, set_include(config(IQN), false), "nothing to change:").await;
-    let (status, json, before, after) = post_op(&app, set_include(config(IQN), true)).await;
+    assert_refused(&app, set_include(config(IQN), true), "warn_unacknowledged").await;
+    let acknowledged = RefinementOp::SetInclude {
+        item_id: config(IQN),
+        include: true,
+        acknowledged: true,
+    };
+    let (status, json, before, after) = post_op(&app, acknowledged).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(
         after.as_array().map(Vec::len),
@@ -218,6 +229,7 @@ async fn fleet_class_rows_and_key_edits_are_refused_over_http() {
             item_id: config("/etc/myapp/server.pem"),
             content: KEY.into(),
             based_on: None,
+            acknowledged: false,
         },
         "not carried:",
     )

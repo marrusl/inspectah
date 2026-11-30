@@ -180,6 +180,7 @@ fn set_repo(session: &mut RefineSession, id: &str, include: bool) {
         .apply(RefinementOp::SetInclude {
             item_id: ItemId::Repo { path: id.into() },
             include,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("repo {id} can be set to {include}: {e:?}"));
 }
@@ -277,6 +278,7 @@ fn excluding_a_repo_drops_its_file_and_key_despite_host_disabled_sections() {
                         arch: "noarch".into(),
                     },
                     include: true,
+                    acknowledged: false,
                 })
                 .expect("epel-release can be included");
         }

@@ -408,6 +408,7 @@ async fn the_download_installs_a_renderable_group_as_the_preview_shows() {
                 name: CONTAINER_GROUP.to_string(),
             },
             include: true,
+            acknowledged: false,
         },
     ))
     .unwrap();
@@ -1006,12 +1007,8 @@ async fn the_scheduling_group_toggle_carries_and_drops_generated_units() {
     );
     assert_eq!(generated_backup_exported(&state), (false, false, false));
 
-    let (status, body) = post_json(
-        &app(state.clone()),
-        "/api/batch-toggle/services-scheduling",
-        serde_json::json!({"include": true}),
-    )
-    .await;
+    // One undo step carries all three again.
+    let (status, body) = post_json(&app(state.clone()), "/api/undo", serde_json::json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(generated_backup_exported(&state), (true, true, true));
 }
@@ -3510,6 +3507,7 @@ async fn api_view_includes_package_groups() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
     let state = Arc::new(AppState {
@@ -5575,6 +5573,7 @@ fn withheld_lands_on_the_included_variant_rows_only() {
         .apply(RefinementOp::SelectVariant {
             item_id: ItemId::Config { path: PATH.into() },
             target: ContentHash::from_content(b""),
+            acknowledged: false,
         })
         .expect("the alternative is selectable");
     let one = rows(&session);
@@ -6973,11 +6972,10 @@ async fn excluding_a_selected_language_variant_removes_the_install() {
 }
 
 /// The same holds for a Python venv, whose merge identity is not its
-/// ecosystem (`python venv` merges as `other`): the Software group's
-/// include reaches the venv by the identity its row uses and installs one
-/// variant.
+/// ecosystem (`python venv` merges as `other`): an include by the identity
+/// its row uses reaches the venv and installs one variant.
 #[tokio::test]
-async fn including_the_software_group_installs_one_venv_variant() {
+async fn including_a_venv_by_its_row_identity_installs_one_variant() {
     use inspectah_core::util::METHOD_PYTHON_VENV;
     const VENV_INSTALL: &str = "RUN python3 -m venv /opt/app/venv \\";
 
@@ -7008,8 +7006,11 @@ async fn including_the_software_group_installs_one_venv_variant() {
 
     let (status, body) = post_json(
         &app,
-        "/api/batch-toggle/software",
-        serde_json::json!({"include": true}),
+        "/api/op",
+        serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+            "item_id": {"kind": "LanguageEnv", "key": {"ecosystem": "pip", "path": "opt/app/venv"}},
+            "include": true
+        }}),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -7022,4 +7023,562 @@ async fn including_the_software_group_installs_one_venv_variant() {
         1,
         "{containerfile}"
     );
+}
+
+// ── The `warn` acknowledgement and the bulk actions (spec § 9.1) ──
+
+const ACK_WARN_PKG: &str = "mytool";
+const ACK_PLAIN_PKG: &str = "free";
+const ACK_LOCKED_PKG: &str = "anaconda-core";
+const ACK_ISCSI: &str = "/etc/iscsi/initiatorname.iscsi";
+
+fn ack_decided(
+    include: bool,
+    reason: Option<inspectah_core::defaults::reasons::DefaultReason>,
+    edited: bool,
+) -> Disposition {
+    Disposition::Decided {
+        include,
+        reason,
+        edited,
+    }
+}
+
+fn ack_unknown(include: bool, edited: bool) -> Disposition {
+    ack_decided(
+        include,
+        Some(inspectah_core::defaults::reasons::DefaultReason::UnknownProvenance),
+        edited,
+    )
+}
+
+/// One host: a `warn` package and a plain one in a `Verified` repo and a
+/// group, a locked package, a `warn` machine-state config, a users
+/// section, and a package group to ungroup. Built as the scan wrote it,
+/// with no default pass.
+fn ack_snapshot() -> InspectionSnapshot {
+    use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
+    use inspectah_core::types::machine_state::CarriableMember;
+    use inspectah_core::types::rpm::RepoFile;
+    let pkg = |name: &str, disposition: Disposition| PackageEntry {
+        name: name.into(),
+        arch: "x86_64".into(),
+        state: PackageState::Added,
+        source_repo: "vendor".into(),
+        disposition,
+        ..Default::default()
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![
+            pkg(
+                ACK_PLAIN_PKG,
+                ack_decided(false, Some(DefaultReason::NotNeeded), false),
+            ),
+            pkg(ACK_WARN_PKG, ack_unknown(false, false)),
+            pkg(
+                ACK_LOCKED_PKG,
+                Disposition::Locked {
+                    reason: LockReason::InstallerPlatform,
+                },
+            ),
+        ],
+        repo_files: vec![RepoFile {
+            path: "/etc/yum.repos.d/vendor.repo".into(),
+            content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        installed_groups: Some(vec![InstalledGroup {
+            name: "tools".into(),
+            members: vec![ACK_PLAIN_PKG.into(), ACK_WARN_PKG.into()],
+            ..Default::default()
+        }]),
+        ..Default::default()
+    });
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![ConfigFileEntry {
+            path: ACK_ISCSI.into(),
+            kind: ConfigFileKind::Unowned,
+            content: "InitiatorName=iqn.example:host\n".into(),
+            disposition: ack_decided(
+                false,
+                Some(DefaultReason::MachineState {
+                    member: CarriableMember::IscsiInitiatorName,
+                }),
+                false,
+            ),
+            ..Default::default()
+        }],
+    });
+    snap.users_groups = Some(UserGroupSection::default());
+    snap
+}
+
+fn ack_state(snap: InspectionSnapshot) -> Arc<AppState> {
+    Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    })
+}
+
+fn ack_pkg(name: &str) -> serde_json::Value {
+    serde_json::json!({"kind": "Package", "key": {"name": name, "arch": "x86_64"}})
+}
+
+fn ack_set_include(item_id: serde_json::Value, include: bool, ack: bool) -> serde_json::Value {
+    serde_json::json!({"kind": "Op", "op": "SetInclude", "target": {
+        "item_id": item_id, "include": include, "acknowledged": ack
+    }})
+}
+
+/// Each package's and config's `include`, by name or path, from the
+/// session's projection.
+fn ack_includes(state: &AppState) -> Vec<(String, bool)> {
+    let snap = state.session.lock().unwrap().snapshot_projected();
+    let mut out: Vec<(String, bool)> = snap
+        .rpm
+        .iter()
+        .flat_map(|r| &r.packages_added)
+        .map(|p| (p.name.clone(), p.disposition.is_included()))
+        .collect();
+    out.extend(
+        snap.config
+            .iter()
+            .flat_map(|c| &c.files)
+            .map(|f| (f.path.clone(), f.disposition.is_included())),
+    );
+    out
+}
+
+fn ack_included(state: &AppState, name: &str) -> bool {
+    ack_includes(state)
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .unwrap_or_else(|| panic!("no row {name}"))
+        .1
+}
+
+/// One case per row of § 9.1's request table that a single-host session
+/// can take: the status, the body of a refusal, and that a refusal
+/// changes neither the projection nor the timeline while an accepted
+/// request changes what the row says.
+#[tokio::test]
+async fn acknowledgement_request_table() {
+    let refusal = |item_id: serde_json::Value| serde_json::json!({"error": "warn_unacknowledged", "item_id": item_id});
+    let iscsi = serde_json::json!({"kind": "Config", "key": {"path": ACK_ISCSI}});
+
+    // `SetInclude { include: true }` on a `warn` row: 422 without the
+    // acknowledgement, applied with it. Package and config alike.
+    for item_id in [ack_pkg(ACK_WARN_PKG), iscsi.clone()] {
+        let state = ack_state(ack_snapshot());
+        let api = app(state.clone());
+        let before = ack_includes(&state);
+        let (status, body) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(item_id.clone(), true, false),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{item_id}");
+        assert_eq!(body, refusal(item_id.clone()), "{item_id}");
+        assert_eq!(ack_includes(&state), before, "{item_id}: nothing changed");
+        assert_eq!(ops_len(&api).await, 0, "{item_id}: nothing recorded");
+
+        let (status, body) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(item_id.clone(), true, true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{item_id}: {body}");
+        assert_eq!(ops_len(&api).await, 1, "{item_id}");
+
+        // `SetInclude { include: false }`: never needs it.
+        let (status, _) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(item_id.clone(), false, false),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{item_id}: exclude");
+        assert_eq!(ops_len(&api).await, 2, "{item_id}");
+
+        // Undo, redo and reset are not asked again.
+        for (path, ops) in [
+            ("/api/undo", 2),
+            ("/api/undo", 2),
+            ("/api/redo", 2),
+            ("/api/redo", 2),
+        ] {
+            let (status, _) = post_json(&api, path, serde_json::json!({})).await;
+            assert_eq!(status, StatusCode::OK, "{item_id}: {path}");
+            assert_eq!(ops_len(&api).await, ops, "{item_id}: {path}");
+        }
+        let (status, _) = post_json(&api, "/api/undo", serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let name = item_id["key"]["name"]
+            .as_str()
+            .or(item_id["key"]["path"].as_str())
+            .unwrap();
+        assert!(
+            ack_included(&state, name),
+            "{item_id}: undo back to the included state"
+        );
+        let (status, _) = post_json(&api, "/api/reset", serde_json::json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(ack_includes(&state), before, "{item_id}: reset");
+    }
+
+    // A repo cascade and a group switch that include: applied, the `warn`
+    // row left unchanged and listed. Each excludes it with no
+    // acknowledgement.
+    for (item_id, repo_off) in [
+        (
+            serde_json::json!({"kind": "Repo", "key": {"path": "vendor"}}),
+            true,
+        ),
+        (
+            serde_json::json!({"kind": "Group", "key": {"name": "tools"}}),
+            false,
+        ),
+    ] {
+        // The repo is off since the scan, so its include has no memory
+        // to restore and reaches every member.
+        let mut snap = ack_snapshot();
+        if repo_off {
+            snap.rpm.as_mut().unwrap().repo_files[0].disposition = Disposition::excluded();
+        }
+        let state = ack_state(snap);
+        let api = app(state.clone());
+        let (status, body) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(item_id.clone(), true, true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{item_id}: {body}");
+        assert_eq!(
+            body["left_unchanged"],
+            serde_json::json!([ack_pkg(ACK_WARN_PKG)]),
+            "{item_id}"
+        );
+        assert!(
+            !ack_included(&state, ACK_WARN_PKG),
+            "{item_id}: a cascade never acknowledges"
+        );
+        assert!(ack_included(&state, ACK_PLAIN_PKG), "{item_id}");
+
+        let (status, _) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(ack_pkg(ACK_WARN_PKG), true, true),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = post_json(
+            &api,
+            "/api/op",
+            ack_set_include(item_id.clone(), false, false),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{item_id}: {body}");
+        assert_eq!(body["left_unchanged"], serde_json::json!([]), "{item_id}");
+        assert!(
+            !ack_included(&state, ACK_WARN_PKG),
+            "{item_id}: the exclude reaches the warn row"
+        );
+    }
+
+    // A batch toggle that excludes applies to an included `warn` row; one
+    // that includes, and a `Batch` posted to `/api/op`, are 400s that
+    // change nothing.
+    let state = ack_state(ack_snapshot());
+    let api = app(state.clone());
+    post_json(
+        &api,
+        "/api/op",
+        ack_set_include(ack_pkg(ACK_WARN_PKG), true, true),
+    )
+    .await;
+    let before = ack_includes(&state);
+    let (status, _) = post_json(
+        &api,
+        "/api/batch-toggle/packages-group",
+        serde_json::json!({"include": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = post_json(
+        &api,
+        "/api/op",
+        serde_json::json!({"kind": "Batch", "ops": [{"op": "SetInclude", "target": {
+            "item_id": ack_pkg(ACK_PLAIN_PKG), "include": false
+        }}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(ack_includes(&state), before);
+    assert_eq!(ops_len(&api).await, 1);
+    let (status, _) = post_json(
+        &api,
+        "/api/batch-toggle/packages-group",
+        serde_json::json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!ack_included(&state, ACK_WARN_PKG));
+
+    // Requests that change no `warn` row's include or content apply with
+    // no acknowledgement.
+    let state = ack_state(ack_snapshot());
+    let api = app(state.clone());
+    for (path, body) in [
+        (
+            "/api/local-user-delivery",
+            serde_json::json!({"delivery": "image"}),
+        ),
+        (
+            "/api/viewed",
+            serde_json::json!({"id": "packages:mytool.x86_64"}),
+        ),
+        (
+            "/api/op",
+            serde_json::json!({"kind": "View", "directive": "UngroupGroup", "group_name": "tools"}),
+        ),
+    ] {
+        let response = api
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            response.status().is_success(),
+            "{path}: {}",
+            response.status()
+        );
+    }
+    assert!(!ack_included(&state, ACK_WARN_PKG));
+}
+
+/// The fleet rows of the table: a variant choice, an edit and a discard
+/// of the selected variant on an included `machine_state_varies` row are
+/// 422 without the acknowledgement and applied with it.
+#[tokio::test]
+async fn acknowledgement_request_table_variant_ops() {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::aggregate::{
+        AggregatePrevalence, AggregateSnapshotMeta, VariantSelection,
+    };
+    use inspectah_core::types::machine_state::CarriableMember;
+    const MINION: &str = "/etc/salt/minion_id";
+    let hash = |c: &str| inspectah_refine::types::ContentHash::from_content(c.as_bytes());
+    let variant = |content: &str, host: &str, selection, include| ConfigFileEntry {
+        path: MINION.into(),
+        content: content.into(),
+        kind: ConfigFileKind::Unowned,
+        disposition: ack_decided(
+            include,
+            Some(DefaultReason::MachineStateVaries {
+                member: CarriableMember::SaltMinionId,
+            }),
+            include,
+        ),
+        variant_selection: selection,
+        aggregate: Some(AggregatePrevalence {
+            count: 1,
+            total: 2,
+            hosts: vec![host.into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let snap = InspectionSnapshot {
+        aggregate_meta: Some(AggregateSnapshotMeta {
+            label: "fleet".into(),
+            host_count: 2,
+            hostnames: vec!["h1".into(), "h2".into()],
+            merged_at: "2026-11-30T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+        }),
+        config: Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![
+                variant("h1\n", "h1", VariantSelection::Selected, true),
+                variant("h2\n", "h2", VariantSelection::Alternative, false),
+            ],
+        }),
+        ..Default::default()
+    };
+    let item_id = serde_json::json!({"kind": "Config", "key": {"path": MINION}});
+    let edit_id = item_id.clone();
+    let edit = move |ack: bool| {
+        serde_json::json!({"kind": "Op", "op": "EditVariant", "target": {
+            "item_id": edit_id, "content": "edited\n", "based_on": hash("h1\n"), "acknowledged": ack
+        }})
+    };
+    let select_id = item_id.clone();
+    let select = move |ack: bool| {
+        serde_json::json!({"kind": "Op", "op": "SelectVariant", "target": {
+            "item_id": select_id, "target": hash("h2\n"), "acknowledged": ack
+        }})
+    };
+    let discard_id = item_id.clone();
+    let discard = move |ack: bool| {
+        serde_json::json!({"kind": "Op", "op": "DiscardVariant", "target": {
+            "item_id": discard_id, "variant": hash("edited\n"), "acknowledged": ack
+        }})
+    };
+    type Req = Box<dyn Fn(bool) -> serde_json::Value>;
+    let edit_setup = edit(true);
+    let cases: Vec<(&str, Vec<serde_json::Value>, Req)> = vec![
+        ("SelectVariant", vec![], Box::new(select)),
+        ("EditVariant", vec![], Box::new(edit)),
+        ("DiscardVariant", vec![edit_setup], Box::new(discard)),
+    ];
+    for (name, setup, req) in cases {
+        let state = ack_state(snap.clone());
+        let api = app(state.clone());
+        for s in setup {
+            let (status, body) = post_json(&api, "/api/op", s).await;
+            assert_eq!(status, StatusCode::OK, "{name} setup: {body}");
+        }
+        let steps = ops_len(&api).await;
+        let (status, body) = post_json(&api, "/api/op", req(false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{name}");
+        assert_eq!(
+            body,
+            serde_json::json!({"error": "warn_unacknowledged", "item_id": item_id}),
+            "{name}"
+        );
+        assert_eq!(ops_len(&api).await, steps, "{name}");
+        let (status, body) = post_json(&api, "/api/op", req(true)).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+        assert_eq!(ops_len(&api).await, steps + 1, "{name}");
+    }
+}
+
+/// Every actionable group and triage-section slug refuses `include: true` with 400
+/// before building any op: nothing is recorded and nothing changes.
+#[tokio::test]
+async fn batch_toggle_include_is_400() {
+    use inspectah_pipeline::section_group::SectionGroup;
+    let mut slugs: Vec<String> = Vec::new();
+    for group in SectionGroup::all_in_order()
+        .iter()
+        .filter(|g| g.has_actionable_sections())
+    {
+        slugs.push(group.slug().to_string());
+        slugs.extend(
+            group
+                .member_sections()
+                .iter()
+                .filter(|s| s.is_triage)
+                .map(|s| s.id.to_string()),
+        );
+    }
+    let state = ack_state(ack_snapshot());
+    let api = app(state.clone());
+    let before = ack_includes(&state);
+    for slug in slugs {
+        let (status, body) = post_json(
+            &api,
+            &format!("/api/batch-toggle/{slug}"),
+            serde_json::json!({"include": true}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{slug}: {body}");
+    }
+    assert_eq!(ack_includes(&state), before);
+    assert_eq!(ops_len(&api).await, 0);
+}
+
+/// "Exclude all" excludes every decided row of the group, an included
+/// `warn` row too, skips the locked row, and is one undo step.
+#[tokio::test]
+async fn batch_exclude_excludes_warn_rows_skips_locked_one_undo_step() {
+    let state = ack_state(ack_snapshot());
+    let api = app(state.clone());
+    for name in [ACK_WARN_PKG, ACK_PLAIN_PKG] {
+        let (status, body) =
+            post_json(&api, "/api/op", ack_set_include(ack_pkg(name), true, true)).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {body}");
+    }
+    let included = ack_includes(&state);
+    let (status, body) = post_json(
+        &api,
+        "/api/batch-toggle/packages-group",
+        serde_json::json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.session.lock().unwrap().timeline_len(), 3, "one step");
+    assert!(!ack_included(&state, ACK_WARN_PKG));
+    assert!(!ack_included(&state, ACK_PLAIN_PKG));
+    // The history lists a batch's ops one by one.
+    let (_, ops) = get_json(&api, "/api/ops").await;
+    let targets: Vec<&serde_json::Value> = ops.as_array().unwrap()[2..]
+        .iter()
+        .map(|op| &op["target"]["item_id"]["key"]["name"])
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            &serde_json::json!(ACK_PLAIN_PKG),
+            &serde_json::json!(ACK_WARN_PKG)
+        ],
+        "every decided row, the warn row too, and no op for the locked row"
+    );
+    let snap = state.session.lock().unwrap().snapshot_projected();
+    assert!(
+        snap.rpm
+            .unwrap()
+            .packages_added
+            .iter()
+            .any(|p| p.name == ACK_LOCKED_PKG && p.disposition.is_locked())
+    );
+    let (status, _) = post_json(&api, "/api/undo", serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ack_includes(&state), included, "one undo restores both");
+}
+
+/// `/api/op` refuses a `Batch` entry, whatever it holds, with 400 before
+/// any op is checked, and changes neither the snapshot nor the timeline.
+#[tokio::test]
+async fn api_op_refuses_batch_entry() {
+    let exclude = serde_json::json!({"op": "SetInclude", "target": {
+        "item_id": ack_pkg(ACK_PLAIN_PKG), "include": false
+    }});
+    let include_warn = serde_json::json!({"op": "SetInclude", "target": {
+        "item_id": ack_pkg(ACK_WARN_PKG), "include": true, "acknowledged": true
+    }});
+    let unknown = serde_json::json!({"op": "SetInclude", "target": {
+        "item_id": ack_pkg("no-such-package"), "include": false
+    }});
+    for ops in [
+        serde_json::json!([exclude]),
+        serde_json::json!([include_warn]),
+        serde_json::json!([exclude, unknown]),
+    ] {
+        let state = ack_state(ack_snapshot());
+        let api = app(state.clone());
+        let before = ack_includes(&state);
+        let (status, body) = post_json(
+            &api,
+            "/api/op",
+            serde_json::json!({"kind": "Batch", "ops": ops}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{ops}: {body}");
+        assert_eq!(ack_includes(&state), before, "{ops}");
+        assert_eq!(ops_len(&api).await, 0, "{ops}");
+    }
 }

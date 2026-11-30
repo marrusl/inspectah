@@ -215,6 +215,7 @@ describe("MachineStateGroup", () => {
     expect(onSetInclude).toHaveBeenCalledWith(
       row(VIEW.machine_state, HOSTNAME),
       true,
+      false,
     );
   });
 
@@ -247,7 +248,12 @@ describe("MachineStateGroup", () => {
     );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onSetInclude).toHaveBeenCalledTimes(1);
-    expect(onSetInclude).toHaveBeenCalledWith(row(VIEW.machine_state, IQN), true);
+    // Only the dialog acknowledges (spec § 9.1).
+    expect(onSetInclude).toHaveBeenCalledWith(
+      row(VIEW.machine_state, IQN),
+      true,
+      true,
+    );
   });
 
   it("shows an included row's consequence and an Exclude with no dialog", async () => {
@@ -266,6 +272,7 @@ describe("MachineStateGroup", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onSetInclude).toHaveBeenCalledWith(
       row(INCLUDED.machine_state, IQN),
+      false,
       false,
     );
   });

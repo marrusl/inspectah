@@ -308,7 +308,11 @@ fn config_entry<'a>(written: &'a serde_json::Value, path: &str) -> &'a serde_jso
 }
 
 fn set_include(item_id: ItemId, include: bool) -> RefinementOp {
-    RefinementOp::SetInclude { item_id, include }
+    RefinementOp::SetInclude {
+        item_id,
+        include,
+        acknowledged: false,
+    }
 }
 
 /// What the export did with one path: where it was staged, and whether
@@ -1474,6 +1478,7 @@ fn t18_d_a_shadow_with_two_variants_declines_the_command() {
             .apply(RefinementOp::SelectVariant {
                 item_id: drop_in.clone(),
                 target: ContentHash::from_content(selected.as_bytes()),
+                acknowledged: false,
             })
             .unwrap_or_else(|e| panic!("SelectVariant: {e:?}"));
         let projected = fleet_session.snapshot_projected();

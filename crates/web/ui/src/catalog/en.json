@@ -304,5 +304,9 @@
   "locks_contradicted": {
     "label": "Locks differ from the scan",
     "sentence": "This snapshot's locks are not the ones the scan writes, so refine cannot export it. Re-scan the host."
+  },
+  "warn_unacknowledged": {
+    "label": "Needs confirmation",
+    "sentence": "Including this row needs your confirmation: it carries this host's identity or comes from an unknown source. Confirm it on the row itself."
   }
 }

@@ -448,7 +448,7 @@ describe("Sidebar", () => {
     });
 
     it("counts a state row and its drop-in as two decisions", () => {
-      // Each renders its own toggle, and Include all sends an op for each.
+      // Each renders its own toggle, and Exclude all sends an op for each.
       const entry = renderUnits({
         ...MOCK_VIEW_DATA,
         unit_states: [
@@ -1394,7 +1394,8 @@ describe("Sidebar", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("opens dropdown with Include all and Exclude all items", async () => {
+    // "Exclude all" is the only bulk action (spec § 9.1, decision 46).
+    it("opens a dropdown with Exclude all and no Include all", async () => {
       render(
         <Sidebar
           activeSection="config"
@@ -1411,29 +1412,9 @@ describe("Sidebar", () => {
       // Click the per-section config kebab
       await userEvent.click(screen.getByTestId("kebab-config"));
 
-      // Menu items should appear
-      expect(screen.getByText("Include all")).toBeInTheDocument();
       expect(screen.getByText("Exclude all")).toBeInTheDocument();
-    });
-
-    it("calls onBatchToggle with section id on Include all click", async () => {
-      render(
-        <Sidebar
-          activeSection="config"
-          onSelect={vi.fn()}
-          stats={MOCK_STATS}
-          sections={MOCK_SECTIONS}
-          health={MOCK_HEALTH}
-          viewData={MOCK_VIEW_DATA}
-          groups={MOCK_GROUPS}
-          onBatchToggle={onBatchToggle}
-        />,
-      );
-
-      await userEvent.click(screen.getByTestId("kebab-config"));
-      await userEvent.click(screen.getByRole("menuitem", { name: "Include all" }));
-
-      expect(onBatchToggle).toHaveBeenCalledWith("config", true);
+      expect(screen.queryByText(/^Include /)).not.toBeInTheDocument();
+      expect(screen.getAllByRole("menuitem")).toHaveLength(1);
     });
 
     it("calls onBatchToggle with section id on Exclude all click", async () => {
@@ -1547,12 +1528,12 @@ describe("Sidebar", () => {
       );
 
       await userEvent.click(screen.getByTestId("kebab-config"));
-      await userEvent.click(screen.getByRole("menuitem", { name: "Include all" }));
+      await userEvent.click(screen.getByRole("menuitem", { name: "Exclude all" }));
 
       // Wait for the async handler to complete
       const announceEl = await screen.findByTestId("batch-toggle-announce");
       expect(announceEl).toHaveTextContent(
-        "All items included in Configuration Files",
+        "All items excluded from Configuration Files",
       );
       expect(announceEl.getAttribute("aria-live")).toBe("assertive");
     });
@@ -1615,30 +1596,6 @@ describe("Sidebar", () => {
       await vi.waitFor(() =>
         expect(announceEl).toHaveTextContent("All items excluded from Services"),
       );
-    });
-
-    it("does not include packages in safety gate for Include all", async () => {
-      render(
-        <Sidebar
-          activeSection="packages"
-          onSelect={vi.fn()}
-          stats={MOCK_STATS}
-          sections={MOCK_SECTIONS}
-          health={MOCK_HEALTH}
-          viewData={MOCK_VIEW_DATA}
-          groups={MOCK_GROUPS}
-          onBatchToggle={onBatchToggle}
-        />,
-      );
-
-      await userEvent.click(screen.getByTestId("kebab-packages-group"));
-      await userEvent.click(screen.getByRole("menuitem", { name: "Include all" }));
-
-      // Include all on Packages should NOT trigger confirmation
-      expect(
-        screen.queryByTestId("packages-confirm-modal"),
-      ).not.toBeInTheDocument();
-      expect(onBatchToggle).toHaveBeenCalledWith("packages-group", true);
     });
 
     it("has accessible kebab toggle labels", () => {
@@ -1726,14 +1683,15 @@ describe("Sidebar", () => {
     });
   });
 
-  describe("Ctrl+Shift+A/X target filtering", () => {
+  describe("Ctrl+Shift+X target filtering", () => {
     const onBatchToggle = vi.fn(() => Promise.resolve());
 
     beforeEach(() => {
       onBatchToggle.mockClear();
     });
 
-    it("fires Ctrl+Shift+A from per-section NavItem within a multi-section group", () => {
+    // Ctrl+Shift+A ran "Include all", removed with it (spec § 9.1).
+    it("ignores Ctrl+Shift+A on a per-section NavItem within a multi-section group", () => {
       render(
         <Sidebar
           activeSection="config"
@@ -1752,10 +1710,13 @@ describe("Sidebar", () => {
       expect(configLink).toBeTruthy();
       configLink!.focus();
 
-      // Fire Ctrl+Shift+A — should trigger the per-section batch toggle
       fireEvent.keyDown(configLink!, { key: "a", ctrlKey: true, shiftKey: true });
+      fireEvent.keyDown(configLink!, { key: "A", metaKey: true, shiftKey: true });
+      expect(onBatchToggle).not.toHaveBeenCalled();
 
-      expect(onBatchToggle).toHaveBeenCalledWith("config", true);
+      // Ctrl+Shift+X still runs "Exclude all" there.
+      fireEvent.keyDown(configLink!, { key: "x", ctrlKey: true, shiftKey: true });
+      expect(onBatchToggle).toHaveBeenCalledWith("config", false);
     });
 
     it("fires Ctrl+Shift+X from per-section NavItem within a multi-section group", () => {
@@ -1809,7 +1770,7 @@ describe("Sidebar", () => {
       expect(onBatchToggle).not.toHaveBeenCalled();
     });
 
-    it("fires Ctrl+Shift+A from singleton triage NavItem", () => {
+    it("ignores Ctrl+Shift+A on a singleton triage NavItem", () => {
       render(
         <Sidebar
           activeSection="packages"
@@ -1830,14 +1791,17 @@ describe("Sidebar", () => {
 
       fireEvent.keyDown(packagesLink!, { key: "a", ctrlKey: true, shiftKey: true });
 
-      expect(onBatchToggle).toHaveBeenCalledWith("packages-group", true);
+      expect(onBatchToggle).not.toHaveBeenCalled();
+      expect(
+        screen.queryByTestId("packages-confirm-modal"),
+      ).not.toBeInTheDocument();
     });
   });
 });
 
 /**
  * A batch toggle goes out directly, not through App's useMutation. The
- * Ctrl+Shift+A/X shortcut reaches it without the kebab, so disabling the
+ * Ctrl+Shift+X shortcut reaches it without the kebab, so disabling the
  * kebab alone does not stop a repeat.
  */
 describe("Sidebar batch toggle pending guard", () => {
@@ -1846,7 +1810,7 @@ describe("Sidebar batch toggle pending guard", () => {
   ) {
     render(
       <Sidebar
-        activeSection="packages"
+        activeSection="config"
         onSelect={vi.fn()}
         stats={MOCK_STATS}
         sections={MOCK_SECTIONS}
@@ -1858,10 +1822,11 @@ describe("Sidebar batch toggle pending guard", () => {
     );
   }
 
-  const includeAll = () => {
-    const link = screen.getByText("Packages").closest("a")!;
+  // Configuration Files: "Exclude all" there needs no confirmation.
+  const excludeAll = () => {
+    const link = screen.getByText("Configuration Files").closest("a")!;
     link.focus();
-    fireEvent.keyDown(link, { key: "a", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(link, { key: "x", ctrlKey: true, shiftKey: true });
   };
 
   it("sends one batch toggle when triggered twice", () => {
@@ -1869,12 +1834,12 @@ describe("Sidebar batch toggle pending guard", () => {
     renderSidebar(onBatchToggle);
 
     act(() => {
-      includeAll();
-      includeAll();
+      excludeAll();
+      excludeAll();
     });
 
     expect(onBatchToggle).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("kebab-packages-group")).toBeDisabled();
+    expect(screen.getByTestId("kebab-config")).toBeDisabled();
   });
 
   it("re-enables the group after the batch toggle fails", async () => {
@@ -1886,15 +1851,15 @@ describe("Sidebar batch toggle pending guard", () => {
         }),
     );
     renderSidebar(onBatchToggle);
-    const kebab = screen.getByTestId("kebab-packages-group");
+    const kebab = screen.getByTestId("kebab-config");
 
-    act(() => includeAll());
+    act(() => excludeAll());
     expect(kebab).toBeDisabled();
 
     fail(new Error("connection reset"));
     await waitFor(() => expect(kebab).toBeEnabled());
 
-    act(() => includeAll());
+    act(() => excludeAll());
     expect(onBatchToggle).toHaveBeenCalledTimes(2);
   });
 });

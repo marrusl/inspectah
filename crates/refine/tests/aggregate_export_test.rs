@@ -608,6 +608,7 @@ fn export_reimport_preserves_variant_state() {
                 path: "/etc/httpd/conf/httpd.conf".into(),
             },
             target: alt_hash,
+            acknowledged: false,
         })
         .unwrap();
 

@@ -8,6 +8,7 @@ fn test_set_include_repo_op_roundtrip() {
             path: "epel".into(),
         },
         include: false,
+        acknowledged: false,
     };
     let json = serde_json::to_string(&op).unwrap();
     let parsed: RefinementOp = serde_json::from_str(&json).unwrap();
@@ -56,6 +57,7 @@ fn item_id_unit_round_trips() {
     let op = RefinementOp::SetInclude {
         item_id: id,
         include: false,
+        acknowledged: false,
     };
     let back: RefinementOp = serde_json::from_str(&serde_json::to_string(&op).unwrap()).unwrap();
     assert_eq!(op, back);

@@ -238,4 +238,111 @@ test.describe("Refine controls", () => {
     expect(posted).toEqual([view.generation, current]);
     await expect(dialog).toBeHidden();
   });
+
+  // The per-directory switch is single-host only and stays in both
+  // directions (decision 50). It sends ordinary `SetInclude`s with no
+  // acknowledgement, one per file, so the server refuses the include of
+  // a `warn` file and applies the rest (spec § 9.1).
+  test("the per-directory switch sends one SetInclude per file, a warn include refused", async ({
+    page,
+  }) => {
+    const DIR = "/opt/app/bin";
+    const FILES = [`${DIR}/tool`, `${DIR}/warn-file`];
+    const view = {
+      ...viewFixture(),
+      has_unmanaged_scan: true,
+      unmanaged_files: [
+        {
+          directory: DIR,
+          items: FILES.map((p) => ({
+            path: p,
+            size: 1024,
+            is_var_path: false,
+            include: false,
+            provenance: {
+              file_type: "elf_binary",
+              last_modified: 1700000000,
+              uid: 0,
+              gid: 0,
+              permissions: "0755",
+              mutability: false,
+              writable_mount: false,
+              service_working_dir: false,
+            },
+          })),
+        },
+      ],
+    };
+    const bodies: { target: { item_id: unknown; include: boolean; acknowledged?: boolean } }[] = [];
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    await page.route("**/api/groups", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            slug: "software",
+            label: "Software",
+            sections: [
+              { id: "unmanaged_files", label: "Unmanaged Files", is_triage: true },
+            ],
+            has_actionable_sections: true,
+          },
+        ]),
+      }),
+    );
+    await page.route("**/api/view", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(view),
+      }),
+    );
+    await page.route("**/api/op", (route) => {
+      const body = route.request().postDataJSON();
+      bodies.push(body);
+      const path = body.target.item_id.key.path;
+      if (path === FILES[1]) {
+        route.fulfill({
+          status: 422,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "warn_unacknowledged",
+            item_id: body.target.item_id,
+          }),
+        });
+        return;
+      }
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ...view, left_unchanged: [] }),
+      });
+    });
+    await page.reload();
+    await page
+      .locator(".inspectah-layout__sidebar")
+      .getByRole("link", { name: /^Unmanaged Files/ })
+      .click();
+    // A controlled switch: the mocked view keeps both files out, so it
+    // stays unchecked; click rather than check.
+    await page.getByLabel(`Toggle all files in ${DIR}`).click();
+
+    await expect.poll(() => bodies.length).toBe(2);
+    expect(bodies.map((b) => b.target.item_id)).toEqual(
+      FILES.map((p) => ({ kind: "UnmanagedFile", key: { path: p } })),
+    );
+    for (const b of bodies) {
+      expect(b.target.include).toBe(true);
+      expect(b.target.acknowledged ?? false).toBe(false);
+    }
+    // The refusal is a key; the client reads it as the catalog's sentence.
+    await expect
+      .poll(() => errors.some((e) => e.includes("needs your confirmation")))
+      .toBe(true);
+    expect(errors.some((e) => e.includes("warn_unacknowledged"))).toBe(false);
+  });
 });

@@ -109,6 +109,7 @@ fn apply_exclude_package() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -127,6 +128,7 @@ fn apply_unknown_target_returns_error() {
             arch: "x86_64".into(),
         },
         include: false,
+        acknowledged: false,
     });
     assert!(matches!(result, Err(RefineError::UnknownTarget(_))));
 }
@@ -140,6 +142,7 @@ fn apply_wrong_arch_returns_error() {
             arch: "s390x".into(),
         },
         include: false,
+        acknowledged: false,
     });
     assert!(matches!(result, Err(RefineError::UnknownTarget(_))));
 }
@@ -154,6 +157,7 @@ fn idempotent_exclude_is_noop() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     let gen_after_first = session.view().generation;
@@ -166,6 +170,7 @@ fn idempotent_exclude_is_noop() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -183,6 +188,7 @@ fn undo_reverts_to_original() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     session.undo().unwrap();
@@ -208,6 +214,7 @@ fn redo_after_undo() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     session.undo().unwrap();
@@ -234,6 +241,7 @@ fn apply_after_undo_truncates_redo_history() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     session.undo().unwrap();
@@ -245,6 +253,7 @@ fn apply_after_undo_truncates_redo_history() {
                 path: "/etc/httpd/conf/httpd.conf".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -262,6 +271,7 @@ fn multiarch_targeting() {
                 arch: "i686".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -290,6 +300,7 @@ fn exclude_config_file() {
                 path: "/etc/httpd/conf/httpd.conf".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -308,6 +319,7 @@ fn pending_changes_tracks_excludes() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -333,6 +345,7 @@ fn exclude_then_include_returns_to_clean() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     session
@@ -342,6 +355,7 @@ fn exclude_then_include_returns_to_clean() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -359,6 +373,7 @@ fn undo_all_then_redo_all() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     session
@@ -367,6 +382,7 @@ fn undo_all_then_redo_all() {
                 path: "/etc/httpd/conf/httpd.conf".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -619,6 +635,7 @@ fn test_user_included_non_leaf_package_stays_visible_under_leaf_filter() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -912,6 +929,7 @@ fn test_exclude_repo_cascades_packages_in_view() {
                 path: "epel".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     let epel_pkg = session
@@ -936,6 +954,7 @@ fn test_exclude_repo_cascades_in_projected_snapshot() {
                 path: "epel".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     let projected = session.snapshot_projected();
@@ -990,6 +1009,7 @@ fn test_exclude_repo_rejects_distro_repo() {
             path: "baseos".into(),
         },
         include: false,
+        acknowledged: false,
     });
     assert!(
         matches!(&result, Err(RefineError::NoopTarget(m)) if m.contains("nothing to decide")),
@@ -1018,6 +1038,7 @@ fn test_exclude_repo_rejects_incomplete_provenance() {
             path: "no-repo-file".into(),
         },
         include: false,
+        acknowledged: false,
     });
     assert!(result.is_err());
 }
@@ -1033,6 +1054,7 @@ fn test_exclude_repo_is_dirty_with_repo_tracking() {
                 path: "epel".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     assert!(session.is_dirty());
@@ -1051,6 +1073,7 @@ fn test_shared_repo_file_retained_until_last_section() {
                 path: "custom-a".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     let projected = session.snapshot_projected();
@@ -1085,6 +1108,7 @@ fn test_shared_repo_file_retained_until_last_section() {
                 path: "custom-b".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     let projected2 = session.snapshot_projected();
@@ -1112,6 +1136,7 @@ fn test_exclude_repo_then_per_package_then_include_repo() {
                 path: "epel".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     assert!(
@@ -1133,6 +1158,7 @@ fn test_exclude_repo_then_per_package_then_include_repo() {
                 arch: "noarch".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
     assert!(
@@ -1158,6 +1184,7 @@ fn test_exclude_repo_then_per_package_then_include_repo() {
                 path: "epel".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .expect("the include moves the repo's decision");
     assert_eq!(session.timeline_len(), before + 1);
@@ -1171,6 +1198,7 @@ fn test_exclude_repo_then_per_package_then_include_repo() {
                 path: "epel".into(),
             },
             include: true,
+            acknowledged: false,
         }),
         Err(RefineError::NoopTarget(m)) if m.contains("already kept")
     ));
@@ -1201,6 +1229,7 @@ fn test_exclude_repo_undo_redo() {
                 path: "epel".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     assert!(
@@ -1278,6 +1307,7 @@ fn test_exclude_repo_case_insensitive() {
                 path: "epel-testing".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     let projected = session.snapshot_projected();
@@ -1328,6 +1358,7 @@ fn test_include_repo_case_insensitive() {
                 path: "epel-testing".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
     session
@@ -1336,6 +1367,7 @@ fn test_include_repo_case_insensitive() {
                 path: "epel-testing".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
     let projected = session.snapshot_projected();
@@ -1460,6 +1492,7 @@ fn set_include_group(name: &str, include: bool) -> RefinementOp {
             name: name.to_string(),
         },
         include,
+        acknowledged: false,
     }
 }
 
@@ -1742,6 +1775,7 @@ fn set_include_pkg(canonical_id: &str, include: bool) -> RefinementOp {
             arch: arch.to_string(),
         },
         include,
+        acknowledged: false,
     }
 }
 
@@ -1751,6 +1785,7 @@ fn set_include_repo(section_id: &str, include: bool) -> RefinementOp {
             path: section_id.to_string(),
         },
         include,
+        acknowledged: false,
     }
 }
 
@@ -1815,7 +1850,8 @@ fn history_and_members_disagree_in_both_directions() {
     // the members, and an op that moves the decision is accepted. State
     // (a): kept, both members individually excluded. Excluding moves the
     // decision and drops vendor.repo; including then moves it back and
-    // the cascade includes both members.
+    // restores the members as the exclude found them, excluded by the
+    // operator (§ 9.1 of the convergence spec, decision 56).
     let mut a = verified_repo_session();
     a.apply(set_include_pkg("a.x86_64", false)).unwrap();
     a.apply(set_include_pkg("b.x86_64", false)).unwrap();
@@ -1825,12 +1861,12 @@ fn history_and_members_disagree_in_both_directions() {
     assert!(!a.repo_state("vendor").kept);
     assert!(!export_carries_repo_file(&a, "vendor.repo"));
     a.apply(set_include_repo("vendor", true)).unwrap();
-    assert_eq!(install_list(&a).len(), 2);
+    assert_eq!(install_list(&a).len(), 0);
     assert!(export_carries_repo_file(&a, "vendor.repo"));
     a.undo().unwrap();
-    assert_eq!(install_list(&a).len(), 0);
+    assert!(!export_carries_repo_file(&a, "vendor.repo"));
     a.redo().unwrap();
-    assert_eq!(install_list(&a).len(), 2);
+    assert!(export_carries_repo_file(&a, "vendor.repo"));
 
     // State (b): excluded, both members individually included. Including
     // moves the decision and brings the file back.
@@ -1953,6 +1989,7 @@ fn excluding_the_serving_repo_annotates_the_package_in_the_projection() {
                 arch: "noarch".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .expect("the package is includable");
 
@@ -2038,6 +2075,7 @@ fn toggling_a_shadowed_config_file_is_refused_in_both_directions() {
                 path: SHADOWED_DROP_IN.into(),
             },
             include,
+            acknowledged: false,
         });
         assert!(
             matches!(result, Err(RefineError::InventoryNotToggleable(_))),
@@ -2182,6 +2220,7 @@ fn a_full_shadow_gets_no_synthetic_state_change_and_toggles_alone() {
             path: FULL_SHADOW_PATH.into(),
         },
         include,
+        acknowledged: false,
     };
     session.apply(toggle(false)).unwrap();
     assert!(
@@ -2947,6 +2986,7 @@ mod unit_rows {
             .apply(RefinementOp::SetInclude {
                 item_id: ItemId::Config { path: CHILD.into() },
                 include: false,
+                acknowledged: false,
             })
             .expect("the config row toggles");
         assert!(session.decisions().config_withheld.is_empty());
@@ -3247,6 +3287,7 @@ mod unit_rows {
         let toggle = |include: bool| RefinementOp::SetInclude {
             item_id: ItemId::DefaultTarget,
             include,
+            acknowledged: false,
         };
 
         let mut session = RefineSession::new(with_target(
@@ -3282,6 +3323,7 @@ mod unit_rows {
             .apply(RefinementOp::SetInclude {
                 item_id: ItemId::Config { path: LOCAL.into() },
                 include: false,
+                acknowledged: false,
             })
             .expect("the config row is excluded");
         assert_eq!(
@@ -3480,7 +3522,11 @@ mod operator_writes {
     }
 
     fn set(item_id: ItemId, include: bool) -> RefinementOp {
-        RefinementOp::SetInclude { item_id, include }
+        RefinementOp::SetInclude {
+            item_id,
+            include,
+            acknowledged: false,
+        }
     }
 
     type Row = fn(&InspectionSnapshot) -> Disposition;
@@ -3859,6 +3905,7 @@ mod operator_writes {
             .apply(RefinementOp::SelectVariant {
                 item_id: path,
                 target: ContentHash::from_content(b"[Service]\nB=1\n"),
+                acknowledged: false,
             })
             .unwrap();
         let projected = session.snapshot_projected();
@@ -3934,6 +3981,7 @@ mod operator_writes {
                     path: "opt/webapp".into(),
                 },
                 target,
+                acknowledged: false,
             })
             .unwrap();
         let projected = items(&session.snapshot_projected());
@@ -4207,6 +4255,479 @@ mod operator_writes {
         assert!(
             !session.view().containerfile_preview.contains("podman"),
             "the preview drops the excluded package"
+        );
+    }
+}
+
+// ── The `warn` acknowledgement (spec § 9.1, decisions 33, 46, 47, 56) ──
+
+const WARN_PKG: &str = "mytool";
+const PLAIN_PKG: &str = "free";
+const WARN_REPO: &str = "vendor";
+
+fn warn_pkg_id(name: &str) -> ItemId {
+    ItemId::Package {
+        name: name.into(),
+        arch: "x86_64".into(),
+    }
+}
+
+fn unknown_provenance(include: bool, edited: bool) -> Disposition {
+    Disposition::Decided {
+        include,
+        reason: Some(inspectah_core::defaults::reasons::DefaultReason::UnknownProvenance),
+        edited,
+    }
+}
+
+fn not_needed(include: bool, edited: bool) -> Disposition {
+    Disposition::Decided {
+        include,
+        reason: Some(inspectah_core::defaults::reasons::DefaultReason::NotNeeded),
+        edited,
+    }
+}
+
+/// A `Verified` repo holding a plain package and a `warn` package, both
+/// excluded, and a group reaching both. `repo_kept` says whether the
+/// repo's file is included, so the repo is on.
+fn warn_repo_snapshot(repo_kept: bool, warn: Disposition) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.baseline = Some(empty_baseline());
+    let pkg = |name: &str, disposition: Disposition| PackageEntry {
+        name: name.into(),
+        arch: "x86_64".into(),
+        state: PackageState::Added,
+        source_repo: WARN_REPO.into(),
+        disposition,
+        ..Default::default()
+    };
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![
+            pkg(PLAIN_PKG, not_needed(false, false)),
+            pkg(WARN_PKG, warn),
+        ],
+        repo_files: vec![RepoFile {
+            path: "/etc/yum.repos.d/vendor.repo".into(),
+            content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n".into(),
+            disposition: Disposition::from_bool(repo_kept),
+            ..Default::default()
+        }],
+        installed_groups: Some(vec![InstalledGroup {
+            name: "tools".into(),
+            members: vec![PLAIN_PKG.into(), WARN_PKG.into()],
+            ..Default::default()
+        }]),
+        ..Default::default()
+    });
+    snap
+}
+
+fn pkg_disposition(session: &RefineSession, name: &str) -> Disposition {
+    session
+        .snapshot_projected()
+        .rpm
+        .unwrap()
+        .packages_added
+        .into_iter()
+        .find(|p| p.name == name)
+        .unwrap()
+        .disposition
+}
+
+fn include_op(item_id: ItemId, include: bool) -> RefinementOp {
+    RefinementOp::SetInclude {
+        item_id,
+        include,
+        acknowledged: false,
+    }
+}
+
+/// A repo cascade and a group switch that include leave a `warn` row
+/// unchanged and list it; each excludes one like any other row. A repo
+/// restore of a `warn` package remembered as included does the same.
+#[test]
+fn cascade_and_group_switch_leave_warn_rows_and_list_them() {
+    let repo = || ItemId::Repo {
+        path: WARN_REPO.into(),
+    };
+    let group = || ItemId::Group {
+        name: "tools".into(),
+    };
+    type Case = (
+        &'static str,
+        InspectionSnapshot,
+        Vec<RefinementOp>,
+        Disposition,
+        Disposition,
+    );
+    let cases: Vec<Case> = vec![
+        (
+            "a repo off since the scan, turned on",
+            warn_repo_snapshot(false, unknown_provenance(false, false)),
+            vec![include_op(repo(), true)],
+            not_needed(true, true),
+            unknown_provenance(false, false),
+        ),
+        (
+            "a group switch on",
+            warn_repo_snapshot(true, unknown_provenance(false, false)),
+            vec![include_op(group(), true)],
+            not_needed(true, true),
+            unknown_provenance(false, false),
+        ),
+        (
+            "a repo restore of a warn package remembered as included",
+            warn_repo_snapshot(true, unknown_provenance(true, true)),
+            vec![include_op(repo(), false), include_op(repo(), true)],
+            not_needed(false, false),
+            unknown_provenance(false, true),
+        ),
+    ];
+    for (name, snap, ops, plain, warn) in cases {
+        let mut session = RefineSession::new(snap);
+        let mut outcome = Default::default();
+        for op in ops {
+            outcome = session
+                .apply_with_outcome(op)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let outcome: inspectah_refine::session::OpOutcome = outcome;
+        assert_eq!(
+            outcome.left_unchanged,
+            vec![warn_pkg_id(WARN_PKG)],
+            "{name}"
+        );
+        assert_eq!(pkg_disposition(&session, PLAIN_PKG), plain, "{name}: plain");
+        assert_eq!(pkg_disposition(&session, WARN_PKG), warn, "{name}: warn");
+    }
+
+    // Each excludes an included `warn` row with no acknowledgement.
+    for item_id in [repo(), group()] {
+        let mut session =
+            RefineSession::new(warn_repo_snapshot(true, unknown_provenance(true, true)));
+        let outcome = session
+            .apply_with_outcome(include_op(item_id.clone(), false))
+            .unwrap_or_else(|e| panic!("{item_id:?}: {e}"));
+        assert!(outcome.left_unchanged.is_empty(), "{item_id:?}");
+        assert_eq!(
+            pkg_disposition(&session, WARN_PKG),
+            unknown_provenance(false, true),
+            "{item_id:?} excludes the warn row"
+        );
+    }
+
+    // A group whose only member left to include is at `warn` changes
+    // nothing, so the switch is refused rather than recorded.
+    let mut session =
+        RefineSession::new(warn_repo_snapshot(true, unknown_provenance(false, false)));
+    session.apply(include_op(group(), true)).unwrap();
+    let before = session.timeline_len();
+    assert!(matches!(
+        session.apply(include_op(group(), true)),
+        Err(RefineError::NoopTarget(_))
+    ));
+    assert_eq!(session.timeline_len(), before);
+}
+
+/// A saved timeline holding a batch that includes, or an unacknowledged
+/// include of a `warn` row, does not resume: replay stops at it and names
+/// it. A batch of exclusions, a `warn` row's among them, resumes.
+#[test]
+fn replay_stops_at_recorded_include_batch() {
+    use inspectah_refine::types::TimelineEntry;
+    let snap = warn_repo_snapshot(true, unknown_provenance(false, false));
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("t.tar.gz");
+    write_tarball(&tarball, &snap);
+    let exclude_plain = include_op(warn_pkg_id(PLAIN_PKG), false);
+    let include_plain = include_op(warn_pkg_id(PLAIN_PKG), true);
+    let include_warn = include_op(warn_pkg_id(WARN_PKG), true);
+    let acked_warn = RefinementOp::SetInclude {
+        item_id: warn_pkg_id(WARN_PKG),
+        include: true,
+        acknowledged: true,
+    };
+
+    type Check = fn(&RefineError) -> bool;
+    let refused: Vec<(&str, TimelineEntry, Check)> = vec![
+        (
+            "a batch that includes",
+            TimelineEntry::Batch {
+                ops: vec![include_plain.clone()],
+            },
+            |e| matches!(e, RefineError::BadRequest(_)),
+        ),
+        (
+            "a batch mixing an exclusion and an include",
+            TimelineEntry::Batch {
+                ops: vec![exclude_plain.clone(), include_plain.clone()],
+            },
+            |e| matches!(e, RefineError::BadRequest(_)),
+        ),
+        (
+            "an unacknowledged include of a warn row",
+            TimelineEntry::Op(include_warn.clone()),
+            |e| matches!(e, RefineError::WarnUnacknowledged(id) if *id == warn_pkg_id(WARN_PKG)),
+        ),
+    ];
+    for (name, second, check) in refused {
+        write_session(
+            &tarball,
+            vec![TimelineEntry::Op(include_plain.clone()), second],
+        );
+        match RefineSession::resume_from(&tarball) {
+            Err(RefineError::ReplayRefused { entry, cause }) => {
+                assert_eq!(entry, 2, "{name}");
+                assert!(check(&cause), "{name}: {cause:?}");
+            }
+            Err(other) => panic!("{name}: expected ReplayRefused, got {other}"),
+            Ok(_) => panic!("{name}: must not resume"),
+        }
+    }
+
+    // Resumes: an acknowledged include, then a batch of exclusions.
+    write_session(
+        &tarball,
+        vec![
+            TimelineEntry::Op(acked_warn),
+            TimelineEntry::Batch {
+                ops: vec![
+                    include_op(warn_pkg_id(WARN_PKG), false),
+                    exclude_plain.clone(),
+                ],
+            },
+        ],
+    );
+    let resumed = RefineSession::resume_from(&tarball)
+        .expect("resumes")
+        .expect("a session file");
+    assert_eq!(
+        pkg_disposition(&resumed, WARN_PKG),
+        unknown_provenance(false, true)
+    );
+}
+
+const MINION_ID: &str = "/etc/salt/minion_id";
+
+/// A two-host fleet whose salt minion id differs: a `machine_state_varies`
+/// row at `warn`, with variant `a` selected and `include` as given.
+fn varies_snapshot(include: bool) -> InspectionSnapshot {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::aggregate::VariantSelection;
+    use inspectah_core::types::machine_state::CarriableMember;
+    let disposition = |include: bool| Disposition::Decided {
+        include,
+        reason: Some(DefaultReason::MachineStateVaries {
+            member: CarriableMember::SaltMinionId,
+        }),
+        edited: include,
+    };
+    let variant = |content: &str, host: &str, selection, include| ConfigFileEntry {
+        path: MINION_ID.into(),
+        content: content.into(),
+        kind: ConfigFileKind::Unowned,
+        disposition: disposition(include),
+        variant_selection: selection,
+        aggregate: Some(aggregate(1, 2, &[host])),
+        ..Default::default()
+    };
+    InspectionSnapshot {
+        schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+        aggregate_meta: Some(AggregateSnapshotMeta {
+            label: "fleet".into(),
+            host_count: 2,
+            hostnames: vec!["h1".into(), "h2".into()],
+            merged_at: "2026-11-30T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+        }),
+        config: Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![
+                variant("h1\n", "h1", VariantSelection::Selected, include),
+                variant("h2\n", "h2", VariantSelection::Alternative, false),
+            ],
+        }),
+        ..Default::default()
+    }
+}
+
+fn hash(content: &str) -> inspectah_refine::types::ContentHash {
+    inspectah_refine::types::ContentHash::from_content(content.as_bytes())
+}
+
+fn minion() -> ItemId {
+    ItemId::Config {
+        path: MINION_ID.into(),
+    }
+}
+
+fn edit(acknowledged: bool) -> RefinementOp {
+    RefinementOp::EditVariant {
+        item_id: minion(),
+        content: "edited\n".into(),
+        based_on: Some(hash("h1\n")),
+        acknowledged,
+    }
+}
+
+/// Discards the edited variant, which the edit selected: the selection
+/// falls back to a host's.
+fn discard_edited(acknowledged: bool) -> RefinementOp {
+    RefinementOp::DiscardVariant {
+        item_id: minion(),
+        variant: hash("edited\n"),
+        acknowledged,
+    }
+}
+
+fn select_other(acknowledged: bool) -> RefinementOp {
+    RefinementOp::SelectVariant {
+        item_id: minion(),
+        target: hash("h2\n"),
+        acknowledged,
+    }
+}
+
+/// What the minion id row ships: the included variant's content.
+fn minion_shipped(session: &RefineSession) -> Option<String> {
+    session
+        .snapshot_projected()
+        .config
+        .unwrap()
+        .files
+        .into_iter()
+        .find(|e| e.path == MINION_ID && e.disposition.is_included())
+        .map(|e| e.content)
+}
+
+/// Editing, discarding the selected variant of, or selecting another
+/// variant on an included `warn` row each changes what it ships, so each
+/// needs the acknowledgement, live and on replay. On an excluded row none
+/// does, and a discard of a variant that is not selected changes nothing
+/// the row ships. A host's variant cannot be discarded, so the discard
+/// case first selects an edit, acknowledged.
+#[test]
+fn edit_and_discard_on_included_warn_row_need_acknowledgement() {
+    type Case = (&'static str, Vec<RefinementOp>, fn(bool) -> RefinementOp);
+    let cases: Vec<Case> = vec![
+        ("edit", vec![], edit),
+        (
+            "discard the selected variant",
+            vec![edit(true)],
+            discard_edited,
+        ),
+        ("select another variant", vec![], select_other),
+    ];
+    for (name, setup, op) in cases {
+        let mut session = RefineSession::new(varies_snapshot(true));
+        for s in &setup {
+            session.apply(s.clone()).unwrap();
+        }
+        let shipped = minion_shipped(&session);
+        assert!(shipped.is_some(), "{name}");
+        let steps = session.timeline_len();
+        let refused = session.apply(op(false));
+        assert!(
+            matches!(&refused, Err(RefineError::WarnUnacknowledged(id)) if *id == minion()),
+            "{name}: {refused:?}"
+        );
+        assert_eq!(session.timeline_len(), steps, "{name}: nothing recorded");
+        assert_eq!(minion_shipped(&session), shipped, "{name}");
+        session
+            .apply(op(true))
+            .unwrap_or_else(|e| panic!("{name} acknowledged: {e}"));
+        assert_ne!(minion_shipped(&session), shipped, "{name}");
+
+        // On an excluded row the op ships nothing: no acknowledgement.
+        let mut session = RefineSession::new(varies_snapshot(false));
+        for s in &setup {
+            session.apply(s.clone()).unwrap();
+        }
+        session
+            .apply(op(false))
+            .unwrap_or_else(|e| panic!("{name} on an excluded row: {e}"));
+        assert_eq!(minion_shipped(&session), None, "{name}");
+    }
+
+    // Discarding a variant that is not selected leaves what ships.
+    let mut session = RefineSession::new(varies_snapshot(true));
+    session.apply(edit(true)).unwrap();
+    session.apply(select_other(true)).unwrap();
+    session
+        .apply(discard_edited(false))
+        .expect("discarding an unselected variant ships nothing new");
+    assert_eq!(minion_shipped(&session).as_deref(), Some("h2\n"));
+
+    // The override is two ops: select while excluded, then an
+    // acknowledged include.
+    let mut session = RefineSession::new(varies_snapshot(false));
+    session.apply(select_other(false)).unwrap();
+    assert!(matches!(
+        session.apply(include_op(minion(), true)),
+        Err(RefineError::WarnUnacknowledged(_))
+    ));
+    session
+        .apply(RefinementOp::SetInclude {
+            item_id: minion(),
+            include: true,
+            acknowledged: true,
+        })
+        .unwrap();
+    assert_eq!(minion_shipped(&session).as_deref(), Some("h2\n"));
+    session.undo().unwrap();
+    assert_eq!(
+        minion_shipped(&session),
+        None,
+        "undo reverts the include first"
+    );
+
+    // On replay: an unacknowledged edit or discard of the included row
+    // stops resume. The resume-time machine-state check accepts one row
+    // at a carriable path until the fleet rules for it land, so the
+    // tarball holds one host's variant only, and the acknowledged control
+    // asserts only that replay does not refuse it.
+    use inspectah_core::types::aggregate::VariantSelection;
+    use inspectah_refine::types::TimelineEntry;
+    let mut one = varies_snapshot(true);
+    let files = &mut one.config.as_mut().unwrap().files;
+    files.truncate(1);
+    files[0].variant_selection = VariantSelection::Only;
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+    write_tarball(&tarball, &one);
+    let replays: Vec<Case> = vec![
+        ("edit", vec![], edit),
+        ("discard", vec![edit(true)], discard_edited),
+    ];
+    for (name, setup, op) in replays {
+        let entries = |ack: bool| -> Vec<TimelineEntry> {
+            setup
+                .iter()
+                .cloned()
+                .chain([op(ack)])
+                .map(TimelineEntry::Op)
+                .collect()
+        };
+        write_session(&tarball, entries(false));
+        match RefineSession::resume_from(&tarball) {
+            Err(RefineError::ReplayRefused { entry, cause }) => {
+                assert_eq!(entry, setup.len() + 1, "{name}");
+                assert!(
+                    matches!(&*cause, RefineError::WarnUnacknowledged(id) if *id == minion()),
+                    "{name}: {cause:?}"
+                );
+            }
+            Err(other) => panic!("{name}: expected ReplayRefused, got {other}"),
+            Ok(_) => panic!("{name}: must not resume"),
+        }
+        write_session(&tarball, entries(true));
+        let acknowledged = RefineSession::resume_from(&tarball);
+        assert!(
+            !matches!(acknowledged, Err(RefineError::ReplayRefused { .. })),
+            "{name} acknowledged: {:?}",
+            acknowledged.err()
         );
     }
 }

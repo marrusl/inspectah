@@ -1977,6 +1977,7 @@ fn der_keys_and_pkcs12_archives_are_withheld_like_pem_keys() {
                 path: TRUSTSTORE_PATH.into(),
             },
             include: true,
+            acknowledged: false,
         }) {
             Err(RefineError::NotCarriable(_)) => {}
             other => panic!("{via}: expected NotCarriable, got {other:?}"),

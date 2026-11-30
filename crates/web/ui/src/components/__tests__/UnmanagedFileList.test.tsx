@@ -215,12 +215,28 @@ describe("UnmanagedFileList", () => {
         onToggleGroup={vi.fn()}
         isPending={false}
         onIncludeNone={onIncludeNone}
-        onResetAll={vi.fn()}
       />,
     );
     const user = userEvent.setup();
     await user.click(screen.getByText("Include None"));
     expect(onIncludeNone).toHaveBeenCalled();
+  });
+
+  // "Reset to All" included every excluded file: an "Include all" under
+  // another name, removed with it (spec § 9.1, decision 50). "Include
+  // None" and the per-directory switch stay.
+  it("offers no Reset to All", () => {
+    render(
+      <UnmanagedFileList
+        groups={groups}
+        onToggleItem={vi.fn()}
+        onToggleGroup={vi.fn()}
+        isPending={false}
+        onIncludeNone={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/Reset to All/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Include None")).toBeInTheDocument();
   });
 
   // --- Grouped accessibility ---

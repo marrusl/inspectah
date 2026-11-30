@@ -1171,6 +1171,7 @@ fn a_two_host_drop_in_at_a_class_path_is_withheld_for_the_fleet() {
                 path: APP_DROP_IN.into()
             },
             include: true,
+            acknowledged: false,
         }),
         Err(RefineError::UnknownTarget(_))
     ));
@@ -1548,6 +1549,7 @@ fn set_include(path: &str, include: bool) -> inspectah_refine::types::Refinement
     inspectah_refine::types::RefinementOp::SetInclude {
         item_id: inspectah_refine::types::ItemId::Config { path: path.into() },
         include,
+        acknowledged: false,
     }
 }
 
@@ -1613,8 +1615,13 @@ fn a_carriable_override_ships_the_file_on_both_paths() {
         serde_json::json!("warn")
     );
     assert!(!view.config_files.iter().any(|c| c.row.entry.path == IQN));
+    // At `warn`, the include carries the acknowledgement.
     session
-        .apply(set_include(IQN, true))
+        .apply(inspectah_refine::types::RefinementOp::SetInclude {
+            item_id: inspectah_refine::types::ItemId::Config { path: IQN.into() },
+            include: true,
+            acknowledged: true,
+        })
         .expect("the include applies");
     assert!(
         inspectah_web::adapter::build_web_view(&session)
@@ -1676,6 +1683,7 @@ fn a_credential_edit_is_refused_and_an_edited_session_file_does_not_resume() {
         },
         content: encrypted_key(),
         based_on: None,
+        acknowledged: false,
     };
 
     let tree = render_export(&merged);
@@ -2171,6 +2179,7 @@ fn unmanaged_credentials_are_withheld_on_both_export_paths() {
         match session.apply(RefinementOp::SetInclude {
             item_id: ItemId::UnmanagedFile { path: path.into() },
             include: true,
+            acknowledged: false,
         }) {
             Err(RefineError::NotCarriable(_)) => {}
             other => panic!("{path}: expected NotCarriable, got {other:?}"),

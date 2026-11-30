@@ -163,6 +163,7 @@ impl Harness {
                     arch: arch.into(),
                 },
                 include,
+                acknowledged: false,
             })
             .unwrap();
     }
@@ -1739,6 +1740,7 @@ fn set_include_bootstrap(h: &mut Harness, include: bool) {
                 path: "bootstrap".into(),
             },
             include,
+            acknowledged: false,
         })
         .expect("the section is toggleable");
 }
@@ -1818,6 +1820,7 @@ fn the_demotion_fixme_names_only_targets_the_session_accepts() {
                     path: "/etc/yum.repos.d/bootstrap.repo".into(),
                 },
                 include: true,
+                acknowledged: false,
             }),
             Err(RefineError::UnknownTarget(_))
         ),
@@ -1901,6 +1904,7 @@ fn a_distro_repo_that_would_serve_is_named_as_a_carriage_only_switch() {
                 path: "extras".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .expect("the distro repo's carriage-only switch includes its file");
     let projected = h.session.snapshot_projected();

@@ -163,6 +163,7 @@ fn exclude_repo(session: &mut RefineSession, id: &str) {
         .apply(RefinementOp::SetInclude {
             item_id: ItemId::Repo { path: id.into() },
             include: false,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("repo {id} can be excluded: {e:?}"));
 }
@@ -172,6 +173,7 @@ fn include_repo(session: &mut RefineSession, id: &str) {
         .apply(RefinementOp::SetInclude {
             item_id: ItemId::Repo { path: id.into() },
             include: true,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("repo {id} can be included: {e:?}"));
 }

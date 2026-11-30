@@ -383,6 +383,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
                     path: "incomplete-repo".into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .is_ok(),
         "Incomplete provenance should be accepted"
@@ -397,6 +398,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
                 path: "disabled-repo".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("a disabled repo that owns a carriable file has a carriage-only switch");
     assert_eq!(
@@ -411,6 +413,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
             .apply(RefinementOp::SetInclude {
                 item_id: ItemId::Repo { path: path.into() },
                 include: false,
+                acknowledged: false,
             })
             .unwrap_err();
         assert!(
@@ -609,6 +612,7 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
             let toggled = session.apply(RefinementOp::SetInclude {
                 item_id: ItemId::Repo { path: "r".into() },
                 include: true,
+                acknowledged: false,
             });
             assert_eq!(
                 toggled.is_ok(),

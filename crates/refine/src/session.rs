@@ -38,6 +38,7 @@ use crate::types::{
     ViewDirective,
 };
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
+use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::classify::{TriageBucket, TriageReason};
@@ -283,17 +284,139 @@ fn edit_include(disposition: &mut Disposition, include: bool) {
     }
 }
 
+/// Whether a cascade (a repo's or a group's) that sets `include` leaves
+/// `disposition` unchanged because the row is at `warn` and not included:
+/// a cascade never acknowledges (spec § 9.1, decision 33), so it includes
+/// no `warn` row, and it excludes one like any other row.
+fn cascade_leaves_warn(disposition: &Disposition, include: bool, fleet: bool) -> bool {
+    include
+        && disposition.is_decided()
+        && !disposition.is_included()
+        && disposition.level(fleet) == OverrideLevel::Warn
+}
+
+/// What a repo cascade or a group switch writes on one package it
+/// reaches: [`edit_include`], except that a `warn` row it would include is
+/// left unchanged and its id pushed to `left`.
+fn cascade_include(pkg: &mut PackageEntry, include: bool, fleet: bool, left: &mut Vec<ItemId>) {
+    if cascade_leaves_warn(&pkg.disposition, include, fleet) {
+        left.push(package_item(pkg));
+    } else {
+        edit_include(&mut pkg.disposition, include);
+    }
+}
+
+fn package_item(pkg: &PackageEntry) -> ItemId {
+    ItemId::Package {
+        name: pkg.name.clone(),
+        arch: pkg.arch.clone(),
+    }
+}
+
 /// The package half of the `ItemId::Repo` cascade (§ 3.2): set every
 /// package attributed to `repo` ([`package_attributed_to_repo`]) to
-/// `include` through [`edit_include`]. A locked or informational package
+/// `include` through [`cascade_include`]. A locked or informational package
 /// offers no decision and is outside both the effective-member counts
 /// (`group_state::is_effective_member`) and this cascade, so its
 /// disposition, an advisory included, is kept.
-fn cascade_repo_packages(rpm: &mut RpmSection, index: &RepoIndex, repo: &str, include: bool) {
+fn cascade_repo_packages(
+    rpm: &mut RpmSection,
+    index: &RepoIndex,
+    repo: &str,
+    include: bool,
+    fleet: bool,
+    left: &mut Vec<ItemId>,
+) {
     for pkg in &mut rpm.packages_added {
         if package_attributed_to_repo(pkg, index, repo) {
-            edit_include(&mut pkg.disposition, include);
+            cascade_include(pkg, include, fleet, left);
         }
+    }
+}
+
+/// One package an exclude of a repo reached, as the replay remembers it
+/// until the repo's next include (spec § 9.1, decision 56).
+#[derive(Debug)]
+struct RememberedPackage {
+    /// Its position in `rpm.packages_added`, which no op reorders.
+    index: usize,
+    /// Its disposition just before the exclude: what the include restores.
+    before: Disposition,
+    /// Its disposition as the exclude left it. A package whose disposition
+    /// is no longer this was changed while the repo was off, and keeps the
+    /// change.
+    left: Disposition,
+}
+
+/// The packages each excluded repo remembers, by
+/// [`RepoIndex::repo_identity`]. A local of one replay, never stored: the
+/// active timeline is the memory, so undo, redo, reset and resume need no
+/// rule of their own.
+type RepoMemory = HashMap<String, Vec<RememberedPackage>>;
+
+/// The exclude half of the repo cascade with its memory: remember each
+/// decided package the cascade reaches, unless an earlier exclude of the
+/// same repo is still in effect, whose memory is kept; then exclude them.
+fn exclude_repo_packages(
+    rpm: &mut RpmSection,
+    index: &RepoIndex,
+    repo: &str,
+    fleet: bool,
+    memory: &mut RepoMemory,
+) {
+    let reached: Vec<usize> = rpm
+        .packages_added
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| package_attributed_to_repo(p, index, repo) && p.disposition.is_decided())
+        .map(|(i, _)| i)
+        .collect();
+    let before: Vec<Disposition> = reached
+        .iter()
+        .map(|&i| rpm.packages_added[i].disposition.clone())
+        .collect();
+    cascade_repo_packages(rpm, index, repo, false, fleet, &mut Vec::new());
+    memory.entry(repo.to_owned()).or_insert_with(|| {
+        reached
+            .into_iter()
+            .zip(before)
+            .map(|(index, before)| RememberedPackage {
+                index,
+                before,
+                left: rpm.packages_added[index].disposition.clone(),
+            })
+            .collect()
+    });
+}
+
+/// The include half of the repo cascade: with a memory, set each
+/// remembered package back to its disposition before the exclude, unless
+/// it changed while the repo was off; a `warn` package remembered as
+/// included is left unchanged and pushed to `left`, as every cascade
+/// leaves one. With none, include every member as
+/// [`cascade_repo_packages`] does. The memory is spent.
+fn include_repo_packages(
+    rpm: &mut RpmSection,
+    index: &RepoIndex,
+    repo: &str,
+    fleet: bool,
+    memory: &mut RepoMemory,
+    left: &mut Vec<ItemId>,
+) {
+    let Some(remembered) = memory.remove(repo) else {
+        cascade_repo_packages(rpm, index, repo, true, fleet, left);
+        return;
+    };
+    for r in remembered {
+        let pkg = &mut rpm.packages_added[r.index];
+        if pkg.disposition != r.left {
+            continue;
+        }
+        if r.before.is_included() && r.before.level(fleet) == OverrideLevel::Warn {
+            left.push(package_item(pkg));
+            continue;
+        }
+        pkg.disposition = r.before;
     }
 }
 
@@ -359,6 +482,64 @@ fn withheld_target(snapshot: &InspectionSnapshot, item_id: &ItemId) -> Option<St
             member.as_str()
         )
     })
+}
+
+/// What an included `warn` row ships: the content of its included
+/// variant for a config path, which an edit, a discard or another
+/// selection changes, and nothing more for a package.
+#[derive(Debug, PartialEq, Eq)]
+enum WarnShipment {
+    Package,
+    Config(ContentHash),
+}
+
+/// What the row `item_id` names ships, when it is included at `warn` in
+/// `snap`. `None` when it is excluded, at `plain`, or of a kind no `warn`
+/// reason is written on. A `warn` reason is written on a package
+/// (`unknown_provenance`) and a config path (`machine_state`,
+/// `machine_state_varies`); the fleet file-context rule that will carry
+/// `value_differs_across_hosts` has no op yet.
+fn warn_shipment(snap: &InspectionSnapshot, item_id: &ItemId, fleet: bool) -> Option<WarnShipment> {
+    let at_warn = |d: &Disposition| d.is_included() && d.level(fleet) == OverrideLevel::Warn;
+    match item_id {
+        ItemId::Package { name, arch } => snap
+            .rpm
+            .as_ref()?
+            .packages_added
+            .iter()
+            .find(|p| p.name == *name && p.arch == *arch)
+            .filter(|p| at_warn(&p.disposition))
+            .map(|_| WarnShipment::Package),
+        ItemId::Config { path } => snap
+            .config
+            .as_ref()?
+            .files
+            .iter()
+            .find(|e| e.path == *path && at_warn(&e.disposition))
+            .map(|e| WarnShipment::Config(ContentHash::from_content(e.content.as_bytes()))),
+        _ => None,
+    }
+}
+
+/// Whether the row `item_id` names can be at `warn` in any projection of
+/// `original`: some row at it carries a `warn` reason. No op writes a
+/// reason (an edit keeps it, a user variant copies its template's), so
+/// the opened snapshot answers for every point of the timeline.
+fn may_be_warn(original: &InspectionSnapshot, item_id: &ItemId, fleet: bool) -> bool {
+    let warn = |d: &Disposition| d.is_decided() && d.level(fleet) == OverrideLevel::Warn;
+    match item_id {
+        ItemId::Package { name, arch } => original.rpm.as_ref().is_some_and(|r| {
+            r.packages_added
+                .iter()
+                .any(|p| p.name == *name && p.arch == *arch && warn(&p.disposition))
+        }),
+        ItemId::Config { path } => original.config.as_ref().is_some_and(|c| {
+            c.files
+                .iter()
+                .any(|e| e.path == *path && warn(&e.disposition))
+        }),
+        _ => false,
+    }
 }
 
 /// The row an op decides on, when it names one: the target of
@@ -468,6 +649,15 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
         // Item kinds not yet handled: not lockable
         _ => false,
     }
+}
+
+/// What an op the session applied reports besides the new view.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpOutcome {
+    /// The `warn` rows a repo cascade or a group switch would have
+    /// included and left unchanged, because a cascade never acknowledges
+    /// (spec § 9.1, decision 33). Empty for every other op.
+    pub left_unchanged: Vec<ItemId>,
 }
 
 impl RefineSession {
@@ -753,10 +943,9 @@ impl RefineSession {
         // migrated to v3 on load (see autosave::load_session).
         session.timeline = saved.timeline;
         session.cursor = saved.cursor.min(session.timeline.len()); // clamp to valid range
-        // Replay stops at the first entry holding an op on a locked row,
-        // and names it (spec § 9.1). Ops never change a lock, so each is
-        // judged against the opened snapshot, the redo tail's included.
-        session.refuse_locked_replay()?;
+        // Replay stops at the first entry now refused, and names it
+        // (spec § 9.1), the redo tail's included.
+        session.refuse_replay()?;
         session.cached_view = None;
         session.cached_render_context = None;
         session.cached_decisions = None;
@@ -778,23 +967,37 @@ impl RefineSession {
         Ok(Some(session))
     }
 
-    /// The first timeline entry, counted from one, that holds an op on a
-    /// locked row, refused with the row it names.
-    fn refuse_locked_replay(&self) -> Result<(), RefineError> {
-        for (i, entry) in self.timeline.iter().enumerate() {
-            let ops = match entry {
-                TimelineEntry::Op(op) => std::slice::from_ref(op),
-                TimelineEntry::Batch { ops } => ops.as_slice(),
-                TimelineEntry::View(_) => &[],
+    /// Replays the restored timeline, the redo tail's included, and stops
+    /// at the first entry the session now refuses (spec § 9.1), counted
+    /// from one: an op on a locked row, an op that needed the `warn`
+    /// acknowledgement it does not carry, or a batch whose op
+    /// [`Self::check_batch_op`] refuses. Each entry is judged against the
+    /// projection of the entries before it.
+    fn refuse_replay(&mut self) -> Result<(), RefineError> {
+        let cursor = self.cursor;
+        let mut refused = Ok(());
+        for i in 0..self.timeline.len() {
+            self.cursor = i;
+            let checked = match &self.timeline[i] {
+                TimelineEntry::Op(op) => match locked_target(&self.original, op) {
+                    Some(item_id) => Err(RefineError::RowLocked(item_id.clone())),
+                    None => self.check_acknowledgement(op),
+                },
+                TimelineEntry::Batch { ops } => {
+                    ops.iter().try_for_each(|op| self.check_batch_op(op))
+                }
+                TimelineEntry::View(_) => Ok(()),
             };
-            if let Some(item_id) = ops.iter().find_map(|op| locked_target(&self.original, op)) {
-                return Err(RefineError::ReplayRefused {
+            if let Err(cause) = checked {
+                refused = Err(RefineError::ReplayRefused {
                     entry: i + 1,
-                    item_id: item_id.clone(),
+                    cause: Box::new(cause),
                 });
+                break;
             }
         }
-        Ok(())
+        self.cursor = cursor;
+        refused
     }
 
     /// Enable auto-save for an existing session by setting the tarball path.
@@ -1365,6 +1568,12 @@ impl RefineSession {
         &self.repo_index
     }
 
+    /// Whether the session is a fleet's, which can put a row at `warn`
+    /// (`Disposition::level`).
+    fn is_fleet(&self) -> bool {
+        matches!(self.refine_mode, RefineMode::Aggregate(_))
+    }
+
     /// Returns the aggregate context if this session was created from an aggregate snapshot.
     /// Returns `None` for single-host snapshots.
     pub fn aggregate_context(&self) -> Option<&AggregateContext> {
@@ -1403,7 +1612,16 @@ impl RefineSession {
             .expect("render context is always computed after new() or mutation")
     }
 
+    /// Apply one op, as [`Self::apply_with_outcome`] does, without its
+    /// report.
     pub fn apply(&mut self, op: RefinementOp) -> Result<(), RefineError> {
+        self.apply_with_outcome(op).map(|_| ())
+    }
+
+    /// Apply one op and record it, or refuse it and record nothing. The
+    /// outcome lists the `warn` rows a repo cascade or a group switch left
+    /// unchanged.
+    pub fn apply_with_outcome(&mut self, op: RefinementOp) -> Result<OpOutcome, RefineError> {
         // A locked row offers no decision: every op on one is refused and
         // nothing is recorded (spec § 9.1). A locked row exists, so this
         // runs before the target checks, which may refuse a variant op
@@ -1423,6 +1641,7 @@ impl RefineSession {
         if let RefinementOp::SetInclude {
             item_id: ItemId::Group { name },
             include,
+            ..
         } = &op
         {
             self.check_group_noop(name, *include)?;
@@ -1436,6 +1655,7 @@ impl RefineSession {
         if let RefinementOp::SetInclude {
             item_id: ItemId::Repo { path: section_id },
             include,
+            ..
         } = &op
         {
             self.check_repo_noop(section_id, *include)?;
@@ -1449,14 +1669,31 @@ impl RefineSession {
         if let RefinementOp::SetInclude {
             item_id: ItemId::Config { path },
             include,
+            ..
         } = &op
         {
             self.check_machine_state_noop(path, *include)?;
         }
 
+        // An op that starts a `warn` row shipping, or changes what an
+        // included one ships, carries the acknowledgement (§ 9.1).
+        self.check_acknowledgement(&op)?;
+
         // Check idempotency
         if self.is_op_noop(&op) {
-            return Ok(());
+            return Ok(OpOutcome::default());
+        }
+
+        // A cascade that includes lists the `warn` rows it left, read
+        // from the replay of the op against the state before it.
+        let mut left_unchanged = Vec::new();
+        if let RefinementOp::SetInclude {
+            item_id: ItemId::Repo { .. } | ItemId::Group { .. },
+            include: true,
+            ..
+        } = &op
+        {
+            self.project_ops_reporting(Some(&op), &mut left_unchanged);
         }
 
         // Truncate redo history at cursor
@@ -1469,7 +1706,7 @@ impl RefineSession {
         self.cached_decisions = None;
         self.recompute_view();
         self.try_autosave();
-        Ok(())
+        Ok(OpOutcome { left_unchanged })
     }
 
     /// Apply a view-plane directive (e.g., ungroup a package group).
@@ -1507,22 +1744,22 @@ impl RefineSession {
         Ok(())
     }
 
-    /// Apply multiple refinement ops as a single undo/redo step.
-    /// Used by batch-toggle so "Include all" / "Exclude all" undoes atomically.
-    /// An op on a locked row is skipped, not refused: the batch acts on
-    /// every row that offers a decision (spec § 9.1).
+    /// Apply multiple refinement ops as a single undo/redo step. Only the
+    /// server builds a batch, for "Exclude all", and it holds only
+    /// `SetInclude { include: false }` on rows that are not locked (spec
+    /// § 9.1). Each op goes through [`Self::check_batch_op`] first; one
+    /// refused op refuses the batch whole, and nothing is recorded.
     pub fn apply_batch(&mut self, ops: Vec<RefinementOp>) -> Result<(), RefineError> {
-        let valid_ops: Vec<RefinementOp> = ops
-            .into_iter()
-            .filter(|op| locked_target(&self.original, op).is_none())
-            .collect();
+        for op in &ops {
+            self.check_batch_op(op)?;
+        }
 
-        if valid_ops.is_empty() {
+        if ops.is_empty() {
             return Ok(());
         }
 
         self.timeline.truncate(self.cursor);
-        self.timeline.push(TimelineEntry::Batch { ops: valid_ops });
+        self.timeline.push(TimelineEntry::Batch { ops });
         self.cursor += 1;
         self.generation += 1;
         self.cached_view = None;
@@ -1530,6 +1767,64 @@ impl RefineSession {
         self.cached_decisions = None;
         self.recompute_view();
         self.try_autosave();
+        Ok(())
+    }
+
+    /// The checks a batch puts each of its ops through, live and on
+    /// replay: an exclusion, of a row that is not locked, that passes the
+    /// target and acknowledgement checks a single op passes.
+    fn check_batch_op(&self, op: &RefinementOp) -> Result<(), RefineError> {
+        if !matches!(op, RefinementOp::SetInclude { include: false, .. }) {
+            return Err(RefineError::BadRequest(
+                "a batch holds only exclusions".into(),
+            ));
+        }
+        if let Some(item_id) = locked_target(&self.original, op) {
+            return Err(RefineError::RowLocked(item_id.clone()));
+        }
+        self.validate_target(op)?;
+        self.check_acknowledgement(op)
+    }
+
+    /// Refuses an op after which a `warn` row is included and ships
+    /// something it did not before (its include, its selected variant or
+    /// that variant's content changed), unless the op carries
+    /// `acknowledged: true` (spec § 9.1, decision 33). An exclusion never
+    /// needs it. A repo cascade or a group switch names no `warn` row
+    /// itself, and includes none ([`cascade_leaves_warn`]).
+    fn check_acknowledgement(&self, op: &RefinementOp) -> Result<(), RefineError> {
+        let (item_id, acknowledged) = match op {
+            RefinementOp::SetInclude { include: false, .. } => return Ok(()),
+            RefinementOp::SetInclude {
+                item_id,
+                acknowledged,
+                ..
+            }
+            | RefinementOp::SelectVariant {
+                item_id,
+                acknowledged,
+                ..
+            }
+            | RefinementOp::EditVariant {
+                item_id,
+                acknowledged,
+                ..
+            }
+            | RefinementOp::DiscardVariant {
+                item_id,
+                acknowledged,
+                ..
+            } => (item_id, *acknowledged),
+            _ => return Ok(()),
+        };
+        let fleet = self.is_fleet();
+        if acknowledged || !may_be_warn(&self.original, item_id, fleet) {
+            return Ok(());
+        }
+        let after = warn_shipment(&self.project_ops(Some(op)), item_id, fleet);
+        if after.is_some() && after != warn_shipment(&self.project_snapshot(), item_id, fleet) {
+            return Err(RefineError::WarnUnacknowledged(item_id.clone()));
+        }
         Ok(())
     }
 
@@ -2131,7 +2426,9 @@ impl RefineSession {
 
     fn validate_target(&self, op: &RefinementOp) -> Result<(), RefineError> {
         match op {
-            RefinementOp::SetInclude { item_id, include } => {
+            RefinementOp::SetInclude {
+                item_id, include, ..
+            } => {
                 if let Some(reason) = withheld_target(&self.original, item_id) {
                     return Err(RefineError::NotCarriable(reason));
                 }
@@ -2371,7 +2668,9 @@ impl RefineSession {
                 }
             }
             // Aggregate variant ops: validate using projection state
-            RefinementOp::SelectVariant { item_id, target } => {
+            RefinementOp::SelectVariant {
+                item_id, target, ..
+            } => {
                 self.refuse_repositories_shadow(item_id)?;
                 let state = self.build_variant_state();
                 variant_ops::validate_select(&self.original, &state, item_id, target)?;
@@ -2380,6 +2679,7 @@ impl RefineSession {
                 item_id,
                 content,
                 based_on,
+                ..
             } => {
                 self.refuse_repositories_shadow(item_id)?;
                 // Checked before the op is recorded, so the timeline, the
@@ -2456,7 +2756,9 @@ impl RefineSession {
                     }
                 }
             }
-            RefinementOp::DiscardVariant { item_id, variant } => {
+            RefinementOp::DiscardVariant {
+                item_id, variant, ..
+            } => {
                 self.refuse_repositories_shadow(item_id)?;
                 let state = self.build_variant_state();
                 variant_ops::validate_discard(&self.original, &state, item_id, variant)?;
@@ -2593,7 +2895,9 @@ impl RefineSession {
             };
             for op in ops {
                 match op {
-                    RefinementOp::SelectVariant { item_id, target } => {
+                    RefinementOp::SelectVariant {
+                        item_id, target, ..
+                    } => {
                         variant_ops::apply_select(&mut state, item_id, target);
                     }
                     RefinementOp::EditVariant {
@@ -2601,7 +2905,9 @@ impl RefineSession {
                     } => {
                         variant_ops::apply_edit(&mut state, item_id, content, &self.original);
                     }
-                    RefinementOp::DiscardVariant { item_id, variant } => {
+                    RefinementOp::DiscardVariant {
+                        item_id, variant, ..
+                    } => {
                         variant_ops::apply_discard(&mut state, item_id, variant);
                     }
                     _ => {}
@@ -2633,7 +2939,9 @@ impl RefineSession {
     fn is_op_noop(&self, op: &RefinementOp) -> bool {
         let projected = self.project_snapshot();
         match op {
-            RefinementOp::SetInclude { item_id, include } => match item_id {
+            RefinementOp::SetInclude {
+                item_id, include, ..
+            } => match item_id {
                 ItemId::Package { name, arch } => projected
                     .rpm
                     .as_ref()
@@ -2762,13 +3070,25 @@ impl RefineSession {
             )));
         }
 
-        if effective
-            .iter()
-            .all(|p| p.disposition.is_included() == include)
-        {
+        // A `warn` member the switch would include is left unchanged
+        // (`cascade_leaves_warn`), so it moves nothing either.
+        let fleet = self.is_fleet();
+        if effective.iter().all(|p| {
+            p.disposition.is_included() == include
+                || cascade_leaves_warn(&p.disposition, include, fleet)
+        }) {
             let state = if include { "included" } else { "excluded" };
+            let warn = effective
+                .iter()
+                .filter(|p| cascade_leaves_warn(&p.disposition, include, fleet))
+                .count();
+            let rest = if warn > 0 {
+                format!(", except {warn} that need confirmation one by one")
+            } else {
+                String::new()
+            };
             return Err(RefineError::NoopTarget(format!(
-                "all {} effective members of '{name}' are already {state}",
+                "all {} effective members of '{name}' are already {state}{rest}",
                 effective.len()
             )));
         }
@@ -2803,6 +3123,7 @@ impl RefineSession {
                 path: section_id.to_owned(),
             },
             include,
+            acknowledged: false,
         };
         if rpm_dispositions(&self.project_snapshot())
             != rpm_dispositions(&self.project_ops(Some(&op)))
@@ -2828,13 +3149,17 @@ impl RefineSession {
     /// ([`RepoIndex::kept_by`], read against `snap` before the op) is
     /// excluded, and on include every carriable entry it owns is included.
     /// A default repo file, a rejected key, a base-shipped key, a locked
-    /// entry and one with no owner are never moved.
+    /// entry and one with no owner are never moved. The members' exclude
+    /// is remembered in `memory` and restored by the next include
+    /// (decision 56); a `warn` member the include leaves goes to `left`.
     fn apply_repo_op(
         &self,
         snap: &mut InspectionSnapshot,
         repo: &str,
         include: bool,
         excluded: &HashSet<String>,
+        memory: &mut RepoMemory,
+        left: &mut Vec<ItemId>,
     ) {
         let ownership = self.repo_index.ownership();
         let owned = ownership.owned_by(&SectionId::new(repo));
@@ -2847,7 +3172,12 @@ impl RefineSession {
             return;
         };
         if self.repo_index.is_toggleable(repo) {
-            cascade_repo_packages(rpm, &self.repo_index, repo, include);
+            let fleet = self.is_fleet();
+            if include {
+                include_repo_packages(rpm, &self.repo_index, repo, fleet, memory, left);
+            } else {
+                exclude_repo_packages(rpm, &self.repo_index, repo, fleet, memory);
+            }
         }
         for (kind, list) in [
             (OwnedKind::RepoFile, &mut rpm.repo_files),
@@ -2926,7 +3256,22 @@ impl RefineSession {
     /// with `extra` appended when given: the projection an op would leave,
     /// which the repo no-op rule compares with the current one (§ 5.3).
     fn project_ops(&self, extra: Option<&RefinementOp>) -> InspectionSnapshot {
+        self.project_ops_reporting(extra, &mut Vec::new())
+    }
+
+    /// [`Self::project_ops`], pushing to `left_unchanged` each `warn` row
+    /// that `extra`, a repo cascade or a group switch, would have included
+    /// and left unchanged (spec § 9.1, decision 33).
+    fn project_ops_reporting(
+        &self,
+        extra: Option<&RefinementOp>,
+        left_unchanged: &mut Vec<ItemId>,
+    ) -> InspectionSnapshot {
+        let fleet = self.is_fleet();
         let mut snap = self.original.clone();
+        // What each repo's exclude remembered, until its next include
+        // (decision 56).
+        let mut repo_memory = RepoMemory::new();
         let mut variant_state = VariantProjectionState::default();
         // The repos excluded so far in the replay, by
         // `RepoIndex::repo_identity`: a repo op reads keepers against the
@@ -2942,9 +3287,19 @@ impl RefineSession {
             });
 
         {
-            for op in timeline_ops.chain(extra) {
+            let timeline_ops = timeline_ops.map(|op| (op, false));
+            for (op, is_extra) in timeline_ops.chain(extra.map(|op| (op, true))) {
+                // Only the op being tried reports what it left.
+                let mut discarded = Vec::new();
+                let left: &mut Vec<ItemId> = if is_extra {
+                    &mut *left_unchanged
+                } else {
+                    &mut discarded
+                };
                 match op {
-                    RefinementOp::SetInclude { item_id, include } => {
+                    RefinementOp::SetInclude {
+                        item_id, include, ..
+                    } => {
                         match item_id {
                             ItemId::Package { name, arch } => {
                                 if let Some(ref mut rpm) = snap.rpm
@@ -2988,7 +3343,14 @@ impl RefineSession {
                                 } else {
                                     excluded_repos.insert(repo.clone());
                                 }
-                                self.apply_repo_op(&mut snap, &repo, *include, &excluded_repos);
+                                self.apply_repo_op(
+                                    &mut snap,
+                                    &repo,
+                                    *include,
+                                    &excluded_repos,
+                                    &mut repo_memory,
+                                    left,
+                                );
                             }
                             ItemId::Unit { unit } => {
                                 if let Some(ref mut services) = snap.units {
@@ -3074,8 +3436,10 @@ impl RefineSession {
                                 if let Some(ref mut rpm) = snap.rpm {
                                     for pkg in &mut rpm.packages_added {
                                         if member_names.contains(&pkg.name) {
-                                            // Locked members stay excluded.
-                                            edit_include(&mut pkg.disposition, *include);
+                                            // Locked members stay excluded,
+                                            // and a `warn` member is never
+                                            // included by the switch.
+                                            cascade_include(pkg, *include, fleet, left);
                                         }
                                     }
                                 }
@@ -3214,7 +3578,9 @@ impl RefineSession {
                         }
                     }
                     // Aggregate variant ops: accumulate into projection state
-                    RefinementOp::SelectVariant { item_id, target } => {
+                    RefinementOp::SelectVariant {
+                        item_id, target, ..
+                    } => {
                         variant_ops::apply_select(&mut variant_state, item_id, target);
                     }
                     RefinementOp::EditVariant {
@@ -3227,7 +3593,9 @@ impl RefineSession {
                             &self.original,
                         );
                     }
-                    RefinementOp::DiscardVariant { item_id, variant } => {
+                    RefinementOp::DiscardVariant {
+                        item_id, variant, ..
+                    } => {
                         variant_ops::apply_discard(&mut variant_state, item_id, variant);
                     }
                     RefinementOp::SetPackagePin { item_id, pinned } => {
@@ -3375,7 +3743,10 @@ impl RefineSession {
             });
         {
             for op in timeline_ops.chain(extra) {
-                let RefinementOp::SetInclude { item_id, include } = op else {
+                let RefinementOp::SetInclude {
+                    item_id, include, ..
+                } = op
+                else {
                     continue;
                 };
                 let reached: Vec<String> = match item_id {
@@ -3679,6 +4050,7 @@ impl RefineSession {
                 if let RefinementOp::SetInclude {
                     item_id: ItemId::Repo { path: section_id },
                     include,
+                    ..
                 } = op
                 {
                     let repo = self.repo_index.repo_identity(section_id);
@@ -4062,6 +4434,7 @@ impl RefineSession {
                     if let RefinementOp::SetInclude {
                         item_id: ItemId::Group { name },
                         include,
+                        ..
                     } = op
                         && *name == group.name
                     {
@@ -4089,6 +4462,7 @@ impl RefineSession {
                         if let RefinementOp::SetInclude {
                             item_id: ItemId::Package { name, .. },
                             include,
+                            ..
                         } = op
                             && group.members.contains(name)
                             && *include != last_group_op_include
@@ -5283,6 +5657,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         assert_eq!(session.timeline_len(), 1);
@@ -5943,6 +6318,7 @@ mod tests {
                     unit: unit_name("httpd.service"),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -5993,6 +6369,7 @@ mod tests {
                     unit: unit_name("httpd.service"),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6003,6 +6380,7 @@ mod tests {
                     unit: unit_name("httpd.service"),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6039,6 +6417,7 @@ mod tests {
                     path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6090,6 +6469,7 @@ mod tests {
                     unit: unit_name("httpd.service"),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6099,6 +6479,7 @@ mod tests {
                 path: "/etc/systemd/system/httpd.service.d/limits.conf".into(),
             },
             include: true,
+            acknowledged: false,
         });
 
         assert!(
@@ -6122,6 +6503,7 @@ mod tests {
                 unit: unit_name("nonexistent.service"),
             },
             include: false,
+            acknowledged: false,
         });
 
         assert!(result.is_err(), "unknown service unit must be rejected");
@@ -6142,6 +6524,7 @@ mod tests {
                 path: "/etc/systemd/system/ghost.service.d/nope.conf".into(),
             },
             include: false,
+            acknowledged: false,
         });
 
         assert!(result.is_err(), "unknown drop-in path must be rejected");
@@ -6211,6 +6594,7 @@ mod tests {
                     path: "/etc/containers/systemd/myapp.container".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6252,6 +6636,7 @@ mod tests {
                     branch: "stable".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6290,6 +6675,7 @@ mod tests {
                 path: "/etc/containers/systemd/ghost.container".into(),
             },
             include: false,
+            acknowledged: false,
         });
 
         assert!(result.is_err(), "unknown quadlet path must be rejected");
@@ -6312,6 +6698,7 @@ mod tests {
                 branch: "stable".into(),
             },
             include: false,
+            acknowledged: false,
         });
 
         assert!(result.is_err(), "unknown flatpak must be rejected");
@@ -6351,6 +6738,7 @@ mod tests {
                     profile: "throughput-performance".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6377,6 +6765,7 @@ mod tests {
                 profile: "balanced".into(),
             },
             include: false,
+            acknowledged: false,
         });
 
         assert!(result.is_err(), "unknown tuned profile must be rejected");
@@ -6711,6 +7100,7 @@ mod tests {
                     unit: unit_name("httpd.service"),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6732,6 +7122,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6765,6 +7156,7 @@ mod tests {
                 unit: unit_name("httpd.service"),
             },
             include: true,
+            acknowledged: false,
         });
         assert!(
             matches!(
@@ -6810,6 +7202,7 @@ mod tests {
                     unit: unit_name("httpd.service"),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -6890,7 +7283,7 @@ mod tests {
             ..Default::default()
         };
         let index = RepoIndex::build(&InspectionSnapshot::default());
-        cascade_repo_packages(&mut rpm, &index, "vendor", false);
+        cascade_repo_packages(&mut rpm, &index, "vendor", false, false, &mut Vec::new());
         assert!(
             rpm.packages_added[0].disposition.is_locked(),
             "exclude-all must not touch the locked member"
@@ -6907,7 +7300,7 @@ mod tests {
             packages_added: vec![pkg("locked", true, false), pkg("free", false, false)],
             ..Default::default()
         };
-        cascade_repo_packages(&mut rpm, &index, "vendor", true);
+        cascade_repo_packages(&mut rpm, &index, "vendor", true, false, &mut Vec::new());
         assert!(
             rpm.packages_added[0].disposition.is_locked(),
             "include-all must not touch the locked member"
@@ -7050,6 +7443,7 @@ mod tests {
                 arch: "aarch64".into(),
             },
             include: true,
+            acknowledged: false,
         });
         assert!(
             matches!(result, Err(RefineError::RowLocked(_))),
@@ -7322,6 +7716,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         let view = session.view();
@@ -7347,6 +7742,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         // Then re-include
@@ -7356,6 +7752,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
         let view = session.view();
@@ -7387,6 +7784,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         session.undo().unwrap();
@@ -7412,6 +7810,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         let view = session.view();
@@ -7436,6 +7835,7 @@ mod tests {
                 name: "Nonexistent Group".into(),
             },
             include: false,
+            acknowledged: false,
         });
         assert!(result.is_err());
         let err = result.unwrap_err();
@@ -7456,6 +7856,7 @@ mod tests {
                 name: "Container Management".into(),
             },
             include: true,
+            acknowledged: false,
         });
         assert!(matches!(result, Err(RefineError::NoopTarget(_))));
         assert_eq!(
@@ -7476,6 +7877,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         // Re-include podman individually
@@ -7486,6 +7888,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
         let view = session.view();
@@ -7572,6 +7975,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         let opt_after = session
@@ -7636,6 +8040,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         let ctx = session.render_context();
@@ -7656,6 +8061,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         assert!(
@@ -7682,6 +8088,7 @@ mod tests {
                     name: "Container Management".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         assert!(
@@ -7696,6 +8103,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
         assert!(
@@ -7841,6 +8249,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -8010,6 +8419,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -8262,6 +8672,7 @@ mod tests {
                     arch: "aarch64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
 
@@ -9097,6 +9508,7 @@ mod tests {
                 path: "/etc/NetworkManager/system-connections/eth0.nmconnection".into(),
             },
             include: true,
+            acknowledged: false,
         };
         let result = session.validate_target(&op);
         assert!(
@@ -9114,6 +9526,7 @@ mod tests {
                 path: "/etc/firewalld/zones/public.xml".into(),
             },
             include: false,
+            acknowledged: false,
         };
         let result = session.validate_target(&op);
         assert!(
@@ -9167,6 +9580,7 @@ mod tests {
                 path: ADVISORY_CONFIG_PATH.into(),
             },
             include: false,
+            acknowledged: false,
         };
         let result = session.validate_target(&op);
         assert!(
@@ -9183,6 +9597,7 @@ mod tests {
                 path: ADVISORY_CONFIG_PATH.into(),
             },
             include: false,
+            acknowledged: false,
         });
         assert!(
             matches!(result, Err(RefineError::AdvisoryNotToggleable(_))),
@@ -9204,6 +9619,7 @@ mod tests {
                     path: ACTIONABLE_CONFIG_PATH.into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .expect("actionable config entries stay toggleable");
         let projected = session.project_snapshot();
@@ -9256,6 +9672,7 @@ mod tests {
                     path: ACTIONABLE_CONFIG_PATH.into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .expect("actionable config entries stay toggleable");
 
@@ -10115,6 +10532,7 @@ mod operator_writes_with_reasons {
                 .apply(RefinementOp::SetInclude {
                     item_id: item_id.clone(),
                     include: false,
+                    acknowledged: false,
                 })
                 .unwrap_or_else(|e| panic!("{item_id:?}: {e:?}"));
             assert_eq!(
@@ -10131,6 +10549,7 @@ mod operator_writes_with_reasons {
                     path: "vendor".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         let rpm = rpm(&session);
@@ -10146,5 +10565,402 @@ mod operator_writes_with_reasons {
             rpm.gpg_keys[0].disposition,
             excluded_and_edited(file_reason())
         );
+    }
+}
+
+/// Turning a repo back on restores the selection it had when it was
+/// turned off (spec § 9.1, decision 56).
+#[cfg(test)]
+mod repo_restore_tests {
+    use super::*;
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::rpm::{InstalledGroup, PackageState, RepoFile};
+
+    const REPO: &str = "vendor";
+
+    fn decided(include: bool, reason: Option<DefaultReason>, edited: bool) -> Disposition {
+        Disposition::Decided {
+            include,
+            reason,
+            edited,
+        }
+    }
+
+    fn installed_with() -> Option<DefaultReason> {
+        Some(DefaultReason::InstalledWith {
+            parents: vec!["leaf".into()],
+        })
+    }
+
+    fn pkg(name: &str, repo: &str, disposition: Disposition) -> PackageEntry {
+        PackageEntry {
+            name: name.into(),
+            arch: "x86_64".into(),
+            state: PackageState::Added,
+            source_repo: repo.into(),
+            disposition,
+            ..Default::default()
+        }
+    }
+
+    /// A `Verified` repo holding an included leaf, an excluded
+    /// dependency, a package the operator will exclude, an informational
+    /// member, two packages changed while the repo is off, and a `warn`
+    /// package the operator included; plus a group reaching one of them.
+    fn restore_snapshot() -> InspectionSnapshot {
+        InspectionSnapshot {
+            schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+            baseline: Some(inspectah_core::baseline::BaselineData {
+                image_digest: "sha256:test".into(),
+                packages: std::collections::HashMap::new(),
+                extracted_at: "2026-01-01T00:00:00Z".into(),
+            }),
+            rpm: Some(RpmSection {
+                packages_added: vec![
+                    pkg("leaf", REPO, Disposition::included()),
+                    pkg("dep", REPO, decided(false, installed_with(), false)),
+                    pkg("opx", REPO, Disposition::included()),
+                    pkg("info", REPO, Disposition::informational()),
+                    pkg(
+                        "ownon",
+                        REPO,
+                        decided(false, Some(DefaultReason::NotNeeded), false),
+                    ),
+                    pkg(
+                        "grpx",
+                        REPO,
+                        decided(false, Some(DefaultReason::NotNeeded), false),
+                    ),
+                    pkg(
+                        "warnpkg",
+                        REPO,
+                        decided(true, Some(DefaultReason::UnknownProvenance), true),
+                    ),
+                    pkg("other", "appstream", Disposition::included()),
+                ],
+                repo_files: vec![RepoFile {
+                    path: "/etc/yum.repos.d/vendor.repo".into(),
+                    content: "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n"
+                        .into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                installed_groups: Some(vec![InstalledGroup {
+                    name: "tools".into(),
+                    members: vec!["grpx".into(), "other".into()],
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn set_repo(include: bool) -> RefinementOp {
+        RefinementOp::SetInclude {
+            item_id: ItemId::Repo { path: REPO.into() },
+            include,
+            acknowledged: false,
+        }
+    }
+
+    fn set_pkg(name: &str, include: bool) -> RefinementOp {
+        RefinementOp::SetInclude {
+            item_id: package_id(name),
+            include,
+            acknowledged: false,
+        }
+    }
+
+    fn set_group(include: bool) -> RefinementOp {
+        RefinementOp::SetInclude {
+            item_id: ItemId::Group {
+                name: "tools".into(),
+            },
+            include,
+            acknowledged: false,
+        }
+    }
+
+    fn package_id(name: &str) -> ItemId {
+        ItemId::Package {
+            name: name.into(),
+            arch: "x86_64".into(),
+        }
+    }
+
+    fn disposition(snap: &InspectionSnapshot, name: &str) -> Disposition {
+        snap.rpm
+            .as_ref()
+            .unwrap()
+            .packages_added
+            .iter()
+            .find(|p| p.name == name)
+            .unwrap_or_else(|| panic!("no package {name}"))
+            .disposition
+            .clone()
+    }
+
+    fn package_dispositions(snap: &InspectionSnapshot) -> Vec<(String, Disposition)> {
+        snap.rpm
+            .as_ref()
+            .unwrap()
+            .packages_added
+            .iter()
+            .map(|p| (p.name.clone(), p.disposition.clone()))
+            .collect()
+    }
+
+    /// Each case: the ops applied in order, the left-unchanged list the
+    /// last op reports, and the exact disposition expected of each named
+    /// package afterwards. Packages a case does not name keep the value
+    /// the opened snapshot gives them.
+    #[test]
+    fn repo_reenable_restores_remembered_selection() {
+        type Case = (
+            &'static str,
+            fn(&mut InspectionSnapshot),
+            Vec<RefinementOp>,
+            Vec<&'static str>,
+            Vec<(&'static str, Disposition)>,
+        );
+        let unchanged: fn(&mut InspectionSnapshot) = |_| {};
+        let warn_left = decided(false, Some(DefaultReason::UnknownProvenance), true);
+        let cases: Vec<Case> = vec![
+            (
+                "untouched members come back as the scan left them",
+                unchanged,
+                vec![set_repo(false), set_repo(true)],
+                vec!["warnpkg"],
+                vec![
+                    ("leaf", Disposition::included()),
+                    ("dep", decided(false, installed_with(), false)),
+                    ("opx", Disposition::included()),
+                    ("info", Disposition::informational()),
+                    ("warnpkg", warn_left.clone()),
+                ],
+            ),
+            (
+                "the operator's exclusion before the exclude comes back",
+                unchanged,
+                vec![set_pkg("opx", false), set_repo(false), set_repo(true)],
+                vec!["warnpkg"],
+                vec![
+                    ("opx", decided(false, None, true)),
+                    ("leaf", Disposition::included()),
+                ],
+            ),
+            (
+                "a package included by its own op while off stays included",
+                unchanged,
+                vec![set_repo(false), set_pkg("ownon", true), set_repo(true)],
+                vec!["warnpkg"],
+                vec![
+                    ("ownon", decided(true, Some(DefaultReason::NotNeeded), true)),
+                    ("dep", decided(false, installed_with(), false)),
+                ],
+            ),
+            (
+                "a package excluded by a group switch while off stays excluded",
+                unchanged,
+                vec![
+                    set_repo(false),
+                    set_pkg("grpx", true),
+                    set_group(false),
+                    set_repo(true),
+                ],
+                vec!["warnpkg"],
+                vec![
+                    ("grpx", decided(false, Some(DefaultReason::NotNeeded), true)),
+                    ("leaf", Disposition::included()),
+                ],
+            ),
+            (
+                "a second exclude while off keeps the first memory",
+                unchanged,
+                vec![
+                    set_repo(false),
+                    set_pkg("leaf", true),
+                    set_repo(false),
+                    set_repo(true),
+                ],
+                vec!["warnpkg"],
+                vec![
+                    ("leaf", Disposition::included()),
+                    ("dep", decided(false, installed_with(), false)),
+                ],
+            ),
+            (
+                "a second off and on cycle restores the same selection",
+                unchanged,
+                vec![
+                    set_pkg("opx", false),
+                    set_repo(false),
+                    set_repo(true),
+                    set_repo(false),
+                    set_repo(true),
+                ],
+                vec![],
+                vec![
+                    ("leaf", Disposition::included()),
+                    ("dep", decided(false, installed_with(), false)),
+                    ("opx", decided(false, None, true)),
+                    ("info", Disposition::informational()),
+                    ("warnpkg", warn_left.clone()),
+                ],
+            ),
+            (
+                "a repo with no exclude in the active timeline includes every member",
+                |snap| {
+                    let rpm = snap.rpm.as_mut().unwrap();
+                    rpm.repo_files[0].disposition = Disposition::excluded();
+                    for p in rpm
+                        .packages_added
+                        .iter_mut()
+                        .filter(|p| p.source_repo == REPO)
+                    {
+                        if p.disposition.is_decided() {
+                            p.disposition = p.disposition.with_edit(false);
+                        }
+                    }
+                    let warn = rpm
+                        .packages_added
+                        .iter_mut()
+                        .find(|p| p.name == "warnpkg")
+                        .unwrap();
+                    warn.disposition =
+                        decided(false, Some(DefaultReason::UnknownProvenance), false);
+                },
+                vec![set_repo(true)],
+                vec!["warnpkg"],
+                vec![
+                    ("leaf", decided(true, None, true)),
+                    ("dep", decided(true, installed_with(), true)),
+                    ("opx", decided(true, None, true)),
+                    ("info", Disposition::informational()),
+                    (
+                        "warnpkg",
+                        decided(false, Some(DefaultReason::UnknownProvenance), false),
+                    ),
+                ],
+            ),
+        ];
+
+        for (name, mutate, ops, left, expected) in cases {
+            let mut snap = restore_snapshot();
+            mutate(&mut snap);
+            let opened = snap.clone();
+            let mut session = RefineSession::new(snap);
+            let mut outcome = OpOutcome::default();
+            for op in ops {
+                outcome = session
+                    .apply_with_outcome(op.clone())
+                    .unwrap_or_else(|e| panic!("{name}: {op:?}: {e}"));
+            }
+            let want: Vec<ItemId> = left.iter().map(|n| package_id(n)).collect();
+            assert_eq!(outcome.left_unchanged, want, "{name}: left unchanged");
+            let projected = session.snapshot_projected();
+            for (pkg, want) in &expected {
+                assert_eq!(&disposition(&projected, pkg), want, "{name}: {pkg}");
+            }
+            // The informational member never changes, in any case.
+            assert_eq!(
+                disposition(&projected, "info"),
+                disposition(&opened, "info"),
+                "{name}: info"
+            );
+        }
+    }
+
+    fn write_tarball(path: &Path, snap: &InspectionSnapshot) {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        let json = serde_json::to_string(snap).unwrap();
+        let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
+        let mut tar = tar::Builder::new(gz);
+        let mut header = tar::Header::new_gnu();
+        header.set_path("inspection-snapshot.json").unwrap();
+        header.set_size(json.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append(&header, json.as_bytes()).unwrap();
+        tar.finish().unwrap();
+    }
+
+    /// The projection a fresh session gives for `ops`, applied in order.
+    fn projection_of(
+        snap: &InspectionSnapshot,
+        ops: &[RefinementOp],
+    ) -> Vec<(String, Disposition)> {
+        let mut fresh = RefineSession::new(snap.clone());
+        for op in ops {
+            fresh.apply(op.clone()).unwrap();
+        }
+        package_dispositions(&fresh.snapshot_projected())
+    }
+
+    /// The memory is read from the active timeline, so undo, redo, reset
+    /// and resume each give the projection the timeline names.
+    #[test]
+    fn repo_reenable_restore_through_undo_redo_reset_and_resume() {
+        let snap = restore_snapshot();
+        let dir = tempfile::tempdir().unwrap();
+        let tarball = dir.path().join("restore.tar.gz");
+        write_tarball(&tarball, &snap);
+        let opened = crate::tarball::from_tarball(&tarball)
+            .unwrap()
+            .snapshot()
+            .clone();
+        let ops = [set_pkg("opx", false), set_repo(false), set_repo(true)];
+
+        let mut session = RefineSession::new_with_tarball(opened.clone(), tarball.clone());
+        for op in &ops {
+            session.apply(op.clone()).unwrap();
+        }
+        let at = |s: &RefineSession| package_dispositions(&s.snapshot_projected());
+        assert_eq!(
+            at(&session),
+            projection_of(&opened, &ops),
+            "after the include"
+        );
+
+        session.undo().unwrap();
+        assert_eq!(
+            at(&session),
+            projection_of(&opened, &ops[..2]),
+            "undo the include"
+        );
+        session.redo().unwrap();
+        assert_eq!(
+            at(&session),
+            projection_of(&opened, &ops),
+            "redo the include"
+        );
+        session.undo().unwrap();
+        session.undo().unwrap();
+        assert_eq!(
+            at(&session),
+            projection_of(&opened, &ops[..1]),
+            "undo the exclude too"
+        );
+
+        // Resume mid-timeline: the redo tail is kept and the projection
+        // is the live one's.
+        let resumed = RefineSession::resume_from(&tarball).unwrap().unwrap();
+        assert_eq!(at(&resumed), at(&session), "resume after two undos");
+        let mut resumed = resumed;
+        resumed.redo().unwrap();
+        resumed.redo().unwrap();
+        session.redo().unwrap();
+        session.redo().unwrap();
+        assert_eq!(at(&resumed), at(&session), "redo after resume");
+        assert_eq!(at(&session), projection_of(&opened, &ops), "redo both");
+
+        // Resume at the end.
+        let resumed = RefineSession::resume_from(&tarball).unwrap().unwrap();
+        assert_eq!(at(&resumed), at(&session), "resume at the end");
+
+        session.reset().unwrap();
+        assert_eq!(at(&session), projection_of(&opened, &[]), "reset");
     }
 }

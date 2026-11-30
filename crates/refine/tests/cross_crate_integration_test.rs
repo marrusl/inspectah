@@ -348,6 +348,7 @@ fn baseline_summary_count_stability() {
             arch: "x86_64".into(),
         },
         include: false,
+        acknowledged: false,
     };
     session.apply(op).unwrap();
 

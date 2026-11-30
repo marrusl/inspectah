@@ -29,6 +29,7 @@ fn set_include_exclude_package_json() {
             arch: "x86_64".into(),
         },
         include: false,
+        acknowledged: false,
     };
     let json = serde_json::to_string(&op).unwrap();
     assert!(json.contains(r#""op":"SetInclude""#));
@@ -45,6 +46,7 @@ fn set_include_exclude_config_json() {
             path: "/etc/httpd/conf/httpd.conf".into(),
         },
         include: false,
+        acknowledged: false,
     };
     let json = serde_json::to_string(&op).unwrap();
     let parsed: RefinementOp = serde_json::from_str(&json).unwrap();
@@ -60,6 +62,7 @@ fn annotated_op_json_flattens() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         },
         active: true,
     };

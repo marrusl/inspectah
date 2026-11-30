@@ -169,7 +169,7 @@ function decisionCount(
  * link NavItem would, with PatternFly's nav classes, and the kebab inside
  * the same item.
  *
- * The `data-group-*` attributes are what Ctrl+Shift+A/X looks up from the
+ * The `data-group-*` attributes are what Ctrl+Shift+X looks up from the
  * focused link.
  */
 function NavItemWithKebab({
@@ -365,19 +365,19 @@ export function Sidebar({
     return () => clearTimeout(timer);
   }, [batchAnnouncement]);
 
-  /** Execute a batch toggle and announce the result. */
-  const executeBatchToggle = useCallback(
-    (groupSlug: string, include: boolean, groupLabel: string) => {
+  /** Execute "Exclude all" and announce the result. It is the only bulk
+   *  action: an include of every row has no request (spec § 9.1). */
+  const executeBatchExclude = useCallback(
+    (groupSlug: string, groupLabel: string) => {
       if (!onBatchToggle) return;
       runBatch(groupSlug, () =>
-        onBatchToggle(groupSlug, include)
+        onBatchToggle(groupSlug, false)
           .then(() => {
-            const verb = include ? "included in" : "excluded from";
             const items =
               batchScope(groupSlug, viewData) === "all"
                 ? "All items"
                 : "All items except the default target";
-            setBatchAnnouncement(`${items} ${verb} ${groupLabel}`);
+            setBatchAnnouncement(`${items} excluded from ${groupLabel}`);
           })
           .catch(() => setBatchAnnouncement(`Failed to update ${groupLabel}`)),
       );
@@ -385,17 +385,17 @@ export function Sidebar({
     [onBatchToggle, runBatch, viewData],
   );
 
-  /** Handle a batch-toggle menu action, gating Packages exclude behind confirmation. */
+  /** Handle "Exclude all", gating Packages behind confirmation. */
   const handleBatchAction = useCallback(
-    (groupSlug: string, include: boolean, groupLabel: string) => {
+    (groupSlug: string, groupLabel: string) => {
       setOpenMenuSlug(null);
-      if (groupSlug === "packages-group" && !include) {
+      if (groupSlug === "packages-group") {
         setPkgConfirmSlug(groupSlug);
         return;
       }
-      executeBatchToggle(groupSlug, include, groupLabel);
+      executeBatchExclude(groupSlug, groupLabel);
     },
-    [executeBatchToggle],
+    [executeBatchExclude],
   );
 
   /** Confirm Packages exclude from the safety dialog. */
@@ -404,25 +404,26 @@ export function Sidebar({
     if (!slug) return;
     const group = groups?.find((g) => g.slug === slug);
     setPkgConfirmSlug(null);
-    executeBatchToggle(slug, false, group?.label ?? slug);
-  }, [pkgConfirmSlug, groups, executeBatchToggle]);
+    executeBatchExclude(slug, group?.label ?? slug);
+  }, [pkgConfirmSlug, groups, executeBatchExclude]);
 
   /** ArrowDown on a group heading focuses the first child when expanded.
    *  This completes the heading row Tab order contract:
    *  group label -> kebab menu (if present) -> no more stops.
    *  ArrowDown moves into children; ArrowUp on first child returns to heading.
    *
-   *  Ctrl+Shift+A / Ctrl+Shift+X: batch include/exclude when a triage group
+   *  Ctrl+Shift+X (or Cmd+Shift+X): "Exclude all" when a triage group
    *  heading or singleton triage NavItem has focus. No-op on reference-only
-   *  groups. */
+   *  groups. There is no include shortcut: "Include all" was removed
+   *  (spec § 9.1). */
   const handleSidebarKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       const target = e.target as HTMLElement;
 
-      // --- Ctrl+Shift+A/X: batch toggle focused group ---
+      // --- Ctrl+Shift+X: exclude the focused group ---
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey) {
         const key = e.key.toLowerCase();
-        if (key === "a" || key === "x") {
+        if (key === "x") {
           const wrapper = target.closest<HTMLElement>(
             "[data-group-slug][data-group-actionable]",
           );
@@ -439,7 +440,7 @@ export function Sidebar({
             e.preventDefault();
             const slug = wrapper.getAttribute("data-group-slug")!;
             const label = wrapper.getAttribute("data-group-label")!;
-            handleBatchAction(slug, key === "a", label);
+            handleBatchAction(slug, label);
           }
         }
       }
@@ -536,10 +537,8 @@ export function Sidebar({
             isOpen={isMenuOpen}
             onSelect={(_event, value) => {
               setOpenMenuSlug(null);
-              if (value === "include") {
-                handleBatchAction(group.slug, true, group.label);
-              } else if (value === "exclude") {
-                handleBatchAction(group.slug, false, group.label);
+              if (value === "exclude") {
+                handleBatchAction(group.slug, group.label);
               }
             }}
             onOpenChange={(open) =>
@@ -566,14 +565,6 @@ export function Sidebar({
             )}
           >
             <DropdownList>
-              <DropdownItem
-                key="include"
-                value="include"
-                isDisabled={isPending}
-                data-testid={`include-all-${group.slug}`}
-              >
-                Include {batchScope(group.slug, viewData)}
-              </DropdownItem>
               <DropdownItem
                 key="exclude"
                 value="exclude"
@@ -645,7 +636,7 @@ export function Sidebar({
 
       // Multi-section group — NavExpandable with child NavItems.
       // Batch-toggle menus are anchored per-section (not at the group
-      // heading) so that "Include all / Exclude all" for config files
+      // heading) so that "Exclude all" for config files
       // appears next to "Configuration Files", not "System Configuration".
       const groupIsActive = group.sections.some(
         (s) => activeSection === s.id,
@@ -666,10 +657,8 @@ export function Sidebar({
               isOpen={secMenuOpen}
               onSelect={(_event, value) => {
                 setOpenMenuSlug(null);
-                if (value === "include") {
-                  handleBatchAction(sec.id, true, sec.label);
-                } else if (value === "exclude") {
-                  handleBatchAction(sec.id, false, sec.label);
+                if (value === "exclude") {
+                  handleBatchAction(sec.id, sec.label);
                 }
               }}
               onOpenChange={(open) =>
@@ -696,14 +685,6 @@ export function Sidebar({
               )}
             >
               <DropdownList>
-                <DropdownItem
-                  key="include"
-                  value="include"
-                  isDisabled={secPending}
-                  data-testid={`include-all-${sec.id}`}
-                >
-                  Include {batchScope(sec.id, viewData)}
-                </DropdownItem>
                 <DropdownItem
                   key="exclude"
                   value="exclude"

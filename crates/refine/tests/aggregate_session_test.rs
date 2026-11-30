@@ -238,6 +238,7 @@ fn variants_changed_net_zero_is_clean() {
                 path: "/etc/httpd/conf/httpd.conf".into(),
             },
             target: hash_b.clone(),
+            acknowledged: false,
         })
         .unwrap();
 
@@ -259,6 +260,7 @@ fn variants_changed_net_zero_is_clean() {
                 path: "/etc/httpd/conf/httpd.conf".into(),
             },
             target: hash_a.clone(),
+            acknowledged: false,
         })
         .unwrap();
 
@@ -390,6 +392,7 @@ fn compose_select_variant_marks_dirty_then_revert_is_clean() {
                 path: "/opt/app/docker-compose.yml".into(),
             },
             target: hash_b.clone(),
+            acknowledged: false,
         })
         .unwrap();
 
@@ -410,6 +413,7 @@ fn compose_select_variant_marks_dirty_then_revert_is_clean() {
                 path: "/opt/app/docker-compose.yml".into(),
             },
             target: hash_a.clone(),
+            acknowledged: false,
         })
         .unwrap();
 

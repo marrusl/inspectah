@@ -227,6 +227,7 @@ fn every_copy_source_is_in_the_archive() {
                 path: APPONE_CONF.into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -282,6 +283,7 @@ fn export_exact_file_set() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -332,6 +334,7 @@ fn export_snapshot_reflects_refinements() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -394,6 +397,7 @@ fn preview_export_containerfile_fidelity() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -484,6 +488,7 @@ fn preview_export_containerfile_preserves_non_leaf_manual_follow_up() {
                     arch: "x86_64".into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
     }
@@ -575,6 +580,7 @@ fn reimport_is_clean_and_coherent() {
                 arch: "x86_64".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
 

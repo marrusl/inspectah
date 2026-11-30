@@ -87,11 +87,17 @@ function overlay(): HTMLElement {
   return el;
 }
 
-/** Ctrl+Shift+A on the Packages entry: include every package. */
-function includeAllPackages() {
-  const entry = within(overlay()).getByRole("link", { name: /^Packages / });
-  entry.focus();
-  fireEvent.keyDown(entry, { key: "a", ctrlKey: true, shiftKey: true });
+/** Ctrl+Shift+X on the Packages entry, then its confirmation: exclude
+ *  every package. */
+async function excludeAllPackages() {
+  await act(async () => {
+    const entry = within(overlay()).getByRole("link", { name: /^Packages / });
+    entry.focus();
+    fireEvent.keyDown(entry, { key: "x", ctrlKey: true, shiftKey: true });
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId("packages-confirm-yes"));
+  });
 }
 
 const kebab = () => within(overlay()).getByTestId("kebab-packages-group");
@@ -118,7 +124,7 @@ describe("batch toggle guard across the sidebar overlay", () => {
       await screen.findByRole("button", { name: "Open navigation" }),
     );
 
-    await act(async () => includeAllPackages());
+    await excludeAllPackages();
     expect(batchRequests).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Close navigation" }));
@@ -126,13 +132,13 @@ describe("batch toggle guard across the sidebar overlay", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
 
     expect(kebab()).toBeDisabled();
-    await act(async () => includeAllPackages());
+    await excludeAllPackages();
     expect(batchRequests).toBe(1);
 
     await act(async () => settleBatch());
     await waitFor(() => expect(kebab()).toBeEnabled());
 
-    await act(async () => includeAllPackages());
+    await excludeAllPackages();
     expect(batchRequests).toBe(2);
   });
 });

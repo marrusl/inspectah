@@ -140,6 +140,7 @@ fn set_include(session: &mut RefineSession, name: &str, include: bool) {
                 arch: "x86_64".into(),
             },
             include,
+            acknowledged: false,
         })
         .unwrap_or_else(|e| panic!("{name} can be toggled: {e:?}"));
 }

@@ -39,6 +39,7 @@ fn set_config_include(session: &mut RefineSession, include: bool) -> Result<(), 
     session.apply(RefinementOp::SetInclude {
         item_id: ItemId::Config { path: REPO.into() },
         include,
+        acknowledged: false,
     })
 }
 

@@ -124,6 +124,7 @@ fn a_saved_systemd_timer_decision_is_refused_on_load() {
                 name: "backup".into(),
             },
             include: false,
+            acknowledged: false,
         })],
         cursor: 1,
         saved_at: "2026-11-14T00:00:00Z".into(),

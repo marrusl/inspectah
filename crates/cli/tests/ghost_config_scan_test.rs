@@ -147,6 +147,7 @@ fn an_excluded_sssd_conf_gets_no_chmod() {
                 path: "/etc/sssd/sssd.conf".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the exclude applies");
     let tree = export_session(&refine);
@@ -320,6 +321,7 @@ fn a_clean_authselect_configuration_adds_no_advisory_and_exclusion_drops_the_lin
                     path: "/etc/authselect/authselect.conf".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .expect("the exclude applies");
         let tree = export_session(&refine);
@@ -1017,6 +1019,7 @@ fn a_custom_profile_missing_a_file_is_a_fixme_not_a_select_line() {
                 path: "/etc/authselect/custom/corp/README".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("the exclude applies");
     let cf = containerfile(export_session(&refine).path());
@@ -2341,6 +2344,7 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
                             path: (*alias).into(),
                         },
                         include: true,
+                        acknowledged: false,
                     })
                     .is_err(),
                 "{case}: {alias} cannot be included"
@@ -2352,6 +2356,7 @@ fn a_link_to_a_carriable_member_under_another_name_is_withheld_as_the_member() {
                     path: member_path.into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap_or_else(|e| panic!("{case}: the member can be included: {e:?}"));
         let tree = export_session(&refine);

@@ -257,11 +257,16 @@ async fn machine_state_host() {
 async fn machine_state_host_with_overrides() {
     use inspectah_refine::types::{ItemId, RefinementOp};
     let mut session = session(&machine_state_snapshot());
-    for path in ["/etc/iscsi/initiatorname.iscsi", "/etc/hostname"] {
+    // The IQN is at `warn`, so its include carries the acknowledgement.
+    for (path, acknowledged) in [
+        ("/etc/iscsi/initiatorname.iscsi", true),
+        ("/etc/hostname", false),
+    ] {
         session
             .apply(RefinementOp::SetInclude {
                 item_id: ItemId::Config { path: path.into() },
                 include: true,
+                acknowledged,
             })
             .expect("a carriable machine-state row is included");
     }
@@ -281,6 +286,7 @@ async fn machine_state_host_with_configs_excluded() {
                 path: "/etc/sysctl.d/90-x.conf".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .expect("an ordinary config is excluded");
     record(
@@ -448,6 +454,7 @@ async fn repos_host_with_repos_excluded() {
             .apply(RefinementOp::SetInclude {
                 item_id: ItemId::Repo { path: id.into() },
                 include: false,
+                acknowledged: false,
             })
             .unwrap_or_else(|e| panic!("repo {id} is excluded: {e}"));
     }

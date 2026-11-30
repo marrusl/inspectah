@@ -122,6 +122,7 @@ fn exclude_httpd() -> RefinementOp {
             arch: "x86_64".into(),
         },
         include: false,
+        acknowledged: false,
     }
 }
 
@@ -132,6 +133,7 @@ fn exclude_glibc() -> RefinementOp {
             arch: "x86_64".into(),
         },
         include: false,
+        acknowledged: false,
     }
 }
 
@@ -318,6 +320,7 @@ fn resume_preserves_redo_tail() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
 
@@ -360,6 +363,7 @@ fn resume_does_not_truncate_redo_on_autosave() {
                 arch: "x86_64".into(),
             },
             include: true,
+            acknowledged: false,
         })
         .unwrap();
     session.undo().unwrap();
@@ -457,6 +461,7 @@ fn write_session_excluding(tarball: &std::path::Path, item_id: serde_json::Value
         timeline: vec![TimelineEntry::Op(RefinementOp::SetInclude {
             item_id: placeholder.clone(),
             include: false,
+            acknowledged: false,
         })],
         cursor: 1,
         saved_at: "0s".into(),

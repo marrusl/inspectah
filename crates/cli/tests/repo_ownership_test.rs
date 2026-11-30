@@ -154,6 +154,7 @@ fn set_repo(id: &str, include: bool) -> RefinementOp {
     RefinementOp::SetInclude {
         item_id: ItemId::Repo { path: id.into() },
         include,
+        acknowledged: false,
     }
 }
 
@@ -161,6 +162,7 @@ fn set_config(path: &str, include: bool) -> RefinementOp {
     RefinementOp::SetInclude {
         item_id: ItemId::Config { path: path.into() },
         include,
+        acknowledged: false,
     }
 }
 
@@ -171,6 +173,7 @@ fn set_package(name: &str, include: bool) -> RefinementOp {
             arch: "x86_64".into(),
         },
         include,
+        acknowledged: false,
     }
 }
 
@@ -923,6 +926,8 @@ fn t4_a_repo_whose_members_are_all_excluded_still_decides_its_files() {
     let tree = export_session(&s);
     assert!(staged(tree.path(), CUSTOM_REPO).is_some());
     assert!(staged(tree.path(), CUSTOM_KEY).is_some());
+    // The include restores the members as the exclude found them: the
+    // operator excluded both (decision 56 of the convergence spec).
     let included: BTreeSet<String> = s
         .snapshot_projected()
         .rpm
@@ -932,7 +937,7 @@ fn t4_a_repo_whose_members_are_all_excluded_still_decides_its_files() {
         .filter(|p| p.disposition.is_included())
         .map(|p| p.name.clone())
         .collect();
-    assert!(included.contains("tool-a") && included.contains("tool-b"));
+    assert!(!included.contains("tool-a") && !included.contains("tool-b"));
 
     s.undo().unwrap();
     assert!(staged(export_session(&s).path(), CUSTOM_REPO).is_none());
@@ -2220,6 +2225,7 @@ fn t7_fleet_config_variants_of_a_repo_file_are_read_only() {
                     path: CUSTOM_REPO.into(),
                 },
                 target: hash(&representative),
+                acknowledged: false,
             },
             RefinementOp::EditVariant {
                 item_id: ItemId::Config {
@@ -2227,12 +2233,14 @@ fn t7_fleet_config_variants_of_a_repo_file_are_read_only() {
                 },
                 content: "[custom]\nbaseurl=https://edited.example/\n".into(),
                 based_on: None,
+                acknowledged: false,
             },
             RefinementOp::DiscardVariant {
                 item_id: ItemId::Config {
                     path: CUSTOM_REPO.into(),
                 },
                 variant: hash(&representative),
+                acknowledged: false,
             },
         ];
         for op in ops {

@@ -50,7 +50,6 @@ export interface UnmanagedFileListProps {
   onToggleGroup: (directory: string, include: boolean) => void;
   isPending: boolean;
   onIncludeNone?: () => void;
-  onResetAll?: () => void;
   /** Item path to scroll into view (from global search). */
   revealItemId?: string;
   /** When true, force-expand all groups (section search is active). */
@@ -310,7 +309,6 @@ export function UnmanagedFileList({
   onToggleGroup,
   isPending,
   onIncludeNone,
-  onResetAll,
   revealItemId,
   searchActive,
   hasUnmanagedScan = true,
@@ -502,16 +500,6 @@ export function UnmanagedFileList({
               isDisabled={isPending || includedCount === 0}
             >
               Include None
-            </Button>
-          )}
-          {onResetAll && (
-            <Button
-              variant="link"
-              size="sm"
-              onClick={onResetAll}
-              isDisabled={isPending || includedCount === totalCount}
-            >
-              Reset to All
             </Button>
           )}
         </div>

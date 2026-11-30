@@ -59,3 +59,70 @@ test.describe("Keyboard navigation", () => {
     await expect(overlay).not.toBeVisible({ timeout: 2000 });
   });
 });
+
+// "Include all" and its Ctrl or Cmd, Shift and A shortcut are removed;
+// Shift and X still runs "Exclude all" (spec § 9.1, decision 46). The
+// elements are the ones the shortcut reads: a section entry inside a
+// multi-section group, and a singleton group's entry.
+test.describe("Bulk shortcuts", () => {
+  let batchBodies: { slug: string; body: unknown }[];
+
+  test.beforeEach(async ({ page }) => {
+    batchBodies = [];
+    await applyMockApi(page, "single-host");
+    await page.route("**/api/batch-toggle/**", async (route) => {
+      const slug = route.request().url().split("/api/batch-toggle/")[1];
+      batchBodies.push({ slug, body: route.request().postDataJSON() });
+      // App refetches the view after a batch, so the body is not read.
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: "{}",
+      });
+    });
+    await page.goto("/");
+    await expect(page.locator(".inspectah-statsbar")).toBeVisible();
+  });
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  const ENTRIES = ["Configuration Files", "Packages"];
+
+  for (const label of ENTRIES) {
+    test(`Ctrl or Cmd, Shift and A does nothing on ${label}`, async ({ page }) => {
+      const entry = sidebarLink(page.locator(".inspectah-layout__sidebar"), label);
+      await entry.focus();
+      await page.keyboard.press("Control+Shift+A");
+      await page.keyboard.press("Meta+Shift+A");
+      await expect(page.getByTestId("packages-confirm-modal")).toHaveCount(0);
+      // Give a stray request time to arrive before asserting none did.
+      await page.waitForTimeout(300);
+      expect(batchBodies).toEqual([]);
+    });
+  }
+
+  test("Shift and X still runs Exclude all on a section entry", async ({ page }) => {
+    const entry = sidebarLink(
+      page.locator(".inspectah-layout__sidebar"),
+      "Configuration Files",
+    );
+    await entry.focus();
+    await page.keyboard.press("Control+Shift+X");
+    await expect.poll(() => batchBodies.length).toBe(1);
+    expect(batchBodies[0]).toEqual({ slug: "config", body: { include: false } });
+  });
+
+  test("Shift and X on Packages asks first, then excludes", async ({ page }) => {
+    const entry = sidebarLink(page.locator(".inspectah-layout__sidebar"), "Packages");
+    await entry.focus();
+    await page.keyboard.press("Control+Shift+X");
+    await page.getByTestId("packages-confirm-yes").click();
+    await expect.poll(() => batchBodies.length).toBe(1);
+    expect(batchBodies[0]).toEqual({
+      slug: "packages-group",
+      body: { include: false },
+    });
+  });
+});

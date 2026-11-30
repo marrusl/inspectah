@@ -2,6 +2,7 @@ use inspectah_core::baseline::BaselineData;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
+use inspectah_refine::types::TimelineEntry;
 
 /// `snap` as the scan writes it: with the scan's defaults
 /// (`decide_host`), which refine reads and never recomputes on a single
@@ -107,4 +108,38 @@ pub fn make_snap_with_multi_section_third_party() -> InspectionSnapshot {
         ..Default::default()
     });
     snap
+}
+
+/// Write `snap` as a refine tarball's `inspection-snapshot.json`.
+pub fn write_tarball(path: &std::path::Path, snap: &InspectionSnapshot) {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    let json = serde_json::to_string(snap).unwrap();
+    let gz = GzEncoder::new(std::fs::File::create(path).unwrap(), Compression::default());
+    let mut tar = tar::Builder::new(gz);
+    let mut header = tar::Header::new_gnu();
+    header.set_path("inspection-snapshot.json").unwrap();
+    header.set_size(json.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    tar.append(&header, json.as_bytes()).unwrap();
+    tar.finish().unwrap();
+}
+
+/// Write a session file for `tarball` holding `timeline`, all active.
+pub fn write_session(tarball: &std::path::Path, timeline: Vec<TimelineEntry>) {
+    use inspectah_refine::autosave::{SessionState, compute_tarball_hash, session_file_path};
+    let state = SessionState {
+        schema_version: 3,
+        tarball_path: tarball.to_path_buf(),
+        tarball_hash: compute_tarball_hash(tarball).unwrap(),
+        cursor: timeline.len(),
+        timeline,
+        saved_at: "0s".into(),
+    };
+    std::fs::write(
+        session_file_path(tarball),
+        serde_json::to_string(&state).unwrap(),
+    )
+    .unwrap();
 }

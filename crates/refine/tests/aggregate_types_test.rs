@@ -72,6 +72,7 @@ fn select_variant_op_serde() {
             path: "/etc/test.conf".into(),
         },
         target: hash,
+        acknowledged: false,
     };
     let json = serde_json::to_string(&op).unwrap();
     let parsed: RefinementOp = serde_json::from_str(&json).unwrap();
@@ -86,6 +87,7 @@ fn edit_variant_op_serde() {
         },
         content: "new content".into(),
         based_on: None,
+        acknowledged: false,
     };
     let json = serde_json::to_string(&op).unwrap();
     let parsed: RefinementOp = serde_json::from_str(&json).unwrap();
@@ -100,6 +102,7 @@ fn discard_variant_op_serde() {
             path: "/etc/test.conf".into(),
         },
         variant: hash,
+        acknowledged: false,
     };
     let json = serde_json::to_string(&op).unwrap();
     let parsed: RefinementOp = serde_json::from_str(&json).unwrap();

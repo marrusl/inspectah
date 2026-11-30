@@ -2528,6 +2528,7 @@ mod tests {
                         arch: "x86_64".into(),
                     },
                     include,
+                    acknowledged: false,
                 })
                 .unwrap();
         }
@@ -3326,6 +3327,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: false,
+                acknowledged: false,
             })
             .unwrap();
         }
@@ -3343,6 +3345,7 @@ mod tests {
                 path: "vendor".into(),
             },
             include: false,
+            acknowledged: false,
         })
         .unwrap();
         for name in ["a", "b"] {
@@ -3352,6 +3355,7 @@ mod tests {
                     arch: "x86_64".into(),
                 },
                 include: true,
+                acknowledged: false,
             })
             .unwrap();
         }

@@ -212,7 +212,7 @@ describe("MainContent: the machine-state block", () => {
     expect(screen.getByTestId("machine-state-group")).toBeInTheDocument();
   });
 
-  it("sends the row's item_id verbatim after the warn dialog, and focus lands on Exclude", async () => {
+  it("sends the row's item_id verbatim and the acknowledgement after the warn dialog, and focus lands on Exclude", async () => {
     const user = userEvent.setup();
     render(<Harness initial={VIEW} />);
     await expand(user);
@@ -232,6 +232,7 @@ describe("MainContent: the machine-state block", () => {
         target: {
           item_id: { kind: "Config", key: { path: IQN } },
           include: true,
+          acknowledged: true,
         },
       },
     ]);

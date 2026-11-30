@@ -2,7 +2,6 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json};
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::Disposition;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::users::LocalUserDelivery;
@@ -335,15 +334,32 @@ pub async fn apply_op(
             "invalid timeline entry: {e}"
         )))
     })?;
-    let mut session = state.session.lock().unwrap();
-    match entry {
-        TimelineEntry::Op(op) => session.apply(op).map_err(AppError)?,
-        TimelineEntry::View(dir) => session.apply_directive(dir).map_err(AppError)?,
-        TimelineEntry::Batch { ops } => session.apply_batch(ops).map_err(AppError)?,
+    // Only the server builds a batch, for "Exclude all" (spec § 9.1): a
+    // posted one is refused before any of its ops is checked.
+    if let TimelineEntry::Batch { .. } = entry {
+        return Err(AppError(inspectah_refine::types::RefineError::BadRequest(
+            "a batch is not accepted here: use /api/batch-toggle to exclude a group".into(),
+        )));
     }
-    Ok(Json(
-        serde_json::to_value(crate::adapter::build_web_view(&session)).unwrap(),
-    ))
+    let mut session = state.session.lock().unwrap();
+    let left_unchanged = match entry {
+        TimelineEntry::Op(op) => {
+            session
+                .apply_with_outcome(op)
+                .map_err(AppError)?
+                .left_unchanged
+        }
+        TimelineEntry::View(dir) => {
+            session.apply_directive(dir).map_err(AppError)?;
+            Vec::new()
+        }
+        TimelineEntry::Batch { .. } => unreachable!("refused above"),
+    };
+    let mut view = serde_json::to_value(crate::adapter::build_web_view(&session)).unwrap();
+    // The `warn` rows a repo cascade or a group switch left unchanged, so
+    // the UI can say so (spec § 9.1). Empty for every other op.
+    view["left_unchanged"] = serde_json::to_value(left_unchanged).unwrap();
+    Ok(Json(view))
 }
 
 pub async fn undo(
@@ -802,10 +818,19 @@ pub async fn batch_toggle_group(
         )));
     }
 
+    // "Exclude all" is the only bulk action (spec § 9.1, decision 46): an
+    // include is refused before any op is built.
+    if payload.include {
+        return Err(AppError(inspectah_refine::types::RefineError::BadRequest(
+            "batch toggle accepts only include: false".into(),
+        )));
+    }
+
     let mut session = state.session.lock().unwrap();
     let snap = session.snapshot().clone();
 
-    // Collect item IDs for actionable (non-advisory) items in the group.
+    // An exclusion of every decided row in the group: a locked or
+    // informational row offers no decision, so it gets no op.
     let mut ops: Vec<inspectah_refine::types::RefinementOp> = Vec::new();
 
     // Determine which group to use — per-section maps to its parent group
@@ -815,7 +840,7 @@ pub async fn batch_toggle_group(
         SectionGroup::Packages => {
             if let Some(ref rpm) = snap.rpm {
                 for pkg in &rpm.packages_added {
-                    if pkg.disposition.is_advisory() || pkg.disposition.is_locked() {
+                    if !pkg.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -823,7 +848,8 @@ pub async fn batch_toggle_group(
                             name: pkg.name.clone(),
                             arch: pkg.arch.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
@@ -840,14 +866,15 @@ pub async fn batch_toggle_group(
             // Config files
             if include_config && let Some(ref config) = snap.config {
                 for file in &config.files {
-                    if file.disposition.is_advisory() || file.disposition.is_locked() {
+                    if !file.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::Config {
                             path: file.path.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
@@ -857,25 +884,27 @@ pub async fn batch_toggle_group(
             if include_tuning
                 && let Some(ref kernel) = snap.kernel_boot
                 && !kernel.tuned_active.is_empty()
-                && !kernel.tuned_disposition.is_advisory()
+                && kernel.tuned_disposition.is_decided()
             {
                 ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                     item_id: inspectah_refine::types::ItemId::TunedSelection {
                         profile: kernel.tuned_active.clone(),
                     },
-                    include: payload.include,
+                    include: false,
+                    acknowledged: false,
                 });
             }
             // SELinux ports
             if include_selinux && let Some(ref selinux) = snap.selinux {
                 for port in &selinux.port_labels {
-                    if port.disposition.is_advisory() || port.disposition.is_locked() {
+                    if !port.disposition.is_decided() {
                         continue;
                     }
                     let protocol_port = format!("{}/{}", port.protocol, port.port);
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::SelinuxPort { protocol_port },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
@@ -884,44 +913,47 @@ pub async fn batch_toggle_group(
             // Service state changes
             if let Some(ref svc) = snap.units {
                 for sc in &svc.state_changes {
-                    if sc.disposition.is_advisory() || sc.disposition.is_locked() {
+                    if !sc.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::Unit {
                             unit: sc.unit().name().clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
                 // Drop-ins
                 for di in &svc.drop_ins {
-                    if di.disposition.is_advisory() || di.disposition.is_locked() {
+                    if !di.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::DropIn {
                             path: di.path.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
             // Containers (quadlets, flatpaks)
             if let Some(ref containers) = snap.containers {
                 for quadlet in &containers.quadlet_units {
-                    if quadlet.disposition.is_advisory() || quadlet.disposition.is_locked() {
+                    if !quadlet.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::Quadlet {
                             path: quadlet.path.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
                 for flatpak in &containers.flatpak_apps {
-                    if flatpak.disposition.is_advisory() || flatpak.disposition.is_locked() {
+                    if !flatpak.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
@@ -930,7 +962,8 @@ pub async fn batch_toggle_group(
                             remote: flatpak.remote.clone(),
                             branch: flatpak.branch.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
@@ -940,8 +973,7 @@ pub async fn batch_toggle_group(
                 // nothing into the image, so their operations are refused
                 // (§ 8) and the toggle leaves them out.
                 for cron in &sched.cron_jobs {
-                    if cron.disposition.is_advisory()
-                        || cron.disposition.is_locked()
+                    if !cron.disposition.is_decided()
                         || !sched
                             .generated_timer_units
                             .iter()
@@ -953,69 +985,33 @@ pub async fn batch_toggle_group(
                         item_id: inspectah_refine::types::ItemId::CronJob {
                             path: cron.path.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
                 for gen_timer in &sched.generated_timer_units {
-                    if gen_timer.disposition.is_advisory() || gen_timer.disposition.is_locked() {
+                    if !gen_timer.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::GeneratedTimer {
                             name: gen_timer.name.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
         }
-        SectionGroup::Identity => {
-            // Users and groups
-            if let Some(ref ug) = snap.users_groups {
-                for user in &ug.users {
-                    let disp = user
-                        .get("disposition")
-                        .and_then(|v| serde_json::from_value::<Disposition>(v.clone()).ok())
-                        .unwrap_or_else(Disposition::included);
-                    let locked = user
-                        .get("locked")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    if disp.is_advisory() || locked {
-                        continue;
-                    }
-                    // Users don't have a dedicated ItemId variant yet — skip for now
-                    // TODO: Add ItemId::User when user triage is implemented
-                }
-                for group in &ug.groups {
-                    let name = group
-                        .get("name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let disp = group
-                        .get("disposition")
-                        .and_then(|v| serde_json::from_value::<Disposition>(v.clone()).ok())
-                        .unwrap_or_else(Disposition::included);
-                    let locked = group
-                        .get("locked")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    if disp.is_advisory() || locked || name.is_empty() {
-                        continue;
-                    }
-                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                        item_id: inspectah_refine::types::ItemId::Group { name },
-                        include: payload.include,
-                    });
-                }
-            }
-        }
+        // Users and user groups have no op that excludes them: a user's
+        // delivery is the users section's own switch. `ItemId::Group` names
+        // a package group, so a user group's name must not become one.
+        SectionGroup::Identity => {}
         SectionGroup::Software => {
             // Non-RPM software (includes language packages)
             if let Some(ref nonrpm) = snap.non_rpm_software {
                 for item in &nonrpm.items {
-                    if item.disposition.is_advisory() || item.disposition.is_locked() {
+                    if !item.disposition.is_decided() {
                         continue;
                     }
                     // Language environments by the identity their rows use
@@ -1027,14 +1023,16 @@ pub async fn batch_toggle_group(
                                 ecosystem: ecosystem.to_string(),
                                 path: item.path.clone(),
                             },
-                            include: payload.include,
+                            include: false,
+                            acknowledged: false,
                         });
                     } else {
                         ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                             item_id: inspectah_refine::types::ItemId::NonRpm {
                                 name: item.name.clone(),
                             },
-                            include: payload.include,
+                            include: false,
+                            acknowledged: false,
                         });
                     }
                 }
@@ -1042,14 +1040,15 @@ pub async fn batch_toggle_group(
             // Unmanaged files
             if let Some(ref unmanaged) = snap.unmanaged_files {
                 for file in &unmanaged.items {
-                    if file.disposition.is_advisory() || file.disposition.is_locked() {
+                    if !file.disposition.is_decided() {
                         continue;
                     }
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::UnmanagedFile {
                             path: file.path.clone(),
                         },
-                        include: payload.include,
+                        include: false,
+                        acknowledged: false,
                     });
                 }
             }
@@ -1061,7 +1060,7 @@ pub async fn batch_toggle_group(
     }
 
     // Apply all ops as a single batch so undo reverses the entire operation.
-    let _ = session.apply_batch(ops);
+    session.apply_batch(ops).map_err(AppError)?;
 
     Ok(Json(
         serde_json::to_value(crate::adapter::build_web_view(&session)).unwrap(),
@@ -1408,6 +1407,7 @@ mod tests {
                 path: "epel".into(),
             },
             include: false,
+            acknowledged: false,
         };
         session
             .apply(op)
@@ -1847,7 +1847,7 @@ mod tests {
             .map(|g| g.slug())
             .collect::<Vec<_>>();
 
-        let payload = serde_json::json!({ "include": true });
+        let payload = serde_json::json!({ "include": false });
         let body = axum::body::Bytes::from(serde_json::to_vec(&payload).unwrap());
 
         for slug in actionable_slugs {
@@ -1943,7 +1943,7 @@ mod tests {
             session: Arc::new(Mutex::new(session)),
         });
 
-        let payload = serde_json::json!({ "include": true });
+        let payload = serde_json::json!({ "include": false });
         let body = axum::body::Bytes::from(serde_json::to_vec(&payload).unwrap());
 
         let result = batch_toggle_group(

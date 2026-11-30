@@ -444,6 +444,7 @@ mod tests {
                     unit: UnitName::try_from(STATE_ROW_UNIT.to_string()).unwrap(),
                 },
                 include: false,
+                acknowledged: false,
             })],
             cursor: 1,
             saved_at: "2026-11-13T00:00:00Z".into(),

@@ -71,6 +71,7 @@ fn resume_with_stale_advisory_toggle(dir: &std::path::Path) -> RefineSession {
             path: ADVISORY_PATH.into(),
         },
         include: true,
+        acknowledged: false,
     });
     save_session(
         &SessionState {
