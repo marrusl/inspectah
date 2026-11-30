@@ -363,16 +363,16 @@
     "ops_applied": 0,
     "sections": [
       {
-        "advisory": 0,
         "excluded": 0,
         "included": 5,
+        "informational": 0,
         "kind": "package",
         "total": 5
       },
       {
-        "advisory": 0,
         "excluded": 1,
         "included": 2,
+        "informational": 0,
         "kind": "config",
         "total": 3
       }

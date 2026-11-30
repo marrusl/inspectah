@@ -4,6 +4,7 @@ use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{AggregateSnapshotMeta, PrevalenceZone, RepoSourceEntry};
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::{FlatpakApp, QuadletUnit};
+use inspectah_core::types::finding::{Bucket, bucket};
 use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::PackageEntry;
 use inspectah_core::types::units::{SystemdDropIn, UnitName, UnitStateChange};
@@ -378,27 +379,20 @@ pub enum SectionKind {
 pub struct SectionStats {
     pub kind: SectionKind,
     pub total: usize,
-    /// Actionable findings the user is keeping.
+    /// Rows in the image.
     pub included: usize,
-    /// Actionable findings the user has excluded. A decision, not a state.
+    /// Rows left out of the image, by a default, an edit or a lock.
     pub excluded: usize,
-    /// Display-only findings the user was never offered a decision on.
-    /// Counted apart from `excluded` so that bucket keeps meaning "the
-    /// user excluded it", and so surfaces can report advisories directly
-    /// instead of inferring them from a remainder.
-    pub advisory: usize,
+    /// Rows that were never a candidate for the image, or that another
+    /// row decides.
+    pub informational: usize,
 }
 
 impl SectionStats {
-    /// Bucket a section's findings into the three counts, which partition
-    /// the section: `included + excluded + advisory == total`.
-    ///
-    /// The match is exhaustive on purpose. Counting both buckets off
-    /// `is_included()` filed every advisory under `excluded`, so the stats
-    /// bar claimed a decision the user never made and any advisory count
-    /// derived as the remainder was structurally zero.
-    /// A new `Disposition` variant has to fail to compile here rather than
-    /// fall into a bucket by default.
+    /// Count a section's rows by core's `bucket`, so these counts and
+    /// every other count agree on which bucket a disposition is in. The
+    /// three buckets partition the section:
+    /// `included + excluded + informational == total`.
     pub fn from_dispositions<'a>(
         kind: SectionKind,
         dispositions: impl Iterator<Item = &'a Disposition>,
@@ -408,28 +402,14 @@ impl SectionStats {
             total: 0,
             included: 0,
             excluded: 0,
-            advisory: 0,
+            informational: 0,
         };
         for disposition in dispositions {
             stats.total += 1;
-            match disposition {
-                // The Config section's caller partitions machine-state rows
-                // out before counting, so they never reach a bucket there;
-                // anywhere else they are display-only, like advisories.
-                Disposition::Decided { .. } if disposition.is_machine_state() => {
-                    stats.advisory += 1
-                }
-                Disposition::Decided { include: true, .. } => stats.included += 1,
-                Disposition::Decided { include: false, .. } | Disposition::Locked { .. } => {
-                    stats.excluded += 1
-                }
-                // Inventory shares the advisory bucket: it is the other
-                // display-only disposition, never a decision either. The
-                // Config section does reach this arm -- a config file whose
-                // path is a service drop-in the services section carries is
-                // shadowed to inventory during collection -- so the bucket
-                // choice is load-bearing, not theoretical.
-                Disposition::Informational { .. } => stats.advisory += 1,
+            match bucket(disposition) {
+                Bucket::Included => stats.included += 1,
+                Bucket::Excluded => stats.excluded += 1,
+                Bucket::Informational => stats.informational += 1,
             }
         }
         stats
@@ -644,7 +624,7 @@ impl RefineStats {
             total: 0,
             included: 0,
             excluded: 0,
-            advisory: 0,
+            informational: 0,
         };
         self.sections
             .iter()
@@ -1054,54 +1034,70 @@ mod timeline_entry_tests {
 #[cfg(test)]
 mod section_stats_tests {
     use super::*;
-    use inspectah_core::types::AdvisoryType;
-    use inspectah_core::types::{Disposition, ReportAdvisory};
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::Disposition;
 
-    /// Which bucket each disposition belongs in, asserted one variant at
-    /// a time so a swapped arm names itself.
-    ///
-    /// The partition invariant cannot prove this and never could: every
-    /// item increments `total` once and exactly one bucket once, so the
-    /// sum holds whichever bucket receives it. This is the guard for the
-    /// assignment, and the one that reaches the `Inventory` arm directly:
-    /// a config file shadowed by a service drop-in is counted as inventory
-    /// in the Config section.
+    /// The disposition fixture core's `bucket` and the UI's `bucketOf`
+    /// both read; the section counts are held to the same answers.
+    const BUCKETS_FIXTURE: &str =
+        include_str!("../../web/ui/src/__tests__/fixtures/contract/disposition-buckets.json");
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct BucketCase {
+        disposition: Disposition,
+        bucket: Bucket,
+    }
+
+    fn counts(stats: &SectionStats) -> [usize; 3] {
+        [stats.included, stats.excluded, stats.informational]
+    }
+
+    /// Each disposition is counted in its bucket, and only there.
+    /// Comparing all three counts at once is what makes a swapped arm
+    /// fail, since the two zeros have to hold as well.
     #[test]
-    fn every_disposition_lands_in_its_designated_bucket() {
-        // Expectations are the whole bucket vector, not just the bucket
-        // that should be 1: comparing all three at once is what makes a
-        // swapped arm fail, since the two zeros have to hold as well.
-        let cases: &[(&str, Disposition, [usize; 3])] = &[
-            ("a kept finding", Disposition::included(), [1, 0, 0]),
-            ("an excluded finding", Disposition::excluded(), [0, 1, 0]),
-            (
-                "an advisory",
-                Disposition::Informational {
-                    advisory: Some(ReportAdvisory::new(
-                        AdvisoryType::Modernization,
-                        "rationale",
-                    )),
-                },
-                [0, 0, 1],
-            ),
-            // Display-only like an advisory, and bucketed with it.
-            (
-                "an inventory finding",
-                Disposition::informational(),
-                [0, 0, 1],
-            ),
-        ];
-
-        for (label, disposition, expected) in cases {
-            let stats =
-                SectionStats::from_dispositions(SectionKind::Config, std::iter::once(disposition));
-
-            assert_eq!(stats.total, 1, "{label} must be counted");
-            assert_eq!(
-                [stats.included, stats.excluded, stats.advisory],
-                *expected,
-                "{label}: [included, excluded, advisory] buckets are wrong: {stats:?}"
+    fn section_stats_from_bucket() {
+        let cases: Vec<BucketCase> =
+            serde_json::from_str(BUCKETS_FIXTURE).expect("the bucket fixture loads");
+        assert!(!cases.is_empty());
+        for case in &cases {
+            let stats = SectionStats::from_dispositions(
+                SectionKind::Config,
+                std::iter::once(&case.disposition),
             );
+            let expected = match case.bucket {
+                Bucket::Included => [1, 0, 0],
+                Bucket::Excluded => [0, 1, 0],
+                Bucket::Informational => [0, 0, 1],
+            };
+            assert_eq!(stats.total, 1, "{:?} must be counted", case.disposition);
+            assert_eq!(counts(&stats), expected, "{:?}", case.disposition);
+        }
+
+        // A locked row is something left out of the image.
+        let locked = Disposition::Locked {
+            reason: LockReason::IncompatibleService,
+        };
+        let stats = SectionStats::from_dispositions(SectionKind::Config, std::iter::once(&locked));
+        assert_eq!(counts(&stats), [0, 1, 0]);
+
+        // A machine-state row counts by its include, both ways.
+        let machine_state: Vec<&BucketCase> = cases
+            .iter()
+            .filter(|c| c.disposition.is_machine_state())
+            .collect();
+        for include in [true, false] {
+            let case = machine_state
+                .iter()
+                .find(|c| c.disposition.is_included() == include)
+                .expect("the fixture holds a machine-state row each way");
+            let stats = SectionStats::from_dispositions(
+                SectionKind::Package,
+                std::iter::once(&case.disposition),
+            );
+            let expected = if include { [1, 0, 0] } else { [0, 1, 0] };
+            assert_eq!(counts(&stats), expected, "{:?}", case.disposition);
         }
     }
 }

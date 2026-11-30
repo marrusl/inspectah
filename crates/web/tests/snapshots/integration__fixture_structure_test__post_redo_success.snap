@@ -307,16 +307,16 @@ expression: value
     "ops_applied": 1,
     "sections": [
       {
-        "advisory": 0,
         "excluded": 1,
         "included": 3,
+        "informational": 0,
         "kind": "package",
         "total": 4
       },
       {
-        "advisory": 0,
         "excluded": 1,
         "included": 2,
+        "informational": 0,
         "kind": "config",
         "total": 3
       }

@@ -1499,16 +1499,16 @@
     "ops_applied": 3,
     "sections": [
       {
-        "advisory": 0,
         "excluded": 2,
         "included": 3,
+        "informational": 0,
         "kind": "package",
         "total": 5
       },
       {
-        "advisory": 15,
         "excluded": 0,
         "included": 0,
+        "informational": 15,
         "kind": "config",
         "total": 15
       }

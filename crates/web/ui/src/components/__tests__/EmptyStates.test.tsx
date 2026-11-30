@@ -44,8 +44,8 @@ afterEach(() => {
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 0, included: 0, excluded: 0 },
-    { kind: "config", total: 0, included: 0, excluded: 0 },
+    { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
+    { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
   ],
 });
 
@@ -319,8 +319,8 @@ describe("Packages section renders unified components", () => {
       containerfile_preview: "",
       stats: mockStats({
         sections: [
-          { kind: "package", total: 1, included: 1, excluded: 0 },
-          { kind: "config", total: 0, included: 0, excluded: 0 },
+          { kind: "package", total: 1, included: 1, excluded: 0, informational: 0 },
+          { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
         ],
       }),
       generation: 1,

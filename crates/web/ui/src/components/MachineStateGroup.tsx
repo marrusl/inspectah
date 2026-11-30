@@ -1,4 +1,4 @@
-import { isIncluded } from "../api/disposition";
+import { bucketOf, isIncluded, type Bucket } from "../api/disposition";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -92,6 +92,14 @@ export function rowIncluded(row: MachineStateRowDto): boolean {
 }
 
 /**
+ * The bucket a row counts in, by its include. A withheld row has no
+ * disposition and never reaches the image, so it counts as left out.
+ */
+export function rowBucket(row: MachineStateRowDto): Bucket {
+  return row.disposition === undefined ? "excluded" : bucketOf(row.disposition);
+}
+
+/**
  * The row's notice line. An included row owes nothing, so its line is
  * the consequence of the override instead.
  */
@@ -147,7 +155,7 @@ export function machineStateToggleText(
   if (stepCount > 0) {
     parts.push(plural(stepCount, "provisioning step", "provisioning steps"));
   }
-  const included = rows.filter((r) => rowIncluded(r)).length;
+  const included = rows.filter((r) => rowBucket(r) === "included").length;
   if (included > 0) parts.push(`${included} included by you`);
   return parts.join(" · ");
 }

@@ -50,8 +50,8 @@ function makeTuned(
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 0, included: 0, excluded: 0 },
-    { kind: "config", total: 0, included: 0, excluded: 0 },
+    { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
+    { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
   ],
 });
 

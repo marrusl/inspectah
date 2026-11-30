@@ -644,12 +644,16 @@ export function AggregateApp({
         total: aggregateSectionCounts.totalPkg,
         included: aggregateSectionCounts.inclPkg,
         excluded: aggregateSectionCounts.exclPkg,
+        // The aggregate rows carry no disposition yet, so none is
+        // informational here; the aggregate's own stats replace this.
+        informational: 0,
       },
       {
         kind: "config",
         total: aggregateSectionCounts.totalCfg,
         included: aggregateSectionCounts.inclCfg,
         excluded: aggregateSectionCounts.exclCfg,
+        informational: 0,
       },
     ],
     needs_review_count: ack.unackedCount,

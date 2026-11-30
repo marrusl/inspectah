@@ -139,11 +139,9 @@ function stat(value: number | null | undefined, fallback = "-"): string {
 }
 
 /**
- * One section's counters. `included` and `excluded` are the user's
- * decisions; the advisory bucket is what the tool reported without ever
- * offering a decision, so it is counted apart rather than folded into
- * `excluded`. It is omitted when empty — most hosts have no advisories,
- * and a permanent "0 advisory" would be noise on all of them.
+ * One section's counters, as core buckets them. The informational count
+ * is omitted when empty: most hosts have none, and a permanent
+ * "0 informational" would be noise on all of them.
  */
 function SectionCounts({
   label,
@@ -152,12 +150,12 @@ function SectionCounts({
   label: string;
   section: SectionStats | undefined;
 }) {
-  const advisory = section?.advisory ?? 0;
+  const informational = section?.informational ?? 0;
   return (
     <Content component="small">
       <strong>{label}:</strong> {stat(section?.included)} included /{" "}
       {stat(section?.excluded)} excluded
-      {advisory > 0 && <> / {advisory} advisory</>}
+      {informational > 0 && <> / {informational} informational</>}
     </Content>
   );
 }

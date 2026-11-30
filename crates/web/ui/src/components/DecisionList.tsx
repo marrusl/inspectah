@@ -16,7 +16,7 @@ import type {
   VersionChangeEntry,
 } from "../api/types";
 import { fetchView } from "../api/client";
-import { isIncluded } from "../api/disposition";
+import { bucketOf } from "../api/disposition";
 import { ApiError } from "../api/types";
 import { useMutation } from "../hooks/useMutation";
 import { useViewed } from "../hooks/useViewed";
@@ -706,7 +706,7 @@ export function DecisionList({
               ? part.items.filter(
                   (item) =>
                     item.type === "package" &&
-                    !isIncluded(item.data.entry.disposition),
+                    bucketOf(item.data.entry.disposition) === "excluded",
                 ).length
               : repo.package_count;
             const effectiveRg = isDisabled

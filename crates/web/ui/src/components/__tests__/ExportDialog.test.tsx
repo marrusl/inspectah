@@ -6,6 +6,7 @@ import { ExportDialog } from "../ExportDialog";
 import type { NotCarriedRow, ViewResponse } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
 import { catalogSentence } from "../../catalog/catalog";
+import { recordedView as recordedSessionView } from "../../__tests__/fixtures/recorded";
 
 /** Views the real handlers return for the machine-state host. */
 const MACHINE_STATE_FIXTURES = import.meta.glob<{ default: ViewResponse }>(
@@ -34,8 +35,8 @@ afterEach(() => {
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 10, included: 8, excluded: 2 },
-    { kind: "config", total: 5, included: 3, excluded: 2 },
+    { kind: "package", total: 10, included: 8, excluded: 2, informational: 0 },
+    { kind: "config", total: 5, included: 3, excluded: 2, informational: 0 },
   ],
   needs_review_count: 3,
   ops_applied: 1,
@@ -904,8 +905,8 @@ describe("ExportDialog", () => {
   it("shows zero exclusions when stats have no exclusions", () => {
     const zeroStats = mockStats({
       sections: [
-        { kind: "package", total: 10, included: 10, excluded: 0 },
-        { kind: "config", total: 5, included: 5, excluded: 0 },
+        { kind: "package", total: 10, included: 10, excluded: 0, informational: 0 },
+        { kind: "config", total: 5, included: 5, excluded: 0, informational: 0 },
       ],
       needs_review_count: 3,
       ops_applied: 1,
@@ -937,8 +938,8 @@ describe("ExportDialog", () => {
         onClose={vi.fn()}
         stats={mockStats({
           sections: [
-            { kind: "package", total: 10, included: 9, excluded: 1 },
-            { kind: "config", total: 5, included: 4, excluded: 1 },
+            { kind: "package", total: 10, included: 9, excluded: 1, informational: 0 },
+            { kind: "config", total: 5, included: 4, excluded: 1, informational: 0 },
           ],
         })}
         generation={1}
@@ -952,57 +953,44 @@ describe("ExportDialog", () => {
     ).toBeInTheDocument();
   });
 
-  // The dialog's job is to say what export will actually do. Advisories
-  // were counted among the exclusions, so it credited the user with
-  // decisions the tool made. They are reported in the audit report but
-  // their files are skipped by `write_config_tree`, so both halves have to
-  // be said -- reporting only the exclusion count now undercounts what is
-  // absent from the image.
-  it("reports advisory findings apart from the exclusion counts", () => {
+  // Informational rows are not exclusions, so they stay out of the two
+  // counts above. Their files are not always left out either: another row
+  // can carry one, so the line says only where they are listed.
+  it("reports informational rows apart from the exclusion counts", () => {
+    const stats = recordedSessionView("row-families").stats;
+    expect(stats.sections.find((s) => s.kind === "config")?.informational).toBe(2);
     render(
       <ExportDialog
         isOpen={true}
         onClose={vi.fn()}
-        stats={mockStats({
-          sections: [
-            { kind: "package", total: 10, included: 8, excluded: 2, advisory: 0 },
-            { kind: "config", total: 3, included: 1, excluded: 0, advisory: 2 },
-          ],
-        })}
+        stats={stats}
         generation={7}
         sessionIsSensitive={false}
         onViewUpdate={vi.fn()}
       />,
     );
 
+    expect(screen.getByText(/1 package excluded, 0 configs excluded/)).toBeInTheDocument();
     expect(
-      screen.getByText(/2 packages excluded, 0 configs excluded/),
+      screen.getByText("Informational rows (2) are listed in the audit report."),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Advisory findings \(2\) are reported in the audit report; their files are not copied into the image\./,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/not copied/)).not.toBeInTheDocument();
   });
 
-  it("omits the advisory note when there are no advisories", () => {
+  it("omits the informational line when there are none", () => {
+    const stats = recordedSessionView("files-no-tuned").stats;
     render(
       <ExportDialog
         isOpen={true}
         onClose={vi.fn()}
-        stats={mockStats({
-          sections: [
-            { kind: "package", total: 10, included: 8, excluded: 2, advisory: 0 },
-            { kind: "config", total: 4, included: 3, excluded: 1, advisory: 0 },
-          ],
-        })}
+        stats={stats}
         generation={7}
         sessionIsSensitive={false}
         onViewUpdate={vi.fn()}
       />,
     );
 
-    expect(screen.queryByText(/Advisory findings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Informational rows/)).not.toBeInTheDocument();
   });
 
   describe("not-carried notice before download", () => {

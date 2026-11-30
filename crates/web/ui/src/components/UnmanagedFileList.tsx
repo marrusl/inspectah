@@ -1,4 +1,4 @@
-import { isIncluded } from "../api/disposition";
+import { bucketOf, isIncluded } from "../api/disposition";
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { Badge, Button, Content, Label } from "@patternfly/react-core";
 import { AngleRightIcon, AngleDownIcon } from "@patternfly/react-icons";
@@ -189,10 +189,10 @@ function DirectoryGroup({
 
   const allIncluded = group.items.every((i) => isIncluded(i.disposition));
   const noneIncluded = group.items.every((i) => !isIncluded(i.disposition));
-  const groupIncludedCount = group.items.filter((i) => isIncluded(i.disposition)).length;
+  const groupIncludedCount = group.items.filter((i) => bucketOf(i.disposition) === "included").length;
   const groupSize = group.items.reduce((sum, i) => sum + i.size, 0);
   const includedSize = group.items
-    .filter((i) => isIncluded(i.disposition))
+    .filter((i) => bucketOf(i.disposition) === "included")
     .reduce((sum, i) => sum + i.size, 0);
 
   const handleGroupToggle = useCallback(() => {
@@ -330,10 +330,10 @@ export function UnmanagedFileList({
   const allItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   const totalCount = allItems.length;
-  const includedCount = allItems.filter((i) => isIncluded(i.disposition)).length;
+  const includedCount = allItems.filter((i) => bucketOf(i.disposition) === "included").length;
   const totalSize = allItems.reduce((sum, i) => sum + i.size, 0);
   const includedSize = allItems
-    .filter((i) => isIncluded(i.disposition))
+    .filter((i) => bucketOf(i.disposition) === "included")
     .reduce((sum, i) => sum + i.size, 0);
 
   // Store latest counts in a ref so the debounced callback always

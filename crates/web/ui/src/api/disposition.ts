@@ -10,6 +10,29 @@
 import type { CarryAdvisory, Disposition, DispositionReason, ReportAdvisory } from "./types";
 import { catalogLabel, catalogSentence } from "../catalog/catalog";
 
+/** Which count a row falls in: core's `Bucket`. */
+export type Bucket = "included" | "excluded" | "informational";
+
+/**
+ * The bucket one row's disposition counts in, as core's `bucket` answers
+ * it: the counts the client makes over the rows it lists use this, so
+ * they agree with the server's section counts.
+ */
+export function bucketOf(disposition: Disposition): Bucket {
+  switch (disposition.kind) {
+    case "decided":
+      return disposition.include ? "included" : "excluded";
+    case "locked":
+      return "excluded";
+    case "informational":
+      return "informational";
+    default: {
+      const unhandled: never = disposition;
+      throw new Error(`no bucket for disposition ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
 /** True when this finding is baked into the exported image. */
 export function isIncluded(disposition: Disposition): boolean {
   return disposition.kind === "decided" && disposition.include;

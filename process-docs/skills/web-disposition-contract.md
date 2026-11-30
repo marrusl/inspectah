@@ -1,6 +1,6 @@
 ---
 name: web-disposition-contract
-description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool, and every single-host row DTO sends `disposition`, `level` and `advisories` in place of `include`, `locked` and `attention_reason`; the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/advisory.
+description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool, and every single-host row DTO sends `disposition`, `level` and `advisories` in place of `include`, `locked` and `attention_reason`; the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/informational, counted with core's `bucket`.
 ---
 
 # Finding Dispositions Across the Web API
@@ -457,93 +457,73 @@ every branch (`fstab_and_crypttab_are_never_config_rows`), and every
 fstab entry is `Informational` from the storage collector. Refine has no
 pass for them.
 
-## 4. `SectionStats` — three buckets, and `excluded` means a decision
+## 4. `SectionStats` — three buckets, from core's `bucket`
 
-`stats.sections[]` carries `total`, `included`, `excluded`, and
-`advisory`. They partition the section:
+`stats.sections[]` carries `total`, `included`, `excluded` and
+`informational`. They partition the section:
 
 ```
-included + excluded + advisory === total
+included + excluded + informational === total
 ```
 
-`SectionStats::from_dispositions` asserts that in Rust by matching
-exhaustively on `Disposition` rather than counting off `is_included()`.
-A locked row counts as `excluded`; an informational row, and a
-machine-state row outside the Configuration section, as `advisory`.
-Counting both buckets off that predicate is what filed every advisory
-under `excluded`, because it is false for an advisory as well as for a
-file the user turned off.
+`SectionStats::from_dispositions` counts each row with core's
+`bucket(d: &Disposition) -> Bucket` (`crates/core/src/types/finding.rs`,
+an exhaustive match) and nothing else. A decided row counts by its
+`include`, machine-state rows included; a locked row counts as
+`excluded`, since to the operator it is left out of the image; an
+informational row counts as `informational`. No surface derives a bucket
+as a remainder: a group badge that once derived advisories as
+`total - (included + excluded)` read `0 adv` for as long as the buckets
+were wrong, and said nothing.
 
-**`excluded` means a decided or locked row that does not ship.** It is a
-decision, not a state. Anything display-only is in
-`advisory`, and no consumer should derive one bucket from the others.
-The bug that proved it: a group badge that derived advisories as
-`total - (included + excluded)` read `0 adv` for the whole time
-advisories were mis-bucketed, and said nothing.
+The UI's one bucket function is `bucketOf` in `src/api/disposition.ts`,
+an exhaustive switch on `kind`. Core's `bucket`, `SectionStats` and
+`bucketOf` are all held to one fixture,
+`src/__tests__/fixtures/contract/disposition-buckets.json`
+(`bucket_per_variant` in `crates/core/tests/disposition_test.rs`,
+`section_stats_from_bucket` in `crates/refine/src/types.rs`,
+`src/api/__tests__/bucketOf.test.ts`). A new disposition form goes into
+that fixture.
 
-**The informational caveat:** an informational row is counted in the
-`advisory` bucket, on the grounds that it is the other display-only
-disposition. It is not purely a network-findings caveat: a config file
-whose path is also a Service Drop-ins entry is given
-`shadowed_by: Some(ConfigShadow::Units)` and
-`disposition: Informational { advisory: None }` (`ConfigFileEntry`,
-`crates/core/src/types/config.rs`), and because it is still a member of
-`config.files`, it is counted into the Config section's `advisory`
-bucket through the same `from_dispositions` call network findings never
-reach. `session::validate_target` refuses a `SetInclude` against such an
-entry's `ItemId::Config` with `InventoryNotToggleable`, regardless of
-the requested direction — `entry.disposition.is_inventory()` is checked
-before `*include` is ever read.
+Who counts what:
 
-`loaded_modules[].disposition` also defaults to informational
-(`KernelModule`, `crates/core/src/types/kernelboot.rs`), but this is a
-narrower case than it looks: `ItemId::KernelModule` was removed in phase
-0, so there is no `ItemId` a client could even construct to target a
-kernel module, and the web adapter builds no `ContextItem` for
-`loaded_modules` at all. A loaded module's `Inventory` disposition is a
-data-model fact with no reachable view or toggle path, and it is not
-counted in any `SectionStats` bucket — `from_dispositions` is called
-only over `packages` and `config_files` today. So of the two, only the
-service-shadowed config entries actually reach this `advisory` bucket and
-the `InventoryNotToggleable` refusal; `loaded_modules` reaches neither.
-If that ever changes — a view renders loaded modules, or
-`SectionStats` gains a Kernel & Boot section — the bucket needs
-revisiting along with the user-facing label.
+- `StatsBar.tsx`, `ExportDialog.tsx` and the sidebar read `stats`.
+  `SectionCounts` shows `N informational` as a third count only when it
+  is not zero. The Export dialog sums `informational` across sections
+  and says those rows are listed in the audit report. It does not say
+  their files are not copied: an informational row can be carried
+  through another row.
+- The in-list rollups count the rows of their own list with `bucketOf`:
+  `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
+  toggle text and the Export dialog's machine-state "left out" count
+  (`rowBucket`, which counts a withheld row, having no disposition, as
+  left out), and a disabled repo's package count in `DecisionList`.
 
-On the TypeScript side `advisory` is optional in `SectionStats` **only**
-so the many pre-existing fixtures need not restate a zero. The server
-always sends it (`usize`, not `Option`), so an absent value means a
-hand-built fixture, never real data. Reading it as `0` renders one bucket
-less, which is the safe direction — unlike the `include ?? true` fallback
-in section 1, it cannot assert a decision the user never made.
+The HTML report's group badge (`crates/pipeline/templates/report/group.html`)
+counts advisories from the snapshot, not from `SectionStats`, and prints
+`count - advisory_count` as "actionable". It is not built on `bucket`.
 
-Two web surfaces consume the bucket, both in `crates/web/ui/src/components/`:
+The Config section partitions its machine-state rows out before it
+counts (`session.rs`, `config_files.retain`), so its stats are its
+decision list's and `MachineStateGroup` counts the machine-state list.
 
-- `StatsBar.tsx` — `SectionCounts` renders `N advisory` as a third
-  counter, and omits it when the count is zero so the common host with no
-  advisories keeps a two-counter bar.
-- `ExportDialog.tsx` — sums `advisory` across sections and reports it
-  apart from the exclusion counts.
-
-The export dialog's copy has to stay true to both halves of what export
-does with an advisory: `render::audit` lists it in `audit-report.md`,
-which ships in the tarball, while `configtree::write_config_tree` skips
-it (the write is gated on `is_included()`), so the file itself is never
-copied into the image. Saying only "excluded" or only "not exported"
-gets one of those halves wrong.
-
-So there are two surfaces reporting the same count: the HTML report's
-group badge and `StatsBar.tsx`. Change the bucket and check both.
+**What reaches `informational` today.** `from_dispositions` is called
+only over `packages` and `config_files`. In the Config section that is a
+config advisory, and a config file whose path is also a Service Drop-ins
+entry (`shadowed_by: Some(ConfigShadow::Units)`,
+`Informational { advisory: None }`); `session::validate_target` refuses
+a `SetInclude` against either. `loaded_modules[].disposition` defaults
+to informational too, but no `ItemId` or view row reaches it and no
+section counts it.
 
 **One ordering caveat, pre-existing.** `build_web_view` calls
 `restore_config_advisories` *after* `session.view()` has already computed
 `view.stats` from the unrestored projection. For the
 one case that restore exists for — a legacy autosave replaying a
 `SetInclude` against an advisory path — the stats-driven surface
-would undercount while the rows still render as advisories, and the HTML
-badge (which counts off the original snapshot) would disagree with it.
-Current code refuses such a toggle, so this is reachable only through an
-old sidecar.
+would undercount while the rows still render as advisories. Current
+code refuses such a toggle, so this is reachable only through an old
+sidecar.
 
 ## The fixtures round-trip through the DTOs
 

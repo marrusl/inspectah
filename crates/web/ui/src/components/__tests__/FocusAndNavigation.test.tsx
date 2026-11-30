@@ -57,8 +57,8 @@ const MOCK_VIEW = {
   containerfile_preview: "FROM ubi9\nRUN dnf install -y httpd",
   stats: {
     sections: [
-      { kind: "package", total: 2, included: 2, excluded: 0 },
-      { kind: "config", total: 0, included: 0, excluded: 0 },
+      { kind: "package", total: 2, included: 2, excluded: 0, informational: 0 },
+      { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
     ],
     needs_review_count: 1,
     ops_applied: 0,

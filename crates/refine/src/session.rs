@@ -9656,9 +9656,9 @@ mod tests {
             stats.excluded, 0,
             "the advisory was never a candidate, so it was never excluded"
         );
-        assert_eq!(stats.advisory, 1);
+        assert_eq!(stats.informational, 1);
         assert_eq!(
-            stats.included + stats.excluded + stats.advisory,
+            stats.included + stats.excluded + stats.informational,
             stats.total,
             "the three buckets must partition the section"
         );
@@ -9669,7 +9669,7 @@ mod tests {
     ///
     /// That is all this proves. It counts, it does not assign: the sum
     /// holds whichever bucket receives an item, so a swapped arm passes
-    /// here. `every_disposition_lands_in_its_designated_bucket` in
+    /// here. `section_stats_from_bucket` in
     /// `types.rs` is the guard for the assignment. What this catches is
     /// an arm that increments no bucket or two -- the failure mode a new
     /// `Disposition` variant introduces.
@@ -9688,7 +9688,7 @@ mod tests {
 
         for section in &session.view().stats.sections {
             assert_eq!(
-                section.included + section.excluded + section.advisory,
+                section.included + section.excluded + section.informational,
                 section.total,
                 "{:?} buckets must partition the section: {section:?}",
                 section.kind

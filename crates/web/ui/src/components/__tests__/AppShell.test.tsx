@@ -12,8 +12,8 @@ beforeEach(() => {
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 100, included: 80, excluded: 20 },
-    { kind: "config", total: 50, included: 40, excluded: 10 },
+    { kind: "package", total: 100, included: 80, excluded: 20, informational: 0 },
+    { kind: "config", total: 50, included: 40, excluded: 10, informational: 0 },
   ],
   needs_review_count: 5,
   ops_applied: 3,

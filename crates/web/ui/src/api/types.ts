@@ -425,22 +425,16 @@ export interface BaselineSummary {
 export interface SectionStats {
   kind: string;
   total: number;
-  /** Actionable findings the user is keeping. */
+  /** Rows in the image. */
   included: number;
-  /** Actionable findings the user excluded. A decision, not a state. */
+  /** Rows left out of the image, by a default, an edit or a lock. */
   excluded: number;
   /**
-   * Display-only findings the user was never offered a decision on.
+   * Rows never a candidate for the image, or that another row decides.
    * The three buckets partition the section:
-   * `included + excluded + advisory === total`.
-   *
-   * Optional only so the many `SectionStats` fixtures that predate this
-   * field need not restate a zero. The server always sends it (`usize`,
-   * not `Option`), so a missing value means a hand-built fixture, never
-   * real data -- and reading it as 0 renders one bucket less rather than
-   * asserting a decision the user did not make.
+   * `included + excluded + informational === total`.
    */
-  advisory?: number;
+  informational: number;
 }
 
 export interface RefineStats {

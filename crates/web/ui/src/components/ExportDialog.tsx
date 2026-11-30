@@ -1,4 +1,4 @@
-import { rowIncluded } from "./MachineStateGroup";
+import { rowBucket, rowIncluded } from "./MachineStateGroup";
 import { useState, useCallback } from "react";
 import {
   Modal,
@@ -93,12 +93,10 @@ export function ExportDialog({
     stats?.sections.find((s) => s.kind === "package")?.excluded ?? 0;
   const excludedConfigs =
     stats?.sections.find((s) => s.kind === "config")?.excluded ?? 0;
-  // Advisories are not exclusions, so they are no longer inside the two
-  // counts above — but they are still absent from the image, and the
-  // dialog's job is to say what export will do. Summed across sections so
-  // the count stays right if a section other than config ever reports one.
-  const advisoryFindings = (stats?.sections ?? []).reduce(
-    (sum, s) => sum + (s.advisory ?? 0),
+  // Informational rows are not exclusions, so they are not inside the two
+  // counts above. Summed across sections so every section's are said.
+  const informationalRows = (stats?.sections ?? []).reduce(
+    (sum, s) => sum + s.informational,
     0,
   );
 
@@ -185,7 +183,7 @@ export function ExportDialog({
 
   // Machine state: the rows left out, and the `warn` rows the operator
   // included, which every machine built from the image will share.
-  const machineStateLeftOut = machineStateRows.filter((r) => !rowIncluded(r)).length;
+  const machineStateLeftOut = machineStateRows.filter((r) => rowBucket(r) === "excluded").length;
   const identityIncluded = machineStateRows.filter(
     (r) => r.override === "warn" && rowIncluded(r),
   );
@@ -254,11 +252,8 @@ export function ExportDialog({
             {excludedConfigs} {excludedConfigs === 1 ? "config" : "configs"}{" "}
             excluded
           </p>
-          {advisoryFindings > 0 && (
-            <p>
-              Advisory findings ({advisoryFindings}) are reported in the audit
-              report; their files are not copied into the image.
-            </p>
+          {informationalRows > 0 && (
+            <p>Informational rows ({informationalRows}) are listed in the audit report.</p>
           )}
           <p>
             <strong>Generation:</strong> {generation}

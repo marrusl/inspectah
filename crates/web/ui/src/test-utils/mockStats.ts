@@ -4,8 +4,8 @@ import type { RefineStats } from "../api/types";
 export function mockStats(overrides?: Partial<RefineStats>): RefineStats {
   return {
     sections: [
-      { kind: "package", total: 8, included: 5, excluded: 3 },
-      { kind: "config", total: 4, included: 3, excluded: 1 },
+      { kind: "package", total: 8, included: 5, excluded: 3, informational: 0 },
+      { kind: "config", total: 4, included: 3, excluded: 1, informational: 0 },
     ],
     needs_review_count: 0,
     ops_applied: 0,

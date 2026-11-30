@@ -96,8 +96,8 @@ function attentionToTriage(tags: AttentionTag[]): TriageTag {
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 3, included: 2, excluded: 1 },
-    { kind: "config", total: 2, included: 1, excluded: 1 },
+    { kind: "package", total: 3, included: 2, excluded: 1, informational: 0 },
+    { kind: "config", total: 2, included: 1, excluded: 1, informational: 0 },
   ],
   needs_review_count: 2,
 });

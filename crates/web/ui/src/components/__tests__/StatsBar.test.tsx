@@ -9,11 +9,12 @@ import {
 import userEvent from "@testing-library/user-event";
 import { StatsBar } from "../StatsBar";
 import { mockStats } from "../../test-utils/mockStats";
+import { recordedView } from "../../__tests__/fixtures/recorded";
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 10, included: 8, excluded: 2 },
-    { kind: "config", total: 5, included: 3, excluded: 2 },
+    { kind: "package", total: 10, included: 8, excluded: 2, informational: 0 },
+    { kind: "config", total: 5, included: 3, excluded: 2, informational: 0 },
   ],
   needs_review_count: 3,
   ops_applied: 1,
@@ -219,20 +220,12 @@ describe("StatsBar", () => {
     expect(writeText).toHaveBeenCalledWith("alpha\nbeta");
   });
 
-  // Advisories are display-only findings the user was never offered a
-  // decision on. Folding them into `excluded` made the bar report a
-  // decision the user never made -- a host whose only config finding is a
-  // modernization advisory read "0 included / 1 excluded" beside the very
-  // row that says the tool, not the user, put it there.
-  it("counts advisories as their own bucket, not as exclusions", () => {
+  // Informational rows were never a candidate for the image, so they are
+  // their own count, not exclusions.
+  it("counts informational rows as their own bucket, not as exclusions", () => {
     render(
       <StatsBar
-        stats={mockStats({
-          sections: [
-            { kind: "package", total: 10, included: 8, excluded: 2, advisory: 0 },
-            { kind: "config", total: 3, included: 1, excluded: 0, advisory: 2 },
-          ],
-        })}
+        stats={recordedView("row-families").stats}
         onUndo={vi.fn()}
         onRedo={vi.fn()}
         onExport={vi.fn()}
@@ -241,19 +234,14 @@ describe("StatsBar", () => {
     );
 
     expect(
-      screen.getByText(/1 included .* 0 excluded .* 2 advisory/),
+      screen.getByText(/1 included .* 0 excluded .* 2 informational/),
     ).toBeInTheDocument();
   });
 
-  it("omits the advisory bucket entirely when a section has none", () => {
+  it("omits the informational count when a section has none", () => {
     render(
       <StatsBar
-        stats={mockStats({
-          sections: [
-            { kind: "package", total: 10, included: 8, excluded: 2, advisory: 0 },
-            { kind: "config", total: 4, included: 3, excluded: 1, advisory: 0 },
-          ],
-        })}
+        stats={recordedView("files-no-tuned").stats}
         onUndo={vi.fn()}
         onRedo={vi.fn()}
         onExport={vi.fn()}
@@ -261,9 +249,9 @@ describe("StatsBar", () => {
       />,
     );
 
-    // The overwhelmingly common host has no advisories; a zero-valued
-    // third bucket would be noise on every one of them.
-    expect(screen.queryByText(/advisory/)).not.toBeInTheDocument();
+    // Most hosts have none; a zero-valued third count would be noise on
+    // every one of them.
+    expect(screen.queryByText(/informational/)).not.toBeInTheDocument();
   });
 });
 

@@ -9,8 +9,8 @@ const MOCK_VIEW: ViewResponse = {
   containerfile_preview: "FROM ubi9\n",
   stats: {
     sections: [
-      { kind: "package", total: 10, included: 8, excluded: 2 },
-      { kind: "config", total: 5, included: 3, excluded: 2 },
+      { kind: "package", total: 10, included: 8, excluded: 2, informational: 0 },
+      { kind: "config", total: 5, included: 3, excluded: 2, informational: 0 },
     ],
     needs_review_count: 3,
     ops_applied: 1,

@@ -84,8 +84,8 @@ const mockView: ViewResponse = {
     "FROM registry.redhat.io/rhel9:latest\nRUN dnf install -y httpd",
   stats: {
     sections: [
-      { kind: "package", total: 10, included: 8, excluded: 2 },
-      { kind: "config", total: 5, included: 4, excluded: 1 },
+      { kind: "package", total: 10, included: 8, excluded: 2, informational: 0 },
+      { kind: "config", total: 5, included: 4, excluded: 1, informational: 0 },
     ],
     needs_review_count: 3,
     ops_applied: 1,

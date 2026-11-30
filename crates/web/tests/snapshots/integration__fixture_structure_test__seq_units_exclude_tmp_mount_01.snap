@@ -260,16 +260,16 @@ expression: value
     "ops_applied": 1,
     "sections": [
       {
-        "advisory": 0,
         "excluded": 0,
         "included": 0,
+        "informational": 0,
         "kind": "package",
         "total": 0
       },
       {
-        "advisory": 0,
         "excluded": 0,
         "included": 7,
+        "informational": 0,
         "kind": "config",
         "total": 7
       }

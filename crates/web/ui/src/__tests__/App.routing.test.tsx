@@ -136,8 +136,8 @@ describe("App router", () => {
       containerfile_preview: "",
       stats: {
         sections: [
-          { kind: "package", total: 0, included: 0, excluded: 0 },
-          { kind: "config", total: 0, included: 0, excluded: 0 },
+          { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
+          { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
         ],
         needs_review_count: 0,
         ops_applied: 0,

@@ -271,16 +271,16 @@
     "ops_applied": 1,
     "sections": [
       {
-        "advisory": 0,
         "excluded": 1,
         "included": 0,
+        "informational": 0,
         "kind": "package",
         "total": 1
       },
       {
-        "advisory": 0,
         "excluded": 1,
         "included": 0,
+        "informational": 0,
         "kind": "config",
         "total": 1
       }

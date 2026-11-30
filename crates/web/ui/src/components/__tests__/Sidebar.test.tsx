@@ -21,8 +21,8 @@ import { mockStats } from "../../test-utils/mockStats";
 
 const MOCK_STATS = mockStats({
   sections: [
-    { kind: "package", total: 42, included: 38, excluded: 4 },
-    { kind: "config", total: 15, included: 12, excluded: 3 },
+    { kind: "package", total: 42, included: 38, excluded: 4, informational: 0 },
+    { kind: "config", total: 15, included: 12, excluded: 3, informational: 0 },
   ],
   needs_review_count: 5,
   ops_applied: 2,
@@ -1160,8 +1160,8 @@ describe("Sidebar", () => {
     it("shows cleared-state '0' badge with aria-live for triage sections", () => {
       const emptyStats = mockStats({
         sections: [
-          { kind: "package", total: 0, included: 0, excluded: 0 },
-          { kind: "config", total: 0, included: 0, excluded: 0 },
+          { kind: "package", total: 0, included: 0, excluded: 0, informational: 0 },
+          { kind: "config", total: 0, included: 0, excluded: 0, informational: 0 },
         ],
         needs_review_count: 0,
         ops_applied: 0,
@@ -1264,7 +1264,7 @@ describe("Sidebar", () => {
 
     it("aria-live announcement has correct screen reader class", () => {
       const emptyStats = mockStats({
-        sections: [{ kind: "package", total: 0, included: 0, excluded: 0 }],
+        sections: [{ kind: "package", total: 0, included: 0, excluded: 0, informational: 0 }],
         needs_review_count: 0,
         ops_applied: 0,
         can_undo: false,
