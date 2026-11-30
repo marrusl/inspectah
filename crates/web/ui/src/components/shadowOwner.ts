@@ -57,8 +57,10 @@ export interface ShadowOwner {
  * Each join is on a list of path spellings the server gives, so the client
  * never normalizes a path: a `"units"` row joins the drop-in whose
  * `config_paths` holds its `path`, and a `"repositories"` row the
- * `repo_owned` entry whose `recorded_paths` does (an ostree scan's
- * relative spelling and a `gpgkey=` written with `//` included).
+ * `repo_owned` entry whose `recorded_paths` does. Config paths are
+ * absolute; the lists still carry each `//` spelling of a destination
+ * (a config row or a `gpgkey=` written with `//`), so an exact match
+ * joins it.
  * Returns null when the entry is not shadowed.
  */
 export function resolveShadowOwner(

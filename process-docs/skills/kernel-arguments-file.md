@@ -64,8 +64,8 @@ by splitting on whitespace or matching raw text:
   character, a redacted credential) never counts as carried. Do not
   reimplement those rules there. The advisory is fixed text: nothing
   parsed from the file reaches it, since a misread name can hold a value.
-  Rows are matched by normalized `Destination`, so the OSTree branch's
-  `etc/default/grub` is caught too. It runs in `finalize_cross_inspector`,
+  Rows are matched by normalized `Destination`, so a `//` spelling of
+  `/etc/default/grub` is caught too. It runs in `finalize_cross_inspector`,
   not in the modernization pass: that pass runs beside the kernel and
   boot inspector and cannot see `/proc/cmdline`, while finalize has both
   sections and runs before redaction. It also keeps the file out of the

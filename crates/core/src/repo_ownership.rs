@@ -475,7 +475,7 @@ mod tests {
         });
         snap.config = Some(ConfigSection {
             files: vec![
-                config("etc/yum.repos.d/site.repo"),
+                config("/etc/yum.repos.d//site.repo"),
                 config("/etc/pki/rpm-gpg/K"),
                 config("/etc/pki/rpm-gpg/other"),
             ],
@@ -638,7 +638,7 @@ mod tests {
             content: format!("{PUBLIC}{PRIVATE}"),
             ..config("/etc/pki/rpm-gpg//K")
         });
-        files.push(config("etc/pki/rpm-gpg/K"));
+        files.push(config("/etc//pki/rpm-gpg/K"));
         settle_repo_ownership(&mut snap);
         check_repo_ownership(&snap).expect("settled");
         let at_key: Vec<_> = snap.config.as_ref().unwrap().files[1..]

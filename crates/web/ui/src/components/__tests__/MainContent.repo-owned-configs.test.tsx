@@ -154,7 +154,7 @@ describe("repo-owned Configuration rows", () => {
     expect(onNavigateToItem).toHaveBeenLastCalledWith("packages", "repo:a");
   });
 
-  it("joins through recorded_paths: a // key path and a relative ostree path", () => {
+  it("joins through recorded_paths: a // key path and a // repo path", () => {
     const view = body(scannedJson);
     // The shared key's recording already holds its `//` spelling; give
     // the config row that spelling.
@@ -162,21 +162,21 @@ describe("repo-owned Configuration rows", () => {
       (c) => c.entry.path === "/etc/pki/rpm-gpg/RPM-GPG-KEY-shared",
     )!;
     shared.entry.path = "/etc/pki/rpm-gpg//RPM-GPG-KEY-shared";
-    // An ostree scan records a relative path; the server lists it among
-    // the destination's spellings.
+    // A config row spelled with `//` the repo section does not record;
+    // the server lists it among the destination's spellings.
     const custom = view.config_files.find(
       (c) => c.entry.path === "/etc/yum.repos.d/custom.repo",
     )!;
-    custom.entry.path = "etc/yum.repos.d/custom.repo";
+    custom.entry.path = "/etc/yum.repos.d//custom.repo";
     view.repo_owned
       .find((e) => e.destination === "/etc/yum.repos.d/custom.repo")!
-      .recorded_paths.push("etc/yum.repos.d/custom.repo");
+      .recorded_paths.push("/etc/yum.repos.d//custom.repo");
 
     render(<MainContent {...props} viewData={view} />);
     expect(explanation("/etc/pki/rpm-gpg//RPM-GPG-KEY-shared")).toMatch(
       /^This file belongs to repo a, b\./,
     );
-    expect(explanation("etc/yum.repos.d/custom.repo")).toMatch(
+    expect(explanation("/etc/yum.repos.d//custom.repo")).toMatch(
       /^This file belongs to repo custom\./,
     );
   });

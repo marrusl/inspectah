@@ -88,13 +88,13 @@ describe("resolveShadowOwner", () => {
     expect(owner!.state).toBeNull();
   });
 
-  it("joins an ostree scan's relative path through the drop-in's config_paths", () => {
-    // The server compares by destination, so the absolute drop-in shadows
-    // the relative config row and lists that row's spelling.
-    const relative = DROPIN_PATH.slice(1);
+  it("joins a `//` config path through the drop-in's config_paths", () => {
+    // The server compares by destination, so the drop-in shadows the
+    // config row spelled with `//` and lists that row's spelling.
+    const doubled = DROPIN_PATH.replace("system/", "system//");
     const owner = resolveShadowOwner(
-      configEntry({ path: relative, shadowed_by: "units" }),
-      [dropin({ config_paths: [relative] })],
+      configEntry({ path: doubled, shadowed_by: "units" }),
+      [dropin({ config_paths: [doubled] })],
     );
     expect(owner!.target).toEqual({
       sectionId: "units",
@@ -102,7 +102,7 @@ describe("resolveShadowOwner", () => {
     });
     // The drop-in's own path alone does not join a row it does not list.
     expect(
-      resolveShadowOwner(configEntry({ path: relative, shadowed_by: "units" }), [
+      resolveShadowOwner(configEntry({ path: doubled, shadowed_by: "units" }), [
         dropin({ config_paths: [] }),
       ])!.target,
     ).toBeNull();

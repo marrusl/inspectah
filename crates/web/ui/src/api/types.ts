@@ -973,8 +973,8 @@ export interface DropInDecisionDto {
   withheld?: WithheldView;
   /**
    * The paths of the config rows this drop-in's destination shadows: a
-   * `"units"` config row joins on its own `path`, an ostree scan's
-   * relative spelling included.
+   * `"units"` config row joins on its own `path`, a `//` spelling of the
+   * destination included.
    */
   config_paths: string[];
   /** The scan's host record at the row's path; absent when none. */
