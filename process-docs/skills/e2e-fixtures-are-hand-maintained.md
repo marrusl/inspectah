@@ -1,36 +1,76 @@
 ---
 name: e2e-fixtures-are-hand-maintained
-description: The Playwright e2e fixtures under crates/web/ui/e2e/fixtures/ are hand-written JSON, not generated from the server's real DTOs, so only their layout is held to the server types (`fixture_round_trip_test`), and `npm run test:e2e` can report green while its real-server coverage silently skips.
+description: Where a Playwright or Vitest fixture can be recorded from the real handler on a small snapshot, it is (convergence spec § 9.4); the single-host presets are recorded by `e2e_fixtures_test`, every single-host fixture round-trips through its DTO (`fixture_round_trip_test`), the fixtures still written by hand describe an API the server may not serve, and `npm run test:e2e` can report green while its real-server coverage silently skips.
 ---
 
-# The e2e Fixtures Are Not Contract Tests
+# Record a Fixture; Hold the Rest to the Types
 
-The JSON files under `crates/web/ui/e2e/fixtures/` (`single-host/`,
-`aggregate/`, `errors/`, `post-responses/`, `sequences/` and
-`manifest.json`) are hand-maintained JSON that `e2e/helpers/mock-api.ts`
-serves back through `page.route()` in place of a real refine server. Nothing
-generates them from `build_web_sections`, `build_web_view`, or any other
-real adapter output. Since the single-host DTO convergence, the ones
-`manifest.json` types as `ViewResponse` or `ContextSections` are held to
-the Rust response types: `crates/web/tests/fixture_round_trip_test.rs`
-deserializes each into its type, serializes it again and compares, so a
-missing always-sent field or a retired one fails there (see
-[web-disposition-contract](web-disposition-contract.md)). That proves
-the layout, not the content: a hand-written row can still describe a host
-no scan produces.
+The JSON files under `crates/web/ui/e2e/fixtures/` are what
+`e2e/helpers/mock-api.ts` serves through `page.route()` in place of a
+real refine server. Two rules from § 9.4 of the convergence spec govern
+every fixture a frontend test reads:
 
-**Treat them as test doubles you must update by hand whenever a DTO
-changes, not as proof the DTO matches what ships.** They have already
-drifted in two independent ways:
+- "Where a fixture can be recorded from the real handler on a small
+  snapshot, it is, as `crates/web/tests/system_tuning_fixtures_test.rs`
+  already records the single-host system-tuning bodies."
+- "The touched components' Vitest tests read these fixtures, not
+  hand-built objects."
+
+**Recorded.** `crates/web/tests/e2e_fixtures_test.rs` builds each
+single-host preset's small snapshot (`crates/web/tests/e2e_presets.rs`),
+drives it through the router with the requests the UI sends, and fails
+when a committed body differs from what the router returns. It records
+`single-host/view.json`, `view-with-groups.json` and
+`view-units-stock10.json`; `post-responses/{op,undo,redo,user-password}/success.json`
+(with `_status`); the `exclude-undo-redo`, `group-exclude`,
+`group-ungroup`, `local-user-delivery` and `repo-disagree-single-host`
+sequences; and the Vitest units fixtures `stock10.units.json` and
+`stock9.units.json` (the six unit fields of a recorded view). After a
+deliberate change, re-record and read the diff:
+
+```bash
+UPDATE_E2E_FIXTURES=1 cargo test -p inspectah-web --test integration e2e_fixtures_test::
+```
+
+A spec asserts what the recorded body holds: when a backend change moves
+a count or a Containerfile line, the spec changes with the recording,
+and keeps asserting the behavior it tests. The preset's two modified
+package files are site rows, listed without a collapsed group; a
+package the scan excluded and nobody included is not listed, so the
+preset has none.
+
+**Not recorded, and why.** `view-units-kitchen-sink.json`,
+`sequences/units-exclude-tmp-mount/01-after-exclude.json`,
+`kitchen-sink.units.json` and `planted.units.json` come from a refine
+session over a driftify kitchen-sink scan of a real host (the planted
+file adds hand-made records to it), not from a small snapshot; the scan
+predates schema 35 and no longer loads, so they were converted by script
+for the single-host DTO change and wait on a new real-host scan. The
+aggregate fixtures (`aggregate/`, `sequences/aggregate-toggle-undo/`,
+`sequences/repo-disagree/`) are the aggregate DTOs' work. `errors/` and
+`single-host/sections.json` are unchanged.
+
+**Every single-host fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`
+deserializes each recording and each fixture `manifest.json` types as
+`ViewResponse`, `OpResponse` or `ContextSections` into its type,
+serializes it again and compares, so a missing always-sent field or a
+retired one fails there (see
+[web-disposition-contract](web-disposition-contract.md)). A body still
+written by hand that is in a retired layout does not deserialize: convert
+the changed fields by script, then `UPDATE_ROUND_TRIP_FIXTURES=1 cargo
+test -p inspectah-web --test integration fixture_round_trip_test::`
+writes it as its type serializes it, and read the diff.
+
+**Earlier drift in the hand-written fixtures**, which recording ended
+for the presets above and which a fixture still written by hand can
+repeat:
 
 1. **Section ids disagree with the server.** `single-host/sections.json`
    lists nine section ids; `build_web_sections` emits eight, and only
    two names are shared between the two lists. `empty_reason` in the
    fixture is free-form prose; the server emits fixed tokens
    (`zero_drift`, `data_unavailable`) that `VersionChangesTable`'s
-   `copyMap` depends on. The fixtures describe an API the server does
-   not serve, so a green fixture-backed test says nothing about the
-   real section list.
+   `copyMap` depends on.
 2. **A whole route can be missing from the mock map and nothing notices
    until the suite is actually run.** An unmocked `/api/*` fetch falls
    through to `vite.config.ts`'s proxy to 8642, and with nothing there
@@ -43,37 +83,21 @@ drifted in two independent ways:
    handler's answer does not depend on the session. A spec that wants a
    narrower sidebar still registers its own `page.route` after
    `applyMockApi`, and that one wins.
-3. **A hand-written view row can crash the app.** Until 2026-11-21 the
-   package and config rows in the single-host view fixtures carried the
-   retired `include` bool instead of `disposition`, so `isIncluded` in
-   `src/api/disposition.ts` threw inside `MainContent` and the page went
-   blank a moment after the stats bar rendered. A `beforeEach` that
-   waits for `.inspectah-statsbar` still passes; the next locator then
-   times out. When a mocked spec times out on an element that should be
-   there, capture `page.on("pageerror")` before anything else. The rows
-   now carry `{ "kind": "decided", "include": ..., "edited": false }`, the form
-   `contract_snapshots__contract_view.snap` shows; the group fixtures
-   carry the full `GroupInfo` field set from `grouped_view.snap`.
+3. **A hand-written view row can crash the app.** The single-host view
+   fixtures once carried the retired `include` bool instead of
+   `disposition`, so `isIncluded` in `src/api/disposition.ts` threw
+   inside `MainContent` and the page went blank a moment after the stats
+   bar rendered. A `beforeEach` that waits for `.inspectah-statsbar`
+   still passes; the next locator then times out. When a mocked spec
+   times out on an element that should be there, capture
+   `page.on("pageerror")` before anything else.
 4. **A hand-written triage tag read as a bucket it did not say.** The
    view fixtures wrote a single-host triage as `{"mode": "single_host",
-   "baseline": "<bucket>"}`. The server writes the bucket as the key,
+   "baseline": "<bucket>"}`; the server writes the bucket as the key,
    `{"mode": "single_host", "<bucket>": null}`, and `extractTriageBucket`
-   reads the key, so every such row showed as baseline. The specs were
-   written against that, so the round-trip conversion kept the bucket
-   the UI showed, `{"baseline": null}`, not the one the value named.
-
-**After a DTO change, record first.** A row a test needs comes from a
-recording of the real router (the section "The Recorded Alternative"
-below), not from a hand-built object: re-record the sessions, add a
-session when no recording holds the row, and have the Vitest test read
-it. The hand-maintained files above are the exception kept for the
-Playwright presets; the round trip holds only their layout. When one of
-them is in a retired layout it does not deserialize, so convert the
-changed fields by script, then `UPDATE_ROUND_TRIP_FIXTURES=1 cargo test
--p inspectah-web --test integration fixture_round_trip_test::` writes it
-as its type serializes it (keys in sorted order; restore the
-hand-written order if the diff should show only the change), and read
-the diff.
+   reads the key, so every such row showed as baseline and the specs
+   expected a "Routine" group the server never sends for a modified
+   file.
 
 **A fixture edit changes a Rust snapshot.**
 `crates/web/tests/fixture_structure_test.rs` snapshots several of these
@@ -86,19 +110,13 @@ fixture edit, run the test yourself first and review the snapshot diff:
 cargo test -p inspectah-web --test integration fixture_structure_test::
 ```
 
-**A new always-present view key goes into every view fixture.** `fixture_round_trip_test`
-refuses a view fixture without it. The
-single-host view fixtures (`single-host/view*.json`,
-`post-responses/*/success.json` and `sequences/**`) carry every key
-`ViewResponse` always serializes, `manual_links` and
-`undetermined_installs` among them, and so do the system-tuning
-recordings that `system_tuning_fixtures_test` compares against. A key
-added to the response and not to both goes red in
-`fixture_structure_test` or `system_tuning_fixtures_test`. Add it to the
-hand-written fixtures by script, then re-record the system-tuning ones
-with `UPDATE_SYSTEM_TUNING_FIXTURES=1 cargo test -p inspectah-web --test
-integration system_tuning_fixtures_test::` and read the diff. A key skipped when empty
-or absent (`default_target`, a unit row's `also`) needs neither.
+**A new always-present view key goes into every view fixture.**
+`fixture_round_trip_test` refuses a view fixture without it. Re-record
+the presets (`UPDATE_E2E_FIXTURES=1`) and the system-tuning sessions
+(`UPDATE_SYSTEM_TUNING_FIXTURES=1 cargo test -p inspectah-web --test
+integration system_tuning_fixtures_test::`), add it by script to a view
+fixture still written by hand, and read the diffs. A key skipped when
+empty or absent (`default_target`, a unit row's `also`) needs neither.
 
 **A view fixture's Containerfile preview follows its
 `local_user_delivery`.** Under `provisioning` the kickstart and
@@ -166,10 +184,11 @@ UPDATE_SYSTEM_TUNING_FIXTURES=1 cargo test -p inspectah-web --test integration s
 
 **The `row-families` session** (`crates/web/tests/row_families.rs`)
 holds one row of every single-host family the convergence spec's § 9.2
-lists: an included and a locked unit, a full-shadow drop-in, a `warn`
-package, a quadlet, a flatpak, the tuned profile, the default target, a
-language environment, an unmanaged file, a generated timer, an account
-and an unbacked `/var` directory. It is recorded at `health`, `groups`,
+lists: an included and a locked unit, an ordinary and a full-shadow
+drop-in, a `warn` package, a decided, a shadowed and an advisory config
+row, a quadlet, a flatpak, the tuned profile, the default target, a
+language environment, an unmanaged file, a cron job, a collected and a
+generated timer, an account and an unbacked `/var` directory. It is recorded at `health`, `groups`,
 `view` and `sections` (`/api/snapshot/sections`, the reference rows with
 their `decision` and `advisory`), and once after an op:
 `row-families-cron-excluded.op.json` is the `/api/op` answer
@@ -179,8 +198,13 @@ which excludes the generated timer with its `cron_job_excluded` reason.
 Vitest reads the recordings through
 `src/__tests__/fixtures/recorded.ts` (`recordedView`,
 `recordedSections`, `recordedOp`), and `src/test-utils/recordedRows.ts`
-gives a test the decision fields of a recorded included, excluded or
-locked row (`decidedRow`, `lockedRow`) when it varies one row's state.
+has one accessor per row family (`recordedUnit`, `recordedDropIn`,
+`recordedPackage`, `recordedConfig`, `recordedQuadlet`,
+`recordedLanguageEnv`, `recordedContextItem` and the rest). A component
+test seeds its row from the recorded row of the same family and
+overrides only the fields it tests; `decidedRow` and `lockedRow` give the
+decision fields of a recorded included, excluded or locked row when the
+decision is what it varies. Never build a row object by hand.
 `fixture_round_trip_test` round-trips every recording too.
 
 Anything run-specific in a body has to be pinned at the input, not
@@ -211,15 +235,16 @@ renumbers the second (`e2e/repo-ownership.spec.ts`'s `renumbered`), or
 the page keeps showing the first and the test reads stale rows.
 
 **The recorded units bodies are the other kind of recording.**
-`e2e/systemd-units.spec.ts` and the units Vitest tests load four bodies
-taken from one refine session over a driftify kitchen-sink scan, not
-written by hand: `single-host/view-units-kitchen-sink.json` (the view
-with every list outside the six unit fields emptied),
+`e2e/systemd-units.spec.ts` and the units Vitest tests load three bodies
+taken from one refine session over a driftify kitchen-sink scan of a real
+host: `single-host/view-units-kitchen-sink.json` (the view with every
+list outside the six unit fields emptied),
 `single-host/sections-units-kitchen-sink.json` (the sections body cut to
-`units` and `scheduled_tasks`),
+`units` and `scheduled_tasks`) and
 `sequences/units-exclude-tmp-mount/01-after-exclude.json` (the response
-to excluding `tmp.mount`) and `single-host/view-units-stock10.json` (the
-view with a stock host's unit fields). Rules for taking or changing one:
+to excluding `tmp.mount`). `single-host/view-units-stock10.json` is a
+recorded stock host (`e2e_fixtures_test`). Rules for taking or changing
+a real-host body:
 
 - Check the body before committing, and leave out every row that names
   an account of the scanned machine. In a sections body these are an `at`
@@ -230,12 +255,9 @@ view with a stock host's unit fields). Rules for taking or changing one:
   nothing else catches it.
 - `/api/health` returns an empty hostname at schema 28, so a test that
   searches for the host name needs the scan's output directory name.
-- `view-units-stock10.json` is coherent for the units section only: it
-  keeps another view's Containerfile preview and stats, so a test of
-  anything else must not read it.
-- The preset `single-host/view.json` and `sections.json` cannot serve the
-  units section: the view has no unit rows and the sections lack
-  `scheduled_tasks`.
+- The preset `sections.json` cannot serve the units section: it lacks
+  `scheduled_tasks`, and the preset view's two unit rows are not a units
+  scenario.
 
 ## See Also
 
