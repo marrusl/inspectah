@@ -61,28 +61,46 @@ mod manifest_parity {
     /// Compared as a value.
     const SNAPSHOT: &str = "inspection-snapshot.json";
 
-    /// A tarball member: a regular file's mode and bytes, or a link's
-    /// target.
+    /// A tarball member: a regular file's mode and bytes, a link's
+    /// target, or a directory's mode.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(super) enum Member {
         File { mode: u32, bytes: Vec<u8> },
         Link { target: String },
+        Dir { mode: u32 },
     }
 
-    /// Every file and link of `tarball`, by its path under the single
-    /// top-level directory. Directories are not members.
+    /// Every file, link and directory of `tarball`, by its path under the
+    /// single top-level directory, which is named for the tarball (both
+    /// writers pack under the file's stem). An entry outside that root, or
+    /// the root as anything but a directory, fails here; the root itself
+    /// is not a member.
     pub(super) fn members(tarball: &Path) -> BTreeMap<String, Member> {
+        let stem = tarball
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix(".tar.gz"))
+            .expect("a .tar.gz name");
         let file = std::fs::File::open(tarball).expect("the tarball opens");
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
         let mut out = BTreeMap::new();
         for entry in archive.entries().expect("entries") {
             let mut entry = entry.expect("entry");
             let raw = entry.path().expect("path").to_string_lossy().to_string();
-            let Some((_, path)) = raw.split_once('/') else {
+            let kind = entry.header().entry_type();
+            if raw.trim_end_matches('/') == stem {
+                assert_eq!(
+                    kind,
+                    tar::EntryType::Directory,
+                    "{raw}: the archive root is not a directory"
+                );
                 continue;
+            }
+            let Some(path) = raw.strip_prefix(&format!("{stem}/")) else {
+                panic!("{raw}: outside the archive root {stem}/");
             };
             let path = path.trim_end_matches('/').to_owned();
-            let member = match entry.header().entry_type() {
+            let member = match kind {
                 tar::EntryType::Regular => {
                     let mode = entry.header().mode().expect("mode") & 0o7777;
                     let mut bytes = Vec::new();
@@ -97,7 +115,9 @@ mod manifest_parity {
                         .to_string_lossy()
                         .into_owned(),
                 },
-                tar::EntryType::Directory => continue,
+                tar::EntryType::Directory => Member::Dir {
+                    mode: entry.header().mode().expect("mode") & 0o7777,
+                },
                 other => panic!("{path}: unexpected member type {other:?}"),
             };
             assert!(
@@ -108,17 +128,19 @@ mod manifest_parity {
         out
     }
 
+    /// The compared directory `path` is, or is under.
     fn in_dir(path: &str) -> Option<&'static str> {
-        COMPARED_DIRS
-            .iter()
-            .copied()
-            .find(|dir| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/')))
+        COMPARED_DIRS.iter().copied().find(|dir| {
+            path.strip_prefix(dir)
+                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        })
     }
 
     fn describe(member: Option<&Member>) -> String {
         match member {
             None => "absent".into(),
             Some(Member::Link { target }) => format!("a link to {target}"),
+            Some(Member::Dir { mode }) => format!("a directory, mode {mode:o}"),
             Some(Member::File { mode, bytes }) => format!(
                 "mode {mode:o}, {} bytes:\n{}",
                 bytes.len(),
@@ -159,7 +181,7 @@ mod manifest_parity {
                 if s != e {
                     out.push(format!(
                         "{SNAPSHOT}: the values differ:\n{}",
-                        json_differences(&s, &e, String::new()).join("\n")
+                        json_differences(Some(&s), Some(&e), String::new()).join("\n")
                     ));
                 }
             }
@@ -194,34 +216,33 @@ mod manifest_parity {
         out
     }
 
-    /// Each JSON pointer at which `a` and `b` differ, with both values.
+    /// Each JSON pointer at which `a` and `b` differ, with both values; a
+    /// member one side lacks reads `absent`, never `null`. For messages
+    /// only: every comparison is of whole values.
     pub(super) fn json_differences(
-        a: &serde_json::Value,
-        b: &serde_json::Value,
+        a: Option<&serde_json::Value>,
+        b: Option<&serde_json::Value>,
         at: String,
     ) -> Vec<String> {
         use serde_json::Value;
         match (a, b) {
-            (Value::Object(x), Value::Object(y)) => {
+            (Some(Value::Object(x)), Some(Value::Object(y))) => {
                 let keys: BTreeSet<&String> = x.keys().chain(y.keys()).collect();
                 keys.into_iter()
-                    .flat_map(|k| {
-                        json_differences(
-                            x.get(k).unwrap_or(&Value::Null),
-                            y.get(k).unwrap_or(&Value::Null),
-                            format!("{at}/{k}"),
-                        )
-                    })
+                    .flat_map(|k| json_differences(x.get(k), y.get(k), format!("{at}/{k}")))
                     .collect()
             }
-            (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+            (Some(Value::Array(x)), Some(Value::Array(y))) if x.len() == y.len() => x
                 .iter()
                 .zip(y)
                 .enumerate()
-                .flat_map(|(i, (p, q))| json_differences(p, q, format!("{at}/{i}")))
+                .flat_map(|(i, (p, q))| json_differences(Some(p), Some(q), format!("{at}/{i}")))
                 .collect(),
             _ if a == b => Vec::new(),
-            _ => vec![format!("  {at}: scan {a} | export {b}")],
+            _ => {
+                let show = |v: Option<&Value>| v.map_or("absent".to_owned(), Value::to_string);
+                vec![format!("  {at}: scan {} | export {}", show(a), show(b))]
+            }
         }
     }
 
@@ -455,14 +476,193 @@ mod manifest_parity {
         }
     }
 
-    /// § 12.2 and § 5.2: recording one upload in refine changes the
-    /// export only by § 5.2's list: the package's `uploaded`,
-    /// `repoless_cached`, `cache_path` and `uploaded_version`, its staged
-    /// RPM under `repoless-packages/`, and the Containerfile lines that
-    /// route that package. No disposition moves, so the package stays
-    /// excluded and nothing else in the export changes.
+    /// Pack `tree` as `<dir>/<name>.tar.gz` under the root `<name>`, as
+    /// both writers pack.
+    fn pack(tree: &Path, dir: &Path, name: &str) -> PathBuf {
+        let tarball = dir.join(format!("{name}.tar.gz"));
+        render::tarball::create_tarball(tree, &tarball, name).expect("pack");
+        tarball
+    }
+
+    /// An empty directory the manifest does not list is a member, and
+    /// fails parity on the side that has it; an empty directory under a
+    /// compared directory is compared like a file.
     #[test]
-    fn upload_differs_only_by_section_5_2_list() {
+    fn an_unlisted_or_unmatched_directory_fails_parity() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = dir.path().join("base");
+        std::fs::create_dir_all(base.join("config/etc")).expect("tree");
+        std::fs::write(base.join("config/etc/a.conf"), "a\n").expect("file");
+        let plain = members(&pack(&base, dir.path(), "plain"));
+
+        let extra = dir.path().join("extra");
+        std::fs::create_dir_all(extra.join("config/etc")).expect("tree");
+        std::fs::write(extra.join("config/etc/a.conf"), "a\n").expect("file");
+        std::fs::create_dir_all(extra.join("stray")).expect("unlisted dir");
+        std::fs::create_dir_all(extra.join("config/empty")).expect("compared dir");
+        let stray = members(&pack(&extra, dir.path(), "stray"));
+
+        let found = manifest_differences(&plain, &stray);
+        for path in ["stray", "config/empty"] {
+            assert!(
+                found.iter().any(|d| d.starts_with(&format!("{path}:"))),
+                "{path} is reported: {found:?}"
+            );
+        }
+    }
+
+    /// An entry outside the single archive root fails the read.
+    #[test]
+    #[should_panic(expected = "outside the archive root")]
+    fn an_entry_outside_the_root_fails() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tarball = dir.path().join("host.tar.gz");
+        let file = std::fs::File::create(&tarball).expect("create");
+        let mut archive = tar::Builder::new(flate2::write::GzEncoder::new(
+            file,
+            flate2::Compression::default(),
+        ));
+        for path in ["host/Containerfile", "elsewhere/README.md"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1);
+            header.set_mode(0o644);
+            header.set_cksum();
+            archive
+                .append_data(&mut header, path, &b"x"[..])
+                .expect("append");
+        }
+        archive
+            .into_inner()
+            .expect("finish")
+            .finish()
+            .expect("gzip");
+        members(&tarball);
+    }
+
+    /// The four package fields § 5.2 lets an upload change.
+    const UPLOAD_FIELDS: [&str; 4] = [
+        "uploaded",
+        "repoless_cached",
+        "cache_path",
+        "uploaded_version",
+    ];
+
+    fn snapshot_value(members: &BTreeMap<String, Member>) -> serde_json::Value {
+        let Some(Member::File { bytes, .. }) = members.get(SNAPSHOT) else {
+            panic!("{SNAPSHOT} is a file in both tarballs")
+        };
+        serde_json::from_slice(bytes).expect("the snapshot parses")
+    }
+
+    /// The `packages_added` entry for `name`.
+    fn package_mut<'a>(snap: &'a mut serde_json::Value, name: &str) -> &'a mut serde_json::Value {
+        snap["rpm"]["packages_added"]
+            .as_array_mut()
+            .expect("packages_added")
+            .iter_mut()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is in the snapshot"))
+    }
+
+    /// The line range of `package`'s block in the Containerfile's repo-less
+    /// section: from the line that opens it (`# MANUAL: <package> ` or
+    /// `# Repo-less package: <package> `) up to the next block or section
+    /// header. Exactly one such block, or the test fails.
+    fn repoless_block(lines: &[&str], package: &str) -> std::ops::Range<usize> {
+        let opens = |l: &str, name: Option<&str>| {
+            ["# MANUAL: ", "# Repo-less package: "].iter().any(|p| {
+                l.strip_prefix(p)
+                    .is_some_and(|rest| name.is_none_or(|n| rest.starts_with(&format!("{n} "))))
+            })
+        };
+        let starts: Vec<usize> = (0..lines.len())
+            .filter(|&i| opens(lines[i], Some(package)))
+            .collect();
+        assert_eq!(
+            starts.len(),
+            1,
+            "one repo-less block for {package}: {starts:?}"
+        );
+        let start = starts[0];
+        let end = (start + 1..lines.len())
+            .find(|&i| opens(lines[i], None) || lines[i].starts_with("# === "))
+            .unwrap_or(lines.len());
+        start..end
+    }
+
+    /// Every way `export` differs from `scan` beyond § 5.2's exception for
+    /// one upload of `package`, which the operator has not included:
+    /// - the export's snapshot, with only the package's four upload fields
+    ///   set back to the scan's (a field the scan lacks removed), equals the
+    ///   scan's as a whole value;
+    /// - the Containerfile, with the package's own repo-less block (the
+    ///   lines that route it) taken out of each side at the same position,
+    ///   is byte-identical, so order and multiplicity hold everywhere else;
+    /// - every other member is byte-identical.
+    ///
+    /// Also fails when the upload left `uploaded` unchanged.
+    pub(super) fn upload_exception_differences(
+        scan: &BTreeMap<String, Member>,
+        export: &BTreeMap<String, Member>,
+        package: &str,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut scan_snap = snapshot_value(scan);
+        let mut export_snap = snapshot_value(export);
+        let scan_pkg = package_mut(&mut scan_snap, package).clone();
+        let export_pkg = package_mut(&mut export_snap, package);
+        if export_pkg.get("uploaded") == scan_pkg.get("uploaded") {
+            out.push(format!("{package}: the upload is not recorded"));
+        }
+        let fields = export_pkg.as_object_mut().expect("a package object");
+        for field in UPLOAD_FIELDS {
+            match scan_pkg.get(field) {
+                Some(value) => fields.insert(field.to_owned(), value.clone()),
+                None => fields.remove(field),
+            };
+        }
+        if export_snap != scan_snap {
+            out.push(format!(
+                "{SNAPSHOT}: differs outside § 5.2's four fields:\n{}",
+                json_differences(Some(&scan_snap), Some(&export_snap), String::new()).join("\n")
+            ));
+        }
+        let text = |m: &BTreeMap<String, Member>| match m.get("Containerfile") {
+            Some(Member::File { bytes, .. }) => String::from_utf8(bytes.clone()).expect("utf-8"),
+            other => panic!("the Containerfile is a file: {other:?}"),
+        };
+        let (scan_text, export_text) = (text(scan), text(export));
+        let scan_lines: Vec<&str> = scan_text.split_inclusive('\n').collect();
+        let export_lines: Vec<&str> = export_text.split_inclusive('\n').collect();
+        let (sb, eb) = (
+            repoless_block(&scan_lines, package),
+            repoless_block(&export_lines, package),
+        );
+        let without = |lines: &[&str], block: &std::ops::Range<usize>| {
+            let mut kept = lines[..block.start].to_vec();
+            kept.extend_from_slice(&lines[block.end..]);
+            kept.concat()
+        };
+        if sb.start != eb.start || without(&scan_lines, &sb) != without(&export_lines, &eb) {
+            out.push(format!(
+                "Containerfile: differs outside {package}'s repo-less block \
+                 (scan block {sb:?}, export block {eb:?})"
+            ));
+        }
+        let mut same_containerfile = export.clone();
+        same_containerfile.insert("Containerfile".into(), scan["Containerfile"].clone());
+        out.extend(
+            manifest_differences(scan, &same_containerfile)
+                .into_iter()
+                .filter(|d| !d.starts_with(SNAPSHOT)),
+        );
+        out
+    }
+
+    /// The defaults scan's tarball members, and those of its export after
+    /// one upload of [`UPLOADED_REPOLESS`] is recorded through the real
+    /// matcher and `set_uploaded`, with nothing else done.
+    fn upload_case() -> (BTreeMap<String, Member>, BTreeMap<String, Member>) {
         let dir = tempfile::tempdir().expect("tempdir");
         let (mut snap, _cache) = defaults_scan();
         let empty_root = tempfile::tempdir().expect("host root");
@@ -483,75 +683,127 @@ mod manifest_parity {
         assert_eq!(matched.canonical, format!("{UPLOADED_REPOLESS}.x86_64"));
         session.set_uploaded(&matched.canonical, staged, matched.uploaded_version.clone());
         let export = export_untouched(&session, dir.path());
+        (members(&scan), members(&export))
+    }
 
-        let (scan, export) = (members(&scan), members(&export));
-        let package = |snapshot: &Member| -> (usize, serde_json::Value) {
-            let Member::File { bytes, .. } = snapshot else {
-                panic!("the snapshot is a file")
-            };
-            let value: serde_json::Value = serde_json::from_slice(bytes).expect("the snapshot");
-            let added = value["rpm"]["packages_added"].as_array().expect("packages");
-            let at = added
-                .iter()
-                .position(|p| p["name"] == UPLOADED_REPOLESS)
-                .expect("the uploaded package");
-            (at, value)
-        };
-        let (at, scan_snap) = package(&scan[SNAPSHOT]);
-        let (_, export_snap) = package(&export[SNAPSHOT]);
-        let allowed: BTreeSet<String> = [
-            "uploaded",
-            "repoless_cached",
-            "cache_path",
-            "uploaded_version",
-        ]
-        .iter()
-        .map(|f| format!("/rpm/packages_added/{at}/{f}"))
-        .collect();
-        let snapshot_paths: BTreeSet<String> =
-            json_differences(&scan_snap, &export_snap, String::new())
-                .iter()
-                .map(|line| line.trim().split_once(':').expect("a pointer").0.to_owned())
-                .collect();
-        assert!(
-            snapshot_paths.contains(&format!("/rpm/packages_added/{at}/uploaded")),
-            "the upload is recorded: {snapshot_paths:?}"
-        );
-        let outside: Vec<&String> = snapshot_paths.difference(&allowed).collect();
-        assert!(
-            outside.is_empty(),
-            "the snapshots differ outside § 5.2's four fields: {outside:?}"
-        );
-
-        // The package stays excluded, so the export stages no RPM for it
-        // and no other: an upload alone routes nothing into the image.
+    /// § 12.2 and § 5.2: recording one upload in refine changes the
+    /// export only by § 5.2's list. No disposition moves, so the package
+    /// stays excluded: the snapshot differs only in its four upload fields,
+    /// the Containerfile only in the package's own commented block, which
+    /// now offers the uploaded RPM, and no RPM is staged for it.
+    #[test]
+    fn upload_differs_only_by_section_5_2_list() {
+        let (scan, export) = upload_case();
+        let differences = upload_exception_differences(&scan, &export, UPLOADED_REPOLESS);
+        assert!(differences.is_empty(), "{}", differences.join("\n"));
         let rpm = format!("repoless-packages/{UPLOADED_RPM}");
-        assert_eq!(scan.get(&rpm), None);
-
-        // Any Containerfile line that changed names the package.
-        let text = |m: &BTreeMap<String, Member>| match &m["Containerfile"] {
-            Member::File { bytes, .. } => String::from_utf8(bytes.clone()).expect("utf-8"),
-            Member::Link { .. } => panic!("the Containerfile is a file"),
+        assert!(!scan.contains_key(&rpm) && !export.contains_key(&rpm));
+        let Member::File { bytes, .. } = &export["Containerfile"] else {
+            panic!("the Containerfile is a file")
         };
-        let lines = |t: String| t.lines().map(str::to_owned).collect::<BTreeSet<String>>();
-        let (scan_lines, export_lines) = (lines(text(&scan)), lines(text(&export)));
-        let changed: Vec<&String> = scan_lines
-            .symmetric_difference(&export_lines)
-            .filter(|l| !l.contains(UPLOADED_REPOLESS))
-            .collect();
+        let text = String::from_utf8_lossy(bytes);
         assert!(
-            changed.is_empty(),
-            "Containerfile lines that do not route {UPLOADED_REPOLESS} changed: {changed:?}"
+            text.contains(&format!("# Repo-less package: {UPLOADED_REPOLESS} "))
+                && text.contains(&format!("# COPY {rpm} ")),
+            "the upload changed the package's block, the case under test:\n{text}"
         );
+    }
 
-        let differing: Vec<String> = manifest_differences(&scan, &export)
-            .into_iter()
-            .map(|d| d.split_once(':').expect("a member").0.to_owned())
-            .filter(|m| m != SNAPSHOT && m != "Containerfile" && *m != rpm)
-            .collect();
+    /// The upload comparison is lossless: a Containerfile with two
+    /// instructions swapped, or one repeated, and a snapshot with one
+    /// null-valued field removed outside the package's upload fields, each
+    /// fail it.
+    #[test]
+    fn upload_exception_refuses_reordering_repetition_and_a_dropped_null() {
+        let (scan, export) = upload_case();
+        assert!(upload_exception_differences(&scan, &export, UPLOADED_REPOLESS).is_empty());
+
+        let containerfile = |m: &BTreeMap<String, Member>| match &m["Containerfile"] {
+            Member::File { mode, bytes } => {
+                (*mode, String::from_utf8(bytes.clone()).expect("utf-8"))
+            }
+            other => panic!("the Containerfile is a file: {other:?}"),
+        };
+        let (mode, text) = containerfile(&export);
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        // Two adjacent, different package names of the install
+        // instruction, outside the uploaded package's block.
+        let at = (0..lines.len() - 1)
+            .find(|&i| {
+                lines[i].starts_with("    ")
+                    && lines[i + 1].starts_with("    ")
+                    && lines[i] != lines[i + 1]
+            })
+            .expect("two adjacent, different instruction lines to swap");
+        let with = |lines: Vec<&str>| {
+            let mut changed = export.clone();
+            changed.insert(
+                "Containerfile".into(),
+                Member::File {
+                    mode,
+                    bytes: lines.concat().into_bytes(),
+                },
+            );
+            changed
+        };
+        let mut swapped = lines.clone();
+        swapped.swap(at, at + 1);
+        let mut repeated = lines.clone();
+        repeated.insert(at, lines[at]);
+        for (case, changed) in [("swapped", with(swapped)), ("repeated", with(repeated))] {
+            assert!(
+                !upload_exception_differences(&scan, &changed, UPLOADED_REPOLESS).is_empty(),
+                "a {case} instruction passed"
+            );
+        }
+
+        // The first null-valued object member outside the package's four
+        // upload fields, removed.
+        fn null_member(value: &serde_json::Value, at: &mut Vec<String>) -> bool {
+            match value {
+                serde_json::Value::Object(map) => map.iter().any(|(k, v)| {
+                    at.push(k.clone());
+                    if (v.is_null() && !UPLOAD_FIELDS.contains(&k.as_str())) || null_member(v, at) {
+                        return true;
+                    }
+                    at.pop();
+                    false
+                }),
+                serde_json::Value::Array(items) => items.iter().enumerate().any(|(i, v)| {
+                    at.push(i.to_string());
+                    if null_member(v, at) {
+                        return true;
+                    }
+                    at.pop();
+                    false
+                }),
+                _ => false,
+            }
+        }
+        let mut snap = snapshot_value(&export);
+        let mut path = Vec::new();
         assert!(
-            differing.is_empty(),
-            "members outside § 5.2's list differ: {differing:?}"
+            null_member(&snap, &mut path),
+            "the snapshot holds a null-valued member"
+        );
+        let (field, parents) = path.split_last().expect("a member path");
+        let parent = parents.iter().fold(&mut snap, |v, k| match v {
+            serde_json::Value::Array(a) => &mut a[k.parse::<usize>().expect("an index")],
+            other => &mut other[k.as_str()],
+        });
+        parent.as_object_mut().expect("an object").remove(field);
+        let mut dropped = export.clone();
+        dropped.insert(
+            SNAPSHOT.into(),
+            Member::File {
+                mode: 0o644,
+                bytes: serde_json::to_vec(&snap).expect("serializes"),
+            },
+        );
+        assert!(
+            !upload_exception_differences(&scan, &dropped, UPLOADED_REPOLESS).is_empty(),
+            "removing the null member /{} passed",
+            path.join("/")
         );
     }
 }
