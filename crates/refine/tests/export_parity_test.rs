@@ -663,6 +663,14 @@ mod manifest_parity {
     /// one upload of [`UPLOADED_REPOLESS`] is recorded through the real
     /// matcher and `set_uploaded`, with nothing else done.
     fn upload_case() -> (BTreeMap<String, Member>, BTreeMap<String, Member>) {
+        upload_case_including(false)
+    }
+
+    /// [`upload_case`], with the uploaded package also included (with the
+    /// acknowledgement its `warn` reason asks for) when `include` is set.
+    fn upload_case_including(
+        include: bool,
+    ) -> (BTreeMap<String, Member>, BTreeMap<String, Member>) {
         let dir = tempfile::tempdir().expect("tempdir");
         let (mut snap, _cache) = defaults_scan();
         let empty_root = tempfile::tempdir().expect("host root");
@@ -682,15 +690,95 @@ mod manifest_parity {
             .expect("the upload matches the repo-less package");
         assert_eq!(matched.canonical, format!("{UPLOADED_REPOLESS}.x86_64"));
         session.set_uploaded(&matched.canonical, staged, matched.uploaded_version.clone());
+        if include {
+            session
+                .apply(inspectah_refine::types::RefinementOp::SetInclude {
+                    item_id: inspectah_refine::types::ItemId::Package {
+                        name: UPLOADED_REPOLESS.into(),
+                        arch: "x86_64".into(),
+                    },
+                    include: true,
+                    acknowledged: true,
+                })
+                .expect("the include applies");
+        }
         let export = export_untouched(&session, dir.path());
         (members(&scan), members(&export))
+    }
+
+    /// Every `repoless-packages/<file>` a Containerfile line names, active
+    /// or commented out.
+    fn named_repoless_files(members: &BTreeMap<String, Member>) -> BTreeSet<String> {
+        let Some(Member::File { bytes, .. }) = members.get("Containerfile") else {
+            panic!("the Containerfile is a file")
+        };
+        String::from_utf8_lossy(bytes)
+            .split(|c: char| c.is_whitespace())
+            .filter_map(|word| word.strip_prefix("repoless-packages/"))
+            .filter(|file| !file.is_empty())
+            .map(|file| format!("repoless-packages/{file}"))
+            .collect()
+    }
+
+    /// Each named file the archive does not hold as a regular file.
+    fn missing_repoless_files(members: &BTreeMap<String, Member>) -> Vec<String> {
+        named_repoless_files(members)
+            .into_iter()
+            .filter(|path| !matches!(members.get(path), Some(Member::File { .. })))
+            .collect()
+    }
+
+    /// Every `repoless-packages/` file a Containerfile names, commented or
+    /// not, is in the same archive: a cached RPM in the scan tarball and
+    /// its untouched export (excluded, commented), an upload recorded on an
+    /// excluded package, and the same upload once the package is included
+    /// (an active `COPY`). Each case also names at least one file, or
+    /// holds none it could name, so none passes empty.
+    #[test]
+    fn every_named_repoless_rpm_is_in_the_archive() {
+        let (scan, excluded_upload) = upload_case_including(false);
+        let (_, included_upload) = upload_case_including(true);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let scan_path = dir.path().join("host-inspectah.tar.gz");
+        // The untouched export of the same scan.
+        let (mut snap, _cache) = defaults_scan();
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scanned = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
+        assert_eq!(scanned, scan_path);
+        let untouched = members(&export_untouched(&open(&scanned), dir.path()));
+
+        let cached = format!("repoless-packages/{CACHED_RPM}");
+        let uploaded = format!("repoless-packages/{UPLOADED_RPM}");
+        assert!(
+            named_repoless_files(&scan).contains(&cached),
+            "the scan names the cached RPM"
+        );
+        assert!(named_repoless_files(&untouched).contains(&cached));
+        assert!(
+            named_repoless_files(&included_upload).contains(&uploaded),
+            "an included upload is copied by name"
+        );
+        for (case, members) in [
+            ("scan tarball", &scan),
+            ("untouched export", &untouched),
+            ("excluded upload", &excluded_upload),
+            ("included upload", &included_upload),
+        ] {
+            let missing = missing_repoless_files(members);
+            assert!(
+                missing.is_empty(),
+                "{case}: the Containerfile names files the archive lacks: {missing:?}"
+            );
+        }
     }
 
     /// § 12.2 and § 5.2: recording one upload in refine changes the
     /// export only by § 5.2's list. No disposition moves, so the package
     /// stays excluded: the snapshot differs only in its four upload fields,
     /// the Containerfile only in the package's own commented block, which
-    /// now offers the uploaded RPM, and no RPM is staged for it.
+    /// now says it was uploaded and is not included and names no file,
+    /// and no RPM is staged for it.
     #[test]
     fn upload_differs_only_by_section_5_2_list() {
         let (scan, export) = upload_case();
@@ -703,9 +791,16 @@ mod manifest_parity {
         };
         let text = String::from_utf8_lossy(bytes);
         assert!(
-            text.contains(&format!("# Repo-less package: {UPLOADED_REPOLESS} "))
-                && text.contains(&format!("# COPY {rpm} ")),
+            text.contains(&format!(
+                "# Repo-less package: {UPLOADED_REPOLESS} (uploaded RPM, no repository provenance)"
+            )) && text.contains(&format!(
+                "# Not included: include {UPLOADED_REPOLESS}.x86_64 in refine to install it from the upload."
+            )),
             "the upload changed the package's block, the case under test:\n{text}"
+        );
+        assert!(
+            !text.contains(&rpm),
+            "an excluded upload's block names no file the export lacks:\n{text}"
         );
     }
 

@@ -675,6 +675,18 @@ fn plan_repoless(
              could not be verified for export",
             comment_id(pkg)
         ));
+    } else if pkg.uploaded {
+        // An upload the operator has not included. The export stages an
+        // upload only for an included package (refine's
+        // `prove_staged_uploads`), so this block names no file: a commented
+        // `COPY` of the upload, or of the cached RPM it displaced, would
+        // name a file the export does not hold. `repoless_cached` is set
+        // with every upload, so this arm must come before the cached one.
+        plan.advice.extend(provenance_lines(pkg, "uploaded RPM"));
+        plan.advice.push(format!(
+            "# Not included: include {} in refine to install it from the upload.",
+            comment_id(pkg)
+        ));
     } else if pkg.repoless_cached {
         plan_cached(pkg, plan);
     } else if advised.contains(&(pkg.name.as_str(), pkg.arch.as_str())) {
@@ -809,6 +821,35 @@ mod tests {
                 .iter()
                 .any(|l| l.starts_with("# RUN dnf localinstall"))
         );
+    }
+
+    /// An upload on a package the operator has not included names no
+    /// file, neither the upload nor the cached RPM it displaced: the
+    /// export stages an upload only for an included package.
+    #[test]
+    fn excluded_upload_names_no_file() {
+        let snap = test_snapshot_with_repoless(vec![PackageEntry {
+            name: "custom-tool".into(),
+            version: "1.2.3".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+            source_repo: String::new(),
+            disposition: Disposition::excluded(),
+            uploaded: true,
+            repoless_cached: true,
+            cache_path: Some("/srv/uploads/custom-tool-1.2.3-1.el9.x86_64.rpm".into()),
+            repoless_annotation: "No repo source — cached RPM bundled".into(),
+            ..Default::default()
+        }]);
+        let lines = repoless_rpm_lines(&snap, None);
+        assert!(
+            !lines.iter().any(|l| l.contains("repoless-packages/")),
+            "{lines:#?}"
+        );
+        assert!(lines.contains(
+            &"# Not included: include custom-tool.x86_64 in refine to install it from the upload."
+                .to_owned()
+        ));
     }
 
     #[test]
