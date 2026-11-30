@@ -606,7 +606,9 @@ fn package_context(slot: &mut Disposition, f: &PackageFacts, stage: Option<&Stag
 ///   and no row of it is in what the export may install: neither included
 ///   by steps 6 and 7 nor something an installed package may pull in
 ///   ([`export_installs`]'s `possible`). An owner no host added is the
-///   base image's, and an unknown owner is taken to be too. Reading
+///   base image's, and so is a vendor unit's unknown owner. A shadowed
+///   unit's unknown owner is no evidence of a providing package, so with
+///   its `/etc` file not carried it is not in the image. Reading
 ///   `possible`, not `certain`, matches the plan, which omits a unit's
 ///   commands only outside it.
 /// - A mask on a name with no unit file needs no file.
@@ -632,7 +634,9 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
                     UnitFragment::Local { file } | UnitFragment::Shadowed { file, .. } => {
                         Some(etc_unit_path(file))
                     }
-                    UnitFragment::Vendor { .. } | UnitFragment::Absent => None,
+                    UnitFragment::Vendor { .. }
+                    | UnitFragment::Absent
+                    | UnitFragment::Unrecorded => None,
                 },
                 CarriedUnit::PackagedStorage(_) => None,
             })
@@ -658,6 +662,7 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
             }
             CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
                 UnitFragment::Absent => UnitFileSource::NoneNeeded,
+                UnitFragment::Unrecorded => UnitFileSource::Unrecorded,
                 UnitFragment::Vendor { owning_package, .. } => {
                     UnitFileSource::Package(package_file(owning_package.as_deref(), &added))
                 }
@@ -670,7 +675,11 @@ fn unit_state_rows(snapshot: &mut InspectionSnapshot, stages: &BTreeMap<ItemKey,
                     owning_package,
                 } => UnitFileSource::Own {
                     carried: carried.contains(&etc_unit_path(file)),
-                    package: Some(package_file(owning_package.as_deref(), &added)),
+                    // An unknown owner is no evidence of a package that
+                    // provides the vendor file under the shadow.
+                    package: owning_package
+                        .as_deref()
+                        .map(|owner| package_file(Some(owner), &added)),
                 },
             },
         };

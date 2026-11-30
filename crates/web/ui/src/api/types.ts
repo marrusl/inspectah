@@ -758,7 +758,7 @@ export interface HealthResponse {
 // --- Unit decision types (crates/web/src/web_types.rs) ---
 
 /** Where a unit's file is on the source host (Rust: `FragmentView`). */
-export type UnitFragment = "vendor" | "local" | "shadowed" | "absent";
+export type UnitFragment = "vendor" | "local" | "shadowed" | "absent" | "unrecorded";
 
 /**
  * Why the export writes no command for a unit row (Rust: `DeclinedView`).

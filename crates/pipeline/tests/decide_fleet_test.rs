@@ -3638,9 +3638,10 @@ fn inventory_state(fleet: &InspectionSnapshot, unit: &str) -> UnitState {
 /// § 6.4: a state that wins only by preset hosts' votes is the row's
 /// state, whichever host's row the merged row is built from. A row whose
 /// unit has no file (a mask) cannot carry an enable, so the merged row
-/// comes from a row that can; with none, the fleet has no row to carry
-/// the enable on, and none carries the losing mask: the image keeps the
-/// unit's preset, which is the winning state.
+/// comes from a row that can. With none, the row keeps the winning state,
+/// its counts and its advisory on an `Unrecorded` fragment: no host
+/// recorded the file, so step 8 finds neither a carried file nor a
+/// package and excludes it with `unit_not_in_image`, no package named.
 #[test]
 fn a_preset_winner_is_never_replaced_by_a_losing_state() {
     use UnitState::{Disabled, Enabled, Masked};
@@ -3654,20 +3655,48 @@ fn a_preset_winner_is_never_replaced_by_a_losing_state() {
     let disabled = || unit_section(vec![unit_row("app.service", None, Disabled)], &[]);
 
     // One host masks the name with no unit file, two are at an enabled
-    // preset: enabled wins 2 to 1, and no row carries the mask.
+    // preset: enabled wins 2 to 1.
     for names in [["a", "b", "c"], ["c", "a", "b"]] {
         let fleet = units_fleet(&[
             (names[0], mask()),
             (names[1], at_preset()),
             (names[2], at_preset()),
         ]);
-        let rows: Vec<&UnitStateChange> = fleet
-            .units
-            .iter()
-            .flat_map(|u| &u.state_changes)
-            .filter(|c| c.unit().name().as_str() == "app.service")
-            .collect();
-        assert!(rows.is_empty(), "{names:?}: {rows:#?}");
+        let row = state_row(&fleet, "app.service");
+        assert_eq!(row.current_state(), Enabled, "{names:?}");
+        assert!(
+            matches!(
+                row.unit(),
+                CarriedUnit::Ordinary(unit) if *unit.fragment() == UnitFragment::Unrecorded
+            ),
+            "{names:?}: {row:?}"
+        );
+        assert_eq!(row.default_state, Some(PresetDefault::Enable), "{names:?}");
+        let p = row.aggregate.as_ref().unwrap();
+        assert_eq!((p.count, p.total), (3, 3), "{names:?}: {p:?}");
+        let mut winners = hosts(&names[1..]);
+        winners.sort();
+        assert_eq!(p.payload_hosts, Some(winners), "{names:?}");
+        assert_eq!(p.other_payload_counts, vec![1], "{names:?}");
+        // The mask host's untouched row includes; the preset hosts make no
+        // decision.
+        assert_eq!(tallies(p), (1, 0, 2, None, Vec::new()), "{names:?}: {p:?}");
+        assert_eq!(
+            inspectah_core::aggregate::advisories::item_advisories(
+                &fleet,
+                &unit_item("app.service")
+            ),
+            vec![CarryAdvisory::PayloadDiffers {
+                winner_hosts: 2,
+                total: 3
+            }],
+            "{names:?}"
+        );
+        assert_eq!(
+            row.disposition,
+            excluded_with(DefaultReason::UnitNotInImage { package: None }),
+            "{names:?}"
+        );
         assert_eq!(inventory_state(&fleet, "app.service"), Enabled, "{names:?}");
     }
 
@@ -3789,6 +3818,34 @@ fn step_8_reads_the_carried_unit_file() {
         decided(shadowed(), false, false),
         not_in_image(Some("rhc")),
         "shadow excluded, package out"
+    );
+    // A shadow whose vendor file has no known owner: with the shadow
+    // excluded, no carried file and no known package put the unit in the
+    // image.
+    let unowned_shadow = || UnitFragment::Shadowed {
+        file: unit_name("app.service"),
+        owning_package: None,
+    };
+    assert_eq!(
+        decided(unowned_shadow(), true, true),
+        Disposition::included(),
+        "unowned shadow carried"
+    );
+    assert_eq!(
+        decided(unowned_shadow(), false, true),
+        not_in_image(None),
+        "unowned shadow excluded"
+    );
+    // A vendor unit whose owner is unknown keeps the earlier reading: its
+    // file is taken to be the base image's.
+    let unowned_vendor = || UnitFragment::Vendor {
+        file: unit_name("app.service"),
+        owning_package: None,
+    };
+    assert_eq!(
+        decided(unowned_vendor(), false, true),
+        Disposition::included(),
+        "unowned vendor"
     );
 }
 

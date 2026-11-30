@@ -1951,6 +1951,28 @@ fn one_run_per_verb_with_units_in_kind_then_name_order() {
     );
 }
 
+/// A fleet row whose state only hosts at their preset hold, and whose
+/// file no host recorded (`Unrecorded`), is never acted on, even when the
+/// operator includes it: nothing shows the image has the unit, so its
+/// enable is declined as `UnitFileNotStaged`.
+#[test]
+fn an_unrecorded_fragment_declines_its_command() {
+    for state in [UnitState::Enabled, UnitState::Disabled] {
+        let snap = units_snapshot(
+            vec![change_with("app.service", UnitFragment::Unrecorded, state)],
+            Vec::new(),
+        );
+        let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
+        assert!(plan.planned.is_empty(), "{state:?}: {:?}", plan.planned);
+        assert_eq!(plan.declined.len(), 1, "{state:?}");
+        assert_eq!(
+            plan.declined[0].2,
+            OmissionReason::UnitFileNotStaged,
+            "{state:?}"
+        );
+    }
+}
+
 /// The administrator's unit file the conflict cases share, and a config
 /// entry that needs it as a directory.
 const WORKER_UNIT: &str = "/etc/systemd/system/worker.service";

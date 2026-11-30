@@ -1193,9 +1193,10 @@ fn vendor_file(unit: &CarriedUnit) -> Option<UnitName> {
         CarriedUnit::PackagedStorage(storage) => Some(storage.name().as_unit_name().clone()),
         CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
             UnitFragment::Vendor { file, .. } => Some(file.clone()),
-            UnitFragment::Shadowed { .. } | UnitFragment::Local { .. } | UnitFragment::Absent => {
-                None
-            }
+            UnitFragment::Shadowed { .. }
+            | UnitFragment::Local { .. }
+            | UnitFragment::Absent
+            | UnitFragment::Unrecorded => None,
         },
     }
 }
@@ -2428,6 +2429,10 @@ fn rule_5_file(
             no_file_at(etc_unit_path(file), staged)
         }
         UnitFragment::Absent => no_file_at(etc_unit_path(unit.name()), staged),
+        // No host recorded the file the row's state needs (a fleet row
+        // whose state only hosts at their preset hold), so the export
+        // cannot show the image has it.
+        UnitFragment::Unrecorded => Err(OmissionReason::UnitFileNotStaged),
     }
 }
 
@@ -2654,7 +2659,9 @@ fn trigger_file(snap: &InspectionSnapshot, trigger: &UnitName) -> UnitName {
                     UnitFragment::Local { file } | UnitFragment::Shadowed { file, .. } => {
                         file == trigger
                     }
-                    UnitFragment::Vendor { .. } | UnitFragment::Absent => false,
+                    UnitFragment::Vendor { .. }
+                    | UnitFragment::Absent
+                    | UnitFragment::Unrecorded => false,
                 },
                 CarriedUnit::PackagedStorage(_) => false,
             });
@@ -2677,9 +2684,10 @@ fn needs_its_package(unit: &CarriedUnit) -> bool {
         CarriedUnit::PackagedStorage(_) => true,
         CarriedUnit::Ordinary(ordinary) => match ordinary.fragment() {
             UnitFragment::Vendor { .. } => true,
-            UnitFragment::Shadowed { .. } | UnitFragment::Local { .. } | UnitFragment::Absent => {
-                false
-            }
+            UnitFragment::Shadowed { .. }
+            | UnitFragment::Local { .. }
+            | UnitFragment::Absent
+            | UnitFragment::Unrecorded => false,
         },
     }
 }

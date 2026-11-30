@@ -303,6 +303,12 @@ pub enum UnitFragment {
     },
     /// No unit file at all. Only a masked name can have this.
     Absent,
+    /// No host recorded the unit's file for the state the row carries.
+    /// Only the fleet merge writes it: every host holding the winning
+    /// state is at its preset, which a scan records as an inventory entry
+    /// and no row, and every row recorded is a mask on a name with no
+    /// unit file (spec § 6.4).
+    Unrecorded,
 }
 
 impl UnitFragment {
@@ -312,7 +318,7 @@ impl UnitFragment {
             Self::Vendor { file, .. } | Self::Local { file } | Self::Shadowed { file, .. } => {
                 Some(file)
             }
-            Self::Absent => None,
+            Self::Absent | Self::Unrecorded => None,
         }
     }
 }
@@ -483,6 +489,7 @@ impl UnitSubject {
                 AdminStorageFragment::Shadowed { owning_package }
             }
             UnitFragment::Absent => AdminStorageFragment::MaskOnly,
+            UnitFragment::Unrecorded => AdminStorageFragment::Unrecorded,
         };
         Classified::Advisory(AdvisoryUnit { name, fragment })
     }
@@ -526,7 +533,9 @@ impl CarriedUnit {
             Self::Ordinary(unit) => match &unit.fragment {
                 UnitFragment::Vendor { owning_package, .. }
                 | UnitFragment::Shadowed { owning_package, .. } => owning_package.as_deref(),
-                UnitFragment::Local { .. } | UnitFragment::Absent => None,
+                UnitFragment::Local { .. } | UnitFragment::Absent | UnitFragment::Unrecorded => {
+                    None
+                }
             },
             Self::PackagedStorage(unit) => Some(&unit.owning_package),
         }
@@ -680,6 +689,8 @@ pub enum AdminStorageFragment {
     UnownedVendor,
     /// A mask on a name that has no unit file anywhere.
     MaskOnly,
+    /// No host recorded the unit's file ([`UnitFragment::Unrecorded`]).
+    Unrecorded,
 }
 
 impl std::fmt::Display for AdminStorageFragment {
@@ -689,6 +700,7 @@ impl std::fmt::Display for AdminStorageFragment {
             Self::Shadowed { .. } => "shadowed fragment",
             Self::UnownedVendor => "vendor fragment with no known owning package",
             Self::MaskOnly => "absent fragment, a mask only",
+            Self::Unrecorded => "unrecorded fragment",
         };
         f.write_str(s)
     }
@@ -741,6 +753,7 @@ impl From<AdvisoryUnit> for UnitSubject {
                 owning_package: None,
             },
             AdminStorageFragment::MaskOnly => UnitFragment::Absent,
+            AdminStorageFragment::Unrecorded => UnitFragment::Unrecorded,
         };
         Self {
             name: unit.name.0,
@@ -1586,6 +1599,7 @@ mod tests {
                 } => {}
                 AdminStorageFragment::UnownedVendor => {}
                 AdminStorageFragment::MaskOnly => {}
+                AdminStorageFragment::Unrecorded => {}
             }
         }
 
@@ -1617,6 +1631,7 @@ mod tests {
                     owning_package: _, // exempt: an rpm package name
                 } => {}
                 UnitFragment::Absent => {}
+                UnitFragment::Unrecorded => {}
             }
         }
 

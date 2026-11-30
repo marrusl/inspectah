@@ -155,6 +155,9 @@ pub enum FragmentView {
     Shadowed,
     /// No unit file: a mask on a name that has none.
     Absent,
+    /// No host recorded the unit's file: a fleet row whose state only
+    /// hosts at their preset hold.
+    Unrecorded,
 }
 
 /// How the Containerfile writes a command the plan declined.

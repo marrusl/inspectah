@@ -1639,7 +1639,8 @@ use crate::types::selinux::{
 };
 use crate::types::storage::StorageSection;
 use crate::types::units::{
-    AlsoMember, DefaultTarget, MemberLinks, UnitInventoryEntry, UnitName, UnitSection, UnitState,
+    AlsoMember, CarriedUnit, DefaultTarget, MemberLinks, UnitFragment, UnitInventoryEntry,
+    UnitName, UnitSection, UnitState, UnitSubject,
 };
 use crate::types::users::{LocalUserDelivery, UserGroupSection};
 
@@ -2333,6 +2334,28 @@ pub(super) fn preset_votes(section: &UnitSection) -> impl Iterator<Item = &UnitI
     })
 }
 
+/// The merged row for a state only hosts at their preset hold, when no
+/// recorded row's unit can take it (every row is a mask on a name with no
+/// unit file): the unit on an [`UnitFragment::Unrecorded`] fragment, in
+/// the winning state, with the preset of the first such host in host
+/// order. `None` for a name that cannot carry the state (a template, or
+/// a storage unit, which is carried only with a known owner).
+fn unrecorded_row(
+    name: &UnitName,
+    winner: UnitState,
+    sections: &[Option<UnitSection>],
+) -> Option<UnitStateChange> {
+    let subject = UnitSubject::new(name.clone(), UnitFragment::Unrecorded).ok()?;
+    let unit = CarriedUnit::try_from(subject).ok()?;
+    let preset = sections
+        .iter()
+        .flatten()
+        .flat_map(preset_votes)
+        .find(|entry| entry.unit == *name && entry.state == winner)
+        .and_then(|entry| entry.preset);
+    UnitStateChange::new(unit, winner, preset).ok()
+}
+
 /// Merge the hosts' unit state rows: one row per unit, carrying the
 /// winning state (spec § 6.4).
 ///
@@ -2352,10 +2375,11 @@ pub(super) fn preset_votes(section: &UnitSection) -> impl Iterator<Item = &UnitI
 /// is the first row, in host order, whose unit can take that state
 /// ([`UnitStateChange::new`]), given that state with its decision fields
 /// fresh. When no row can (every row is a mask on a name with no unit
-/// file), the unit has no merged row: no row is evidence of the file the
-/// winning state needs, a losing state is never carried in its place, and
-/// the image keeps the unit's preset, which is the winning state. A unit
-/// no host has a row for has no merged row.
+/// file), the row is the unit on an `Unrecorded` fragment in the winning
+/// state ([`unrecorded_row`]): the preset hosts' inventory entries are the
+/// evidence for the state, and no host recorded a file. A losing state is
+/// never carried in the winner's place. A unit no host has a row for has
+/// no merged row.
 fn merge_unit_states(
     sections: &[Option<UnitSection>],
     observed: &[(usize, UnitStateChange)],
@@ -2410,6 +2434,10 @@ fn merge_unit_states(
                 rows.iter().find_map(|(_, row)| {
                     UnitStateChange::new(row.unit().clone(), winner, row.default_state).ok()
                 })
+            })
+            .or_else(|| {
+                let (_, first) = rows.first()?;
+                unrecorded_row(first.unit().name(), winner, sections)
             });
         let Some(mut row) = representative else {
             continue;

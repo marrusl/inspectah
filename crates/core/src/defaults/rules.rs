@@ -388,6 +388,10 @@ pub enum UnitFileSource<'a> {
     /// A package's file only (a vendor unit or a package-owned storage
     /// unit).
     Package(PackageFile<'a>),
+    /// No host recorded the file the row's state needs
+    /// ([`UnitFragment::Unrecorded`](crate::types::units::UnitFragment::Unrecorded)):
+    /// neither a carried file nor a known package puts it in the image.
+    Unrecorded,
 }
 
 /// A unit file a package provides, and whether the image will have it.
@@ -413,7 +417,7 @@ pub fn unit_not_in_image(source: UnitFileSource<'_>) -> Option<Candidate> {
             ..
         }
         | UnitFileSource::Package(PackageFile::InImage) => return None,
-        UnitFileSource::Own { package: None, .. } => None,
+        UnitFileSource::Own { package: None, .. } | UnitFileSource::Unrecorded => None,
         UnitFileSource::Own {
             package: Some(PackageFile::Missing(name)),
             ..
@@ -1051,6 +1055,7 @@ mod tests {
                 missing(Some("rhc")),
             ),
             (UnitFileSource::Package(InImage), Disposition::included()),
+            (UnitFileSource::Unrecorded, missing(None)),
             (
                 UnitFileSource::Package(Missing("rhc")),
                 missing(Some("rhc")),

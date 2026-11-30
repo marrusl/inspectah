@@ -1642,6 +1642,7 @@ fn a_merged_vendor_row_beside_a_local_or_shadowed_row_in_both_orders() {
                 UnitFragment::Local { .. } => "local",
                 UnitFragment::Shadowed { .. } => "shadowed",
                 UnitFragment::Absent => "absent",
+                UnitFragment::Unrecorded => "unrecorded",
             };
             let expected_row = match (vendor_first, other) {
                 (true, _) => "vendor",
@@ -11700,7 +11701,7 @@ fn fragment_of_entry<'a>(
         UnitFragment::Vendor { file, .. }
         | UnitFragment::Local { file }
         | UnitFragment::Shadowed { file, .. } => file.as_str(),
-        UnitFragment::Absent => panic!("{unit} has no file"),
+        UnitFragment::Absent | UnitFragment::Unrecorded => panic!("{unit} has no file"),
     })
 }
 
