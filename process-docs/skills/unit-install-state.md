@@ -539,7 +539,9 @@ Since the state comes from the links, a test host that lists a unit
 - A unit's state is a payload with a winner (spec § 6.4):
   `merge_unit_states` gives one row per unit. A host with a state row
   votes with its state; a host with no row votes from its inventory entry
-  only when that entry `matches_preset()`. A host whose unit is an
+  only when that entry `matches_preset()` (`preset_votes`, which the
+  contribution recorder also reads, so each such host counts as no
+  decision in the § 4.4 tallies). A host whose unit is an
   administrator's storage unit records a mount finding and an inventory
   entry with no matching preset, so it does not vote. The most prevalent
   state wins; a tie goes enabled, then disabled, then masked
@@ -547,8 +549,15 @@ Since the state comes from the links, a test host that lists a unit
   counts every voting host, so a unit enabled on most hosts and at a
   disabled preset on the rest is on every host, with `payload_differs`.
 - When the winning state comes only from preset hosts, the row is the
-  first host's row given that state through `UnitStateChange::new`, with
-  fresh decision fields; `union_lists` then fills the lists.
+  first row, in host order, whose unit can take that state through
+  `UnitStateChange::new`, with fresh decision fields; `union_lists` then
+  fills the lists. A mask on a name with no unit file (`Absent`) cannot
+  take an enable or a disable, so it is passed over. When every row is
+  such a mask, the unit has no merged row: the image keeps the unit's
+  preset, which is the winning state. Never fall back to a losing state.
+- The merged inventory (`merge_unit_inventory`, read by the README's
+  service counts and refine's reference view) breaks a tie by the same
+  `unit_state_tie_rank`, so it agrees with a tied state row.
 - `merge_service_sections` unions a state change's `also`,
   `install_drop_ins`, `vendor_drop_ins`, `required_config` and
   `data_paths` after the representative is picked (`union_lists`), so the
@@ -568,11 +577,17 @@ Since the state comes from the links, a test host that lists a unit
 - **Step 8 of the fleet pass** (`unit_state_rows` in
   `pipeline/src/defaults/fleet.rs`) includes a state row no host edited
   when its unit will exist in the image, and otherwise excludes it with
-  `unit_not_in_image { package }`. Only a `Vendor` or package-owned
-  storage unit depends on its package (`unit_plan::needs_its_package`);
-  the package is out when the fleet added it and no row of it is in
-  `export_installs(..).possible`. An owner no host added is the base
-  image's, so its unit is in the image.
+  `unit_not_in_image`. Pipeline computes where the unit's file would come
+  from (`UnitFileSource`) and core's `decide_fleet_unit_state` decides. A
+  `Local` or `Shadowed` unit is in the image when the export stages its
+  `/etc` file (`is_staged` on `staged_writes`; a shadow is a drop-in
+  row). Otherwise a `Shadowed` unit, like a `Vendor` or package-owned
+  storage unit, needs its package: it is out when the fleet added it and
+  no row of it is in `export_installs(..).possible`, and the reason names
+  it. A `Local` unit has no package, so the reason omits `package`, and
+  the catalog's `without.package` sentence says so. An owner no host
+  added, or an unknown one, is taken to be the base image's. An `Absent`
+  mask needs no file.
 - Refine does not rerun step 8: including the owner package in refine
   leaves the state row excluded. A refine test on an aggregate whose
   hosts have no baseline or leaf data (their packages excluded) must

@@ -134,6 +134,15 @@ changed by a later one. What it reads, and what is easy to get wrong:
 - **A one-payload kind keeps every payload's count**
   (`AggregatePrevalence::other_payload_counts`), so `tied_winner` works
   for cron jobs and the other § 6.8 kinds as for variants.
+- **A unit's state row follows § 6.4, not host agreement.** The merge
+  votes every host that has the unit, a host at its preset from its
+  inventory (`preset_votes`), and that host contributes no decision, so
+  a preset host never vetoes. An untouched state row skips step 6 and is
+  decided in step 8 by whether the unit will exist in the image: its
+  package (`export_installs(..).possible`) or its own `/etc` file, as
+  staged. The pure rule is `core::defaults::rules::decide_fleet_unit_state`;
+  `fleet.rs` only computes the `UnitFileSource`. Details:
+  `unit-install-state.md` § Fleet merge.
 - **Carry advisories are computed, never stored**: `item_advisories` reads
   them from the merged rows (§ 3.4 rule 2).
 - **Refine still re-decides a fleet on load** through its fleet
