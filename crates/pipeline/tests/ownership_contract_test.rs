@@ -1915,3 +1915,146 @@ fn directory_account_never_created() {
         }
     }
 }
+
+/// Convergence spec § 6.12: only a name that is itself a directory
+/// account leaves the users list. A local user whose supplementary
+/// group, or whose primary group, is a directory account is still
+/// created, under either `local_user_delivery`; the directory group is
+/// left off its lines, and nothing creates it. A primary group that is a
+/// directory account is replaced by the base's `users` group (gid 100).
+#[test]
+fn local_user_in_directory_group_is_kept() {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::users::LocalUserDelivery;
+    use inspectah_pipeline::render::ownership::Namespace;
+
+    const ALICE_FILE: &str = "/opt/shared/alice.dat";
+    const BOB_FILE: &str = "/opt/shared/bob.dat";
+    let local = Host::new("grp-local")
+        .file(
+            "/etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\n\
+             alice:x:1001:1001::/home/alice:/bin/bash\n\
+             bob:x:1002:7000::/home/bob:/bin/bash\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .file(
+            "/etc/group",
+            "root:x:0:\nalice:x:1001:\nprojects:x:6000:alice\nstaff:x:7000:\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .package("setup-2.13.7-10.el9.noarch", &["/etc/passwd", "/etc/group"])
+        .unmanaged(ALICE_FILE, 0o640, 1001, 6000)
+        .unmanaged(BOB_FILE, 0o640, 1002, 7000);
+    let joined = Host::new("grp-joined")
+        .file(
+            "/etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .file("/etc/group", "root:x:0:\n", 0o644, ROOT, ROOT)
+        .package("setup-2.13.7-10.el9.noarch", &["/etc/passwd", "/etc/group"])
+        .directory_group("projects:*:6000:")
+        .directory_group("staff:*:7000:")
+        .unmanaged(ALICE_FILE, 0o640, ROOT, 6000)
+        .unmanaged(BOB_FILE, 0o640, ROOT, 7000);
+    let (merged, _) = merge_snapshots(vec![scan(&local), scan(&joined)], None, None)
+        .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    for item in &mut fleet
+        .unmanaged_files
+        .as_mut()
+        .expect("an unmanaged section")
+        .items
+    {
+        item.disposition = Disposition::included();
+    }
+
+    let names = |line: &str| {
+        line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .any(|w| w == "projects" || w == "staff")
+    };
+    for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+        let mut snap = fleet.clone();
+        set_delivery(&mut snap, delivery);
+        let e = export(&Built {
+            name: "directory-group",
+            snapshot: snap,
+            host: None,
+        });
+        let case = format!("{delivery:?}");
+        for (what, text) in [("kickstart", &e.kickstart), ("blueprint", &e.blueprint)] {
+            assert!(
+                !text.lines().any(names),
+                "{case}: the {what} names a directory group:\n{text}"
+            );
+        }
+        assert!(
+            e.kickstart
+                .lines()
+                .any(|l| l == "user --name=alice --uid=1001 --gid=1001 --shell=/bin/bash --homedir=/home/alice"),
+            "{case}: alice is not created:\n{}",
+            e.kickstart
+        );
+        assert!(
+            e.kickstart.lines().any(|l| l
+                == "user --name=bob --uid=1002 --gid=100 --shell=/bin/bash --homedir=/home/bob"),
+            "{case}: bob is not created in group users:\n{}",
+            e.kickstart
+        );
+        assert!(
+            e.blueprint
+                .contains("[[customizations.user]]\nname = \"alice\""),
+            "{case}: {}",
+            e.blueprint
+        );
+        assert!(
+            e.blueprint
+                .contains("[[customizations.user]]\nname = \"bob\""),
+            "{case}: {}",
+            e.blueprint
+        );
+        // The numeric guards name a directory group, as for any file
+        // it owns; no line creates one.
+        assert!(
+            !e.containerfile
+                .lines()
+                .any(|l| (l.contains("useradd") || l.contains("groupadd")) && names(l)),
+            "{case}: the Containerfile creates a directory group:\n{}",
+            e.containerfile
+        );
+        if delivery == LocalUserDelivery::Image {
+            assert!(
+                e.containerfile
+                    .lines()
+                    .any(|l| l.starts_with("RUN useradd -M -u 1001 -g alice -s")),
+                "{case}: alice is not created:\n{}",
+                e.containerfile
+            );
+            assert!(
+                e.containerfile
+                    .lines()
+                    .any(|l| l.starts_with("RUN useradd -M -u 1002 -g users -s")),
+                "{case}: bob is not created in group users:\n{}",
+                e.containerfile
+            );
+        }
+        for who in ["projects", "staff"] {
+            assert!(
+                e.plan.rows.contains(&NoticeRow::DirectoryNotCreated {
+                    namespace: Namespace::Group,
+                    name: name(who),
+                }),
+                "{case}: no notice row for {who}: {:?}",
+                e.plan.rows
+            );
+        }
+    }
+}

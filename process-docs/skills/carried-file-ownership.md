@@ -83,8 +83,11 @@ Owner (user namespace) and group (group namespace) resolve independently:
 decision 16). An account that is local on one host and from a directory
 on another merges as `Directory`. The fleet merge leaves such names out
 of the users list, and `ProvisioningDelivery` and the users block skip
-any the list still names (`DirectoryNames`), refusing a user whose
-primary or supplementary group is one. The plan reports each with
+any the list still names (`DirectoryNames`). A local user in a
+directory group is still delivered (§ 6.12), with the group left off its
+lines (`DirectoryNames::deliverable`): a supplementary one is dropped,
+and a primary one becomes `users` (gid 100, shipped by `setup`), since
+any line naming the group would create it. The plan reports each with
 `NoticeRow::DirectoryNotCreated`: every directory account a fleet host
 had locally, and every one the users section lists.
 

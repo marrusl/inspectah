@@ -4,6 +4,7 @@
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::comment::LINE_TERMINATORS;
@@ -51,8 +52,9 @@ fn ssh_keys(v: &serde_json::Value) -> Vec<String> {
 
 /// The names the snapshot's ownership resolves as directory accounts
 /// (convergence spec § 6.10, decision 16). Neither provisioning nor the
-/// users block creates one, whatever the users section lists, and a
-/// user that names a directory group is refused.
+/// users block creates one, whatever the users section lists. A local
+/// user that names a directory group is still delivered, without it
+/// ([`DirectoryNames::deliverable`]).
 #[derive(Default)]
 pub(crate) struct DirectoryNames<'a> {
     pub(crate) users: BTreeSet<&'a str>,
@@ -81,19 +83,51 @@ impl<'a> DirectoryNames<'a> {
         self.groups.contains(str_field(g, "name"))
     }
 
-    /// Whether `u`'s primary group or a supplementary group is a
-    /// directory group, which its `useradd`, kickstart or blueprint line
-    /// would create.
-    fn names_group(&self, u: &serde_json::Value) -> bool {
-        self.groups.contains(str_field(u, "primary_group"))
-            || supp_groups(u)
-                .iter()
-                .any(|g| self.groups.contains(g.as_str()))
+    /// `u` as the kickstart, blueprint and users block deliver it, with
+    /// no directory group on its lines, since each line would create the
+    /// group (§ 6.12 keeps the user; only the group's name is a
+    /// directory account). A supplementary directory group is dropped. A
+    /// primary one is replaced by [`FALLBACK_PRIMARY_GROUP`]. The plan's
+    /// notice row names each dropped group.
+    fn deliverable<'v>(&self, u: &'v serde_json::Value) -> Cow<'v, serde_json::Value> {
+        let primary = self.groups.contains(str_field(u, "primary_group"));
+        let supplementary = supp_groups(u)
+            .iter()
+            .any(|g| self.groups.contains(g.as_str()));
+        if !primary && !supplementary {
+            return Cow::Borrowed(u);
+        }
+        let mut u = u.clone();
+        if let Some(groups) = u
+            .get_mut("supplementary_groups")
+            .and_then(|v| v.as_array_mut())
+        {
+            groups.retain(|g| !g.as_str().is_some_and(|g| self.groups.contains(g)));
+        }
+        if let Some(gids) = u.get_mut("group_gids").and_then(|v| v.as_object_mut()) {
+            gids.retain(|g, _| !self.groups.contains(g.as_str()));
+            if primary {
+                gids.insert(
+                    FALLBACK_PRIMARY_GROUP.into(),
+                    serde_json::json!(FALLBACK_PRIMARY_GID),
+                );
+            }
+        }
+        if primary {
+            u["primary_group"] = serde_json::json!(FALLBACK_PRIMARY_GROUP);
+            u["gid"] = serde_json::json!(FALLBACK_PRIMARY_GID);
+        }
+        Cow::Owned(u)
     }
 }
 
-/// The refusal for a user whose line names a directory group.
-const DIRECTORY_GROUP: &str = "a group it names is a directory account";
+/// The primary group a local user gets in place of a directory group:
+/// `users`, which the `setup` package ships at gid 100 on RHEL, CentOS
+/// and Fedora, so naming it creates no group. Neither the user's own
+/// name (which could itself be the directory group's) nor no group at
+/// all (provisioning then makes a group named after the user) is safe.
+const FALLBACK_PRIMARY_GROUP: &str = "users";
+const FALLBACK_PRIMARY_GID: u32 = 100;
 
 /// Return only custom groups (source == "custom") that have `include`
 /// true, leaving out directory accounts.
@@ -118,7 +152,8 @@ fn custom_groups<'a>(
 /// The users the export delivers. On a single host that is every local
 /// user: the per-user `include` is read only in a fleet aggregate, which
 /// keeps it until the fleet users model is decided. A directory account
-/// is never delivered.
+/// is never delivered; each caller leaves directory groups off a user
+/// with [`DirectoryNames::deliverable`].
 fn included_users<'a>(
     snap: &'a InspectionSnapshot,
     directory: &DirectoryNames<'_>,
@@ -147,12 +182,9 @@ fn local_user_delivery(snap: &InspectionSnapshot) -> LocalUserDelivery {
 /// [`AccountName`]s, and a home or shell, when present, is an
 /// [`ExportPath`]. Dropping one field instead would create a user unlike
 /// the host's, so a refusal costs the whole user.
-fn useradd_refusal(u: &serde_json::Value, directory: &DirectoryNames<'_>) -> Option<&'static str> {
+fn useradd_refusal(u: &serde_json::Value) -> Option<&'static str> {
     if AccountName::parse(str_field(u, "name")).is_err() {
         return Some("the name is not a valid account name");
-    }
-    if directory.names_group(u) {
-        return Some(DIRECTORY_GROUP);
     }
     if supp_groups(u)
         .iter()
@@ -236,7 +268,9 @@ pub(crate) enum Provisioned<'a> {
     /// A custom group whose name is not a valid group name.
     RefusedGroup { name: &'a str },
     /// A user `useradd_refusal` passes.
-    User(&'a serde_json::Value),
+    /// A user `useradd_refusal` passes, as [`DirectoryNames::deliverable`]
+    /// gives it.
+    User(Cow<'a, serde_json::Value>),
     /// A user `useradd_refusal` refuses.
     RefusedUser { name: &'a str, reason: &'static str },
 }
@@ -278,17 +312,18 @@ impl<'a> ProvisioningDelivery<'a> {
                 Err(_) => Provisioned::RefusedGroup { name },
             });
         }
-        for u in &users_listed {
+        let listed = !groups_listed.is_empty() || !users_listed.is_empty();
+        for u in users_listed {
             let name = str_field(u, "name");
             if name.is_empty() {
                 continue;
             }
-            walk.push(match useradd_refusal(u, &directory) {
+            let u = directory.deliverable(u);
+            walk.push(match useradd_refusal(&u) {
                 Some(reason) => Provisioned::RefusedUser { name, reason },
                 None => Provisioned::User(u),
             });
         }
-        let listed = !groups_listed.is_empty() || !users_listed.is_empty();
 
         let mut users = BTreeMap::new();
         let mut groups = BTreeMap::new();
@@ -318,13 +353,15 @@ impl<'a> ProvisioningDelivery<'a> {
             let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
             let fleet = snap.aggregate_meta.is_some();
             for u in ug.users.iter().filter(|u| !directory.user(u)) {
+                let u = directory.deliverable(u);
+                let u = u.as_ref();
                 let Ok(name) = AccountName::parse(str_field(u, "name")) else {
                     continue;
                 };
                 let include = u.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
                 let delivery = if fleet && !include {
                     Delivery::NotDelivered(DeliveryGap::Excluded)
-                } else if let Some(reason) = useradd_refusal(u, &directory) {
+                } else if let Some(reason) = useradd_refusal(u) {
                     Delivery::NotDelivered(DeliveryGap::Refused(reason))
                 } else {
                     match uid_field(u, "uid") {
@@ -446,7 +483,7 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
                 ));
                 continue;
             }
-            Provisioned::User(u) => *u,
+            Provisioned::User(u) => u.as_ref(),
         };
         let name = str_field(u, "name");
         let uid = uid_field(u, "uid");
@@ -569,7 +606,7 @@ pub fn render_blueprint_toml(snap: &InspectionSnapshot) -> String {
                 ));
                 continue;
             }
-            Provisioned::User(u) => *u,
+            Provisioned::User(u) => u.as_ref(),
         };
         let name = str_field(u, "name");
         let uid = uid_field(u, "uid");
@@ -802,11 +839,13 @@ impl ContainerfileUserPlan {
             LocalUserDelivery::Provisioning => Vec::new(),
         };
         for u in users {
+            let u = directory.deliverable(u);
+            let u = u.as_ref();
             let name = str_field(u, "name");
             if name.is_empty() {
                 continue;
             }
-            match plan_user(u, &accepted_gids, &directory) {
+            match plan_user(u, &accepted_gids) {
                 Ok(mut user) => {
                     user.home_rule = home_rule(user.home.as_ref(), |path| {
                         var_rules
@@ -1053,9 +1092,8 @@ impl ContainerfileUserPlan {
 fn plan_user(
     u: &serde_json::Value,
     accepted_gids: &HashMap<String, u32>,
-    directory: &DirectoryNames<'_>,
 ) -> Result<PlannedUser, String> {
-    if let Some(reason) = useradd_refusal(u, directory) {
+    if let Some(reason) = useradd_refusal(u) {
         return Err(reason.to_string());
     }
     // `useradd_refusal` proved the name and every supplementary group.
