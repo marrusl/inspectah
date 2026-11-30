@@ -883,17 +883,28 @@ fn materialize_language_env_variants(
             .map(|(_, item)| &mut item.disposition)
             .collect();
         let carrier = carrier.and_then(|c| variants.iter().position(|&idx| idx == c));
-        move_path_disposition(&mut dispositions, *include, carrier);
+        // The include here is always an operator's (a `SetInclude` or a
+        // `SelectVariant`), so when it changes the path's include it is
+        // an edit, even when no row was edited before.
+        let path_included = dispositions.iter().any(|d| d.is_included());
+        let edit = path_included != *include;
+        move_path_disposition(&mut dispositions, *include, carrier, edit);
     }
 }
 
 /// Moves one path's disposition onto its carrier: the carrier takes
 /// `include`, every other decided entry at the path is excluded, and each
 /// keeps the path's reason and `edited` (set when an operator op set any
-/// entry there). The path's reason is the included entry's, or the first
-/// decided entry's when none is. A locked or informational entry offers no
-/// decision and is left as it is.
-fn move_path_disposition(entries: &mut [&mut Disposition], include: bool, carrier: Option<usize>) {
+/// entry there, or when `edit` says this move is itself an operator's
+/// change of the path's include). The path's reason is the included
+/// entry's, or the first decided entry's when none is. A locked or
+/// informational entry offers no decision and is left as it is.
+fn move_path_disposition(
+    entries: &mut [&mut Disposition],
+    include: bool,
+    carrier: Option<usize>,
+    edit: bool,
+) {
     let decided = || {
         entries.iter().filter_map(|d| match &**d {
             Disposition::Decided {
@@ -911,7 +922,7 @@ fn move_path_disposition(entries: &mut [&mut Disposition], include: bool, carrie
     else {
         return;
     };
-    let edited = decided().any(|(_, _, edited)| edited);
+    let edited = edit || decided().any(|(_, _, edited)| edited);
     for (i, d) in entries.iter_mut().enumerate() {
         if d.is_decided() {
             **d = Disposition::Decided {
@@ -1060,7 +1071,9 @@ fn carry_include<T>(
             .filter(|(i, _)| idxs.contains(i))
             .map(|(_, row)| disposition(row))
             .collect();
-        move_path_disposition(&mut entries, path_included, carrier);
+        // Moving the include to the selected entry changes no path's
+        // include, so it records no edit of its own.
+        move_path_disposition(&mut entries, path_included, carrier, false);
     }
 }
 

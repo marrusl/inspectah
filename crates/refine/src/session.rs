@@ -2646,6 +2646,23 @@ impl RefineSession {
                 // `excluded_sections_at` lookup) cannot tell whether an op
                 // changes a repo's members, which is exactly position 29's
                 // bug (include-all-on-partial reads as already satisfied).
+                //
+                // Every other kind an op writes, with its cascade (a unit's
+                // drop-ins, a cron job's generated units, a language
+                // environment's variants): the op is replayed, as
+                // `check_repo_noop` replays a repo op, and is a no-op when
+                // the projection it leaves equals the current one. So an
+                // op that changes no row, a cascaded child included,
+                // records no timeline entry.
+                ItemId::Unit { .. }
+                | ItemId::DropIn { .. }
+                | ItemId::DefaultTarget
+                | ItemId::Quadlet { .. }
+                | ItemId::Flatpak { .. }
+                | ItemId::TunedSelection { .. }
+                | ItemId::CronJob { .. }
+                | ItemId::GeneratedTimer { .. }
+                | ItemId::LanguageEnv { .. } => projected == self.project_ops(Some(op)),
                 // Other item kinds: never noop for now
                 _ => false,
             },
@@ -9971,5 +9988,139 @@ mod tests {
                 assert!(result.is_err(), "{path}: aggregate variant write succeeded");
             }
         }
+    }
+}
+
+/// The package, group, repo and repo-key write sites on rows that hold a
+/// reason. Single-host normalization still rewrites every decided package
+/// at session load, so these set the reason on the opened snapshot after
+/// the session is built, and the op's own write is what is tested.
+#[cfg(test)]
+mod operator_writes_with_reasons {
+    use super::*;
+    use inspectah_core::defaults::reasons::{DefaultReason, RepoOwnershipCause};
+    use inspectah_core::types::rpm::{InstalledGroup, PackageState};
+
+    const KEY: &str = "/etc/pki/rpm-gpg/RPM-GPG-KEY-vendor";
+
+    fn reason() -> Option<DefaultReason> {
+        Some(DefaultReason::InstalledWith {
+            parents: vec!["vendor-app.x86_64".into()],
+        })
+    }
+
+    fn file_reason() -> Option<DefaultReason> {
+        Some(DefaultReason::RepoOwnership {
+            cause: RepoOwnershipCause::Unnamed,
+        })
+    }
+
+    /// A vendor repo with one package, its `.repo` file and its key, the
+    /// package in a group, each included with a reason on the opened
+    /// snapshot.
+    fn session() -> RefineSession {
+        let mut snap = InspectionSnapshot::new();
+        snap.baseline = Some(inspectah_core::baseline::BaselineData {
+            image_digest: "sha256:test".into(),
+            packages: std::collections::HashMap::new(),
+            extracted_at: "2026-11-30T00:00:00Z".into(),
+        });
+        snap.rpm = Some(RpmSection {
+            packages_added: vec![PackageEntry {
+                name: "vendor-lib".into(),
+                arch: "x86_64".into(),
+                state: PackageState::Added,
+                source_repo: "vendor".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            repo_files: vec![inspectah_core::types::rpm::RepoFile {
+                path: "/etc/yum.repos.d/vendor.repo".into(),
+                content: format!(
+                    "[vendor]\nname=Vendor\nbaseurl=http://example.invalid/vendor\n\
+                     gpgkey=file://{KEY}\n"
+                ),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            gpg_keys: vec![inspectah_core::types::rpm::RepoFile {
+                path: KEY.into(),
+                content: "key-data".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            }],
+            installed_groups: Some(vec![InstalledGroup {
+                name: "Vendor".into(),
+                members: vec!["vendor-lib".into()],
+                ..Default::default()
+            }]),
+            ..Default::default()
+        });
+        let mut session = RefineSession::new(snap);
+        let rpm = session.original.rpm.as_mut().unwrap();
+        rpm.packages_added[0].disposition = Disposition::decided(true, reason());
+        rpm.repo_files[0].disposition = Disposition::decided(true, file_reason());
+        rpm.gpg_keys[0].disposition = Disposition::decided(true, file_reason());
+        session.cached_view = None;
+        session.cached_render_context = None;
+        session.cached_decisions = None;
+        session.recompute_view();
+        session
+    }
+
+    fn rpm(session: &RefineSession) -> RpmSection {
+        session.snapshot_projected().rpm.unwrap()
+    }
+
+    fn excluded_and_edited(reason: Option<DefaultReason>) -> Disposition {
+        Disposition::decided(true, reason).with_edit(false)
+    }
+
+    #[test]
+    fn package_group_repo_and_key_writes_keep_a_populated_reason() {
+        let package = ItemId::Package {
+            name: "vendor-lib".into(),
+            arch: "x86_64".into(),
+        };
+        let group = ItemId::Group {
+            name: "Vendor".into(),
+        };
+        for item_id in [package, group] {
+            let mut session = session();
+            session
+                .apply(RefinementOp::SetInclude {
+                    item_id: item_id.clone(),
+                    include: false,
+                })
+                .unwrap_or_else(|e| panic!("{item_id:?}: {e:?}"));
+            assert_eq!(
+                rpm(&session).packages_added[0].disposition,
+                excluded_and_edited(reason()),
+                "{item_id:?}"
+            );
+        }
+
+        let mut session = session();
+        session
+            .apply(RefinementOp::SetInclude {
+                item_id: ItemId::Repo {
+                    path: "vendor".into(),
+                },
+                include: false,
+            })
+            .unwrap();
+        let rpm = rpm(&session);
+        assert_eq!(
+            rpm.packages_added[0].disposition,
+            excluded_and_edited(reason())
+        );
+        assert_eq!(
+            rpm.repo_files[0].disposition,
+            excluded_and_edited(file_reason())
+        );
+        assert_eq!(
+            rpm.gpg_keys[0].disposition,
+            excluded_and_edited(file_reason())
+        );
     }
 }

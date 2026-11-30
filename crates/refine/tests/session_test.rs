@@ -3462,6 +3462,15 @@ mod operator_writes {
         snap
     }
 
+    /// `snapshot()` with the unit state row included, so its drop-in can
+    /// be included on its own.
+    fn unit_included() -> InspectionSnapshot {
+        let mut snap = snapshot();
+        snap.units.as_mut().unwrap().state_changes[0].disposition =
+            Disposition::decided(true, reason());
+        snap
+    }
+
     fn set(item_id: ItemId, include: bool) -> RefinementOp {
         RefinementOp::SetInclude { item_id, include }
     }
@@ -3529,6 +3538,11 @@ mod operator_writes {
             .find(|f| f.path.ends_with("epel.repo"));
         file.unwrap().disposition.clone()
     }
+    fn repo_key(s: &InspectionSnapshot) -> Disposition {
+        let rpm = s.rpm.as_ref().unwrap();
+        let key = rpm.gpg_keys.iter().find(|k| k.path.ends_with("EPEL-9"));
+        key.unwrap().disposition.clone()
+    }
 
     /// Every write site, with the op and every row it reaches.
     fn cases() -> Vec<(&'static str, InspectionSnapshot, RefinementOp, Vec<Row>)> {
@@ -3566,6 +3580,17 @@ mod operator_writes {
                 snapshot(),
                 set(ItemId::Unit { unit: name(UNIT) }, true),
                 vec![unit, drop_in],
+            ),
+            (
+                "drop-in",
+                unit_included(),
+                set(
+                    ItemId::DropIn {
+                        path: DROP_IN.into(),
+                    },
+                    true,
+                ),
+                vec![drop_in],
             ),
             (
                 "default target",
@@ -3640,7 +3665,7 @@ mod operator_writes {
                     },
                     false,
                 ),
-                vec![repo_package, repo_file],
+                vec![repo_package, repo_file, repo_key],
             ),
         ]
     }
@@ -3750,6 +3775,152 @@ mod operator_writes {
         );
     }
 
+    /// A fleet path with two drop-in variants, both included and unedited
+    /// with a reason, as the merge leaves them, the first selected.
+    fn drop_in_variant_snapshot() -> InspectionSnapshot {
+        let entry = |content: &str, selection| SystemdDropIn {
+            unit: UNIT.into(),
+            path: DROP_IN.into(),
+            content: content.into(),
+            variant_selection: selection,
+            disposition: Disposition::decided(true, reason()),
+            ..Default::default()
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.aggregate_meta = Some(fleet_meta());
+        snap.units = Some(UnitSection {
+            drop_ins: vec![
+                entry("[Service]\nA=1\n", VariantSelection::Selected),
+                entry("[Service]\nB=1\n", VariantSelection::Alternative),
+            ],
+            ..Default::default()
+        });
+        snap
+    }
+
+    fn fleet_meta() -> inspectah_core::types::aggregate::AggregateSnapshotMeta {
+        inspectah_core::types::aggregate::AggregateSnapshotMeta {
+            label: "fleet".into(),
+            host_count: 2,
+            hostnames: vec!["web-01".into(), "web-02".into()],
+            merged_at: "2026-11-30T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+        }
+    }
+
+    fn by_content(s: &InspectionSnapshot, content: &str) -> Disposition {
+        let drop_ins = &s.units.as_ref().unwrap().drop_ins;
+        let row = drop_ins.iter().find(|d| d.content == content);
+        row.unwrap().disposition.clone()
+    }
+
+    /// Through the ops: an edit of the path, then a `SelectVariant`, moves
+    /// the include and `edited` to the selected entry and excludes the
+    /// other with the same reason and `edited`.
+    #[test]
+    fn select_variant_op_moves_the_paths_edit_to_the_selected_entry() {
+        use inspectah_refine::types::ContentHash;
+        let mut session = RefineSession::new(drop_in_variant_snapshot());
+        let path = ItemId::DropIn {
+            path: DROP_IN.into(),
+        };
+        session.apply(set(path.clone(), false)).unwrap();
+        session.apply(set(path.clone(), true)).unwrap();
+        session
+            .apply(RefinementOp::SelectVariant {
+                item_id: path,
+                target: ContentHash::from_content(b"[Service]\nB=1\n"),
+            })
+            .unwrap();
+        let projected = session.snapshot_projected();
+        assert_eq!(
+            by_content(&projected, "[Service]\nB=1\n"),
+            Disposition::decided(false, reason()).with_edit(true)
+        );
+        assert_eq!(
+            by_content(&projected, "[Service]\nA=1\n"),
+            Disposition::decided(true, reason()).with_edit(false)
+        );
+    }
+
+    /// Selecting a language environment variant includes it. From two
+    /// excluded, unedited variants, that is an operator's change of the
+    /// path's include: the selected variant is included with its reason
+    /// and `edited` set, the other excluded with both.
+    #[test]
+    fn selecting_a_language_variant_records_the_edit() {
+        use inspectah_core::aggregate::merge::AggregateMergeable;
+        use inspectah_core::types::aggregate::AggregatePrevalence;
+        use inspectah_refine::types::ContentHash;
+        let variant = |express: &str, lock: &str, host: &str| NonRpmItem {
+            path: "opt/webapp".into(),
+            packages: vec![inspectah_core::types::nonrpm::LanguagePackage {
+                name: "express".into(),
+                version: express.into(),
+                pinned: true,
+            }],
+            name: "webapp".into(),
+            method: inspectah_core::util::METHOD_NPM_LOCKFILE.into(),
+            confidence: "high".into(),
+            manifest_files: [
+                ("package.json".to_string(), "{}".to_string()),
+                ("package-lock.json".to_string(), lock.to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            disposition: excluded_with_reason(),
+            aggregate: Some(AggregatePrevalence {
+                count: 1,
+                total: 2,
+                hosts: vec![host.into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut snap = InspectionSnapshot::new();
+        snap.aggregate_meta = Some(fleet_meta());
+        snap.non_rpm_software = Some(NonRpmSoftwareSection {
+            items: vec![
+                variant("4.18.2", r#"{"name":"webapp-a"}"#, "web-01"),
+                variant("4.19.0", r#"{"name":"webapp-b"}"#, "web-02"),
+            ],
+            ..Default::default()
+        });
+        let items = |s: &InspectionSnapshot| -> Vec<NonRpmItem> {
+            s.non_rpm_software.as_ref().unwrap().items.clone()
+        };
+        let mut session = RefineSession::new(snap);
+        let opened = items(session.snapshot());
+        assert_ne!(
+            opened[0].content_variant_key(),
+            opened[1].content_variant_key(),
+            "two variants"
+        );
+        let target = ContentHash::new(opened[1].content_variant_key().unwrap().into_owned())
+            .expect("a variant hash");
+        session
+            .apply(RefinementOp::SelectVariant {
+                item_id: ItemId::LanguageEnv {
+                    ecosystem: "npm".into(),
+                    path: "opt/webapp".into(),
+                },
+                target,
+            })
+            .unwrap();
+        let projected = items(&session.snapshot_projected());
+        assert_eq!(
+            projected[1].disposition,
+            Disposition::decided(false, reason()).with_edit(true),
+            "the selected variant"
+        );
+        assert_eq!(
+            projected[0].disposition,
+            Disposition::decided(false, reason()).with_edit(false),
+            "the other variant"
+        );
+    }
+
     /// The issue the repo cascade used to have: an informational package
     /// attributed to the repo is left as it is, its advisory with it.
     #[test]
@@ -3792,6 +3963,76 @@ mod operator_writes {
                 "the decided member moves"
             );
         }
+    }
+
+    /// Every write site's no-op: an op that would leave every row it
+    /// reaches as it is, a cascaded child included, records no timeline
+    /// entry. A unit op whose state row already matches but whose drop-in
+    /// would change is recorded.
+    #[test]
+    fn no_op_write_records_nothing_for_every_kind() {
+        let flatpak_id = ItemId::Flatpak {
+            app_id: "org.example.App".into(),
+            remote: "flathub".into(),
+            branch: "stable".into(),
+        };
+        // Each row in `snapshot()` is already at this include.
+        let held = [
+            set(ItemId::Unit { unit: name(UNIT) }, false),
+            set(
+                ItemId::DropIn {
+                    path: DROP_IN.into(),
+                },
+                false,
+            ),
+            set(ItemId::DefaultTarget, false),
+            set(
+                ItemId::Quadlet {
+                    path: QUADLET.into(),
+                },
+                false,
+            ),
+            set(flatpak_id, false),
+            set(
+                ItemId::TunedSelection {
+                    profile: TUNED.into(),
+                },
+                false,
+            ),
+            set(ItemId::CronJob { path: CRON.into() }, true),
+            set(ItemId::GeneratedTimer { name: TIMER.into() }, true),
+            set(
+                ItemId::LanguageEnv {
+                    ecosystem: "pip".into(),
+                    path: VENV.into(),
+                },
+                false,
+            ),
+        ];
+        for op in held {
+            let mut session = RefineSession::new(snapshot());
+            let before = session.snapshot_projected();
+            session
+                .apply(op.clone())
+                .unwrap_or_else(|e| panic!("{op:?}: {e:?}"));
+            assert_eq!(session.timeline_len(), 0, "{op:?} records nothing");
+            assert_eq!(session.snapshot_projected(), before, "{op:?}");
+        }
+
+        // The state row already excluded, its drop-in included: excluding
+        // the unit moves the drop-in, so the op is recorded.
+        let mut snap = snapshot();
+        snap.units.as_mut().unwrap().drop_ins[0].disposition = Disposition::decided(true, reason());
+        let mut session = RefineSession::new(snap);
+        session
+            .apply(set(ItemId::Unit { unit: name(UNIT) }, false))
+            .unwrap();
+        assert_eq!(session.timeline_len(), 1, "the cascade changes a child");
+        assert_eq!(unit(&session.snapshot_projected()), excluded_with_reason());
+        assert_eq!(
+            drop_in(&session.snapshot_projected()),
+            Disposition::decided(true, reason()).with_edit(false)
+        );
     }
 
     /// An op that changes nothing records nothing and sets no `edited`;
