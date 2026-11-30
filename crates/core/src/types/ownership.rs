@@ -241,6 +241,26 @@ impl OwnershipSection {
             .get(name)
             .is_some_and(AccountTally::unpinned)
     }
+
+    /// The users the section resolves as directory accounts (spec
+    /// § 6.10, decision 16): no path that creates an account creates one.
+    pub fn directory_users(&self) -> impl Iterator<Item = &AccountName> {
+        self.users.iter().filter_map(|(name, lookup)| match lookup {
+            UserLookup::Found(user) if user.source == AccountSource::Directory => Some(name),
+            _ => None,
+        })
+    }
+
+    /// The groups the section resolves as directory accounts, as
+    /// [`directory_users`](Self::directory_users).
+    pub fn directory_groups(&self) -> impl Iterator<Item = &AccountName> {
+        self.groups
+            .iter()
+            .filter_map(|(name, lookup)| match lookup {
+                GroupLookup::Found(group) if group.source == AccountSource::Directory => Some(name),
+                _ => None,
+            })
+    }
 }
 
 /// The facts a fleet merge keeps about the paths and accounts its hosts
@@ -345,6 +365,13 @@ impl AccountTally {
     /// Whether no id was left to pin the account to.
     pub fn unpinned(&self) -> bool {
         self.pinned.is_none()
+    }
+
+    /// Whether some host resolved the account from its local files.
+    pub fn local_on_some_host(&self) -> bool {
+        self.sources
+            .iter()
+            .any(|s| s.source == AccountSource::LocalFiles)
     }
 
     /// `account_id_varies` or `account_not_pinned`, then

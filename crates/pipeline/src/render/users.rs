@@ -4,7 +4,7 @@
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::comment::LINE_TERMINATORS;
 use super::language_packages::sanitize_for_comment;
@@ -49,8 +49,58 @@ fn ssh_keys(v: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Return only custom groups (source == "custom") that have `include` true.
-fn custom_groups(snap: &InspectionSnapshot) -> Vec<&serde_json::Value> {
+/// The names the snapshot's ownership resolves as directory accounts
+/// (convergence spec § 6.10, decision 16). Neither provisioning nor the
+/// users block creates one, whatever the users section lists, and a
+/// user that names a directory group is refused.
+#[derive(Default)]
+pub(crate) struct DirectoryNames<'a> {
+    pub(crate) users: BTreeSet<&'a str>,
+    pub(crate) groups: BTreeSet<&'a str>,
+}
+
+impl<'a> DirectoryNames<'a> {
+    pub(crate) fn of(snap: &'a InspectionSnapshot) -> Self {
+        let Some(section) = &snap.ownership else {
+            return Self::default();
+        };
+        Self {
+            users: section.directory_users().map(AccountName::as_str).collect(),
+            groups: section
+                .directory_groups()
+                .map(AccountName::as_str)
+                .collect(),
+        }
+    }
+
+    fn user(&self, u: &serde_json::Value) -> bool {
+        self.users.contains(str_field(u, "name"))
+    }
+
+    fn group(&self, g: &serde_json::Value) -> bool {
+        self.groups.contains(str_field(g, "name"))
+    }
+
+    /// Whether `u`'s primary group or a supplementary group is a
+    /// directory group, which its `useradd`, kickstart or blueprint line
+    /// would create.
+    fn names_group(&self, u: &serde_json::Value) -> bool {
+        self.groups.contains(str_field(u, "primary_group"))
+            || supp_groups(u)
+                .iter()
+                .any(|g| self.groups.contains(g.as_str()))
+    }
+}
+
+/// The refusal for a user whose line names a directory group.
+const DIRECTORY_GROUP: &str = "a group it names is a directory account";
+
+/// Return only custom groups (source == "custom") that have `include`
+/// true, leaving out directory accounts.
+fn custom_groups<'a>(
+    snap: &'a InspectionSnapshot,
+    directory: &DirectoryNames<'_>,
+) -> Vec<&'a serde_json::Value> {
     let ug = match &snap.users_groups {
         Some(u) => u,
         None => return Vec::new(),
@@ -60,15 +110,19 @@ fn custom_groups(snap: &InspectionSnapshot) -> Vec<&serde_json::Value> {
         .filter(|g| {
             let src = str_field(g, "source");
             let include = g.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
-            src == "custom" && include
+            src == "custom" && include && !directory.group(g)
         })
         .collect()
 }
 
 /// The users the export delivers. On a single host that is every local
 /// user: the per-user `include` is read only in a fleet aggregate, which
-/// keeps it until the fleet users model is decided.
-fn included_users(snap: &InspectionSnapshot) -> Vec<&serde_json::Value> {
+/// keeps it until the fleet users model is decided. A directory account
+/// is never delivered.
+fn included_users<'a>(
+    snap: &'a InspectionSnapshot,
+    directory: &DirectoryNames<'_>,
+) -> Vec<&'a serde_json::Value> {
     let ug = match &snap.users_groups {
         Some(u) => u,
         None => return Vec::new(),
@@ -77,6 +131,7 @@ fn included_users(snap: &InspectionSnapshot) -> Vec<&serde_json::Value> {
     ug.users
         .iter()
         .filter(|u| !fleet || u.get("include").and_then(|v| v.as_bool()).unwrap_or(true))
+        .filter(|u| !directory.user(u))
         .collect()
 }
 
@@ -92,9 +147,12 @@ fn local_user_delivery(snap: &InspectionSnapshot) -> LocalUserDelivery {
 /// [`AccountName`]s, and a home or shell, when present, is an
 /// [`ExportPath`]. Dropping one field instead would create a user unlike
 /// the host's, so a refusal costs the whole user.
-fn useradd_refusal(u: &serde_json::Value) -> Option<&'static str> {
+fn useradd_refusal(u: &serde_json::Value, directory: &DirectoryNames<'_>) -> Option<&'static str> {
     if AccountName::parse(str_field(u, "name")).is_err() {
         return Some("the name is not a valid account name");
+    }
+    if directory.names_group(u) {
+        return Some(DIRECTORY_GROUP);
     }
     if supp_groups(u)
         .iter()
@@ -203,8 +261,9 @@ pub(crate) struct ProvisioningDelivery<'a> {
 impl<'a> ProvisioningDelivery<'a> {
     /// Walk the users section once, as both renderers write it.
     pub(crate) fn from_snapshot(snap: &'a InspectionSnapshot) -> Self {
-        let groups_listed = custom_groups(snap);
-        let users_listed = included_users(snap);
+        let directory = DirectoryNames::of(snap);
+        let groups_listed = custom_groups(snap, &directory);
+        let users_listed = included_users(snap, &directory);
         let mut walk = Vec::new();
         for g in &groups_listed {
             let name = str_field(g, "name");
@@ -224,7 +283,7 @@ impl<'a> ProvisioningDelivery<'a> {
             if name.is_empty() {
                 continue;
             }
-            walk.push(match useradd_refusal(u) {
+            walk.push(match useradd_refusal(u, &directory) {
                 Some(reason) => Provisioned::RefusedUser { name, reason },
                 None => Provisioned::User(u),
             });
@@ -236,7 +295,7 @@ impl<'a> ProvisioningDelivery<'a> {
         let mut primary = BTreeMap::new();
         if let Some(ug) = &snap.users_groups {
             for g in &ug.groups {
-                if str_field(g, "source") != "custom" {
+                if str_field(g, "source") != "custom" || directory.group(g) {
                     continue;
                 }
                 let Ok(name) = AccountName::parse(str_field(g, "name")) else {
@@ -258,14 +317,14 @@ impl<'a> ProvisioningDelivery<'a> {
             // changes, are not read here.
             let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
             let fleet = snap.aggregate_meta.is_some();
-            for u in &ug.users {
+            for u in ug.users.iter().filter(|u| !directory.user(u)) {
                 let Ok(name) = AccountName::parse(str_field(u, "name")) else {
                     continue;
                 };
                 let include = u.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
                 let delivery = if fleet && !include {
                     Delivery::NotDelivered(DeliveryGap::Excluded)
-                } else if let Some(reason) = useradd_refusal(u) {
+                } else if let Some(reason) = useradd_refusal(u, &directory) {
                     Delivery::NotDelivered(DeliveryGap::Refused(reason))
                 } else {
                     match uid_field(u, "uid") {
@@ -281,7 +340,8 @@ impl<'a> ProvisioningDelivery<'a> {
                 let primary_name = AccountName::parse(str_field(u, "primary_group")).ok();
                 // The user's own same-named primary group, which the
                 // user line's `--gid` creates with it.
-                if primary_name.as_ref() == Some(&name) {
+                if primary_name.as_ref() == Some(&name) && !directory.groups.contains(name.as_str())
+                {
                     let own = match delivery {
                         Delivery::AtId(_) if written_gid.is_some() => Delivery::AtId(gid),
                         Delivery::AtId(_) => Delivery::NotDelivered(DeliveryGap::NoFixedId),
@@ -736,8 +796,9 @@ impl ContainerfileUserPlan {
         let mut accepted_gids: HashMap<String, u32> = HashMap::new();
         let mut var_rules: Option<HashSet<String>> = None;
 
+        let directory = DirectoryNames::of(snap);
         let users = match local_user_delivery(snap) {
-            LocalUserDelivery::Image => included_users(snap),
+            LocalUserDelivery::Image => included_users(snap, &directory),
             LocalUserDelivery::Provisioning => Vec::new(),
         };
         for u in users {
@@ -745,7 +806,7 @@ impl ContainerfileUserPlan {
             if name.is_empty() {
                 continue;
             }
-            match plan_user(u, &accepted_gids) {
+            match plan_user(u, &accepted_gids, &directory) {
                 Ok(mut user) => {
                     user.home_rule = home_rule(user.home.as_ref(), |path| {
                         var_rules
@@ -992,8 +1053,9 @@ impl ContainerfileUserPlan {
 fn plan_user(
     u: &serde_json::Value,
     accepted_gids: &HashMap<String, u32>,
+    directory: &DirectoryNames<'_>,
 ) -> Result<PlannedUser, String> {
-    if let Some(reason) = useradd_refusal(u) {
+    if let Some(reason) = useradd_refusal(u, directory) {
         return Err(reason.to_string());
     }
     // `useradd_refusal` proved the name and every supplementary group.

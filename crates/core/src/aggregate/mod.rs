@@ -279,13 +279,20 @@ pub fn merge_snapshots(
         merge_unmanaged_file_sections(unmanaged_sections, total, &hostnames, &class);
     merged.kernel_boot = merge_kernelboot_sections(kernelboot_sections, total, &hostnames, &class);
     merged.selinux = merge_selinux_sections(selinux_sections, total, &hostnames, &class);
-    merged.users_groups = merge_usersgroups_sections(usergroup_sections, total, &hostnames);
     let ownership_sections: Vec<Option<_>> = sorted_snapshots
         .iter()
         .map(|s| s.ownership.as_ref())
         .collect();
     let winners = ownership::winner_hosts(&merged);
     merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames, &winners);
+    // After ownership: the users list leaves out what it resolves as a
+    // directory account.
+    merged.users_groups = merge_usersgroups_sections(
+        usergroup_sections,
+        total,
+        &hostnames,
+        merged.ownership.as_ref(),
+    );
     if let Some(storage) = merged.storage.as_mut() {
         let inputs: Vec<Option<_>> = sorted_snapshots
             .iter()

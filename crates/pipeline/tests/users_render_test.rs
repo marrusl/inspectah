@@ -1053,7 +1053,7 @@ fn fleet(hosts: &[MockExecutor]) -> UserGroupSection {
         .map(|h| Some(collect_users(h, false)))
         .collect();
     let names: Vec<String> = (0..hosts.len()).map(|i| format!("host{i}")).collect();
-    merge_usersgroups_sections(sections, hosts.len(), &names).expect("a merged section")
+    merge_usersgroups_sections(sections, hosts.len(), &names, None).expect("a merged section")
 }
 
 /// U10: in a fleet aggregate, two users can disagree on a group's gid. The

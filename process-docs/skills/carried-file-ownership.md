@@ -62,7 +62,9 @@ Owner (user namespace) and group (group namespace) resolve independently:
    `Fallback(InvalidName)` with one.
 4. A local account (the users section lists the user, lists the group as
    custom, or the group is a listed user's own same-named primary
-   group): under `Image`, `ByName` when the users block creates it; then
+   group, and the ownership does not record it as `Directory`: a
+   recorded directory source is read first, so a directory account is
+   never local on any path): under `Image`, `ByName` when the users block creates it; then
    `ByNumber { via: Provisioning }` when `ProvisioningDelivery` has it
    `AtId` the recorded id, under either delivery value; otherwise
    `Fallback(NotDelivered)` with the gap (`Refused`, `Excluded`,
@@ -76,6 +78,15 @@ Owner (user namespace) and group (group namespace) resolve independently:
 6. A `Directory` account: `ByNumber { via: Directory }`, never created;
    `Fallback(NotPinned)` when a fleet left it unpinned.
 7. A tmpfiles name NSS did not know: `Fallback(NotFound)`.
+
+**Directory accounts are never created** (convergence spec § 6.10,
+decision 16). An account that is local on one host and from a directory
+on another merges as `Directory`. The fleet merge leaves such names out
+of the users list, and `ProvisioningDelivery` and the users block skip
+any the list still names (`DirectoryNames`), refusing a user whose
+primary or supplementary group is one. The plan reports each with
+`NoticeRow::DirectoryNotCreated`: every directory account a fleet host
+had locally, and every one the users section lists.
 
 `ProvisioningDelivery` (`render/users.rs`) is the one walk
 `render_kickstart` and `render_blueprint_toml` render from, so the

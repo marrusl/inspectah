@@ -3300,6 +3300,7 @@ pub fn merge_unmanaged_file_sections(
     })
 }
 
+use crate::types::account_name::AccountName;
 use crate::types::ownership::{Detection, OwnershipSection};
 
 /// Merge the hosts' ownership sections (convergence spec § 6.10).
@@ -3358,10 +3359,15 @@ pub fn merge_ownership_sections(
 /// `"name"` field extracted from each JSON object. For users, group
 /// membership lists are merged (union). For groups, member lists are
 /// merged (union).
+///
+/// A user or group name the merged `ownership` resolves as a directory
+/// account is left out (convergence spec § 6.12's exception): a fleet
+/// never creates an account any host resolves from a directory.
 pub fn merge_usersgroups_sections(
     sections: Vec<Option<UserGroupSection>>,
     _total_hosts: usize,
     _hostnames: &[String],
+    ownership: Option<&OwnershipSection>,
 ) -> Option<UserGroupSection> {
     if sections.iter().all(|s| s.is_none()) {
         return None;
@@ -3388,6 +3394,29 @@ pub fn merge_usersgroups_sections(
         &["members"],
         &[],
     );
+    let directory_users: BTreeSet<&str> = ownership
+        .into_iter()
+        .flat_map(OwnershipSection::directory_users)
+        .map(AccountName::as_str)
+        .collect();
+    let directory_groups: BTreeSet<&str> = ownership
+        .into_iter()
+        .flat_map(OwnershipSection::directory_groups)
+        .map(AccountName::as_str)
+        .collect();
+    let named_in = |names: &BTreeSet<&str>, v: &serde_json::Value| {
+        v.get("name")
+            .and_then(|n| n.as_str())
+            .is_some_and(|n| names.contains(n))
+    };
+    let users = users
+        .into_iter()
+        .filter(|u| !named_in(&directory_users, u))
+        .collect();
+    let groups = groups
+        .into_iter()
+        .filter(|g| !named_in(&directory_groups, g))
+        .collect();
 
     let sudoers_rules = dedup_strings(collect_string_lists(&sections, |s| &s.sudoers_rules));
     let passwd_entries = dedup_strings(collect_string_lists(&sections, |s| &s.passwd_entries));

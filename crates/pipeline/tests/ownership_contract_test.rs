@@ -1773,3 +1773,145 @@ fn t40(m: &Matrix) {
     assert!(!e.is_planned("/opt/t40/current"));
     assert!(!e.block_names("/opt/t40/current"));
 }
+
+/// Convergence spec § 6.10, decision 16: a name local on one host and a
+/// directory account on another is a directory account, so under either
+/// `local_user_delivery` no `useradd`, `groupadd`, kickstart or blueprint
+/// line names it, and a notice row does. A users list that still lists it
+/// (an aggregate written before the merge left such names out) is refused
+/// the same way.
+#[test]
+fn directory_account_never_created() {
+    use inspectah_core::aggregate::merge_snapshots;
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::users::LocalUserDelivery;
+    use inspectah_pipeline::render::ownership::Namespace;
+
+    const SHARED: &str = "/opt/shared/jdoe.dat";
+    let local = Host::new("dir-local")
+        .file(
+            "/etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\njdoe:x:5000:5000::/home/jdoe:/bin/bash\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .file(
+            "/etc/group",
+            "root:x:0:\njdoe:x:5000:\nprojects:x:6000:jdoe\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .package("setup-2.13.7-10.el9.noarch", &["/etc/passwd", "/etc/group"])
+        .unmanaged(SHARED, 0o640, 5000, 6000);
+    let joined = Host::new("dir-joined")
+        .file(
+            "/etc/passwd",
+            "root:x:0:0:root:/root:/bin/bash\n",
+            0o644,
+            ROOT,
+            ROOT,
+        )
+        .file("/etc/group", "root:x:0:\n", 0o644, ROOT, ROOT)
+        .package("setup-2.13.7-10.el9.noarch", &["/etc/passwd", "/etc/group"])
+        .directory_user("jdoe:*:5000:5000::/home/jdoe:/bin/bash")
+        .directory_group("jdoe:*:5000:")
+        .directory_group("projects:*:6000:jdoe")
+        .unmanaged(SHARED, 0o640, 5000, 6000);
+    let (merged, _) = merge_snapshots(vec![scan(&local), scan(&joined)], None, None)
+        .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    for item in &mut fleet
+        .unmanaged_files
+        .as_mut()
+        .expect("an unmanaged section")
+        .items
+    {
+        item.disposition = Disposition::included();
+    }
+
+    // The merge leaves both names out of the users list.
+    let ug = fleet.users_groups.as_ref().expect("a users section");
+    assert!(
+        !ug.users.iter().any(|u| u["name"] == "jdoe"),
+        "{:?}",
+        ug.users
+    );
+    assert!(
+        !ug.groups
+            .iter()
+            .any(|g| g["name"] == "jdoe" || g["name"] == "projects"),
+        "{:?}",
+        ug.groups
+    );
+
+    // The same aggregate with the local host's entries put back, as an
+    // aggregate written before the merge left them out still lists them.
+    let mut listed = fleet.clone();
+    let host_ug = scan(&local).users_groups.expect("a users section");
+    let ug = listed.users_groups.as_mut().expect("a users section");
+    ug.users.extend(host_ug.users);
+    ug.groups.extend(host_ug.groups);
+
+    let names = |line: &str| {
+        line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+            .any(|w| w == "jdoe" || w == "projects")
+    };
+    for (label, base) in [("merged", &fleet), ("listed", &listed)] {
+        for delivery in [LocalUserDelivery::Provisioning, LocalUserDelivery::Image] {
+            let mut snap = base.clone();
+            set_delivery(&mut snap, delivery);
+            let e = export(&Built {
+                name: "directory-account",
+                snapshot: snap,
+                host: None,
+            });
+            let case = format!("{label}, {delivery:?}");
+            for (what, text) in [("kickstart", &e.kickstart), ("blueprint", &e.blueprint)] {
+                assert!(
+                    !text.lines().any(names),
+                    "{case}: the {what} names a directory account:\n{text}"
+                );
+            }
+            assert!(
+                !e.containerfile
+                    .lines()
+                    .any(|l| (l.contains("useradd") || l.contains("groupadd")) && names(l)),
+                "{case}: the Containerfile creates a directory account:\n{}",
+                e.containerfile
+            );
+            assert!(
+                !e.plan.create.iter().any(|a| match a {
+                    SystemAccount::Group { name, .. } | SystemAccount::User { name, .. } =>
+                        names(name.as_str()),
+                }),
+                "{case}: {:?}",
+                e.plan.create
+            );
+            for (namespace, who) in [
+                (Namespace::User, "jdoe"),
+                (Namespace::Group, "jdoe"),
+                (Namespace::Group, "projects"),
+            ] {
+                assert!(
+                    e.plan.rows.contains(&NoticeRow::DirectoryNotCreated {
+                        namespace,
+                        name: name(who),
+                    }),
+                    "{case}: no notice row for {namespace:?} {who}: {:?}",
+                    e.plan.rows
+                );
+            }
+            assert!(
+                e.audit
+                    .lines()
+                    .any(|l| l.contains("`jdoe`") && l.contains("never created")),
+                "{case}: the audit report has no row for jdoe:\n{}",
+                e.audit
+            );
+            // The file is owned by number, as any directory account's.
+            assert_eq!(e.chown(SHARED).as_deref(), Some("5000:6000"), "{case}");
+        }
+    }
+}

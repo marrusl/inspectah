@@ -745,6 +745,18 @@ fn required_accounts(plan: &OwnershipPlan) -> NoticeGroup {
         }
     }
     for r in &plan.rows {
+        if let NoticeRow::DirectoryNotCreated { namespace, name } = r {
+            rows.push(vec![
+                text(format!("{} ", namespace_word(*namespace))),
+                code(name.as_str()),
+                text(
+                    ": a directory account, never created: a directory service serves it \
+                     on at least one host, so neither provisioning nor the image creates it",
+                ),
+            ]);
+        }
+    }
+    for r in &plan.rows {
         if let NoticeRow::TmpfilesDirectoryAccount {
             file,
             path,

@@ -432,6 +432,14 @@ pub enum NoticeRow {
         name: AccountName,
         id: u32,
     },
+    /// An account the users section would create, which the ownership
+    /// records as a directory account (convergence spec § 6.10, decision
+    /// 16): a fleet host had it locally, or the section lists it. Neither
+    /// provisioning nor the users block creates it.
+    DirectoryNotCreated {
+        namespace: Namespace,
+        name: AccountName,
+    },
     /// A local account neither provisioning nor the users block delivers.
     NotDelivered {
         namespace: Namespace,
@@ -977,6 +985,11 @@ impl OwnershipPlan {
                 "directory accounts placed by number",
             ),
             (
+                rows(|r| matches!(r, NoticeRow::DirectoryNotCreated { .. })),
+                "directory account never created as a local account",
+                "directory accounts never created as local accounts",
+            ),
+            (
                 rows(|r| matches!(r, NoticeRow::NotDelivered { .. })),
                 "local account neither provisioning nor the image delivers",
                 "local accounts neither provisioning nor the image delivers",
@@ -1092,6 +1105,63 @@ impl OwnershipPlan {
     }
 }
 
+/// The directory accounts some path would have created (convergence spec
+/// § 6.10, decision 16), in namespace and name order: each one a fleet
+/// host resolved from its local files, and each one the users section
+/// lists as a user, a group, or a listed user's primary or supplementary
+/// group. Neither provisioning nor the users block creates any of them.
+fn directory_not_created(snap: &InspectionSnapshot) -> BTreeSet<(Namespace, AccountName)> {
+    let mut out = BTreeSet::new();
+    let Some(section) = &snap.ownership else {
+        return out;
+    };
+    let users: BTreeSet<&AccountName> = section.directory_users().collect();
+    let groups: BTreeSet<&AccountName> = section.directory_groups().collect();
+    for (namespace, names, tallies) in [
+        (Namespace::User, &users, &section.fleet.users),
+        (Namespace::Group, &groups, &section.fleet.groups),
+    ] {
+        for (name, tally) in tallies {
+            if tally.local_on_some_host() && names.contains(name) {
+                out.insert((namespace, name.clone()));
+            }
+        }
+    }
+    let Some(ug) = &snap.users_groups else {
+        return out;
+    };
+    let mut listed = |namespace: Namespace, value: Option<&str>| {
+        let names = match namespace {
+            Namespace::User => &users,
+            Namespace::Group => &groups,
+        };
+        if let Some(name) = value.and_then(|v| names.iter().find(|n| n.as_str() == v)) {
+            out.insert((namespace, (*name).clone()));
+        }
+    };
+    for u in &ug.users {
+        listed(Namespace::User, u.get("name").and_then(|v| v.as_str()));
+        listed(
+            Namespace::Group,
+            u.get("primary_group").and_then(|v| v.as_str()),
+        );
+        for g in u
+            .get("supplementary_groups")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            listed(Namespace::Group, g.as_str());
+        }
+    }
+    for g in &ug.groups {
+        if g.get("source").and_then(|v| v.as_str()) == Some("custom") {
+            listed(Namespace::Group, g.get("name").and_then(|v| v.as_str()));
+        }
+    }
+    out
+}
+
 /// The render's include set, keyed and ordered by image path.
 fn include_set<'a>(
     snap: &'a InspectionSnapshot,
@@ -1185,6 +1255,10 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        let rows = directory_not_created(snap)
+            .into_iter()
+            .map(|(namespace, name)| NoticeRow::DirectoryNotCreated { namespace, name })
+            .collect();
         Self {
             section: snap.ownership.as_ref(),
             delivery: ProvisioningDelivery::from_snapshot(snap),
@@ -1196,7 +1270,7 @@ impl<'a> Resolver<'a> {
             create_users: BTreeMap::new(),
             guards: BTreeSet::new(),
             overrides: BTreeMap::new(),
-            rows: Vec::new(),
+            rows,
         }
     }
 
@@ -1224,11 +1298,14 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// Whether the users section lists `name` and the ownership does not
+    /// record it as a directory account, which is never local.
     fn is_local(&self, namespace: Namespace, name: &AccountName) -> bool {
-        match namespace {
+        let listed = match namespace {
             Namespace::User => self.local_users.contains(name.as_str()),
             Namespace::Group => self.local_groups.contains(name.as_str()),
-        }
+        };
+        listed && !self.is_directory(namespace, name)
     }
 
     /// Plan one included path, or record it as refused.
@@ -1357,7 +1434,9 @@ impl<'a> Resolver<'a> {
     /// Resolve an account by name: a local account (step 4), a system
     /// account (step 5), a directory account (step 6), or a name the host
     /// did not know (step 7). `id` is the recorded id, when a path
-    /// records one.
+    /// records one. A recorded `Directory` source is read first, so a
+    /// directory account is never resolved as local (convergence spec
+    /// § 6.10, decision 16).
     fn resolve_name(
         &mut self,
         namespace: Namespace,
@@ -1427,6 +1506,24 @@ impl<'a> Resolver<'a> {
                     }
                 }
             },
+        }
+    }
+
+    /// Whether the ownership section records `name` as a directory
+    /// account.
+    fn is_directory(&self, namespace: Namespace, name: &AccountName) -> bool {
+        let Some(section) = self.section else {
+            return false;
+        };
+        match namespace {
+            Namespace::User => matches!(
+                section.users.get(name),
+                Some(UserLookup::Found(u)) if u.source == AccountSource::Directory
+            ),
+            Namespace::Group => matches!(
+                section.groups.get(name),
+                Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory
+            ),
         }
     }
 

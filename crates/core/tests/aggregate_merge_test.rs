@@ -2506,7 +2506,7 @@ fn test_merge_nonrpm_sections_items_and_env_files() {
 
 #[test]
 fn test_merge_usersgroups_sections_all_none() {
-    let result = merge_usersgroups_sections(vec![None], 1, &["h1".into()]);
+    let result = merge_usersgroups_sections(vec![None], 1, &["h1".into()], None);
     assert!(result.is_none());
 }
 
@@ -2565,7 +2565,7 @@ fn test_merge_usersgroups_sections_dedup_by_name() {
         ..Default::default()
     };
     let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
-    let result = merge_usersgroups_sections(vec![Some(s1), Some(s2)], 2, &hostnames).unwrap();
+    let result = merge_usersgroups_sections(vec![Some(s1), Some(s2)], 2, &hostnames, None).unwrap();
 
     // Users deduped by name: alice (merged groups), bob
     assert_eq!(result.users.len(), 2);
