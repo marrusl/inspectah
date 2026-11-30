@@ -4,7 +4,7 @@
 
 **Goal:** one vocabulary for a row's disposition, reason and advisories across single host and fleet; every default decided in two pipeline passes and none in refine; a scan tarball and an aggregate tarball each equal to an untouched refine export of it; the fleet merge rules of spec § 6; the aggregate DTOs, counts and three shared UI pieces. This gates the 0.9.1-beta.1 tag.
 
-**Spec:** `process-docs/specs/proposed/2026-11-29-aggregate-contract-convergence.md`, at `8e910c14` (eight review rounds, all seats approved; § 16 items 4, 9 and 11 answered as decisions 51 to 53). The spec is the contract. Section numbers (§), decision numbers (1 to 53) and task numbers (1 to 37, § 17) are the spec's; this plan keeps the spec's task numbers. The symbol name is the identifier; line numbers are not used.
+**Spec:** `process-docs/specs/proposed/2026-11-29-aggregate-contract-convergence.md`, at `d939fff1` (eight review rounds, all seats approved; § 16 items 4, 9 and 11 answered as decisions 51 to 53; decision 54 splits task 1). The spec is the contract. Section numbers (§), decision numbers (1 to 54) and task numbers (1 to 37, § 17) are the spec's; this plan keeps the spec's task numbers, with task 1 as three branches, 1a to 1c (decision 54). The symbol name is the identifier; line numbers are not used.
 
 **Architecture:** core holds `Disposition`, the reason and advisory types, the bucket function, the English catalog, the rule tables and each rule as a function from a row's facts to a disposition (`inspectah_core::defaults`). Pipeline runs `decide_host` at the end of `finish_scan` and `decide_fleet` on the merge's `MergedFacts`, and holds `check_locks`, the classifier and the unit-plan advisories. Refine applies operator ops, checks locks and acknowledgements, and decides nothing. The web layer sends `disposition`, `level` and `advisories` as keys and typed fields; both UIs render text from the catalog.
 
@@ -17,7 +17,7 @@
 - **Wire text:** "The snapshot and the refine API carry stable keys and typed data, never display text. Each surface turns a key into text from an English catalog keyed by the wire name" (§ 3.5). Every reason, lock reason, advisory and new refusal body this plan adds is a key plus typed fields with its sentence in the catalog. `ExportWarning.text`, section `display_name`s, group `label`s and error bodies stay English text in this spec (§ 3.5, § 13); the warning lines § 10 adds are built from typed values whose sentence comes from the catalog, then stored in `ExportWarning.text` as § 3.5 says.
 - **Package identity** is `name.arch` throughout.
 - **dnf:** RHEL 10 ships dnf 4.20 and RHEL 9 dnf 4. dnf5 is Fedora only. No task assumes dnf5 commands, output or options.
-- **No compatibility code.** inspectah has no backwards-compatibility promise before 1.0. Schema 35 (landing 1) and 36 (landing 2) each get a `**Breaking:**` changelog entry that says what changed and to re-scan. No migration notes, upgrade code, compat shims or load hints. A schema-34 snapshot is refused by every loader from Task 1 on.
+- **No compatibility code.** inspectah has no backwards-compatibility promise before 1.0. Schema 35 (landing 1) and 36 (landing 2) each get a `**Breaking:**` changelog entry that says what changed and to re-scan. No migration notes, upgrade code, compat shims or load hints. A schema-34 snapshot is refused by every loader from Task 1b on.
 - **Hostname order** means the merge's one host order (`crates/core/src/aggregate/mod.rs`, after validation has refused duplicate hosts). Every "first host in hostname order" rule reads it.
 - **Machine-state values** are never printed outside refine: reports, notices, warnings and Containerfile comments name the path, the member and the hosts (§ 6.9, § 10).
 - **Voice** in CHANGELOG and `docs/`: no em dashes, not "shape", not "immutable".
@@ -52,7 +52,7 @@ The spec's task numbers are kept. Execution order differs from the numbering in 
 
 | Unit | Order | Each depends on |
 |---|---|---|
-| Landing 1, schema 35 | 1, 2, 4, 3, 5, 6, Gate A, 7, 8, 9, 10, 11, 12, 13, 14 | 2, 4, 6 on 1; 3 on 1 and 4; 5 on 4; 7 on 6 and Gate A; 8 on 7; 9 on 8; 10 on 3, 4 and 9; 11 on 10; 12 on 10; 13 on 7 to 12; 14 on 13 |
+| Landing 1, schema 35 | 1a, 1b, 1c, 2, 4, 3, 5, 6, Gate A, 7, 8, 9, 10, 11, 12, 13, 14 | 1b on 1a; 1c on 1b; 2, 4, 6 on 1c; 3 on 1c and 4; 5 on 4; 7 on 6 and Gate A; 8 on 7; 9 on 8; 10 on 3, 4 and 9; 11 on 10; 12 on 10; 13 on 7 to 12; 14 on 13 |
 | Landing 2, schema 36 | 15, 16, 17, 18, 19, 20, 21, 22, 23, Check R-ipa, 24, 25, 26, 27, 28, Check R-accounts, 29, 30, 31, 32 | 15 on landing 1; 16 on 15; 17 on 16; 18 on 17; 19, 20, 21 on 18; 22 on 17; 23 on 22; 24 on 18 and 2; 25 on 15; 26 on 18 to 25; 27 on 26; 28 on 27; 29 on 22, 23 and Check R-accounts; 30 on 26; 31 on 30 and 11; 32 on 30 and 12 |
 | Landing 3 | 33, 34, 35, 36, 37 | 33 on 30; 34 on 30; 35 on 24 and 30; 36 on 17 and 33; 37 on 33 to 36 |
 | Gate B | the release check | everything |
@@ -76,9 +76,9 @@ Each runs on the rhel9 and rhel10 test VMs under `process-docs/skills/real-host-
 
 | File | Responsibility |
 |---|---|
-| `crates/core/src/types/finding.rs` | `Disposition`, `ReportAdvisory`, `ReportAdvisoryType` (today's `AdvisoryType`), `Bucket`, `bucket`, the § 3.2 rule 10 helpers (Task 1) |
-| `crates/core/src/types/advisory.rs` (new) | `CarryAdvisory`, every carry advisory of § 3.4 and § 6.13 with its typed fields (Task 1) |
-| `crates/core/src/defaults/` (new directory; `defaults.rs` moves to `defaults/ownership.rs`) | `mod.rs`; `reasons.rs`: `DefaultReason`, `LockReason`, `OverrideLevel` reading (Task 1); `tables.rs`: incompatible services and runtime updaters moved from `baseline.rs` (Task 7); `rules.rs`: each rule and the one precedence function (Task 7). A directory because the module grows from one rule to about twenty |
+| `crates/core/src/types/finding.rs` | `Disposition`, `ReportAdvisory`, `ReportAdvisoryType` (today's `AdvisoryType`), `Bucket`, `bucket`, the § 3.2 rule 10 helpers (Task 1a); the internal conversion from `FindingKind` (added in Task 1b, removed with `FindingKind` in Task 1c) |
+| `crates/core/src/types/advisory.rs` (new) | `CarryAdvisory`, every carry advisory of § 3.4 and § 6.13 with its typed fields (Task 1a) |
+| `crates/core/src/defaults/` (new directory; `defaults.rs` moves to `defaults/ownership.rs`) | `mod.rs`; `reasons.rs`: `DefaultReason`, `LockReason`, `OverrideLevel` reading (Task 1a); `tables.rs`: incompatible services and runtime updaters moved from `baseline.rs` (Task 7); `rules.rs`: each rule and the one precedence function (Task 7). A directory because the module grows from one rule to about twenty |
 | `crates/core/src/catalog/{mod.rs,en.json}` (new) | The English catalog and the Rust lookup (Task 4) |
 | `crates/core/src/units.rs` (new) | `row_advisories` (Task 3) |
 | `crates/core/src/machine_state.rs` | `validate` restated, `is_class_disposition`, fleet rules 11 to 13 (Tasks 2, 24) |
@@ -86,12 +86,12 @@ Each runs on the rhel9 and rhel10 test VMs under `process-docs/skills/real-host-
 | `crates/pipeline/src/classify/` (new; moved from `crates/refine/src/classify.rs`) | Triage types and classifier functions keyed by natural row key (Task 6) |
 | `crates/pipeline/src/defaults/` (new) | `host.rs`: `decide_host`; `fleet.rs`: `decide_fleet`; `locks.rs`: `check_locks`; `reconcile.rs`: the generated-timer reconciliation (Tasks 7, 8, 15, 18) |
 | `crates/pipeline/src/render/{report.rs,audit.rs,advisory.rs,unit_plan.rs,unmanaged.rs,containerfile.rs,ownership.rs,users.rs,kickstart.rs}` | Catalog labels, carry advisories, fleet payload staging, ownership and account rules (Tasks 3, 5, 22, 23, 27, 29) |
-| `crates/refine/src/{normalize.rs,session.rs,types.rs,aggregate/variant_ops.rs}` | Load without default passes, `check_locks` calls, op refusals, `acknowledged`, value selections (Tasks 1, 8, 9, 26, 28, 36) |
+| `crates/refine/src/{normalize.rs,session.rs,types.rs,aggregate/variant_ops.rs}` | Load without default passes, `check_locks` calls, op refusals, `acknowledged`, value selections (Tasks 1b, 8, 9, 26, 28, 36) |
 | `crates/web/src/{web_types.rs,aggregate_handlers.rs,adapter.rs,handlers.rs,lib.rs}` | DTOs, `level`, `advisories`, `stats`, batch refusals (Tasks 9, 10, 12, 30, 35) |
 | `crates/web/ui/src/catalog/{en.json,catalog.ts}` (new) | The UI copy of the catalog and the TypeScript lookup (Task 4) |
 | `crates/web/ui/src/components/DispositionControl.tsx` (new) | The shared disposition control (Task 11) |
-| `crates/web/ui/src/api/{types.ts,disposition.ts}` | `Disposition`, `bucketOf` (Tasks 1, 12) |
-| `crates/web/ui/src/__tests__/fixtures/contract/` (new) | `disposition-buckets.json`, `catalog-render.json`, read by Rust and Vitest (Tasks 1, 4, 12) |
+| `crates/web/ui/src/api/{types.ts,disposition.ts}` | `Disposition`, `bucketOf` (Tasks 1b, 12) |
+| `crates/web/ui/src/__tests__/fixtures/contract/` (new) | `disposition-buckets.json`, `catalog-render.json`, read by Rust and Vitest (Tasks 1a, 4, 12) |
 
 **The catalog is two files held equal** (§ 3.5 leaves this to the plan): `crates/core/src/catalog/en.json` is canonical and embedded with `include_str!`; `crates/web/ui/src/catalog/en.json` is its copy, and a Rust test asserts the two are byte-equal. Each build then reads only its own tree; the shared rendering fixture holds the two lookups together.
 
@@ -101,19 +101,17 @@ Each runs on the rhel9 and rhel10 test VMs under `process-docs/skills/real-host-
 
 After it, a scan tarball equals an untouched refine export of it. Fleet snapshots keep refine's passes, rewritten onto the new types (decision 31).
 
-### Task 1: core types (`conv/01-disposition`; Rust lane, with the TypeScript type change; L)
+Task 1 lands as three branches (decision 54): 1a adds the types beside the old ones, 1b moves every row, reader, the wire and the fixtures onto them, and 1c rewrites the constructors. Between 1b and 1c one internal conversion, `impl From<FindingKind> for Disposition`, lets a constructor not yet rewritten compile. It is never a load path: from 1b on `FindingKind` has no serde derive. Task 1c removes it, and landing 1 does not continue to Task 2 until it is gone.
 
-**Spec:** § 3.2 (all rules), § 3.3 (the bucket function), § 3.4 (the two advisory sets), § 7 landing-1 rows except `UnitStateChange` and `shadow_rationale`, decision 17.
+### Task 1a: core types (`conv/01a-disposition-types`; Rust lane; M)
 
-**Ordering within landing 1:** `attention_reason` is removed from every row type except `UnitStateChange`, and `SystemdDropIn.shadow_rationale` stays; Task 3 removes the first with the typed facts that replace it, because the unit plan finds the unknown-template case by searching that text, and Task 5 removes the second with its catalog sentence. `patch_missing_includes` goes here, not in Task 8, because it inserts the old wire name `actionable` that this task's loader refuses. `clamp_locked_items` goes here, not in Task 8, because a `Locked` row cannot be included, so it has nothing to do.
+**Spec:** § 3.2 (the disposition, its serde rules and rule 10's helpers), § 3.3 (the bucket function), § 3.4 (the two advisory sets), § 4.5 (the reasons), decision 17.
 
 **Files:**
-- Modify: `crates/core/src/types/finding.rs`; create `crates/core/src/types/advisory.rs`; move `crates/core/src/defaults.rs` to `crates/core/src/defaults/ownership.rs` and create `defaults/{mod.rs,reasons.rs}`; `crates/core/src/types/machine_state.rs` (`OverrideLevel` gains `Locked`); `crates/core/src/snapshot.rs` (35).
-- Modify: every row type holding `locked` or `attention_reason` (except `UnitStateChange`) and every reader; `kernel_boot.grub_defaults` in `crates/collect/src/inspectors/kernelboot.rs`, `crates/pipeline/src/redaction/engine.rs`, `crates/pipeline/src/render/mod.rs` and the web adapter branch.
-- Modify: each `with_include` caller (the merge, refine's normalizers, `session.rs` op apply, `variant_ops.rs`, `render/machine_state.rs`) to `decided` or `with_edit`; `carry_path_include` moves the path's one disposition, `edited` included; `cascade_repo_packages` uses `with_edit`; refine's normalizers write `Locked { reason }` in place of `locked: true` plus a sentence; remove `patch_missing_includes` and `clamp_locked_items`.
-- Modify: `crates/web/src` Rust so it compiles with each DTO's wire unchanged except the core dispositions it embeds: `include` from `is_included()`, `locked` from the `Locked` variant, `attention_reason` `None`. This is the direct read § 17 Task 10 describes for the aggregate handlers; it lands here because nothing compiles without it.
-- Modify: `crates/web/ui/src/api/types.ts` (`Disposition` union `decided | locked | informational`), `crates/web/ui/src/api/disposition.ts` (`isToggleable` is `kind === 'decided'`); rename `kind` in the 21 e2e fixture files and the tests that build dispositions.
+- Modify: `crates/core/src/types/finding.rs` (`Disposition`, `Bucket`, `bucket`, the helpers, beside `FindingKind`, which is unchanged); create `crates/core/src/types/advisory.rs`; move `crates/core/src/defaults.rs` to `crates/core/src/defaults/ownership.rs` and create `defaults/{mod.rs,reasons.rs}`; `crates/core/src/types/machine_state.rs` (`OverrideLevel` gains `Locked`, and each exhaustive match on it).
 - Create: `crates/web/ui/src/__tests__/fixtures/contract/disposition-buckets.json` (every disposition form, serialized, with its bucket).
+
+No row type changes, and the schema stays 34.
 
 **Interfaces (produces):**
 - `pub enum Disposition { Decided { include: bool, reason: Option<DefaultReason>, edited: bool }, Locked { reason: LockReason }, Informational { advisory: Option<ReportAdvisory> } }`, serde as § 3.2 (tag `kind`, snake case, `deny_unknown_fields`).
@@ -124,14 +122,54 @@ After it, a scan tarball equals an untouched refine export of it. Fleet snapshot
 - `pub enum CarryAdvisory`, tag `key`, with the variants of § 3.4 and § 6.13. Fields: `tied_winner { winner_hosts_list, winner_hosts, total, tied_count }` as § 3.5's example; each other fleet advisory carries the counts and host lists its § 6 rule names (`minority_winner { winner_hosts, total }`, `payload_differs { winner_hosts, total }`, `content_not_read { hosts }`, the ownership and account ones with the hosts per value). Task 4's placeholder test holds the catalog to these fields.
 
 **Steps:**
-- [ ] **Step 1: failing tests** in `crates/core/tests/disposition_test.rs` (declared in `tests/main.rs`): `disposition_serde_round_trip` (table over every variant, with and without reason, `edited` both ways); `locked_with_include_is_refused` (`{"kind":"locked","include":true,...}`) and `decided_with_advisory_is_refused`, each through `InspectionSnapshot::load`, and the same two in `crates/refine/tests/serde_test.rs` through `load_for_refine`; `absent_disposition_takes_field_default` (package and config rows included, network rows informational, `tuned_disposition` excluded, each `reason: None`, `edited: false`, through both loaders); `helper_table` (one case per row of § 3.2 rule 10: the constructors give `reason: None, edited: false`; `decided` keeps the reason and `edited: false`; `with_edit` keeps the reason and sets `edited: true`; `with_edit` on `Locked` and `Informational` returns the row unchanged); `bucket_per_variant` reading `disposition-buckets.json`; `schema_34_refused` in the three loaders `snapshot-schema-versioning.md` names; `grub_defaults_is_gone` (a snapshot holding the field is refused as an unknown field); in `crates/refine/tests/session_test.rs`, `repo_cascade_keeps_informational_rows` (a repo cascade over a package whose row is `Informational { advisory: Some(..) }` leaves it unchanged).
+- [ ] **Step 1: failing tests** in `crates/core/tests/disposition_test.rs` (declared in `tests/main.rs`): `disposition_serde_round_trip` (table over every variant, with and without reason, `edited` both ways); `locked_with_include_is_refused_by_serde` (`{"kind":"locked","include":true,...}`) and `decided_with_advisory_is_refused_by_serde`, each through `serde_json::from_str::<Disposition>`; `helper_table` (one case per row of § 3.2 rule 10: the constructors give `reason: None, edited: false`; `decided` keeps the reason and `edited: false`; `with_edit` keeps the reason and sets `edited: true`; `with_edit` on `Locked` and `Informational` returns the row unchanged); `bucket_per_variant` reading `disposition-buckets.json`.
 - [ ] **Step 2:** `cargo test -p inspectah-core --test integration disposition` fails to compile on `Disposition`.
-- [ ] **Step 3: implement** the types and helpers above; rewrite the roughly 60 match sites and every `with_include` caller; schema 35; regenerate the testdata snapshots and tarballs; rename the TypeScript variants and fixtures.
-- [ ] **Step 4:** the Step 1 tests pass; `cargo test -p inspectah-refine --test integration` and `-p inspectah-web` pass; `npx tsc --noEmit` and `npx vitest run` pass.
-- [ ] **Step 5:** `**Breaking:**` entry under Changed: the snapshot's disposition format, with `edited`, schema 35, re-scan. Update `finding-disposition-serde-defaults.md`, `serde-include-default-ambiguity.md`, `web-disposition-contract.md` and `variant-selection-carries-the-include.md` (the include carry now moves `edited`), and `codebase-layout.md` for the defaults directory and `advisory.rs`.
+- [ ] **Step 3: implement** the types and helpers above.
+- [ ] **Step 4:** the Step 1 tests pass.
+- [ ] **Step 5:** no changelog entry (nothing user-visible yet). Update `codebase-layout.md` for the defaults directory and `advisory.rs`.
 - [ ] **Step 6:** commit.
 
-**Done when:** no `FindingKind`, `with_include`, `locked` field, `attention_reason` outside `UnitStateChange`, or `grub_defaults` remains under `crates/`, and the backlog item `inspectah-repo-cascade-flattens-advisory-dispositions` is fixed by `repo_cascade_keeps_informational_rows`.
+**Done when:** every type and helper above exists with its tests, and no row type, loader or fixture outside `fixtures/contract/` changed.
+
+### Task 1b: rows, readers and the wire (`conv/01b-disposition-rows`; Rust lane, with the TypeScript type change; L)
+
+**Spec:** § 3.2 rules 8 and 9 through the loaders, § 7 landing-1 rows except `UnitStateChange` and `shadow_rationale`, decision 54.
+
+**Ordering within landing 1:** `attention_reason` is removed from every row type except `UnitStateChange`, and `SystemdDropIn.shadow_rationale` stays; Task 3 removes the first with the typed facts that replace it, because the unit plan finds the unknown-template case by searching that text, and Task 5 removes the second with its catalog sentence. `patch_missing_includes` goes here, not in Task 8, because it inserts the old wire name `actionable` that this task's loader refuses. `clamp_locked_items` goes here, not in Task 8, because a `Locked` row cannot be included, so it has nothing to do.
+
+**Files:**
+- Modify: every row type's disposition field to `Disposition`; remove `locked` and `attention_reason` (except on `UnitStateChange`) from every row type; `kernel_boot.grub_defaults` in `crates/collect/src/inspectors/kernelboot.rs`, `crates/pipeline/src/redaction/engine.rs`, `crates/pipeline/src/render/mod.rs` and the web adapter branch; `crates/core/src/snapshot.rs` (35).
+- Modify: every reader (the roughly 60 match sites) to match on `Disposition`.
+- Modify: each `with_include` caller (the merge, refine's normalizers, `session.rs` op apply, `variant_ops.rs`, `render/machine_state.rs`) to `decided` or `with_edit`; `carry_path_include` moves the path's one disposition, `edited` included; `cascade_repo_packages` uses `with_edit`; refine's normalizers write `Locked { reason }` in place of `locked: true` plus a sentence; every constructor that sets `locked: true` writes `Locked { reason }`; remove `patch_missing_includes`, `clamp_locked_items` and `with_include`.
+- Modify: `crates/core/src/types/finding.rs`: remove `FindingKind`'s serde derives and attributes; add `impl From<FindingKind> for Disposition` (`Actionable { include }` to `Decided { include, reason: None, edited: false }`; `Advisory` to `Informational` with the matching `ReportAdvisory`; `Inventory` to `Informational { advisory: None }`; `MachineState { member, include }` to `Decided { include, reason: Some(MachineState { member }), edited: false }`), with a doc comment saying Task 1c removes it. Constructors not rewritten here convert through it.
+- Modify: `crates/web/src` Rust so it compiles with each DTO's wire unchanged except the core dispositions it embeds: `include` from `is_included()`, `locked` from the `Locked` variant, `attention_reason` `None`. This is the direct read § 17 Task 10 describes for the aggregate handlers; it lands here because nothing compiles without it.
+- Modify: `crates/web/ui/src/api/types.ts` (`Disposition` union `decided | locked | informational`), `crates/web/ui/src/api/disposition.ts` (`isToggleable` is `kind === 'decided'`); rename `kind` in the 21 e2e fixture files and the tests that build dispositions.
+- Regenerate the testdata snapshots and tarballs.
+
+**Steps:**
+- [ ] **Step 1: failing tests:** in `crates/core/tests/disposition_test.rs`, `locked_with_include_is_refused` and `decided_with_advisory_is_refused` through `InspectionSnapshot::load`, and the same two in `crates/refine/tests/serde_test.rs` through `load_for_refine`; `absent_disposition_takes_field_default` (package and config rows included, network rows informational, `tuned_disposition` excluded, each `reason: None`, `edited: false`, through both loaders); `schema_34_refused` in the three loaders `snapshot-schema-versioning.md` names; `grub_defaults_is_gone` (a snapshot holding the field is refused as an unknown field); `finding_kind_conversion_table` (one case per `FindingKind` variant, deleted with the conversion in Task 1c); in `crates/refine/tests/session_test.rs`, `repo_cascade_keeps_informational_rows` (a repo cascade over a package whose row is `Informational { advisory: Some(..) }` leaves it unchanged).
+- [ ] **Step 2:** the loader tests fail on the schema-34 row format.
+- [ ] **Step 3: implement** the files above.
+- [ ] **Step 4:** the Step 1 tests pass; `cargo test -p inspectah-refine --test integration` and `-p inspectah-web` pass; `npx tsc --noEmit` and `npx vitest run` pass.
+- [ ] **Step 5:** `**Breaking:**` entry under Changed: the snapshot's disposition format, with `edited`, schema 35, re-scan. Update `finding-disposition-serde-defaults.md`, `serde-include-default-ambiguity.md`, `web-disposition-contract.md` and `variant-selection-carries-the-include.md` (the include carry now moves `edited`).
+- [ ] **Step 6:** commit.
+
+**Done when:** no `with_include`, `locked` field, `attention_reason` outside `UnitStateChange`, or `grub_defaults` remains under `crates/`; `FindingKind` has no serde derive and is used only by constructors and the conversion; and the backlog item `inspectah-repo-cascade-flattens-advisory-dispositions` is fixed by `repo_cascade_keeps_informational_rows`.
+
+### Task 1c: constructors, and the conversion removed (`conv/01c-disposition-constructors`; Rust lane; L)
+
+**Spec:** decision 54.
+
+**Files:** every constructor under `crates/` that still builds `FindingKind`, production and test code (about 1,270 lines), rewritten to the `Disposition` constructors (`included()`, `excluded()`, `from_bool`, `decided`, `Informational { .. }`), each producing the value the conversion produced; then delete `impl From<FindingKind> for Disposition`, `finding_kind_conversion_table` and `FindingKind`.
+
+**Steps:**
+- [ ] **Step 1:** no new test. The change preserves behavior: the existing suite and the insta snapshots hold it.
+- [ ] **Step 2: implement** the rewrite, then delete the conversion and `FindingKind`.
+- [ ] **Step 3:** regenerating the testdata snapshots and tarballs gives no diff; `cargo test -p` passes for each crate the rewrite touched.
+- [ ] **Step 4:** no changelog entry (internal only).
+- [ ] **Step 5:** commit.
+
+**Done when:** `grep -rn 'FindingKind' crates/` prints nothing, which also shows the conversion is gone, and the testdata regeneration in Step 3 left no diff.
 
 ### Task 2: validation (`conv/02-validate`; Rust lane; S)
 
@@ -504,7 +542,7 @@ As the real-host table says. Task 29 starts after it.
 
 **Files:** `crates/pipeline/src/render/{audit.rs,containerfile.rs,report.rs}`, `crates/pipeline/src/export_warning.rs`, `crates/cli/src/commands/aggregate.rs`, refine's export warnings (`x-export-warnings`).
 
-**Interfaces (produces):** typed notice values with catalog entries, `account_ids_differ { name, pinned_id: Option<u32>, other_ids, directories }` and `host_changes_not_carried { counts_by_reason, first_paths }`; `ExportWarning.text` is rendered from them (Global constraints).
+**Interfaces (produces):** typed notice values with catalog entries, `account_ids_differ { name, pinned_id: Option<u32>, other_ids, directories }` and `host_changes_not_carried { counts_by_reason, first_paths }`; `ExportWarning.text` is rendered from them (Global constraints). `ExportWarning.text` stays a prose field until inspectah's translation work (`inspectah-i18n-sizing-and-spec`), as § 3.5 says; it is not a finding against this task.
 
 **Steps:**
 - [ ] **Step 1: failing tests:** `ownership_advisories_in_audit_report`; `account_listing_on_every_surface` (audit report, Containerfile comment beside the pinning line, one CLI warning line from the aggregate command and from the export, with the consequence text Check R-accounts confirmed; no unit and no shell snippet); `host_changes_not_carried_warning` (the count by reason with the first few paths, in `x-export-warnings` too; the audit report lists all with hosts); `member_content_never_printed` extended to these surfaces.
@@ -615,5 +653,5 @@ The report lists each § 12.4 item with its evidence. A failure stops the tag an
 
 Named by slug; updated outside this repository. The spec's Metadata lists what this work closes; each closes in the task named above. Two more are affected:
 
-- `inspectah-repo-cascade-flattens-advisory-dispositions`: fixed by Task 1 (`cascade_repo_packages` uses `with_edit`).
+- `inspectah-repo-cascade-flattens-advisory-dispositions`: fixed by Task 1b (`cascade_repo_packages` uses `with_edit`).
 - `inspectah-aggregate-contract-convergence`: closed when this plan lands.
