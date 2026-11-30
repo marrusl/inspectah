@@ -1272,7 +1272,8 @@ fn merge_with_variants<T: AggregateMergeable + serde::Serialize>(
 /// Values grouped by equality, each with the indices of the hosts that
 /// hold it in host order, ranked as spec § 6.8 ranks payloads: the most
 /// hosts first, a tie broken by the lower [`value_hash`]. Each group keeps
-/// the first host's own item, the row that stands for it.
+/// the first host's own item, the row that stands for it. Panics on a value
+/// that does not serialize, which no ranked type can be.
 fn rank_values<V: PartialEq + serde::Serialize, I>(
     observed: impl IntoIterator<Item = (usize, V, I)>,
 ) -> Vec<(V, Vec<usize>, I)> {
@@ -1284,7 +1285,11 @@ fn rank_values<V: PartialEq + serde::Serialize, I>(
         }
     }
     groups.sort_by_cached_key(|(value, hosts, _)| {
-        (std::cmp::Reverse(hosts.len()), value_hash(value))
+        let hash = value_hash(value).expect(
+            "a ranked value is a target unit, a profile name or a file-context value: \
+             plain data with string keys, which serde_json always serializes",
+        );
+        (std::cmp::Reverse(hosts.len()), hash)
     });
     groups
 }

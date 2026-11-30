@@ -109,7 +109,7 @@ fn merged_cron(fleet: &InspectionSnapshot) -> &CronJob {
 /// The payload a cron job ships, as § 6.8 compares it: the row without
 /// its disposition and prevalence.
 fn cron_payload(source: &str) -> ContentHash {
-    value_hash(&cron(source, Disposition::default()))
+    value_hash(&cron(source, Disposition::default())).expect("a cron row serializes")
 }
 
 /// § 6.8: a tie between two payloads breaks by the payload's hash, not
@@ -334,7 +334,7 @@ fn observation_hash(row: &UnmanagedFile) -> ContentHash {
     } else {
         serde_json::json!({"kind": "not_shipped", "payload_redaction": row.payload_redaction})
     };
-    value_hash(&compared)
+    value_hash(&compared).expect("a JSON value serializes")
 }
 
 /// § 6.2, "What is compared": with no host keyed, each distinct link
@@ -578,7 +578,7 @@ fn value_lists_in_rank_order() {
         .as_ref()
         .unwrap();
     // The two one-host values tie; the lower hash ranks first.
-    let (first, second) = if value_hash(&multi) < value_hash(&shadowed) {
+    let (first, second) = if value_hash(&multi).unwrap() < value_hash(&shadowed).unwrap() {
         (entry(multi, &["host-b"]), entry(shadowed, &["host-d"]))
     } else {
         (entry(shadowed, &["host-d"]), entry(multi, &["host-b"]))

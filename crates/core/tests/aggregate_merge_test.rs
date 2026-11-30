@@ -2255,8 +2255,8 @@ fn test_merge_selinux_fcontext_label_and_unlabel_share_a_key() {
     let unlabel = inspectah_core::types::selinux::FcontextValue::Unlabel;
     let label = fcontext_label("/opt/x").value().expect("a value");
     assert!(
-        inspectah_core::types::hash::value_hash(&unlabel)
-            < inspectah_core::types::hash::value_hash(&label)
+        inspectah_core::types::hash::value_hash(&unlabel).unwrap()
+            < inspectah_core::types::hash::value_hash(&label).unwrap()
     );
 
     match &result.fcontext_rules[0] {
@@ -2835,6 +2835,7 @@ fn test_merge_items_representative_tie_break_by_payload_hash() {
             version: version.into(),
             ..Default::default()
         })
+        .expect("a package row serializes")
     };
     let expected = if payload("1.0") < payload("2.0") {
         "1.0"
@@ -4440,9 +4441,11 @@ fn the_default_target_merges_to_the_most_prevalent_one() {
     ] {
         let winner =
             if inspectah_core::types::hash::value_hash(&default_target("graphical.target").target)
+                .unwrap()
                 < inspectah_core::types::hash::value_hash(
                     &default_target("multi-user.target").target,
                 )
+                .unwrap()
             {
                 "graphical.target"
             } else {
