@@ -173,7 +173,7 @@ struct ItemFacts<'a> {
     /// A unit state row (§ 4.6 step 8).
     unit_state: bool,
     /// Whether § 6.2's per-host content rule applies to the item's kind
-    /// ([`RowKind::compares_payload`]).
+    /// ([`RowKind::takes_per_host_rule`]).
     per_host_rule: bool,
 }
 
@@ -479,7 +479,7 @@ impl RowVisitorMut for ItemPass<'_> {
                 values_differ: false,
                 entry_kinds_differ: entry_kinds_differ(&group),
                 unit_state: kind == RowKind::UnitState,
-                per_host_rule: kind.compares_payload(),
+                per_host_rule: kind.takes_per_host_rule(),
             });
             let winner = tally.winner.map(|w| indices[w]);
             for &i in &indices {

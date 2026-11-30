@@ -366,14 +366,15 @@ fn is_host_fact(reason: &DefaultReason) -> bool {
 }
 
 impl RowKind {
-    /// Whether the fleet compares this kind's payloads between hosts: a
-    /// kind with content variants (spec § 6.2), a kind with one payload
-    /// and no picker (§ 6.8), a unit's state (§ 6.4), or a value list.
-    /// Only these take § 6.2's per-host rule and the winner advisories.
-    /// A package's payload (its version, its repo) differing between
+    /// Whether § 6.2's per-host content rule decides this kind's default
+    /// (§ 4.6 step 5): a kind with content variants (§ 6.2: configs,
+    /// drop-ins, quadlets, compose files, repo files, unmanaged files,
+    /// language environments and their env files), a kind with one
+    /// payload and no picker (§ 6.8), a unit's state (§ 6.4), or a value
+    /// list. A package's payload (its version, its repo) differing between
     /// hosts says nothing about whether it is per-host, and the other
-    /// kinds are inventory or follow another row.
-    pub fn compares_payload(self) -> bool {
+    /// kinds are inventory, informational or follow another row.
+    pub fn takes_per_host_rule(self) -> bool {
         match self {
             Self::RepoFile
             | Self::ConfigFile
@@ -381,6 +382,8 @@ impl RowKind {
             | Self::Quadlet
             | Self::ComposeFile
             | Self::UnmanagedFile
+            | Self::NonRpmItem
+            | Self::NonRpmEnvFile
             | Self::CronJob
             | Self::SystemdTimer
             | Self::ModuleStream
@@ -400,9 +403,19 @@ impl RowKind {
             | Self::Fstab
             | Self::AtJob
             | Self::GeneratedTimer
-            | Self::KernelModule
-            | Self::NonRpmItem
-            | Self::NonRpmEnvFile => false,
+            | Self::KernelModule => false,
+        }
+    }
+
+    /// Whether the fleet shows this kind's winner advisories
+    /// (`tied_winner`, `minority_winner`, `payload_differs`): every kind
+    /// [`Self::takes_per_host_rule`] names, and the informational
+    /// NetworkManager, firewall and kernel-module rows, for which § 6.8
+    /// makes them display only. A package keeps none, as above.
+    pub fn shows_winner_advisories(self) -> bool {
+        match self {
+            Self::NmConnection | Self::FirewallZone | Self::KernelModule => true,
+            kind => kind.takes_per_host_rule(),
         }
     }
 }

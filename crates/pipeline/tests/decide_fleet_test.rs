@@ -2206,3 +2206,122 @@ fn a_two_host_differing_cron_job_is_a_tie() {
         "{advisories:?}"
     );
 }
+
+/// § 6.2's per-host rule covers every kind with content variants: three
+/// hosts whose language environment at one path holds different packages
+/// exclude it `per_host_content`, as a config would be.
+#[test]
+fn language_environments_take_the_per_host_rule() {
+    use inspectah_core::types::nonrpm::LanguagePackage;
+    let env = |version: &str| NonRpmSoftwareSection {
+        items: vec![NonRpmItem {
+            name: "myapp-venv".into(),
+            path: "/opt/myapp/venv".into(),
+            method: "venv".into(),
+            confidence: "high".into(),
+            packages: vec![LanguagePackage {
+                name: "requests".into(),
+                version: version.into(),
+                ..Default::default()
+            }],
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        env_files: vec![],
+    };
+    let fleet = rows_fleet(
+        &[("a", env("2.31")), ("b", env("2.32")), ("c", env("2.33"))],
+        |s, n| s.non_rpm_software = Some(n),
+    );
+    let items = &fleet.non_rpm_software.as_ref().unwrap().items;
+    assert_eq!(items.len(), 3, "{items:#?}");
+    for item in items {
+        assert_eq!(
+            item.disposition,
+            excluded_with(DefaultReason::PerHostContent),
+            "{item:#?}"
+        );
+    }
+}
+
+/// § 6.8: NetworkManager, firewall and kernel-module rows are
+/// informational, and their winner advisories are still shown: two hosts
+/// holding a row two ways tie, and the payload differs.
+#[test]
+fn informational_kinds_keep_their_display_advisories() {
+    use inspectah_core::aggregate::advisories::item_advisories;
+    use inspectah_core::types::kernelboot::KernelModule;
+    use inspectah_core::types::network::{FirewallZone, NMConnection, NetworkSection};
+    let section = |variant: &str| {
+        let mut s = host("x");
+        s.network = Some(NetworkSection {
+            connections: vec![NMConnection {
+                path: "/etc/NetworkManager/system-connections/eth0.nmconnection".into(),
+                name: "eth0".into(),
+                method: variant.into(),
+                disposition: Disposition::informational(),
+                ..Default::default()
+            }],
+            firewall_zones: vec![FirewallZone {
+                path: "/etc/firewalld/zones/public.xml".into(),
+                name: "public".into(),
+                content: variant.into(),
+                disposition: Disposition::informational(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        s.kernel_boot = Some(KernelBootSection {
+            loaded_modules: vec![KernelModule {
+                name: "wireguard".into(),
+                size: variant.into(),
+                disposition: Disposition::informational(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        (s.network, s.kernel_boot)
+    };
+    let fleet = rows_fleet(
+        &[("a", section("auto")), ("b", section("manual"))],
+        |s, (n, k)| {
+            s.network = n;
+            s.kernel_boot = k;
+        },
+    );
+    let network = fleet.network.as_ref().unwrap();
+    for item in [
+        ItemKey {
+            kind: RowKind::NmConnection,
+            key: network.connections[0].path.clone(),
+        },
+        ItemKey {
+            kind: RowKind::FirewallZone,
+            key: network.firewall_zones[0].path.clone(),
+        },
+        ItemKey {
+            kind: RowKind::KernelModule,
+            key: "wireguard".into(),
+        },
+    ] {
+        let advisories = item_advisories(&fleet, &item);
+        assert!(
+            matches!(
+                advisories.as_slice(),
+                [
+                    CarryAdvisory::TiedWinner {
+                        winner_hosts: 1,
+                        total: 2,
+                        tied_count: 1,
+                        ..
+                    },
+                    CarryAdvisory::PayloadDiffers {
+                        winner_hosts: 1,
+                        total: 2
+                    },
+                ]
+            ),
+            "{item:?}: {advisories:?}"
+        );
+    }
+}

@@ -67,15 +67,25 @@ impl ItemTally {
 
         let picker = read.iter().any(|(_, s)| s.is_some());
         if !picker {
-            // A kind with one payload per item: one row, its payload's hosts
-            // in `payload_hosts` when hosts differ, and each other
-            // payload's host count in `other_payload_counts`.
+            // No picker. A kind with one payload per item has one row, its
+            // payload's hosts in `payload_hosts` when hosts differ, and
+            // each other payload's host count in `other_payload_counts`.
+            // A kind with content variants and no picker (a language
+            // environment) has a row per variant, in rank order.
             let winner_hosts = first.payload_hosts.clone().unwrap_or(first.hosts.clone());
             let rest = present.saturating_sub(u32_of(winner_hosts.len()));
+            let others = if read.len() > 1 {
+                read[1..]
+                    .iter()
+                    .map(|(p, _)| p.as_ref().map_or(0, |p| u32_of(p.count)))
+                    .collect()
+            } else {
+                first.other_payload_counts.clone()
+            };
             return Self {
                 winner: Some(0),
                 winner_hosts,
-                others: first.other_payload_counts.clone(),
+                others,
                 rest,
                 unread: 0,
                 present,
@@ -160,9 +170,9 @@ impl ItemTally {
         }
     }
 
-    /// The tally of a kind whose payloads the fleet does not compare
-    /// ([`RowKind::compares_payload`]): no other payload competes with the
-    /// winner, so it shows no winner advisory.
+    /// The tally of a kind that shows no winner advisory
+    /// ([`RowKind::shows_winner_advisories`]): no other payload competes
+    /// with the winner.
     pub fn without_competition(self) -> Self {
         Self {
             others: Vec::new(),
@@ -259,7 +269,7 @@ pub fn item_tally(snapshot: &InspectionSnapshot, item: &ItemKey) -> Option<ItemT
             let mut finder = Finder { item, tally: None };
             visit_rows(snapshot, &mut finder);
             finder.tally.map(|t| {
-                if kind.compares_payload() {
+                if kind.shows_winner_advisories() {
                     t
                 } else {
                     t.without_competition()

@@ -120,9 +120,17 @@ changed by a later one. What it reads, and what is easy to get wrong:
   reason (or `runtime_updater`), and an edited host its include. The row
   carries the excluding hosts' one reason, or
   `not_included_on_every_host`.
-- **The per-host content rule and the winner advisories apply only to the
-  kinds whose payloads the fleet compares** (`RowKind::compares_payload`):
-  a package whose version differs on every host is not per-host content.
+- **The per-host content rule and the winner advisories are two
+  predicates.** `RowKind::takes_per_host_rule` names the kinds § 6.2's rule
+  can exclude (every content-variant kind, language environments
+  included, the § 6.8 payload kinds, unit state, the value lists);
+  `RowKind::shows_winner_advisories` adds the informational
+  NetworkManager, firewall and kernel-module rows, whose advisories § 6.8
+  keeps for display. A package is in neither: a version that differs on
+  every host is not per-host content.
+- **A one-payload kind keeps every payload's count**
+  (`AggregatePrevalence::other_payload_counts`), so `tied_winner` works
+  for cron jobs and the other § 6.8 kinds as for variants.
 - **Carry advisories are computed, never stored**: `item_advisories` reads
   them from the merged rows (§ 3.4 rule 2).
 - **Refine still re-decides a fleet on load** through its fleet
