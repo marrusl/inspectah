@@ -49,6 +49,9 @@
       <th>Path</th>
       <th>Unit</th>
       <th>Action</th>
+      {% if has_unit_file_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -57,6 +60,9 @@
       <td><code>{{ f.path }}</code></td>
       <td>{{ f.unit }}</td>
       <td>{% if f.include %}include{% else %}exclude{% endif %}</td>
+      {% if has_unit_file_reasons %}
+      <td>{{ f.reason or "" }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>

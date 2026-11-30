@@ -17,11 +17,14 @@
 use inspectah_core::catalog;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::ShadowType;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use serde::Serialize;
 use serde_json::Value;
+
+use super::configtree::{StagedFileKind, StagedWrites};
 
 /// A config-borne advisory finding, borrowed from the snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +68,31 @@ pub fn config_advisories(snap: &InspectionSnapshot) -> Vec<ConfigAdvisory<'_>> {
         .collect()
 }
 
+/// The escape a surface gives the catalog for each value a sentence
+/// substitutes ([`catalog::sentence_with`]): the HTML report passes
+/// [`no_escape`], since its template engine escapes, and the Markdown
+/// audit a code-span helper.
+pub type Escape<'e> = &'e dyn Fn(&str) -> String;
+
+/// The [`Escape`] of a surface that escapes the whole text itself.
+pub fn no_escape(value: &str) -> String {
+    value.to_string()
+}
+
+/// Whether the image gets the file a unit file advisory is about, by the
+/// export's staged writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileCarriage {
+    /// The export writes the file from this row.
+    Carried,
+    /// The operator, or a default, excluded the row.
+    Excluded,
+    /// The row is included, and the export still does not write it: the
+    /// stager withheld it (a conflict, a zero-length unit file) or refused
+    /// its path. The Containerfile's FIXME line says why.
+    Withheld,
+}
+
 /// One advisory as a report lists it: its catalog label, what it is
 /// about, and its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,11 +102,11 @@ pub struct ListedAdvisory {
     /// The unit name or file path the advisory is about.
     pub subject: String,
     /// A report advisory's stored rationale, or a carry advisory's
-    /// catalog sentence.
+    /// catalog sentence with its values escaped for the surface.
     pub text: String,
     /// For an advisory on a unit file row (a full shadow), whether the
-    /// image carries the file; `None` for an advisory on a state change.
-    pub file_carried: Option<bool>,
+    /// image gets the file; `None` for an advisory on a state change.
+    pub file: Option<FileCarriage>,
 }
 
 /// Every advisory of the units section, stored or computed (§ 10 of the
@@ -86,10 +114,12 @@ pub struct ListedAdvisory {
 /// change's stored report advisory, then each state change's carry
 /// advisories ([`unit_row_advisories`](super::unit_plan::unit_row_advisories)),
 /// then the `full_shadow` advisory of each full-shadow unit file, which is
-/// a carried file row and never a state change.
+/// a file row and never a state change. `escape` is the surface's, for
+/// the values a carry advisory's sentence substitutes.
 pub fn unit_advisories(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
+    escape: Escape<'_>,
 ) -> Vec<ListedAdvisory> {
     let Some(units) = snap.units.as_ref() else {
         return Vec::new();
@@ -99,10 +129,11 @@ pub fn unit_advisories(
             label: catalog_label(&advisory.advisory_type),
             subject: s.unit().name().as_str().to_string(),
             text: advisory.rationale.clone(),
-            file_carried: None,
+            file: None,
         })
     });
-    let plan = super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap), uploads);
+    let staged = super::configtree::staged_writes(snap);
+    let plan = super::unit_plan::plan_units(snap, &staged, uploads);
     let computed = units.state_changes.iter().flat_map(|s| {
         let name = s.unit().name().as_str();
         super::unit_plan::unit_row_advisories(snap, &plan, name)
@@ -110,8 +141,8 @@ pub fn unit_advisories(
             .map(move |advisory| ListedAdvisory {
                 label: catalog_label(&advisory),
                 subject: name.to_string(),
-                text: catalog::sentence(&advisory),
-                file_carried: None,
+                text: catalog::sentence_with(&advisory, escape),
+                file: None,
             })
     });
     let shadows = units
@@ -121,10 +152,32 @@ pub fn unit_advisories(
         .map(|d| ListedAdvisory {
             label: catalog_label(&CarryAdvisory::FullShadow),
             subject: d.path.clone(),
-            text: catalog::sentence(&CarryAdvisory::FullShadow),
-            file_carried: Some(d.disposition.is_included()),
+            text: catalog::sentence_with(&CarryAdvisory::FullShadow, escape),
+            file: Some(drop_in_carriage(&staged, &d.path, &d.disposition)),
         });
     stored.chain(computed).chain(shadows).collect()
+}
+
+/// Whether the image gets the drop-in row at `path`: excluded by its
+/// disposition, or included and then written by the export from a
+/// drop-in, or included and not written.
+fn drop_in_carriage(
+    staged: &StagedWrites<'_>,
+    path: &str,
+    disposition: &Disposition,
+) -> FileCarriage {
+    if !disposition.is_included() {
+        return FileCarriage::Excluded;
+    }
+    let written = Destination::new(path)
+        .ok()
+        .and_then(|dest| staged.writes.get(&dest))
+        .is_some_and(|write| write.source == StagedFileKind::DropIn);
+    if written {
+        FileCarriage::Carried
+    } else {
+        FileCarriage::Withheld
+    }
 }
 
 /// The wire key of an advisory or reason: a unit variant's serialized
@@ -155,15 +208,16 @@ pub fn catalog_label<T: Serialize>(advisory: &T) -> String {
 }
 
 /// The catalog sentence for a row's reason: a decided row's default
-/// reason or a locked row's lock reason. `None` for a row with no reason
-/// and for an informational row.
-pub fn reason_sentence(disposition: &Disposition) -> Option<String> {
+/// reason or a locked row's lock reason, its values passed through the
+/// surface's `escape`. `None` for a row with no reason and for an
+/// informational row.
+pub fn reason_sentence(disposition: &Disposition, escape: Escape<'_>) -> Option<String> {
     match disposition {
         Disposition::Decided {
             reason: Some(reason),
             ..
-        } => Some(catalog::sentence(reason)),
-        Disposition::Locked { reason } => Some(catalog::sentence(reason)),
+        } => Some(catalog::sentence_with(reason, escape)),
+        Disposition::Locked { reason } => Some(catalog::sentence_with(reason, escape)),
         Disposition::Decided { reason: None, .. } | Disposition::Informational { .. } => None,
     }
 }
@@ -273,17 +327,26 @@ mod tests {
         use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
         let reason = DefaultReason::RuntimeUpdater;
         assert_eq!(
-            reason_sentence(&Disposition::decided(false, Some(reason.clone()))),
+            reason_sentence(
+                &Disposition::decided(false, Some(reason.clone())),
+                &no_escape
+            ),
             Some(catalog::sentence(&reason))
         );
         let lock = LockReason::IncompatibleService;
         assert_eq!(
-            reason_sentence(&Disposition::Locked {
-                reason: lock.clone()
-            }),
+            reason_sentence(
+                &Disposition::Locked {
+                    reason: lock.clone()
+                },
+                &no_escape
+            ),
             Some(catalog::sentence(&lock))
         );
-        assert_eq!(reason_sentence(&Disposition::included()), None);
-        assert_eq!(reason_sentence(&Disposition::informational()), None);
+        assert_eq!(reason_sentence(&Disposition::included(), &no_escape), None);
+        assert_eq!(
+            reason_sentence(&Disposition::informational(), &no_escape),
+            None
+        );
     }
 }

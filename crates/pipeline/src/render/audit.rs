@@ -13,7 +13,7 @@ use inspectah_core::types::sysctl::{
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
-use super::advisory::{catalog_label, reason_sentence, unit_advisories};
+use super::advisory::{FileCarriage, catalog_label, reason_sentence, unit_advisories};
 use super::baseline_fmt;
 use super::md_literal::{md_code, md_code_cell};
 use super::not_carried::{NotCarriedPackage, export_not_carried_packages};
@@ -46,8 +46,16 @@ struct Advisory {
 /// carries the file.
 const FILE_CARRIED: &str = "The image carries this file.";
 
-/// What it adds when the operator excluded the file.
-const FILE_NOT_CARRIED: &str = "The image does not carry this file: it is excluded.";
+/// What it adds when the row is excluded.
+const FILE_EXCLUDED: &str = "The image does not carry this file: it is excluded.";
+
+/// What it adds when the row is included and the export still does not
+/// write the file.
+const FILE_WITHHELD: &str = "The image does not carry this file: the export withholds it, \
+     and the Containerfile's FIXME line says why.";
+
+/// The Reason cell of a row with no reason.
+const NO_REASON: &str = "-";
 
 /// Finds packages that appear in multiple groups.
 /// Returns a map from package name to the list of group names containing it.
@@ -134,10 +142,11 @@ fn collect_group_advisories(
         SectionGroup::Services => {
             // Every unit advisory, stored or computed. A full shadow is a
             // file row, so its line says whether the image carries it.
-            for advisory in unit_advisories(snap, uploads) {
-                let rationale = match advisory.file_carried {
-                    Some(true) => format!("{} {FILE_CARRIED}", advisory.text),
-                    Some(false) => format!("{} {FILE_NOT_CARRIED}", advisory.text),
+            for advisory in unit_advisories(snap, uploads, &md_code) {
+                let rationale = match advisory.file {
+                    Some(FileCarriage::Carried) => format!("{} {FILE_CARRIED}", advisory.text),
+                    Some(FileCarriage::Excluded) => format!("{} {FILE_EXCLUDED}", advisory.text),
+                    Some(FileCarriage::Withheld) => format!("{} {FILE_WITHHELD}", advisory.text),
                     None => advisory.text,
                 };
                 advisories.push(Advisory {
@@ -443,10 +452,9 @@ fn render_packages_section(
         .count();
     if included > 0 {
         // A Reason column only when a listed package has a reason.
-        let has_reasons = rpm
-            .packages_added
-            .iter()
-            .any(|p| p.disposition.is_included() && reason_sentence(&p.disposition).is_some());
+        let has_reasons = rpm.packages_added.iter().any(|p| {
+            p.disposition.is_included() && reason_sentence(&p.disposition, &md_code_cell).is_some()
+        });
         lines.push(format!("### Added Packages ({included})"));
         lines.push(String::new());
         if has_reasons {
@@ -465,10 +473,34 @@ fn render_packages_section(
                 p.name, p.version, p.release, p.arch, p.source_repo
             );
             if has_reasons {
-                let reason = reason_sentence(&p.disposition).unwrap_or_default();
-                row.push_str(&format!(" {} |", reason.replace('|', "\\|")));
+                let reason = reason_sentence(&p.disposition, &md_code_cell).unwrap_or_default();
+                row.push_str(&format!(" {reason} |"));
             }
             lines.push(row);
+        }
+        lines.push(String::new());
+    }
+
+    // Every package the image leaves out by its decision, excluded or
+    // locked, with the reason for that default (§ 10 "Every default's
+    // reason").
+    let left_out: Vec<_> = rpm
+        .packages_added
+        .iter()
+        .filter(|p| !p.disposition.is_included())
+        .collect();
+    if !left_out.is_empty() {
+        lines.push(format!("### Packages Left Out ({})", left_out.len()));
+        lines.push(String::new());
+        lines.push("| Name | Version | Release | Arch | Reason |".into());
+        lines.push("|------|---------|---------|------|--------|".into());
+        for p in left_out {
+            let reason = reason_sentence(&p.disposition, &md_code_cell)
+                .unwrap_or_else(|| NO_REASON.to_string());
+            lines.push(format!(
+                "| {} | {} | {} | {} | {reason} |",
+                p.name, p.version, p.release, p.arch
+            ));
         }
         lines.push(String::new());
     }
@@ -642,7 +674,7 @@ fn render_system_config_sections(
                 }
                 lines.push(format!("**{}**", md_code(&f.path)));
                 lines.push(String::new());
-                if let Some(reason) = reason_sentence(&f.disposition) {
+                if let Some(reason) = reason_sentence(&f.disposition, &md_code) {
                     lines.push(reason);
                     lines.push(String::new());
                 }
@@ -668,11 +700,33 @@ fn render_system_config_sections(
                     .unwrap_or_default()
                     .trim_matches('"')
                     .to_string();
-                match reason_sentence(&f.disposition) {
+                match reason_sentence(&f.disposition, &md_code) {
                     Some(reason) => {
                         lines.push(format!("- {} ({category}): {reason}", md_code(&f.path)));
                     }
                     None => lines.push(format!("- {} ({})", md_code(&f.path), category)),
+                }
+            }
+            lines.push(String::new());
+        }
+
+        // Every config file the image leaves out by its decision, excluded
+        // or locked, with the reason for that default (§ 10 "Every
+        // default's reason"). Informational rows are not decisions: an
+        // advisory is listed under Advisories, and a shadowed row's file
+        // is decided on its owner's row.
+        let left_out: Vec<_> = config
+            .files
+            .iter()
+            .filter(|f| !f.disposition.is_included() && !f.disposition.is_informational())
+            .collect();
+        if !left_out.is_empty() {
+            lines.push(format!("#### Config Files Left Out ({})", left_out.len()));
+            lines.push(String::new());
+            for f in left_out {
+                match reason_sentence(&f.disposition, &md_code) {
+                    Some(reason) => lines.push(format!("- {}: {reason}", md_code(&f.path))),
+                    None => lines.push(format!("- {}", md_code(&f.path))),
                 }
             }
             lines.push(String::new());
@@ -1165,7 +1219,7 @@ fn render_services_sections(
         let has_reasons = services
             .state_changes
             .iter()
-            .any(|sc| reason_sentence(&sc.disposition).is_some());
+            .any(|sc| reason_sentence(&sc.disposition, &md_code_cell).is_some());
         if has_reasons {
             lines.push("| Unit | Current | Default | Host change | In the image | Reason |".into());
             lines.push("|------|---------|---------|-------------|--------------|--------|".into());
@@ -1198,8 +1252,8 @@ fn render_services_sections(
                 image_outcome(&plan, sc)
             );
             if has_reasons {
-                let reason = reason_sentence(&sc.disposition).unwrap_or_default();
-                row.push_str(&format!(" {} |", reason.replace('|', "\\|")));
+                let reason = reason_sentence(&sc.disposition, &md_code_cell).unwrap_or_default();
+                row.push_str(&format!(" {reason} |"));
             }
             lines.push(row);
         }

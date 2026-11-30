@@ -20,7 +20,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::{Disposition, ReportAdvisory};
 use minijinja::{Environment, Value, context};
 
-use super::advisory::{catalog_label, config_advisories, reason_sentence};
+use super::advisory::{catalog_label, config_advisories, no_escape, reason_sentence};
 use super::md_literal::literal_text;
 use super::report_data::{SectionState, build_filter_data, script_safe_json, section_state};
 use super::selinux;
@@ -392,7 +392,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "release": p.release,
                         "arch": p.arch,
                         "repo": p.source_repo,
-                        "reason": reason_sentence(&p.disposition),
+                        "reason": reason_sentence(&p.disposition, &no_escape),
                     }))
                 })
                 .collect()
@@ -403,7 +403,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let has_pkg_reasons = snap.rpm.as_ref().is_some_and(|rpm| {
         rpm.packages_added
             .iter()
-            .any(|p| reason_sentence(&p.disposition).is_some())
+            .any(|p| reason_sentence(&p.disposition, &no_escape).is_some())
     });
     let pkg_state = section_state(InspectorId::Rpm, &snap.completeness);
     let pkg_state_str = match pkg_state {
@@ -474,7 +474,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "is_advisory": f.disposition.is_advisory(),
                         "advisory_label": advisory_label,
                         "rationale": rationale_str,
-                        "reason": reason_sentence(&f.disposition),
+                        "reason": reason_sentence(&f.disposition, &no_escape),
                     }))
                 })
                 .collect()
@@ -485,7 +485,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let has_config_reasons = snap.config.as_ref().is_some_and(|cfg| {
         cfg.files
             .iter()
-            .any(|f| reason_sentence(&f.disposition).is_some())
+            .any(|f| reason_sentence(&f.disposition, &no_escape).is_some())
     });
     // Carried tmpfiles.d lines naming an account the image lacks: the
     // rows the Markdown audit report and the Containerfile name.
@@ -541,7 +541,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "default_state": default_str,
                         "include": s.disposition.is_included(),
                         "is_advisory": s.disposition.is_advisory(),
-                        "reason": reason_sentence(&s.disposition),
+                        "reason": reason_sentence(&s.disposition, &no_escape),
                     }))
                 })
                 .collect()
@@ -550,7 +550,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let has_svc_reasons = snap.units.as_ref().is_some_and(|svc| {
         svc.state_changes
             .iter()
-            .any(|s| reason_sentence(&s.disposition).is_some())
+            .any(|s| reason_sentence(&s.disposition, &no_escape).is_some())
     });
 
     // Every unit file the scan recorded under /etc/systemd/system, with
@@ -567,17 +567,23 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "path": d.path,
                         "unit": d.unit,
                         "include": d.disposition.is_included(),
+                        "reason": reason_sentence(&d.disposition, &no_escape),
                     }))
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let has_unit_file_reasons = snap.units.as_ref().is_some_and(|svc| {
+        svc.drop_ins
+            .iter()
+            .any(|d| reason_sentence(&d.disposition, &no_escape).is_some())
+    });
 
     // The section's advisories, each under its catalog label. Only a
     // state change's stored advisory is an informational row and counts
     // as an advisory; a full shadow is a carried file.
     let svc_advisories: Vec<Value> =
-        super::advisory::unit_advisories(snap, &VerifiedUploads::new())
+        super::advisory::unit_advisories(snap, &VerifiedUploads::new(), &no_escape)
             .into_iter()
             .map(|a| {
                 Value::from_serialize(serde_json::json!({
@@ -660,12 +666,31 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         SectionState::Failed => "failed",
     };
 
-    // Unbacked /var advisory — surface in storage section
-    let has_unbacked_var_advisory = snap
+    // Unbacked /var advisory, in the storage section under its catalog
+    // label, with its stored rationale (the catalog sentence when the row
+    // stores none).
+    let unbacked_var_advisory: Option<Value> = snap
         .storage
         .as_ref()
         .and_then(|s| s.unbacked_var_advisory.as_ref())
-        .is_some();
+        .map(|unbacked| {
+            let (label, text) = match unbacked.disposition.advisory() {
+                Some(advisory) => (
+                    catalog_label(&advisory.advisory_type),
+                    advisory.rationale.clone(),
+                ),
+                None => {
+                    let advisory_type = inspectah_core::types::AdvisoryType::UnbackedVarDir;
+                    let key = serde_json::json!({ "key": advisory_type });
+                    (
+                        catalog_label(&advisory_type),
+                        inspectah_core::catalog::sentence(&key),
+                    )
+                }
+            };
+            Value::from_serialize(serde_json::json!({ "label": label, "text": text }))
+        });
+    let has_unbacked_var_advisory = unbacked_var_advisory.is_some();
     let unbacked_var_dirs: Vec<Value> = snap
         .storage
         .as_ref()
@@ -1302,6 +1327,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         svc_advisory_count,
         has_svc_reasons,
         unit_files => unit_files_val,
+        has_unit_file_reasons,
         svc_advisories => svc_advisories_val,
         svc_state => svc_state_str,
         svc_extra_badge,
@@ -1311,6 +1337,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         storage_count,
         storage_state => storage_state_str,
         has_unbacked_var_advisory,
+        unbacked_var_advisory,
         unbacked_var_dirs => unbacked_var_dirs_val,
         // Network (conditional)
         has_network,

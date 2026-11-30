@@ -85,6 +85,17 @@ pub fn label(wire_name: &str) -> Option<&'static str> {
 /// through anyway, the wire name is returned, and a placeholder with no
 /// field is left as written, so nothing is silently dropped.
 pub fn sentence<T: Serialize>(message: &T) -> String {
+    sentence_with(message, &str::to_string)
+}
+
+/// [`sentence`], with every value the message substitutes passed through
+/// `escape` for the surface that prints it: each string a field holds,
+/// each list item and each field of an object rendered through a template.
+/// The catalog's own text, `variants` mappings included, is not escaped.
+/// The Markdown audit passes a code-span helper, so a host path is literal
+/// text there; the HTML report escapes through its template engine and
+/// uses [`sentence`].
+pub fn sentence_with<T: Serialize>(message: &T, escape: &dyn Fn(&str) -> String) -> String {
     let Ok(Value::Object(fields)) = serde_json::to_value(message) else {
         return String::new();
     };
@@ -108,7 +119,7 @@ pub fn sentence<T: Serialize>(message: &T) -> String {
             if count == Some(1) { one } else { other }
         }
     };
-    render(entry, template, &fields)
+    render(entry, template, &fields, escape)
 }
 
 /// Up to three items, then "and N more": `a`, `a and b`, `a, b and c`,
@@ -169,12 +180,17 @@ fn scan<'a>(template: &'a str, mut each: impl FnMut(Piece<'a>)) {
 }
 
 /// Fill `template`'s placeholders from `fields`.
-fn render(entry: &Entry, template: &str, fields: &Map<String, Value>) -> String {
+fn render(
+    entry: &Entry,
+    template: &str,
+    fields: &Map<String, Value>,
+    escape: &dyn Fn(&str) -> String,
+) -> String {
     let mut out = String::new();
     scan(template, |piece| match piece {
         Piece::Text(text) => out.push_str(text),
         Piece::Placeholder(name) => match fields.get(name) {
-            Some(value) => out.push_str(&render_value(entry, name, value)),
+            Some(value) => out.push_str(&render_value(entry, name, value, escape)),
             None => {
                 out.push('{');
                 out.push_str(name);
@@ -186,24 +202,31 @@ fn render(entry: &Entry, template: &str, fields: &Map<String, Value>) -> String 
 }
 
 /// One field's text, by the rules in the module doc.
-fn render_value(entry: &Entry, field: &str, value: &Value) -> String {
+fn render_value(
+    entry: &Entry,
+    field: &str,
+    value: &Value,
+    escape: &dyn Fn(&str) -> String,
+) -> String {
     let variant = |tag: &str| entry.variants.get(field).and_then(|map| map.get(tag));
     match value {
-        Value::String(s) => variant(s).cloned().unwrap_or_else(|| s.clone()),
+        Value::String(s) => variant(s).cloned().unwrap_or_else(|| escape(s)),
         Value::Number(n) => n.to_string(),
         Value::Object(object) => {
             let tagged = object.get("kind").and_then(Value::as_str).and_then(variant);
             match tagged {
-                Some(template) => render(entry, template, object),
-                None => value.to_string(),
+                Some(template) => render(entry, template, object, escape),
+                None => escape(&value.to_string()),
             }
         }
         Value::Array(items) => {
             let rendered: Vec<String> = items
                 .iter()
                 .map(|item| match (item, entry.items.get(field)) {
-                    (Value::Object(object), Some(template)) => render(entry, template, object),
-                    _ => render_value(entry, field, item),
+                    (Value::Object(object), Some(template)) => {
+                        render(entry, template, object, escape)
+                    }
+                    _ => render_value(entry, field, item, escape),
                 })
                 .collect();
             format_list(&rendered)

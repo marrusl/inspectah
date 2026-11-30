@@ -346,8 +346,15 @@ fn excluding_a_repo_drops_its_file_and_key_despite_host_disabled_sections() {
                     !cf.contains("which this export does not carry"),
                     "{name}: no not-carried FIXME:\n{cf}"
                 );
+                // The excluded package is still listed among the packages
+                // left out, with its reason; only the repo-enabling table
+                // must not name it.
+                let repo_enabling = after
+                    .audit
+                    .split_once("### Repo-enabling Packages")
+                    .map_or("", |(_, rest)| rest.split("\n### ").next().unwrap_or(rest));
                 assert!(
-                    !after.audit.contains("| epel-release |"),
+                    !repo_enabling.contains("| epel-release |"),
                     "{name}: the audit report agrees:\n{}",
                     after.audit
                 );

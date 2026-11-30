@@ -761,9 +761,17 @@ fn pam_and_audit_travel_through_the_config_tree() {
         report.contains("`/etc/audit/rules.d/driftify.rules` (audit)"),
         "the included audit rule must be listed under Configuration Files:\n{report}"
     );
+    // The excluded entry is listed only among the files left out.
+    let (carried, left_out) = report
+        .split_once("#### Config Files Left Out")
+        .expect("the excluded PAM entry is listed as left out");
     assert!(
-        !report.contains("/etc/pam.d/custom-sshd"),
+        !carried.contains("/etc/pam.d/custom-sshd"),
         "the excluded PAM entry must not be reported as carried:\n{report}"
+    );
+    assert!(
+        left_out.contains("`/etc/pam.d/custom-sshd`"),
+        "the excluded PAM entry is listed as left out:\n{report}"
     );
 
     // The same two files with the dispositions swapped: the PAM file is now

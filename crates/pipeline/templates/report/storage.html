@@ -28,20 +28,17 @@
 {% endif %}
 
 {% if has_unbacked_var_advisory %}
-<div class="advisory-list" role="list" aria-label="Storage advisory">
-  <div class="advisory-item" role="listitem" tabindex="0">
+<h4>Advisories</h4>
+<div class="advisory-list" role="list" aria-label="Advisories">
+  <div class="advisory-item" role="listitem"
+       aria-label="Advisory: {{ unbacked_var_advisory.label }} - {{ unbacked_var_advisory.text }}"
+       tabindex="0">
     <div class="advisory-item__header">
       <span class="advisory-badge">
-        <span aria-hidden="true">&#x2139;</span> Advisory
+        <span aria-hidden="true">&#x2139;</span> {{ unbacked_var_advisory.label }}
       </span>
-      <span>Unbacked /var directories, as found on the host</span>
     </div>
-    <div class="advisory-rationale">
-      The following /var directories have no declarative backing (tmpfiles.d,
-      StateDirectory=, CacheDirectory=, LogsDirectory=). They may be created
-      by Containerfile <code>mkdir</code> but have no lifecycle management.
-      Consider adding tmpfiles.d entries for reproducible provisioning.
-    </div>
+    <div class="advisory-rationale">{{ unbacked_var_advisory.text }}</div>
     <ul>
       {% for dir in unbacked_var_dirs %}
       <li>

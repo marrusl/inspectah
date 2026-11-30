@@ -18,6 +18,7 @@ use inspectah_core::types::units::{
     UnitStateChange, UnitSubject,
 };
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory, ShadowType};
+use inspectah_pipeline::render::md_literal::{md_code, md_code_cell};
 use inspectah_pipeline::render::{audit, report};
 
 const SHADOW_PATH: &str = "/etc/systemd/system/sshd.service";
@@ -267,6 +268,22 @@ fn audit_advisory_lines_carry_labels() {
         assert!(!line.contains(key), "no wire key on the line: {line}");
     }
 
+    // The HTML report's /var advisory: under Advisories, by its label,
+    // with the stored rationale and the directory inventory.
+    let html = html_of(&snap);
+    let storage = html_section(&html, "storage");
+    let advisories = storage
+        .split_once("Advisories")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("the storage section lists advisories: {storage}"));
+    let var_label = catalog::label("unbacked_var_dir").expect("a label");
+    assert!(advisories.contains(&escaped(var_label)), "{advisories}");
+    assert!(
+        advisories.contains(&escaped("No tmpfiles.d backing for these directories")),
+        "{advisories}"
+    );
+    assert!(!storage.contains("unbacked_var_dir"), "{storage}");
+
     // Every advisory line in the report has a label, not just these.
     for section in md.split("### Advisories").skip(1) {
         let block = section.split("\n#").next().unwrap_or(section);
@@ -326,10 +343,13 @@ fn report_rows_render_reason_sentence() {
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
         files: vec![
-            config(
-                "/etc/hostname",
-                Disposition::decided(false, Some(machine_state.clone())),
-            ),
+            ConfigFileEntry {
+                content: MACHINE_VALUE.into(),
+                ..config(
+                    "/etc/hostname",
+                    Disposition::decided(false, Some(machine_state.clone())),
+                )
+            },
             config(
                 "/etc/app.conf",
                 Disposition::decided(true, Some(fleet_only.clone())),
@@ -337,6 +357,14 @@ fn report_rows_render_reason_sentence() {
         ],
     });
     snap.units = Some(UnitSection {
+        drop_ins: vec![SystemdDropIn {
+            unit: "app.service".into(),
+            path: DROP_IN_PATH.into(),
+            content: "[Service]\nNice=5\n".into(),
+            disposition: Disposition::decided(false, Some(fleet_only.clone())),
+            shadow_type: Some(ShadowType::DropIn),
+            ..Default::default()
+        }],
         state_changes: vec![
             state_change(
                 "dnf-automatic.service",
@@ -410,27 +438,169 @@ fn report_rows_render_reason_sentence() {
         assert!(!html.contains(key), "no wire key {key} in the report");
     }
 
-    // The audit gives the reason on every row it lists: the included
-    // package and both unit rows.
+    // The unit file row carries its reason too.
+    let units = html_section(&html, "units");
+    let row = units
+        .split("<tr>")
+        .find(|row| row.contains(&escaped(DROP_IN_PATH)))
+        .unwrap_or_else(|| panic!("the drop-in is a unit file row: {units}"));
+    assert!(
+        row.contains(&escaped(&catalog::sentence(&fleet_only))),
+        "{row}"
+    );
+
+    // The audit gives the reason on every decided row, the excluded and
+    // locked ones included: table rows escape for a cell, list lines for
+    // a code span.
     let md = audit_of(&snap);
-    for (subject, sentence, key) in [
-        ("mod_ssl", catalog::sentence(&context), "installed_with"),
-        (
-            "dnf-automatic.service",
-            catalog::sentence(&name_reason),
-            "runtime_updater",
-        ),
-        (
-            "kdump.service",
-            catalog::sentence(&lock),
-            "incompatible_service",
-        ),
+    let cell = |reason: &dyn erased::Reason| reason.sentence_with(&md_code_cell);
+    let list = |reason: &dyn erased::Reason| reason.sentence_with(&md_code);
+    for (subject, sentence) in [
+        ("| mod_ssl |", cell(&context)),
+        ("| anaconda-tools |", cell(&host_fact)),
+        ("| anaconda-core |", cell(&package_lock)),
+        ("| dnf-automatic.service |", cell(&name_reason)),
+        ("| kdump.service |", cell(&lock)),
+        ("- `/etc/hostname`", list(&machine_state)),
+        ("- `/etc/app.conf`", list(&fleet_only)),
     ] {
         let line = md
             .lines()
-            .find(|line| line.starts_with(&format!("| {subject} |")))
+            .find(|line| line.starts_with(subject))
             .unwrap_or_else(|| panic!("{subject} is an audit row: {md}"));
         assert!(line.contains(&sentence), "{subject}: {line}");
+    }
+    for key in [
+        "installed_with",
+        "installer_default",
+        "installer_platform",
+        "machine_state",
+        "not_on_every_host",
+        "runtime_updater",
+        "incompatible_service",
+    ] {
         assert!(!md.contains(key), "no wire key {key} in the audit");
     }
+
+    // No machine-state value in either report: the path and the member
+    // only.
+    assert!(!html.contains(MACHINE_VALUE), "{html}");
+    assert!(!md.contains(MACHINE_VALUE), "{md}");
+}
+
+/// The value `/etc/hostname` holds in the reason test: a machine-state
+/// value, which no report prints.
+const MACHINE_VALUE: &str = "build-host-7f3a.example.internal";
+
+/// A drop-in row with a reason, in the reason test.
+const DROP_IN_PATH: &str = "/etc/systemd/system/app.service.d/override.conf";
+
+/// The reasons the test renders, as one type for the closures above.
+mod erased {
+    use inspectah_core::catalog;
+    use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
+
+    pub trait Reason {
+        fn sentence_with(&self, escape: &dyn Fn(&str) -> String) -> String;
+    }
+
+    impl Reason for DefaultReason {
+        fn sentence_with(&self, escape: &dyn Fn(&str) -> String) -> String {
+            catalog::sentence_with(self, escape)
+        }
+    }
+
+    impl Reason for LockReason {
+        fn sentence_with(&self, escape: &dyn Fn(&str) -> String) -> String {
+            catalog::sentence_with(self, escape)
+        }
+    }
+}
+
+/// A full shadow the operator kept included but the export does not
+/// write: an included config row needs the shadow's path as a directory,
+/// so the stager withholds both as an ancestor conflict. The audit must
+/// not say the image carries it.
+#[test]
+fn an_included_but_withheld_full_shadow_is_not_called_carried() {
+    let mut snap = full_shadow_snapshot(true);
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![ConfigFileEntry {
+            path: format!("{SHADOW_PATH}/child.conf"),
+            content: "[Service]\nNice=5\n".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+    });
+
+    let md = audit_of(&snap);
+    let line = audit_advisories(&md, "Services & Scheduling")
+        .lines()
+        .find(|line| line.contains(SHADOW_PATH))
+        .unwrap_or_else(|| panic!("the shadow keeps its advisory line: {md}"))
+        .to_string();
+    assert!(!line.contains("The image carries this file."), "{line}");
+    assert!(
+        line.contains("The image does not carry this file: the export withholds it"),
+        "{line}"
+    );
+}
+
+/// Host text a catalog sentence substitutes is literal in the audit: a
+/// value holding Markdown or HTML is a code span, never markup.
+#[test]
+fn audit_reason_values_are_literal_markdown() {
+    const EVIL_PARENT: &str = "<img src=x>|**bold**";
+    const EVIL_PACKAGE: &str = "[link](http://example.invalid) `tick`";
+    let context = DefaultReason::InstalledWith {
+        parents: vec![EVIL_PARENT.into()],
+    };
+    let leftover = DefaultReason::RemovedPackageLeftover {
+        package: EVIL_PACKAGE.into(),
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.rpm = Some(RpmSection {
+        packages_added: vec![PackageEntry {
+            name: "mod_ssl".into(),
+            version: "1.0".into(),
+            release: "1.el9".into(),
+            arch: "x86_64".into(),
+            disposition: Disposition::decided(true, Some(context.clone())),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![ConfigFileEntry {
+            path: "/etc/leftover.conf".into(),
+            disposition: Disposition::decided(false, Some(leftover.clone())),
+            ..Default::default()
+        }],
+    });
+
+    let md = audit_of(&snap);
+    assert!(
+        md.contains(&catalog::sentence_with(&context, &md_code_cell)),
+        "{md}"
+    );
+    assert!(md.contains(&md_code_cell(EVIL_PARENT)), "{md}");
+    assert!(
+        md.contains(&catalog::sentence_with(&leftover, &md_code)),
+        "{md}"
+    );
+    assert!(md.contains(&md_code(EVIL_PACKAGE)), "{md}");
+    // Outside its code spans the audit holds neither value.
+    let outside = md
+        .replace(&md_code_cell(EVIL_PARENT), "")
+        .replace(&md_code(EVIL_PACKAGE), "");
+    for raw in [EVIL_PARENT, EVIL_PACKAGE] {
+        assert!(!outside.contains(raw), "{raw:?} outside a code span: {md}");
+    }
+
+    // The HTML report escapes the same values through its template engine.
+    let html = html_of(&snap);
+    assert!(!html.contains(EVIL_PARENT), "raw markup in the HTML report");
+    assert!(html.contains(&escaped(EVIL_PARENT)), "{html}");
 }

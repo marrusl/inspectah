@@ -61,8 +61,20 @@ row reason from `crates/pipeline/src/render/advisory.rs`: `catalog_label`
 for a `ReportAdvisoryType` or a `CarryAdvisory`, and `reason_sentence` for a
 row's `DefaultReason` or `LockReason`. A report never prints a wire key. A
 stored advisory's `rationale` is still stored English text and is shown as
-the body under its label. The full shadow is a carried unit file with the
+the body under its label. The full shadow is a unit file row with the
 `full_shadow` advisory, not a services row and not counted informational.
+
+**Escape per surface.** `sentence` substitutes host values raw and is
+surface-neutral. A Markdown surface calls `sentence_with` with `md_code`
+(or `md_code_cell` in a table cell), which wraps each substituted host
+value and leaves the catalog's own text alone; the HTML report uses
+`sentence` and lets minijinja's auto-escaping handle it.
+
+**Carried is the stager's answer, not the row's.** Whether the image gets
+a full shadow is read from `staged_writes` (`FileCarriage`: carried,
+excluded, or included and withheld), never from `is_included()` alone: the
+stager withholds an included file on a conflict, an ancestor conflict
+included, or a zero-length unit file.
 
 ## Unknown keys
 

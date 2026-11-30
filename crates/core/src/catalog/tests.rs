@@ -691,3 +691,26 @@ fn ui_catalog_equals_core_catalog() {
          copy the core file over the UI one"
     );
 }
+
+/// `sentence_with` passes each substituted host value through the
+/// surface's escape and leaves the catalog's own text, `variants`
+/// mappings included, as written.
+#[test]
+fn sentence_with_escapes_only_substituted_values() {
+    let bracket = |value: &str| format!("[{value}]");
+    let parents = DefaultReason::InstalledWith {
+        parents: vec!["a*b".into(), "c".into()],
+    };
+    assert_eq!(
+        super::sentence_with(&parents, &bracket),
+        "Installed as a dependency of [a*b] and [c]."
+    );
+    let member = DefaultReason::MachineState {
+        member: CarriableMember::Hostname,
+    };
+    assert_eq!(
+        super::sentence_with(&member, &bracket),
+        super::sentence(&member),
+        "a variants mapping is catalog text"
+    );
+}

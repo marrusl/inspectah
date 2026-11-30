@@ -508,20 +508,17 @@ expression: text
 
 
 
-<div class="advisory-list" role="list" aria-label="Storage advisory">
-  <div class="advisory-item" role="listitem" tabindex="0">
+<h4>Advisories</h4>
+<div class="advisory-list" role="list" aria-label="Advisories">
+  <div class="advisory-item" role="listitem"
+       aria-label="Advisory: Unbacked &#x2f;var directory - These &#x2f;var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach."
+       tabindex="0">
     <div class="advisory-item__header">
       <span class="advisory-badge">
-        <span aria-hidden="true">&#x2139;</span> Advisory
+        <span aria-hidden="true">&#x2139;</span> Unbacked &#x2f;var directory
       </span>
-      <span>Unbacked /var directories, as found on the host</span>
     </div>
-    <div class="advisory-rationale">
-      The following /var directories have no declarative backing (tmpfiles.d,
-      StateDirectory=, CacheDirectory=, LogsDirectory=). They may be created
-      by Containerfile <code>mkdir</code> but have no lifecycle management.
-      Consider adding tmpfiles.d entries for reproducible provisioning.
-    </div>
+    <div class="advisory-rationale">These &#x2f;var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.</div>
     <ul>
       
       <li>
