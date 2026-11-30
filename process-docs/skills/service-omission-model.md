@@ -322,8 +322,10 @@ find no file and fail.
 Runtime package updaters (`RUNTIME_UPDATERS` in `core/defaults/tables.rs`)
 are excluded by default with `runtime_updater`: on a single host by
 `decide_host` (the units collector records the row as it records any
-other), in a fleet by `decide_fleet` on the merged row. They
-can be included in refine.
+other). A fleet does not run the rule again: each host's untouched row
+contributes its `runtime_updater` exclusion, and `decide_fleet`'s host
+agreement carries it to the merged row (spec § 4.4). They can be
+included in refine.
 
 A state row that enables an incompatible service (`INCOMPATIBLE_SERVICES`
 in the same file) is `Locked { incompatible_service }`; one that disables

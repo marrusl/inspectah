@@ -150,7 +150,7 @@ While the export leaves out one of a unit's `[Install]` files, that unit's advis
 
 #### The default target
 
-When `/etc/systemd/system/default.target` links to a target with a unit file the scan reads, the export sets it with `RUN systemctl set-default`, as the first command of the unit state section. It is not compared with a preset. It is left out with an `# Omitted:` line when the target is local or a replacement whose file the export excludes, or when the target's package is not in the image. In `refine` it has its own toggle. A link to anything else gives a warning and nothing is set. A fleet aggregate keeps the target most hosts set, included only when every host sets it.
+When `/etc/systemd/system/default.target` links to a target with a unit file the scan reads, the export sets it with `RUN systemctl set-default`, as the first command of the unit state section. It is not compared with a preset. It is left out with an `# Omitted:` line when the target is local or a replacement whose file the export excludes, or when the target's package is not in the image. In `refine` it has its own toggle. A link to anything else gives a warning and nothing is set. A fleet aggregate keeps the target most hosts set, and includes it when every host sets a default target.
 
 #### What the export does with each state change
 

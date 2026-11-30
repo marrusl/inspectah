@@ -61,10 +61,10 @@ section afterwards. Three properties combine to break the invariant:
   Its host stays present through `aggregate_hosts`. A new no-payload row
   kind needs the same treatment or it votes for the empty variant.
 - A single-content group clones the **lowest-host-index** entry with its
-  disposition (`merge.rs`). The merge writes no include; `decide_fleet`
-  sets a decided row's include with `fleet_include`, keeping its reason,
-  and keeps a locked or informational disposition, so the merged
-  disposition is whichever kind the first host happened to contribute.
+  disposition (`merge.rs`). The merge writes no include. `decide_fleet`
+  replaces a decided or locked row's disposition with the fleet's (§ 5
+  below) and keeps an informational one, so whether a merged row offers a
+  decision is whichever kind the first host happened to contribute.
 - The other host's section entry survives in full alongside it, including
   fields the renderer keys off.
 
@@ -94,6 +94,44 @@ otherwise an aggregate reads as a host whose collection failed.
 Before relying on a cross-section invariant in a renderer, ask whether it was
 established in `finalize_cross_inspector` (collection boundary, per host) or
 after the merge. Only the latter holds for aggregate output.
+
+### 5. A fleet's defaults come from every host's contribution, not from the merged row
+
+`decide_fleet` (`crates/pipeline/src/defaults/fleet.rs`) applies spec
+§ 4.6's steps in a fixed order, and a step that marks an item final (nothing
+to carry, a lock, machine state, a content or presence exclusion) is never
+changed by a later one. What it reads, and what is easy to get wrong:
+
+- **An item is every merged row with one `RowKind` and identity key**, all
+  its content variants together. Its winning row (`Selected` or `Only`)
+  carries the item's one disposition; every other decided row of the item
+  is excluded with the same reason (spec § 6.2, "One disposition per
+  path"). Never decide a variant on its own `count`: a config on every host
+  whose hosts all differ has every variant at `count < total`.
+- **Presence is `aggregate_count`** (every host with a row at the path,
+  unread copies and placeholders included), or `count` on a kind with no
+  variants. `ItemTally` (`crates/core/src/aggregate/advisories.rs`) is the
+  one reading of an item's rows; use it rather than reading prevalence
+  fields again.
+- **Host agreement reads `MergedFacts`' contributions**, never the merged
+  row's disposition, which is only the first host's. A host whose copy
+  could not be read and a placeholder host contribute no decision and do
+  not veto (decision 27). An untouched host contributes its host-fact
+  reason (or `runtime_updater`), and an edited host its include. The row
+  carries the excluding hosts' one reason, or
+  `not_included_on_every_host`.
+- **The per-host content rule and the winner advisories apply only to the
+  kinds whose payloads the fleet compares** (`RowKind::compares_payload`):
+  a package whose version differs on every host is not per-host content.
+- **Carry advisories are computed, never stored**: `item_advisories` reads
+  them from the merged rows (§ 3.4 rule 2).
+- **Refine still re-decides a fleet on load** through its fleet
+  normalizers (`normalize_config_defaults`, `normalize_package_defaults`,
+  `normalize_language_env_defaults` and the two lock normalizers), and the
+  first three gate on a variant's own `count` and write dispositions with
+  no reason. Until they are removed, an untouched refine export of a fleet
+  can differ from the aggregate tarball; a parity test of the two needs to
+  account for it.
 
 ## Why This Matters
 
