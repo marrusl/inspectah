@@ -1332,7 +1332,13 @@ impl<'a> Resolver<'a> {
 
     /// Resolve one recorded subject (§ 5.1 steps 1 to 3, then by name).
     fn resolve(&mut self, namespace: Namespace, account: &AccountRef) -> Subject {
-        if account.id() == 0 {
+        // A non-root name a fleet left unpinned can keep 0 as its record's
+        // id; it is resolved by name, never as root.
+        let unpinned = match account {
+            AccountRef::Named { name, .. } => self.unpinned(namespace, name),
+            AccountRef::Unnamed { .. } => false,
+        };
+        if account.id() == 0 && !unpinned {
             return Subject::Root;
         }
         match account {
@@ -1372,9 +1378,10 @@ impl<'a> Resolver<'a> {
                 }
                 Some(UserLookup::Found(user)) => {
                     let id = id.unwrap_or(user.uid);
+                    let unpinned = section.user_unpinned(name);
                     match (id, user.source) {
-                        (0, _) => Subject::Root,
-                        (_, AccountSource::Directory) if section.user_unpinned(name) => {
+                        (0, _) if !unpinned => Subject::Root,
+                        (_, AccountSource::Directory) if unpinned => {
                             Subject::Fallback(FallbackCause::NotPinned(name.clone()))
                         }
                         (id, AccountSource::Directory) => {
@@ -1403,16 +1410,17 @@ impl<'a> Resolver<'a> {
                 }
                 Some(GroupLookup::Found(group)) => {
                     let id = id.unwrap_or(group.gid);
+                    let unpinned = section.group_unpinned(name);
                     match (id, group.source) {
-                        (0, _) => Subject::Root,
-                        (_, AccountSource::Directory) if section.group_unpinned(name) => {
+                        (0, _) if !unpinned => Subject::Root,
+                        (_, AccountSource::Directory) if unpinned => {
                             Subject::Fallback(FallbackCause::NotPinned(name.clone()))
                         }
                         (id, AccountSource::Directory) => {
                             self.directory_account(namespace, name, id)
                         }
                         (_, AccountSource::LocalFiles) => {
-                            let gid = (!section.group_unpinned(name)).then_some(group.gid);
+                            let gid = (!unpinned).then_some(group.gid);
                             self.create_group(name, gid, group.declared_by.as_ref());
                             Subject::ByName(name.clone())
                         }
@@ -1420,6 +1428,14 @@ impl<'a> Resolver<'a> {
                 }
             },
         }
+    }
+
+    /// Whether a fleet left the account `name` with no id to pin it to.
+    fn unpinned(&self, namespace: Namespace, name: &AccountName) -> bool {
+        self.section.is_some_and(|s| match namespace {
+            Namespace::User => s.user_unpinned(name),
+            Namespace::Group => s.group_unpinned(name),
+        })
     }
 
     /// Step 6: a directory account, placed by number and never created.
@@ -3752,6 +3768,88 @@ mod tests {
             Subject::Fallback(FallbackCause::NotPinned(name("dirdup")))
         );
         assert_eq!(dirdup.group, Subject::Root);
+        assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
+    }
+
+    /// A non-root account a fleet left unpinned keeps id 0 in its record
+    /// when 0 was its top id. The id-zero shortcut must not read it as
+    /// root, in either namespace: an unpinned system account is created
+    /// without a fixed id, and an unpinned directory account falls back.
+    #[test]
+    fn aggregate_unpinned_account_at_id_zero() {
+        use inspectah_core::types::advisory::{IdHosts, SourceHosts};
+        use inspectah_core::types::ownership::AccountTally;
+        let unpinned = |source: AccountSource| AccountTally {
+            ids: vec![IdHosts {
+                id: 0,
+                hosts: vec!["a".into()],
+            }],
+            pinned: None,
+            sources: vec![SourceHosts {
+                source,
+                hosts: vec!["a".into()],
+            }],
+        };
+        let mut host = Host::new()
+            .aggregate()
+            .system_group("wheelz", 0)
+            .system_user("toor", 0, named("wheelz", 0))
+            .host_group("dgz", 0, AccountSource::Directory)
+            .host_user("dirzero", 0, named("dgz", 0), AccountSource::Directory)
+            .config(
+                "/etc/toor.conf",
+                recorded(named("toor", 0), named("wheelz", 0), 0o640),
+            )
+            .config(
+                "/etc/dirzero.conf",
+                recorded(named("dirzero", 0), named("dgz", 0), 0o640),
+            );
+        let fleet = &mut host.section().fleet;
+        fleet
+            .users
+            .insert(name("toor"), unpinned(AccountSource::LocalFiles));
+        fleet
+            .groups
+            .insert(name("wheelz"), unpinned(AccountSource::LocalFiles));
+        fleet
+            .users
+            .insert(name("dirzero"), unpinned(AccountSource::Directory));
+        fleet
+            .groups
+            .insert(name("dgz"), unpinned(AccountSource::Directory));
+        let plan = host.plan();
+
+        assert_eq!(
+            plan.create,
+            vec![
+                SystemAccount::Group {
+                    name: name("wheelz"),
+                    gid: None,
+                },
+                SystemAccount::User {
+                    name: name("toor"),
+                    uid: None,
+                    primary_group: name("wheelz"),
+                    home: ExportPath::parse("/var/lib/toor").expect("home"),
+                    shell: ExportPath::parse("/sbin/nologin").expect("shell"),
+                },
+            ]
+        );
+        let toor = planned(&plan, "/etc/toor.conf");
+        assert_eq!(toor.owner, Subject::ByName(name("toor")));
+        assert_eq!(toor.group, Subject::ByName(name("wheelz")));
+        assert_eq!(toor.image_mode(), mode(0o640));
+
+        let dirzero = planned(&plan, "/etc/dirzero.conf");
+        assert_eq!(
+            dirzero.owner,
+            Subject::Fallback(FallbackCause::NotPinned(name("dirzero")))
+        );
+        assert_eq!(
+            dirzero.group,
+            Subject::Fallback(FallbackCause::NotPinned(name("dgz")))
+        );
+        assert_eq!(dirzero.image_mode(), mode(0o600), "group bits cleared");
         assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
     }
 
