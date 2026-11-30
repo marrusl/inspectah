@@ -1,6 +1,7 @@
 pub mod advisories;
 pub mod facts;
 pub mod merge;
+pub mod ownership;
 pub mod validate;
 
 pub use facts::{
@@ -283,7 +284,23 @@ pub fn merge_snapshots(
         .iter()
         .map(|s| s.ownership.as_ref())
         .collect();
-    merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames);
+    let winners = ownership::winner_hosts(&merged);
+    merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames, &winners);
+    if let Some(storage) = merged.storage.as_mut() {
+        let inputs: Vec<Option<_>> = sorted_snapshots
+            .iter()
+            .map(|s| s.storage.as_ref())
+            .collect();
+        let tallies = ownership::settle_var_directories(
+            storage,
+            &inputs,
+            &hostnames,
+            merged.ownership.as_ref(),
+        );
+        if let Some(section) = merged.ownership.as_mut() {
+            section.fleet.var_directories = tallies;
+        }
+    }
 
     let contributions = facts::record_contributions(&sorted_snapshots, &hostnames, &class);
     facts::write_tallies(&mut merged, &contributions);

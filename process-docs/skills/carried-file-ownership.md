@@ -57,8 +57,7 @@ Owner (user namespace) and group (group namespace) resolve independently:
 
 1. Id 0 is `Root`, by id, never by name.
 2. `Unknown` ownership: both subjects `Fallback(StatFailed)`; no record
-   at all (including every path of a fleet aggregate today, whose merged
-   `paths` is empty): `Fallback(NotRecorded)`.
+   at all: `Fallback(NotRecorded)`.
 3. `Unnamed`: `Fallback(OrphanId)` without a host name,
    `Fallback(InvalidName)` with one.
 4. A local account (the users section lists the user, lists the group as
@@ -69,11 +68,13 @@ Owner (user namespace) and group (group namespace) resolve independently:
    `Fallback(NotDelivered)` with the gap (`Refused`, `Excluded`,
    `NoFixedId`).
 5. A `LocalFiles` account not in the users section: a system account.
-   The plan's `create` list gets it at the host's id, and a user's
+   The plan's `create` list gets it at the host's id (with no id when a
+   fleet left it unpinned, below), and a user's
    primary group enters `create` ahead of it whether or not a path names
    the group. A primary group that is unnamed, local or a directory group
    makes the user `Fallback(Uncreatable)`, with no `useradd`.
-6. A `Directory` account: `ByNumber { via: Directory }`, never created.
+6. A `Directory` account: `ByNumber { via: Directory }`, never created;
+   `Fallback(NotPinned)` when a fleet left it unpinned.
 7. A tmpfiles name NSS did not know: `Fallback(NotFound)`.
 
 `ProvisioningDelivery` (`render/users.rs`) is the one walk
@@ -284,6 +285,46 @@ nothing else:
   override, no row. Nothing in the build acts on it, so nothing may be
   planned for it. There is no second resolver.
 
+## A fleet's ownership
+
+`merge_ownership_sections` (`aggregate/merge.rs`) and
+`aggregate/ownership.rs` fill an aggregate's section; the resolver reads
+it like a single host's (convergence spec § 6.10).
+
+- **Who decides a path**: the hosts holding its winning variant, read
+  from the merged rows through `ItemTally::of_rows` (`winner_hosts`,
+  keyed by `destination()`), so the ownership follows the content the
+  export carries. A path no row stages (a directory above one) and a
+  row with no winner: every host that recorded it. A `tmpfiles_accounts`
+  fragment takes its lines from the first deciding host.
+- **The pair**: owner and group group by name for a named account
+  (its id may differ by host) and by id and host name for an unnamed
+  one. The most prevalent pair wins, a tie to the first in byte order
+  of owner, then group. Only the winning pair's hosts AND their modes:
+  the record keeps the AND of raw modes, and a clamp holds the AND of
+  image modes when it is narrower. `Unknown` and a missing record count
+  as unknown hosts; with no recorded host the record is `Unknown` (one
+  `stat` failed) or absent.
+- **Accounts**: one entry per name, `Found` if any host found it. Ids
+  rank by host count, a tie to the lower id. Pinning runs in the
+  collision rule's order (most hosts on the top id first, then name);
+  each name takes its first id no earlier name took, never 0 unless it
+  is `root`. With none left, `AccountTally::pinned` is `None` and the
+  entry's `uid`/`gid` holds its top id, which the export never writes:
+  `SystemAccount` then has no id (`groupadd -r`, `useradd -r` without
+  `-u`, mirrored at `$(id -u ...)` or `getent`), and a directory
+  account falls back. After pinning, every named owner, group and
+  primary group in the section moves to its account's pinned id.
+- **`/var` directories**: `settle_var_directories` applies the same rule
+  across the hosts that have each directory; the storage merge still
+  picks the row by backing.
+- **Tallies are facts, not advisories**: `OwnershipSection::fleet` holds
+  an `OwnershipTally` or `AccountTally` only where the hosts disagreed,
+  so a single host and a unanimous fleet keep it empty and off the
+  wire. `path_advisories`, `var_directory_advisories`,
+  `user_advisories` and `group_advisories` compute the § 6.13
+  advisories from it; nothing stores one.
+
 ## Refine reads, never writes
 
 Refine carries the `ownership` section through the session unchanged:
@@ -372,9 +413,9 @@ picks it up through the same module.
   absolute or holds `..` (backlog item
   `inspectah-build-rejects-tarballs-with-unmanaged-symlinks`); extract an
   export without links.
-- An aggregate's merged `ownership.paths` is empty until the convergence
-  spec merges it, so an aggregate exercises only detections and delivery,
-  never a recorded path's cause.
+- An aggregate's paths carry the merged ownership (below), so the
+  `aggregate` snapshot reaches a recorded path's cause, as T37's
+  excluded local user does.
 
 ## Measured on real hosts
 

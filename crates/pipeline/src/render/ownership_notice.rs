@@ -437,6 +437,11 @@ fn cause_spans(cause: &FallbackCause) -> Row {
             text("the host did not know the account "),
             code(name.as_str()),
         ],
+        FallbackCause::NotPinned(name) => vec![
+            text("directory account "),
+            code(name.as_str()),
+            text(" has no id left to pin across the fleet's hosts"),
+        ],
     }
 }
 
@@ -641,7 +646,10 @@ fn created_accounts(plan: &OwnershipPlan) -> NoticeGroup {
                 vec![
                     text("group "),
                     code(name.as_str()),
-                    text(format!(", gid {gid}")),
+                    text(match gid {
+                        Some(gid) => format!(", gid {gid}"),
+                        None => ", no fixed gid".to_string(),
+                    }),
                 ]
             }
             SystemAccount::User {
@@ -653,7 +661,10 @@ fn created_accounts(plan: &OwnershipPlan) -> NoticeGroup {
             } => vec![
                 text("user "),
                 code(name.as_str()),
-                text(format!(", uid {uid}, primary group ")),
+                text(match uid {
+                    Some(uid) => format!(", uid {uid}, primary group "),
+                    None => ", no fixed uid, primary group ".to_string(),
+                }),
                 code(primary_group.as_str()),
                 text(", shell "),
                 code(shell.as_str()),

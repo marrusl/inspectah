@@ -1655,11 +1655,8 @@ fn t37(m: &Matrix) {
     assert!(e.blueprint.contains(fixme), "{}", e.blueprint);
 
     // In the aggregate, `appuser` is excluded: neither fragment creates
-    // it, and its file falls back with no guard. The merged
-    // `ownership.paths` is empty until the convergence spec merges it
-    // (spec § 6), so the file falls back as not recorded before the
-    // resolver reaches the delivery step; `render/ownership.rs`'s
-    // `t37_not_delivered` holds the `Excluded` cause on a recorded path.
+    // it, and its file, whose ownership the fleet merge records, falls
+    // back as not delivered.
     let fleet = m.get("aggregate");
     assert!(
         !fleet.kickstart.contains("user --name=appuser"),
@@ -1675,10 +1672,19 @@ fn t37(m: &Matrix) {
     );
     assert_eq!(
         fleet.planned(LOCAL_USER_FILE).owner,
-        Subject::Fallback(FallbackCause::NotRecorded)
+        Subject::Fallback(FallbackCause::NotDelivered {
+            name: name("appuser"),
+            why: DeliveryGap::Excluded,
+        })
     );
-    assert_eq!(fleet.chown(LOCAL_USER_FILE), None);
-    assert!(fleet.guards().is_empty(), "{:?}", fleet.guards());
+    // The owner falls back with no guard; its custom group stays
+    // included, so provisioning places the group by number.
+    assert_eq!(fleet.chown(LOCAL_USER_FILE), Some("root:1001".to_string()));
+    assert!(
+        !fleet.guards().iter().any(|l| l.contains("passwd appuser")),
+        "{:?}",
+        fleet.guards()
+    );
 }
 
 /// T38: a system user's primary group enters the accounts block ahead of
@@ -1690,7 +1696,7 @@ fn t38(m: &Matrix) {
         .create
         .iter()
         .position(
-            |a| matches!(a, SystemAccount::Group { name, gid: 993 } if name.as_str() == "batchgrp"),
+            |a| matches!(a, SystemAccount::Group { name, gid: Some(993) } if name.as_str() == "batchgrp"),
         )
         .expect("batchgrp is created");
     let user_at = e

@@ -2099,6 +2099,51 @@ fn reconciliation_keeps_a_locked_own_repo_config_twin() {
     assert_eq!(check_locks(&fleet), Ok(()));
 }
 
+/// Re-aggregating a refined single-host export that holds inspectah's own
+/// repo file as a locked repo file and a locked captured config twin, as
+/// refine's normalizers leave it, with a host that has neither (an
+/// aggregate needs two inputs): the repo ownership reconciliation on the
+/// aggregate path does not shadow the config row's lock.
+#[test]
+fn reaggregated_refined_export_keeps_own_repo_config_lock() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_pipeline::defaults::check_locks;
+    let locked = || Disposition::Locked {
+        reason: LockReason::InspectahOwnRepo,
+    };
+    let mut export = host("refined");
+    export.rpm = Some(RpmSection {
+        repo_files: vec![RepoFile {
+            path: OWN_REPO.into(),
+            content: OWN_REPO_BODY.into(),
+            disposition: locked(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    export.config = Some(ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: OWN_REPO.into(),
+            content: OWN_REPO_BODY.into(),
+            disposition: locked(),
+            ..Default::default()
+        }],
+        withheld: Vec::new(),
+    });
+    let fleet = written_and_read(&fleet(vec![
+        written_and_read(&export),
+        written_and_read(&host("plain")),
+    ]));
+    let twin = &fleet.config.as_ref().unwrap().files[0];
+    assert_eq!(twin.disposition, locked(), "the config twin: {twin:#?}");
+    assert_eq!(
+        fleet.rpm.as_ref().unwrap().repo_files[0].disposition,
+        locked(),
+        "the repo file"
+    );
+    assert_eq!(check_locks(&fleet), Ok(()));
+}
+
 /// § 4.5 and § 4.6 step 9: each exclusion the repo ownership
 /// reconciliation makes carries `repo_ownership { cause }`, one case per
 /// cause, through serialized host snapshots: a key no repo file names, a

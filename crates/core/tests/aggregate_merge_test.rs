@@ -4885,3 +4885,630 @@ mod presence {
         assert_eq!((p.count, p.total), (3, 3));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Ownership across a fleet (spec § 6.10)
+// ---------------------------------------------------------------------------
+
+mod fleet_ownership {
+    use inspectah_core::aggregate::{MergedRows, merge_snapshots};
+    use inspectah_core::snapshot::InspectionSnapshot;
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::advisory::{
+        CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, SourceHosts,
+    };
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::destination::Destination;
+    use inspectah_core::types::os::OsRelease;
+    use inspectah_core::types::ownership::{
+        AccountRef, AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, Mode, ModeClamp,
+        Ownership, OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile,
+        SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
+    };
+    use inspectah_core::types::storage::{StorageSection, VarDirectory};
+
+    const APP: &str = "/etc/app.conf";
+
+    fn name(n: &str) -> AccountName {
+        AccountName::parse(n).expect("a valid account name")
+    }
+
+    fn named(n: &str, id: u32) -> AccountRef {
+        AccountRef::Named { name: name(n), id }
+    }
+
+    fn dest(path: &str) -> Destination {
+        Destination::new(path).expect("a destination")
+    }
+
+    fn mode(bits: u16) -> Mode {
+        Mode::new(bits).expect("a mode")
+    }
+
+    /// `owner:group` at `bits`, both named, at the ids [`id_of`] gives.
+    fn rec(owner: &str, group: &str, bits: u16) -> Ownership {
+        Ownership::Recorded {
+            owner: named(owner, id_of(owner)),
+            group: named(group, id_of(group)),
+            mode: mode(bits),
+        }
+    }
+
+    /// The id every host gives a name in the path cases.
+    fn id_of(n: &str) -> u32 {
+        match n {
+            "root" => 0,
+            "app" => 1000,
+            "bin" => 1,
+            _ => 2000,
+        }
+    }
+
+    fn unknown() -> Ownership {
+        Ownership::Unknown {
+            reason: "permission denied".into(),
+        }
+    }
+
+    fn hosts(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn declaration(file: &str) -> SysusersDeclaration {
+        SysusersDeclaration {
+            file: SysusersFile::Named {
+                name: SysusersFileName::parse(file).expect("a sysusers.d file name"),
+            },
+            id: SysusersId::Unpinned,
+        }
+    }
+
+    /// One host's snapshot, built up section by section.
+    struct Host(InspectionSnapshot);
+
+    impl Host {
+        fn new(hostname: &str) -> Self {
+            let mut snapshot = InspectionSnapshot::new();
+            snapshot
+                .meta
+                .insert("hostname".into(), serde_json::json!(hostname));
+            snapshot.os_release = Some(OsRelease {
+                version_id: "9.4".into(),
+                ..Default::default()
+            });
+            snapshot.config = Some(ConfigSection::default());
+            snapshot.ownership = Some(OwnershipSection::default());
+            Self(snapshot)
+        }
+
+        fn section(&mut self) -> &mut OwnershipSection {
+            self.0
+                .ownership
+                .as_mut()
+                .expect("the host records ownership")
+        }
+
+        /// A config file at `path` holding `content`.
+        fn config(mut self, path: &str, content: &str) -> Self {
+            let files = &mut self.0.config.as_mut().expect("config").files;
+            files.push(ConfigFileEntry {
+                path: path.into(),
+                content: content.into(),
+                ..Default::default()
+            });
+            self
+        }
+
+        /// The file record at `path`, its mode clamped to `clamp`.
+        fn file(mut self, path: &str, host: Ownership, clamp: Option<u16>) -> Self {
+            let clamp = clamp.map(|bits| ModeClamp {
+                mode: mode(bits),
+                reason: ClampReason::WorldWritableUnderEtc,
+            });
+            self.section()
+                .paths
+                .insert(dest(path), PathRecord::File { host, clamp });
+            self
+        }
+
+        fn dir(mut self, path: &str, host: Ownership) -> Self {
+            self.section()
+                .paths
+                .insert(dest(path), PathRecord::Directory { host, clamp: None });
+            self
+        }
+
+        /// A user whose primary group is its own same-named group.
+        fn user(
+            mut self,
+            n: &str,
+            uid: u32,
+            source: AccountSource,
+            declared_by: Option<&str>,
+        ) -> Self {
+            self.section().users.insert(
+                name(n),
+                UserLookup::Found(HostUser {
+                    uid,
+                    primary_group: named(n, uid),
+                    home: format!("/var/lib/{n}"),
+                    shell: "/sbin/nologin".into(),
+                    source,
+                    declared_by: declared_by.map(declaration),
+                }),
+            );
+            self
+        }
+
+        fn group(mut self, n: &str, gid: u32) -> Self {
+            self.section().groups.insert(
+                name(n),
+                GroupLookup::Found(HostGroup {
+                    gid,
+                    source: AccountSource::LocalFiles,
+                    declared_by: None,
+                }),
+            );
+            self
+        }
+
+        /// A tmpfiles.d fragment carried as config, its account lines
+        /// recorded as the scan records them.
+        fn tmpfiles(mut self, fragment: &str, content: &str) -> Self {
+            self.section()
+                .tmpfiles_accounts
+                .insert(dest(fragment), TmpfilesLine::from_content(content));
+            self.config(fragment, content)
+        }
+
+        fn var_dir(mut self, path: &str, ownership: Ownership) -> Self {
+            self.0
+                .storage
+                .get_or_insert_with(StorageSection::default)
+                .var_directories
+                .push(VarDirectory {
+                    path: path.into(),
+                    backing: None,
+                    ownership,
+                });
+            self
+        }
+    }
+
+    /// The hosts written and read back, as the aggregate command reads
+    /// them, then merged.
+    fn merge(hosts: Vec<Host>) -> MergedRows {
+        let hosts = hosts
+            .into_iter()
+            .map(|Host(snapshot)| {
+                let json = snapshot.to_validated_json().expect("the host writes");
+                InspectionSnapshot::load(&json).expect("the host reads back")
+            })
+            .collect();
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        facts.rows().clone()
+    }
+
+    fn ownership(merged: &MergedRows) -> &OwnershipSection {
+        merged
+            .ownership
+            .as_ref()
+            .expect("the fleet records ownership")
+    }
+
+    fn user(section: &OwnershipSection, n: &str) -> HostUser {
+        match section.users.get(&name(n)) {
+            Some(UserLookup::Found(user)) => user.clone(),
+            other => panic!("{n}: {other:?}"),
+        }
+    }
+
+    fn group(section: &OwnershipSection, n: &str) -> HostGroup {
+        match section.groups.get(&name(n)) {
+            Some(GroupLookup::Found(group)) => group.clone(),
+            other => panic!("{n}: {other:?}"),
+        }
+    }
+
+    fn ids(list: &[(u32, &[&str])]) -> Vec<IdHosts> {
+        list.iter()
+            .map(|(id, on)| IdHosts {
+                id: *id,
+                hosts: hosts(on),
+            })
+            .collect()
+    }
+
+    /// One case per row of § 6.10's table.
+    #[test]
+    fn ownership_table_rows() {
+        // `ownership.paths`, its disagreement row and its unknown row: the
+        // hosts with the winning variant decide (a, b, c, e and f; d's
+        // other variant does not). The most prevalent pair is app:app (a
+        // and b); the mode is the AND of a's and b's image modes, each
+        // clamp applied first; c's pair differs and its mode is narrower;
+        // e's `stat` failed and f recorded nothing.
+        let merged = merge(vec![
+            Host::new("a")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o666), Some(0o664)),
+            Host::new("b")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o646), Some(0o644)),
+            Host::new("c")
+                .config(APP, "x\n")
+                .file(APP, rec("root", "app", 0o600), None),
+            Host::new("d")
+                .config(APP, "y\n")
+                .file(APP, rec("other", "other", 0o400), None),
+            Host::new("e").config(APP, "x\n").file(APP, unknown(), None),
+            Host::new("f").config(APP, "x\n"),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(
+            section.paths.get(&dest(APP)),
+            Some(&PathRecord::File {
+                host: rec("app", "app", 0o646),
+                clamp: Some(ModeClamp {
+                    mode: mode(0o644),
+                    reason: ClampReason::WorldWritableUnderEtc,
+                }),
+            }),
+            "paths: the winning pair, the AND of its hosts' image modes"
+        );
+        assert_eq!(
+            section.path_advisories(&dest(APP)),
+            vec![
+                CarryAdvisory::OwnershipDiffers {
+                    values: vec![
+                        OwnerHosts {
+                            owner: named("app", 1000),
+                            group: named("app", 1000),
+                            hosts: hosts(&["a", "b"]),
+                        },
+                        OwnerHosts {
+                            owner: named("root", 0),
+                            group: named("app", 1000),
+                            hosts: hosts(&["c"]),
+                        },
+                    ],
+                },
+                CarryAdvisory::NarrowerModeElsewhere {
+                    values: vec![ModeHosts {
+                        mode: mode(0o600),
+                        hosts: hosts(&["c"]),
+                    }],
+                },
+                CarryAdvisory::OwnershipUnknownOnHosts {
+                    hosts: hosts(&["e", "f"]),
+                },
+            ],
+            "disagreement and unknown rows"
+        );
+
+        // `Unknown` on every host: the path takes the fallback, and no
+        // advisory names the hosts.
+        let merged = merge(vec![
+            Host::new("a").config(APP, "x\n").file(APP, unknown(), None),
+            Host::new("b").config(APP, "x\n").file(APP, unknown(), None),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(
+            section.paths.get(&dest(APP)),
+            Some(&PathRecord::File {
+                host: unknown(),
+                clamp: None
+            }),
+            "unknown on every host"
+        );
+        assert_eq!(section.path_advisories(&dest(APP)), vec![]);
+
+        // A directory no row carries: every host that has it decides.
+        let merged = merge(vec![
+            Host::new("a").dir("/etc/app", rec("app", "app", 0o750)),
+            Host::new("b").dir("/etc/app", rec("app", "app", 0o710)),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(
+            section.paths.get(&dest("/etc/app")),
+            Some(&PathRecord::Directory {
+                host: rec("app", "app", 0o710),
+                clamp: None
+            }),
+            "a directory with no variant"
+        );
+        assert_eq!(section.path_advisories(&dest("/etc/app")), vec![]);
+
+        // `ownership.users` and `ownership.groups`: the most prevalent id,
+        // a tie to the lowest, the others listed with their hosts.
+        let merged = merge(vec![
+            Host::new("a")
+                .user("svc", 990, AccountSource::LocalFiles, None)
+                .user("tie", 993, AccountSource::LocalFiles, None)
+                .group("svc", 990),
+            Host::new("b")
+                .user("svc", 990, AccountSource::LocalFiles, None)
+                .user("tie", 992, AccountSource::LocalFiles, None)
+                .group("svc", 990),
+            Host::new("c")
+                .user("svc", 991, AccountSource::LocalFiles, None)
+                .group("svc", 991),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(user(section, "svc").uid, 990, "the most prevalent uid");
+        assert_eq!(group(section, "svc").gid, 990, "the most prevalent gid");
+        assert_eq!(user(section, "tie").uid, 992, "a tie takes the lowest");
+        assert_eq!(
+            section.user_advisories(&name("svc")),
+            vec![CarryAdvisory::AccountIdVaries {
+                name: name("svc"),
+                pinned: 990,
+                ids: ids(&[(990, &["a", "b"]), (991, &["c"])]),
+            }]
+        );
+        assert_eq!(
+            section.group_advisories(&name("svc")),
+            vec![CarryAdvisory::AccountIdVaries {
+                name: name("svc"),
+                pinned: 990,
+                ids: ids(&[(990, &["a", "b"]), (991, &["c"])]),
+            }]
+        );
+        assert_eq!(
+            section.user_advisories(&name("tie")),
+            vec![CarryAdvisory::AccountIdVaries {
+                name: name("tie"),
+                pinned: 992,
+                ids: ids(&[(992, &["b"]), (993, &["a"])]),
+            }]
+        );
+
+        // An account's `source`: a directory on any host means directory.
+        let merged = merge(vec![
+            Host::new("a").user("jdoe", 5000, AccountSource::LocalFiles, None),
+            Host::new("b").user("jdoe", 5000, AccountSource::Directory, None),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(user(section, "jdoe").source, AccountSource::Directory);
+        assert_eq!(
+            section.user_advisories(&name("jdoe")),
+            vec![CarryAdvisory::AccountSourceDiffers {
+                name: name("jdoe"),
+                sources: vec![
+                    SourceHosts {
+                        source: AccountSource::LocalFiles,
+                        hosts: hosts(&["a"]),
+                    },
+                    SourceHosts {
+                        source: AccountSource::Directory,
+                        hosts: hosts(&["b"]),
+                    },
+                ],
+            }]
+        );
+
+        // An account's `declared_by` (decision 51): the most prevalent
+        // declaration among the hosts that hold the pinned id (a, b and c,
+        // not e); a tie takes the first by file name, and no declaration
+        // loses every tie.
+        let merged = merge(vec![
+            Host::new("a").user("pkgsvc", 980, AccountSource::LocalFiles, Some("b.conf")),
+            Host::new("b").user("pkgsvc", 980, AccountSource::LocalFiles, Some("a.conf")),
+            Host::new("c").user("pkgsvc", 980, AccountSource::LocalFiles, None),
+            Host::new("e").user("pkgsvc", 981, AccountSource::LocalFiles, Some("0.conf")),
+        ]);
+        assert_eq!(
+            user(ownership(&merged), "pkgsvc").declared_by,
+            Some(declaration("a.conf"))
+        );
+        let merged = merge(vec![
+            Host::new("a").user("pkgsvc", 980, AccountSource::LocalFiles, None),
+            Host::new("b").user("pkgsvc", 980, AccountSource::LocalFiles, Some("z.conf")),
+        ]);
+        assert_eq!(
+            user(ownership(&merged), "pkgsvc").declared_by,
+            Some(declaration("z.conf")),
+            "no declaration loses the tie"
+        );
+
+        // `ownership.tmpfiles_accounts` follows its fragment's winning
+        // variant (b and c), not the first host.
+        const FRAGMENT: &str = "/etc/tmpfiles.d/app.conf";
+        const WINNER: &str = "d /run/app 0755 app app -\n";
+        let merged = merge(vec![
+            Host::new("a").tmpfiles(FRAGMENT, "d /run/app 0755 other other -\n"),
+            Host::new("b").tmpfiles(FRAGMENT, WINNER),
+            Host::new("c").tmpfiles(FRAGMENT, WINNER),
+        ]);
+        assert_eq!(
+            ownership(&merged).tmpfiles_accounts.get(&dest(FRAGMENT)),
+            Some(&TmpfilesLine::from_content(WINNER))
+        );
+
+        // `storage.var_directories[].ownership`: the same rule, across the
+        // hosts that have the directory. Today's first host (a) loses.
+        const VAR: &str = "/var/lib/app";
+        let merged = merge(vec![
+            Host::new("a").var_dir(VAR, rec("root", "root", 0o755)),
+            Host::new("b").var_dir(VAR, rec("app", "app", 0o750)),
+            Host::new("c").var_dir(VAR, rec("app", "app", 0o700)),
+        ]);
+        let dir = &merged.storage.as_ref().expect("storage").var_directories[0];
+        assert_eq!(dir.ownership, rec("app", "app", 0o700));
+        assert_eq!(
+            ownership(&merged).var_directory_advisories(dir),
+            vec![CarryAdvisory::OwnershipDiffers {
+                values: vec![
+                    OwnerHosts {
+                        owner: named("app", 1000),
+                        group: named("app", 1000),
+                        hosts: hosts(&["b", "c"]),
+                    },
+                    OwnerHosts {
+                        owner: named("root", 0),
+                        group: named("root", 0),
+                        hosts: hosts(&["a"]),
+                    },
+                ],
+            }]
+        );
+
+        // A fleet whose hosts agree keeps no tally.
+        let merged = merge(vec![
+            Host::new("a")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o640), None)
+                .user("app", 1000, AccountSource::LocalFiles, None),
+            Host::new("b")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o640), None)
+                .user("app", 1000, AccountSource::LocalFiles, None),
+        ]);
+        let section = ownership(&merged);
+        assert!(section.fleet.is_empty(), "{:#?}", section.fleet);
+        assert_eq!(
+            section.paths.get(&dest(APP)),
+            Some(&PathRecord::File {
+                host: rec("app", "app", 0o640),
+                clamp: None
+            })
+        );
+    }
+
+    /// Two pairs on one host each: the first pair in byte order of owner
+    /// wins, whichever host sorts first, and the mode is the winner's.
+    #[test]
+    fn tied_owner_pair_both_orders() {
+        for (app_host, bin_host) in [("a", "b"), ("b", "a")] {
+            let merged = merge(vec![
+                Host::new(app_host)
+                    .config(APP, "x\n")
+                    .file(APP, rec("app", "app", 0o640), None),
+                Host::new(bin_host)
+                    .config(APP, "x\n")
+                    .file(APP, rec("bin", "bin", 0o600), None),
+            ]);
+            let section = ownership(&merged);
+            assert_eq!(
+                section.paths.get(&dest(APP)),
+                Some(&PathRecord::File {
+                    host: rec("app", "app", 0o640),
+                    clamp: None
+                }),
+                "app on {app_host}"
+            );
+            assert_eq!(
+                section.path_advisories(&dest(APP)),
+                vec![
+                    CarryAdvisory::OwnershipDiffers {
+                        values: vec![
+                            OwnerHosts {
+                                owner: named("app", 1000),
+                                group: named("app", 1000),
+                                hosts: hosts(&[app_host]),
+                            },
+                            OwnerHosts {
+                                owner: named("bin", 1),
+                                group: named("bin", 1),
+                                hosts: hosts(&[bin_host]),
+                            },
+                        ],
+                    },
+                    CarryAdvisory::NarrowerModeElsewhere {
+                        values: vec![ModeHosts {
+                            mode: mode(0o600),
+                            hosts: hosts(&[bin_host]),
+                        }],
+                    },
+                ],
+                "app on {app_host}"
+            );
+        }
+    }
+
+    /// § 6.10's collision rule, per namespace.
+    #[test]
+    fn id_collision_rule() {
+        // The two-host example: both names tie, postgres pins 995 first by
+        // name, and redis takes its next id.
+        for order in [["a", "b"], ["b", "a"]] {
+            let merged = merge(vec![
+                Host::new(order[0])
+                    .user("postgres", 996, AccountSource::LocalFiles, None)
+                    .user("redis", 995, AccountSource::LocalFiles, None)
+                    .group("postgres", 996)
+                    .group("redis", 995),
+                Host::new(order[1])
+                    .user("postgres", 995, AccountSource::LocalFiles, None)
+                    .user("redis", 996, AccountSource::LocalFiles, None)
+                    .group("postgres", 995)
+                    .group("redis", 996),
+            ]);
+            let section = ownership(&merged);
+            let (on_995, on_996) = (order[1], order[0]);
+            assert_eq!(user(section, "postgres").uid, 995, "{order:?}");
+            assert_eq!(user(section, "redis").uid, 996, "{order:?}");
+            assert_eq!(group(section, "postgres").gid, 995, "{order:?}");
+            assert_eq!(group(section, "redis").gid, 996, "{order:?}");
+            assert_eq!(
+                section.user_advisories(&name("redis")),
+                vec![CarryAdvisory::AccountIdVaries {
+                    name: name("redis"),
+                    pinned: 996,
+                    ids: ids(&[(995, &[on_996]), (996, &[on_995])]),
+                }],
+                "{order:?}"
+            );
+            assert!(!section.user_unpinned(&name("redis")));
+        }
+
+        // Id 0 is a candidate for `root` alone: `svc` skips its most
+        // prevalent id 0, and `toor`, with no other id, is not pinned.
+        let merged = merge(vec![
+            Host::new("a")
+                .user("root", 0, AccountSource::LocalFiles, None)
+                .user("svc", 0, AccountSource::LocalFiles, None)
+                .user("toor", 0, AccountSource::LocalFiles, None),
+            Host::new("b")
+                .user("root", 0, AccountSource::LocalFiles, None)
+                .user("svc", 0, AccountSource::LocalFiles, None)
+                .user("toor", 0, AccountSource::LocalFiles, None),
+            Host::new("c")
+                .user("root", 0, AccountSource::LocalFiles, None)
+                .user("svc", 501, AccountSource::LocalFiles, None)
+                .user("toor", 0, AccountSource::LocalFiles, None),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(user(section, "root").uid, 0);
+        assert_eq!(section.user_advisories(&name("root")), vec![]);
+        assert_eq!(user(section, "svc").uid, 501);
+        assert!(section.user_unpinned(&name("toor")));
+        assert_eq!(
+            section.user_advisories(&name("toor")),
+            vec![CarryAdvisory::AccountNotPinned {
+                name: name("toor"),
+                ids: ids(&[(0, &["a", "b", "c"])]),
+            }]
+        );
+
+        // An account whose every id another name pinned first is listed,
+        // with its ids and hosts, and not pinned.
+        let merged = merge(vec![
+            Host::new("a")
+                .user("app", 900, AccountSource::LocalFiles, None)
+                .user("dup", 900, AccountSource::LocalFiles, None),
+            Host::new("b").user("app", 900, AccountSource::LocalFiles, None),
+            Host::new("c").user("app", 900, AccountSource::LocalFiles, None),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(user(section, "app").uid, 900);
+        assert!(section.user_unpinned(&name("dup")), "{:#?}", section.fleet);
+        assert_eq!(
+            section.user_advisories(&name("dup")),
+            vec![CarryAdvisory::AccountNotPinned {
+                name: name("dup"),
+                ids: ids(&[(900, &["a"])]),
+            }]
+        );
+    }
+}

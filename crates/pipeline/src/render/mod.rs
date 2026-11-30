@@ -669,6 +669,7 @@ mod tests {
             tmpfiles_accounts: _, // fragment image paths and account names
             acl: _,               // image paths and tool errors
             capabilities: _,      // image paths and tool errors
+            fleet: _,             // image paths, host names, account names, ids and modes
         } = OwnershipSection::default();
 
         // `selinux`.

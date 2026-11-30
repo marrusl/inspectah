@@ -179,6 +179,9 @@ pub enum FallbackCause {
     Uncreatable { name: AccountName, why: Uncreatable },
     /// A carried tmpfiles.d line names it and the host had no answer.
     NotFound(AccountName),
+    /// A fleet directory account with no id left to pin (convergence
+    /// spec § 6.10 rule 4): no number can place it.
+    NotPinned(AccountName),
 }
 
 /// Why the accounts block cannot create a system user: its primary
@@ -198,14 +201,14 @@ pub enum Uncreatable {
 /// One entry of the accounts block, in the order it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemAccount {
-    Group {
-        name: AccountName,
-        gid: u32,
-    },
-    /// Its `primary_group` is a `Group` entry earlier in the list.
+    /// `gid` is `None` for a fleet group with no id left to pin
+    /// (convergence spec § 6.10 rule 4): it is created without one.
+    Group { name: AccountName, gid: Option<u32> },
+    /// Its `primary_group` is a `Group` entry earlier in the list. `uid`
+    /// is `None` as `gid` is for a group.
     User {
         name: AccountName,
-        uid: u32,
+        uid: Option<u32>,
         primary_group: AccountName,
         home: ExportPath,
         shell: ExportPath,
@@ -723,7 +726,7 @@ enum Carried<'a> {
 /// A system user's entry in the accounts block, before ordering.
 #[derive(Clone)]
 struct PlannedSystemUser {
-    uid: u32,
+    uid: Option<u32>,
     primary_group: AccountName,
     home: ExportPath,
     shell: ExportPath,
@@ -740,7 +743,7 @@ struct Resolver<'a> {
     /// Every custom group the section lists, and every listed user's own
     /// same-named primary group.
     local_groups: BTreeSet<&'a str>,
-    create_groups: BTreeMap<AccountName, u32>,
+    create_groups: BTreeMap<AccountName, Option<u32>>,
     create_users: BTreeMap<AccountName, PlannedSystemUser>,
     guards: BTreeSet<NumericGuard>,
     overrides: BTreeMap<String, SysusersOverride>,
@@ -750,7 +753,7 @@ struct Resolver<'a> {
 /// Everything resolving a subject may add to the plan, saved so an
 /// advisory line can resolve its subjects and leave no trace.
 struct Decisions {
-    create_groups: BTreeMap<AccountName, u32>,
+    create_groups: BTreeMap<AccountName, Option<u32>>,
     create_users: BTreeMap<AccountName, PlannedSystemUser>,
     guards: BTreeSet<NumericGuard>,
     overrides: BTreeMap<String, SysusersOverride>,
@@ -1366,6 +1369,9 @@ impl<'a> Resolver<'a> {
                     let id = id.unwrap_or(user.uid);
                     match (id, user.source) {
                         (0, _) => Subject::Root,
+                        (_, AccountSource::Directory) if section.user_unpinned(name) => {
+                            Subject::Fallback(FallbackCause::NotPinned(name.clone()))
+                        }
                         (id, AccountSource::Directory) => {
                             self.directory_account(namespace, name, id)
                         }
@@ -1394,11 +1400,15 @@ impl<'a> Resolver<'a> {
                     let id = id.unwrap_or(group.gid);
                     match (id, group.source) {
                         (0, _) => Subject::Root,
+                        (_, AccountSource::Directory) if section.group_unpinned(name) => {
+                            Subject::Fallback(FallbackCause::NotPinned(name.clone()))
+                        }
                         (id, AccountSource::Directory) => {
                             self.directory_account(namespace, name, id)
                         }
                         (_, AccountSource::LocalFiles) => {
-                            self.create_group(name, group.gid, group.declared_by.as_ref());
+                            let gid = (!section.group_unpinned(name)).then_some(group.gid);
+                            self.create_group(name, gid, group.declared_by.as_ref());
                             Subject::ByName(name.clone())
                         }
                     }
@@ -1508,11 +1518,12 @@ impl<'a> Resolver<'a> {
         });
     }
 
-    /// Plan a system group in the accounts block at the host's gid.
+    /// Plan a system group in the accounts block at the host's gid, or
+    /// with no fixed gid when a fleet left none to pin it to.
     fn create_group(
         &mut self,
         name: &AccountName,
-        gid: u32,
+        gid: Option<u32>,
         declared_by: Option<&SysusersDeclaration>,
     ) {
         if self.create_groups.contains_key(name) {
@@ -1539,20 +1550,24 @@ impl<'a> Resolver<'a> {
             return Err(Uncreatable::PrimaryGroupLocal(primary.clone()));
         }
         let group = self.section.and_then(|s| s.groups.get(primary));
+        let group_unpinned = self.section.is_some_and(|s| s.group_unpinned(primary));
         let (gid, declared_by) = match group {
             Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory => {
                 return Err(Uncreatable::PrimaryGroupDirectory(primary.clone()));
             }
-            Some(GroupLookup::Found(g)) => (g.gid, g.declared_by.as_ref()),
-            Some(GroupLookup::NotFound) | None => (*primary_gid, None),
+            Some(GroupLookup::Found(g)) => {
+                ((!group_unpinned).then_some(g.gid), g.declared_by.as_ref())
+            }
+            Some(GroupLookup::NotFound) | None => (Some(*primary_gid), None),
         };
         let path = |value: &str, fallback: &str| {
             ExportPath::parse(value)
                 .or_else(|_| ExportPath::parse(fallback))
                 .expect("the fallback home and shell are valid paths")
         };
+        let unpinned = self.section.is_some_and(|s| s.user_unpinned(name));
         let planned = PlannedSystemUser {
-            uid: user.uid,
+            uid: (!unpinned).then_some(user.uid),
             primary_group: primary.clone(),
             home: path(&user.home, FALLBACK_HOME),
             shell: path(&user.shell, FALLBACK_SHELL),
@@ -2556,7 +2571,7 @@ mod tests {
             plan.create,
             vec![SystemAccount::Group {
                 name: name("appgrp"),
-                gid: 990
+                gid: Some(990)
             }]
         );
     }
@@ -3218,11 +3233,11 @@ mod tests {
             vec![
                 SystemAccount::Group {
                     name: name("appgrp"),
-                    gid: 990
+                    gid: Some(990)
                 },
                 SystemAccount::User {
                     name: name("appsvc"),
-                    uid: 985,
+                    uid: Some(985),
                     primary_group: name("appgrp"),
                     home: ExportPath::parse("/var/lib/appsvc").expect("path"),
                     shell: ExportPath::parse("/sbin/nologin").expect("path"),
@@ -3308,11 +3323,11 @@ mod tests {
         vec![
             SystemAccount::Group {
                 name: name("appgrp"),
-                gid: 990,
+                gid: Some(990),
             },
             SystemAccount::User {
                 name: name("appsvc"),
-                uid: 985,
+                uid: Some(985),
                 primary_group: name("appgrp"),
                 home: ExportPath::parse("/var/lib/appsvc").expect("path"),
                 shell: ExportPath::parse("/sbin/nologin").expect("path"),
@@ -3662,23 +3677,77 @@ mod tests {
         assert_eq!(planned(&plan, "/opt/d").image_mode(), mode(0o1777));
     }
 
-    /// The accepted interim fleet state: an aggregate with no merged
-    /// `paths` plans every carried file `0600 root:root`, with rows.
+    /// A fleet account with no id left to pin (convergence spec § 6.10
+    /// rule 4): the accounts block creates the system account and its
+    /// group without a fixed id, and a file a directory account in that
+    /// state owns takes the fallback for its owner.
     #[test]
-    fn aggregate_interim_fails_closed() {
+    fn aggregate_unpinned_accounts() {
+        use inspectah_core::types::advisory::{IdHosts, SourceHosts};
+        use inspectah_core::types::ownership::AccountTally;
+        let unpinned = |id: u32, source: AccountSource| AccountTally {
+            ids: vec![IdHosts {
+                id,
+                hosts: vec!["a".into()],
+            }],
+            pinned: None,
+            sources: vec![SourceHosts {
+                source,
+                hosts: vec!["a".into()],
+            }],
+        };
         let mut host = Host::new()
             .aggregate()
-            .config_unrecorded("/etc/app.conf", "x = 1\n")
-            .unmanaged_item("/opt/app/bin/tool", FileType::ElfBinary);
-        host.users().users.push(local("appuser", 1001, 1001));
+            .system_group("dup", 900)
+            .system_user("dup", 900, named("dup", 900))
+            .host_user("dirdup", 901, root(), AccountSource::Directory)
+            .config(
+                "/etc/dup.conf",
+                recorded(named("dup", 900), named("dup", 900), 0o640),
+            )
+            .config(
+                "/etc/dirdup.conf",
+                recorded(named("dirdup", 901), root(), 0o640),
+            );
+        let fleet = &mut host.section().fleet;
+        fleet
+            .users
+            .insert(name("dup"), unpinned(900, AccountSource::LocalFiles));
+        fleet
+            .groups
+            .insert(name("dup"), unpinned(900, AccountSource::LocalFiles));
+        fleet
+            .users
+            .insert(name("dirdup"), unpinned(901, AccountSource::Directory));
         let plan = host.plan();
-        assert_eq!(plan.paths.len(), 2, "{:#?}", plan.paths);
-        for path in &plan.paths {
-            assert_eq!(path.image_mode(), mode(0o600), "{}", path.path.as_str());
-            assert_eq!(path.owner, fallback(FallbackCause::NotRecorded));
-            assert_eq!(path.group, fallback(FallbackCause::NotRecorded));
-            assert!(!path.notes.is_empty());
-        }
+
+        assert_eq!(
+            plan.create,
+            vec![
+                SystemAccount::Group {
+                    name: name("dup"),
+                    gid: None,
+                },
+                SystemAccount::User {
+                    name: name("dup"),
+                    uid: None,
+                    primary_group: name("dup"),
+                    home: ExportPath::parse("/var/lib/dup").expect("home"),
+                    shell: ExportPath::parse("/sbin/nologin").expect("shell"),
+                },
+            ]
+        );
+        assert_eq!(
+            planned(&plan, "/etc/dup.conf").owner,
+            Subject::ByName(name("dup"))
+        );
+        let dirdup = planned(&plan, "/etc/dirdup.conf");
+        assert_eq!(
+            dirdup.owner,
+            Subject::Fallback(FallbackCause::NotPinned(name("dirdup")))
+        );
+        assert_eq!(dirdup.group, Subject::Root);
+        assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
     }
 
     /// § 5.6 (plan half): `/var` line fields come from the subjects, and
@@ -3757,7 +3826,7 @@ mod tests {
         );
         assert!(plan.create.contains(&SystemAccount::Group {
             name: name("appsvc"),
-            gid: 985
+            gid: Some(985)
         }));
         assert!(plan.rows.contains(&NoticeRow::VarFallback {
             path: "/var/lib/unread".into(),
@@ -3898,11 +3967,11 @@ mod tests {
             create: vec![
                 SystemAccount::Group {
                     name: name("g1"),
-                    gid: 990,
+                    gid: Some(990),
                 },
                 SystemAccount::Group {
                     name: name("g2"),
-                    gid: 991,
+                    gid: Some(991),
                 },
             ],
             rows: vec![

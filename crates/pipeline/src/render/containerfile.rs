@@ -2921,13 +2921,27 @@ fn account_command(account: &SystemAccount) -> ShellCommand {
     match account {
         SystemAccount::Group { name, gid } => {
             let name = name.as_str();
+            // A group a fleet left unpinned is created without `-g` and
+            // mirrored at the gid the image gave it.
+            let (add, refused, mirrored) = match gid {
+                Some(gid) => (
+                    format!("groupadd -r -g {gid} {name}"),
+                    format!("gid {gid} is taken in the image"),
+                    gid.to_string(),
+                ),
+                None => (
+                    format!("groupadd -r {name}"),
+                    "groupadd failed".to_string(),
+                    format!("$(getent group {name} | cut -d: -f3)"),
+                ),
+            };
             vec![
                 format!("if ! getent group {name} >/dev/null; then \\"),
-                format!("      groupadd -r -g {gid} {name} \\"),
+                format!("      {add} \\"),
                 format!(
-                    "        || {{ echo \"inspectah: group {name}: gid {gid} is taken in the image\" >&2; exit 1; }}; \\"
+                    "        || {{ echo \"inspectah: group {name}: {refused}\" >&2; exit 1; }}; \\"
                 ),
-                format!("      echo \"g {name} {gid}\" >> {ACCOUNTS_MIRROR}; \\"),
+                format!("      echo \"g {name} {mirrored}\" >> {ACCOUNTS_MIRROR}; \\"),
                 "    fi".to_string(),
             ]
         }
@@ -2940,14 +2954,27 @@ fn account_command(account: &SystemAccount) -> ShellCommand {
         } => {
             let (name, group) = (name.as_str(), primary_group.as_str());
             let (home, shell) = (home.as_str(), shell.as_str());
+            // As for a group: no `-u` for a user a fleet left unpinned.
+            let (uid_flag, refused, mirrored) = match uid {
+                Some(uid) => (
+                    format!("-u {uid} "),
+                    format!("uid {uid} is taken in the image"),
+                    uid.to_string(),
+                ),
+                None => (
+                    String::new(),
+                    "useradd failed".to_string(),
+                    format!("$(id -u {name})"),
+                ),
+            };
             vec![
                 format!("if ! getent passwd {name} >/dev/null; then \\"),
-                format!("      useradd -r -M -u {uid} -g {group} -d {home} -s {shell} {name} \\"),
+                format!("      useradd -r -M {uid_flag}-g {group} -d {home} -s {shell} {name} \\"),
                 format!(
-                    "        || {{ echo \"inspectah: user {name}: uid {uid} is taken in the image\" >&2; exit 1; }}; \\"
+                    "        || {{ echo \"inspectah: user {name}: {refused}\" >&2; exit 1; }}; \\"
                 ),
                 format!(
-                    "      echo \"u {name} {uid}:$(getent group {group} | cut -d: -f3) - {home} {shell}\" \\"
+                    "      echo \"u {name} {mirrored}:$(getent group {group} | cut -d: -f3) - {home} {shell}\" \\"
                 ),
                 format!("        >> {ACCOUNTS_MIRROR}; \\"),
                 "    fi".to_string(),
@@ -9557,13 +9584,16 @@ mod account_block_tests {
     }
 
     fn group_entry(n: &str, gid: u32) -> SystemAccount {
-        SystemAccount::Group { name: name(n), gid }
+        SystemAccount::Group {
+            name: name(n),
+            gid: Some(gid),
+        }
     }
 
     fn user_entry(n: &str, uid: u32, primary: &str) -> SystemAccount {
         SystemAccount::User {
             name: name(n),
-            uid,
+            uid: Some(uid),
             primary_group: name(primary),
             home: ExportPath::parse(&format!("/var/lib/{n}")).expect("home"),
             shell: ExportPath::parse("/sbin/nologin").expect("shell"),
@@ -9634,6 +9664,45 @@ mod account_block_tests {
             ),
             "the block comment:\n{output}"
         );
+    }
+
+    /// A fleet account with no id left to pin is created without one,
+    /// and its mirror line records the id the image gave it.
+    #[test]
+    fn unpinned_account_has_no_fixed_id() {
+        let plan = plan_with(
+            vec![
+                SystemAccount::Group {
+                    name: name("dup"),
+                    gid: None,
+                },
+                SystemAccount::User {
+                    name: name("dup"),
+                    uid: None,
+                    primary_group: name("dup"),
+                    home: ExportPath::parse("/var/lib/dup").expect("home"),
+                    shell: ExportPath::parse("/sbin/nologin").expect("shell"),
+                },
+            ],
+            Vec::new(),
+        );
+        let lines = accounts_section_lines(&plan);
+        for line in [
+            "      groupadd -r dup \\",
+            "        || { echo \"inspectah: group dup: groupadd failed\" >&2; exit 1; }; \\",
+            "      echo \"g dup $(getent group dup | cut -d: -f3)\" >> /usr/lib/sysusers.d/inspectah-accounts.conf; \\",
+            "      useradd -r -M -g dup -d /var/lib/dup -s /sbin/nologin dup \\",
+            "        || { echo \"inspectah: user dup: useradd failed\" >&2; exit 1; }; \\",
+            "      echo \"u dup $(id -u dup):$(getent group dup | cut -d: -f3) - /var/lib/dup /sbin/nologin\" \\",
+        ] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.ends_with(line.trim_start()) && l.contains(line.trim())),
+                "missing line {line:?}:\n{}",
+                lines.join("\n")
+            );
+        }
     }
 
     #[test]

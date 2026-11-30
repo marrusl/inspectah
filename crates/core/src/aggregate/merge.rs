@@ -2874,7 +2874,9 @@ pub fn merge_storage_sections(
     };
 
     // Dedup var_directories by path, first host in hostname order wins —
-    // except that a backed verdict beats an `Unbacked` one.
+    // except that a backed verdict beats an `Unbacked` one. The surviving
+    // row's ownership is settled across every host that has the
+    // directory afterwards (`ownership::settle_var_directories`).
     //
     // `Unbacked` is the one verdict carrying no provenance, and one
     // image serves the whole fleet: any host's carried fragment creates
@@ -3300,15 +3302,28 @@ pub fn merge_unmanaged_file_sections(
 
 use crate::types::ownership::{Detection, OwnershipSection};
 
-/// Merge the ownership sections' ACL and capability detections (spec § 6
-/// item 4): the union of every host's paths, and every host's gaps, each
-/// naming the host it came from. `hostnames[i]` names `sections[i]`, as
-/// `aggregate_meta` does. The `paths`, `users` and `groups` maps are the
-/// convergence spec's to merge and stay empty here. `None` when no host
-/// recorded ownership.
+/// Merge the hosts' ownership sections (convergence spec § 6.10).
+/// `hostnames[i]` names `sections[i]`, as `aggregate_meta` does, and
+/// `winners` holds each staged path's winning-variant hosts
+/// ([`super::ownership::winner_hosts`]).
+///
+/// - `paths`: each path's owner, group and mode as the hosts holding its
+///   winning variant (every host that has it, for a path no row stages)
+///   settle them; `tmpfiles_accounts`, each fragment's lines from its
+///   winning variant.
+/// - `users` and `groups`: one entry per name, its id pinned under the
+///   collision rule.
+/// - `acl` and `capabilities`: the union of every host's paths, and every
+///   host's gaps, each naming the host it came from (ownership spec § 6
+///   item 4).
+/// - `fleet`: the tallies of every path and account the hosts did not
+///   agree on, from which the ownership advisories are computed.
+///
+/// `None` when no host recorded ownership.
 pub fn merge_ownership_sections(
     sections: &[Option<&OwnershipSection>],
     hostnames: &[String],
+    winners: &super::ownership::WinnerHosts,
 ) -> Option<OwnershipSection> {
     if sections.iter().all(Option::is_none) {
         return None;
@@ -3328,11 +3343,13 @@ pub fn merge_ownership_sections(
         }
         merged
     };
-    Some(OwnershipSection {
+    let mut merged = OwnershipSection {
         acl: merge(|s| &s.acl),
         capabilities: merge(|s| &s.capabilities),
         ..Default::default()
-    })
+    };
+    super::ownership::merge_recorded(sections, hostnames, winners, &mut merged);
+    Some(merged)
 }
 
 /// Merge users/groups sections from multiple hosts.

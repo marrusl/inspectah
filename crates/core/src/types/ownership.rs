@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::account_name::{AccountName, ExportToken, TokenError};
+use super::advisory::{CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, SourceHosts};
 use super::destination::Destination;
-use super::storage::TmpfilesEntry;
+use super::storage::{TmpfilesEntry, VarDirectory};
 
 /// Owner, group and permission bits of a path, as the host had them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +169,10 @@ pub struct OwnershipSection {
     pub acl: Detection,
     /// Paths with a file capability.
     pub capabilities: Detection,
+    /// How a fleet merge settled what its hosts disagreed on (spec
+    /// § 6.10). Empty on a single host.
+    #[serde(default, skip_serializing_if = "FleetOwnership::is_empty")]
+    pub fleet: FleetOwnership,
 }
 
 impl OwnershipSection {
@@ -179,6 +184,211 @@ impl OwnershipSection {
             PathRecord::File { host, .. } | PathRecord::Directory { host, .. } => Some(host),
             PathRecord::Symlink => None,
         }
+    }
+
+    /// The ownership advisories of the file or directory recorded at
+    /// `path` (spec § 6.13): computed from the fleet tally and the merged
+    /// mode, never stored. Empty on a single host.
+    pub fn path_advisories(&self, path: &Destination) -> Vec<CarryAdvisory> {
+        let Some(tally) = self.fleet.paths.get(path) else {
+            return Vec::new();
+        };
+        let image_mode = match self.paths.get(path) {
+            Some(PathRecord::File { host, clamp } | PathRecord::Directory { host, clamp }) => {
+                image_mode(host, *clamp)
+            }
+            Some(PathRecord::Symlink) | None => None,
+        };
+        tally.advisories(image_mode)
+    }
+
+    /// The ownership advisories of a merged `/var` directory, as
+    /// [`path_advisories`](Self::path_advisories) gives a path's.
+    pub fn var_directory_advisories(&self, dir: &VarDirectory) -> Vec<CarryAdvisory> {
+        self.fleet
+            .var_directories
+            .get(&dir.path)
+            .map(|tally| tally.advisories(image_mode(&dir.ownership, None)))
+            .unwrap_or_default()
+    }
+
+    /// The account advisories of the user `name` (spec § 6.13).
+    pub fn user_advisories(&self, name: &AccountName) -> Vec<CarryAdvisory> {
+        self.fleet
+            .users
+            .get(name)
+            .map(|tally| tally.advisories(name))
+            .unwrap_or_default()
+    }
+
+    /// The account advisories of the group `name` (spec § 6.13).
+    pub fn group_advisories(&self, name: &AccountName) -> Vec<CarryAdvisory> {
+        self.fleet
+            .groups
+            .get(name)
+            .map(|tally| tally.advisories(name))
+            .unwrap_or_default()
+    }
+
+    /// Whether a fleet left the user `name` with no id to pin it to
+    /// (spec § 6.10 rule 4): the image creates it without a fixed id.
+    pub fn user_unpinned(&self, name: &AccountName) -> bool {
+        self.fleet
+            .users
+            .get(name)
+            .is_some_and(AccountTally::unpinned)
+    }
+
+    /// Whether a fleet left the group `name` with no id to pin it to.
+    pub fn group_unpinned(&self, name: &AccountName) -> bool {
+        self.fleet
+            .groups
+            .get(name)
+            .is_some_and(AccountTally::unpinned)
+    }
+}
+
+/// The mode the image gets for `host`: the clamp's when there is one.
+/// `None` for `Unknown`.
+fn image_mode(host: &Ownership, clamp: Option<ModeClamp>) -> Option<Mode> {
+    match host {
+        Ownership::Recorded { mode, .. } => Some(clamp.map_or(*mode, |c| c.mode)),
+        Ownership::Unknown { .. } => None,
+    }
+}
+
+/// The facts a fleet merge keeps about the paths and accounts its hosts
+/// did not all agree on (spec § 6.10, § 6.13): the carry advisories are
+/// computed from them. A path or account every deciding host agrees on
+/// has no entry, so a single host's section and a unanimous fleet's are
+/// empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FleetOwnership {
+    /// Keyed as `OwnershipSection::paths`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paths: BTreeMap<Destination, OwnershipTally>,
+    /// Keyed by `VarDirectory::path`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub var_directories: BTreeMap<String, OwnershipTally>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub users: BTreeMap<AccountName, AccountTally>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<AccountName, AccountTally>,
+}
+
+impl FleetOwnership {
+    /// Whether the merge recorded no disagreement at all.
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+            && self.var_directories.is_empty()
+            && self.users.is_empty()
+            && self.groups.is_empty()
+    }
+}
+
+/// One path's ownership across the hosts that decided it: those holding
+/// its winning variant, or every host that has it when it has no
+/// variants.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnershipTally {
+    /// Every owner and group the deciding hosts recorded, the winning
+    /// pair first, then by host count and byte order as the merge ranks
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owners: Vec<OwnerHosts>,
+    /// The image modes of the deciding hosts outside the winning pair,
+    /// in mode order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_modes: Vec<ModeHosts>,
+    /// The deciding hosts that recorded no ownership for the path:
+    /// `stat` failed there, or the scan has no record of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown_hosts: Vec<String>,
+}
+
+impl OwnershipTally {
+    /// `ownership_differs`, `narrower_mode_elsewhere` and
+    /// `ownership_unknown_on_hosts`, in that order, for a path whose image
+    /// mode is `image_mode` (`None` when no deciding host recorded one).
+    ///
+    /// A mode is narrower when it lacks a bit the image mode has. The
+    /// unknown hosts are named only when some host recorded ownership:
+    /// unknown on every host takes the fallback, which says so itself.
+    pub fn advisories(&self, image_mode: Option<Mode>) -> Vec<CarryAdvisory> {
+        let mut out = Vec::new();
+        if self.owners.len() > 1 {
+            out.push(CarryAdvisory::OwnershipDiffers {
+                values: self.owners.clone(),
+            });
+        }
+        if let Some(image) = image_mode {
+            let narrower: Vec<ModeHosts> = self
+                .other_modes
+                .iter()
+                .filter(|m| image.bits() & !m.mode.bits() != 0)
+                .cloned()
+                .collect();
+            if !narrower.is_empty() {
+                out.push(CarryAdvisory::NarrowerModeElsewhere { values: narrower });
+            }
+        }
+        if !self.owners.is_empty() && !self.unknown_hosts.is_empty() {
+            out.push(CarryAdvisory::OwnershipUnknownOnHosts {
+                hosts: self.unknown_hosts.clone(),
+            });
+        }
+        out
+    }
+}
+
+/// One account across a fleet's hosts (spec § 6.10, decisions 18 and
+/// 38).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountTally {
+    /// Every id a host holds the account at, with those hosts: the most
+    /// hosts first, a tie to the lower id.
+    pub ids: Vec<IdHosts>,
+    /// The id the image creates the account with. `None` when every id
+    /// the account has was already pinned to another name, or is 0 for a
+    /// name other than `root`: the image creates it without a fixed id.
+    /// The entry's own `uid` or `gid` then holds its first id, which the
+    /// export never writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<u32>,
+    /// Every source the hosts resolved the account from, with those
+    /// hosts, in source order; one entry when they agree.
+    pub sources: Vec<SourceHosts>,
+}
+
+impl AccountTally {
+    /// Whether no id was left to pin the account to.
+    pub fn unpinned(&self) -> bool {
+        self.pinned.is_none()
+    }
+
+    /// `account_id_varies` or `account_not_pinned`, then
+    /// `account_source_differs`, for the account `name`.
+    pub fn advisories(&self, name: &AccountName) -> Vec<CarryAdvisory> {
+        let mut out = Vec::new();
+        match self.pinned {
+            Some(pinned) if self.ids.len() > 1 => out.push(CarryAdvisory::AccountIdVaries {
+                name: name.clone(),
+                pinned,
+                ids: self.ids.clone(),
+            }),
+            Some(_) => {}
+            None => out.push(CarryAdvisory::AccountNotPinned {
+                name: name.clone(),
+                ids: self.ids.clone(),
+            }),
+        }
+        if self.sources.len() > 1 {
+            out.push(CarryAdvisory::AccountSourceDiffers {
+                name: name.clone(),
+                sources: self.sources.clone(),
+            });
+        }
+        out
     }
 }
 

@@ -7,11 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use inspectah_core::snapshot::{InspectionSnapshot, SCHEMA_VERSION, SnapshotError};
 use inspectah_core::types::account_name::AccountName;
+use inspectah_core::types::advisory::{IdHosts, ModeHosts, OwnerHosts, SourceHosts};
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::ownership::{
-    AccountRef, AccountSource, ClampReason, Detection, DetectionGap, GroupLookup, HostGroup,
-    HostUser, Mode, ModeClamp, Ownership, OwnershipSection, PathRecord, STAT_NO_NAME,
-    SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
+    AccountRef, AccountSource, AccountTally, ClampReason, Detection, DetectionGap, FleetOwnership,
+    GroupLookup, HostGroup, HostUser, Mode, ModeClamp, Ownership, OwnershipSection, OwnershipTally,
+    PathRecord, STAT_NO_NAME, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
+    TmpfilesLine, UserLookup,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -295,9 +297,14 @@ fn t35_round_trips() {
                 },
             ],
         },
+        fleet: FleetOwnership::default(),
     };
 
     let json = round_trip(&section);
+    assert!(
+        json.get("fleet").is_none(),
+        "a single host's section has no fleet tallies"
+    );
     assert!(
         json["acl"].get("gaps").is_none(),
         "a detection with no gaps leaves `gaps` out"
@@ -516,4 +523,76 @@ fn tmpfiles_line_keeps_refused_names() {
         serde_json::from_str(r#"{"path": "/run/x", "user": "appsvc"}"#).expect("loads");
     assert_eq!(loaded.refused_user, None);
     assert_eq!(loaded.refused_group, None);
+}
+
+/// A fleet's tallies survive a round trip on a snapshot: the facts its
+/// carry advisories are computed from (convergence spec § 6.13).
+#[test]
+fn fleet_tallies_round_trip() {
+    let app = AccountName::parse("app").expect("a name");
+    let owner = AccountRef::Named {
+        name: app.clone(),
+        id: 1000,
+    };
+    let tally = OwnershipTally {
+        owners: vec![
+            OwnerHosts {
+                owner: owner.clone(),
+                group: owner.clone(),
+                hosts: vec!["a".into()],
+            },
+            OwnerHosts {
+                owner: AccountRef::Unnamed {
+                    id: 7,
+                    host_name: None,
+                },
+                group: owner,
+                hosts: vec!["b".into()],
+            },
+        ],
+        other_modes: vec![ModeHosts {
+            mode: Mode::new(0o600).expect("a mode"),
+            hosts: vec!["b".into()],
+        }],
+        unknown_hosts: vec!["c".into()],
+    };
+    let account = AccountTally {
+        ids: vec![
+            IdHosts {
+                id: 995,
+                hosts: vec!["a".into()],
+            },
+            IdHosts {
+                id: 996,
+                hosts: vec!["b".into()],
+            },
+        ],
+        pinned: None,
+        sources: vec![SourceHosts {
+            source: AccountSource::LocalFiles,
+            hosts: vec!["a".into(), "b".into()],
+        }],
+    };
+    let section = OwnershipSection {
+        fleet: FleetOwnership {
+            paths: BTreeMap::from([(
+                Destination::new("/etc/app.conf").expect("a destination"),
+                tally.clone(),
+            )]),
+            var_directories: BTreeMap::from([("/var/lib/app".to_string(), tally)]),
+            users: BTreeMap::from([(app.clone(), account.clone())]),
+            groups: BTreeMap::from([(app, account)]),
+        },
+        ..Default::default()
+    };
+    let json = round_trip(&section);
+    assert!(
+        json["fleet"]["users"]["app"].get("pinned").is_none(),
+        "an unpinned account leaves `pinned` out"
+    );
+    let mut snap = InspectionSnapshot::new();
+    snap.ownership = Some(section);
+    let text = snap.to_validated_json().expect("serializes");
+    let loaded = InspectionSnapshot::load(&text).expect("loads");
+    assert_eq!(loaded.ownership, snap.ownership);
 }
