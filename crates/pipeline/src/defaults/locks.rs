@@ -74,13 +74,14 @@ pub enum LockViolation {
 /// Check every lock rule keyed on a name or a path against `snapshot`'s
 /// dispositions, and refuse the first contradiction.
 ///
-/// For each row a rule covers: a decided row the rule locks is
-/// [`LockViolation::NotLocked`], and a locked row the rule does not lock
-/// with the row's reason is [`LockViolation::LockedWithoutRule`]. An
-/// informational row is accepted either way: it ships nothing and offers
-/// no decision, and the scan's defaults keep it as the collector recorded
-/// it (a repo file whose content was not captured). A locked row anywhere
-/// else is `LockedWithoutRule`, since no rule locks one there.
+/// For each row a rule covers: a row the rule locks that is not locked,
+/// decided or informational, is [`LockViolation::NotLocked`], and a
+/// locked row the rule does not lock with the row's reason is
+/// [`LockViolation::LockedWithoutRule`]. The rules and the scan read the
+/// same facts, so they agree on which rows need a lock: a config row whose
+/// content was not captured has nothing to ship, and the own-repo rule
+/// does not apply to it. A locked row anywhere else is
+/// `LockedWithoutRule`, since no rule locks one there.
 ///
 /// On a fleet snapshot the anaconda platform rule is not checked: refine
 /// still writes a fleet's package defaults after it loads the snapshot,
@@ -138,6 +139,7 @@ pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
             kind: entry.kind.clone(),
             package: entry.package.as_deref(),
             unresolved_hint: false,
+            captured: entry.content_captured(),
         };
         judge(
             &entry.disposition,
@@ -192,11 +194,13 @@ fn judge(
     item: LockedRow,
 ) -> Result<(), LockViolation> {
     match (disposition, rule) {
-        (Disposition::Decided { .. }, Some(_)) => Err(LockViolation::NotLocked { item }),
         (Disposition::Locked { reason }, rule) if rule.as_ref() != Some(reason) => {
             Err(LockViolation::LockedWithoutRule { item })
         }
-        _ => Ok(()),
+        (Disposition::Locked { .. }, _) | (_, None) => Ok(()),
+        (Disposition::Decided { .. } | Disposition::Informational { .. }, Some(_)) => {
+            Err(LockViolation::NotLocked { item })
+        }
     }
 }
 

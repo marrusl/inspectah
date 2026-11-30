@@ -132,7 +132,7 @@ impl<'e> ConfigCollector<'e> {
         let requested = c.path;
         let real = self.real_path(requested);
         let c = Candidate { path: &real, ..c };
-        if self.contains(c.path) {
+        if self.contains(c.path) || is_storage_file(&c, requested) {
             return Ok(None);
         }
         if let Some(member) = self.withheld_by_screen(&c, requested) {
@@ -197,7 +197,7 @@ impl<'e> ConfigCollector<'e> {
         let requested = c.path;
         let real = self.real_path(requested);
         let c = Candidate { path: &real, ..c };
-        if self.contains(c.path) {
+        if self.contains(c.path) || is_storage_file(&c, requested) {
             return;
         }
         if let Some(member) = self.withheld_by_screen(&c, requested) {
@@ -308,4 +308,16 @@ fn carriable_member(path: &str) -> Option<inspectah_core::types::machine_state::
 /// The key `seen` holds a path under.
 fn key(path: &str) -> String {
     normal_path(path).unwrap_or_else(|| path.to_string())
+}
+
+/// Whether the candidate is one of storage's files, `/etc/fstab` or
+/// `/etc/crypttab`, under any spelling the branch gave: host mount state,
+/// never a configuration row on any branch (spec § 5.3). Checked here, at
+/// the one admission point, so no branch can add one. The ostree branch
+/// records `etc/...` and reads the rooted path, so the read path counts.
+fn is_storage_file(c: &Candidate<'_>, requested: &str) -> bool {
+    [c.path, c.read, requested].iter().any(|p| {
+        let rooted = format!("/{}", p.trim_start_matches('/'));
+        crate::inspectors::storage::OWNED_ETC_FILES.contains(&rooted.as_str())
+    })
 }

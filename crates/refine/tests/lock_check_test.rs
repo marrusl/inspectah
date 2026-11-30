@@ -258,6 +258,69 @@ fn check_locks_refuses_each_contradiction() {
             },
         ),
         (
+            "an incompatible service's enabling row is informational",
+            |s| {
+                let row = s
+                    .units
+                    .as_mut()
+                    .unwrap()
+                    .state_changes
+                    .iter_mut()
+                    .find(|r| r.unit().name().as_str() == INCOMPATIBLE)
+                    .unwrap();
+                row.disposition = Disposition::informational();
+            },
+            LockViolation::NotLocked {
+                item: LockedRow::Unit {
+                    unit: INCOMPATIBLE.into(),
+                },
+            },
+        ),
+        (
+            "inspectah's own repo, as a captured config row, is informational",
+            |s| {
+                rpm_mut(s).repo_files.retain(|f| f.path != OWN_REPO);
+                own_repo_config(s).disposition = Disposition::informational();
+            },
+            LockViolation::NotLocked {
+                item: LockedRow::Config {
+                    path: OWN_REPO.into(),
+                },
+            },
+        ),
+        (
+            "inspectah's own repo file is informational",
+            |s| {
+                let config = s.config.as_mut().unwrap();
+                config.files.retain(|f| f.path != OWN_REPO);
+                let rpm = s.rpm.as_mut().unwrap();
+                let file = rpm.repo_files.iter_mut().find(|f| f.path == OWN_REPO);
+                file.unwrap().disposition = Disposition::informational();
+            },
+            LockViolation::NotLocked {
+                item: LockedRow::RepoFile {
+                    path: OWN_REPO.into(),
+                },
+            },
+        ),
+        (
+            "an anaconda platform package is informational",
+            |s| {
+                let rpm = s.rpm.as_mut().unwrap();
+                let pkg = rpm
+                    .packages_added
+                    .iter_mut()
+                    .find(|p| p.name == PLATFORM_PKG);
+                pkg.unwrap().disposition = Disposition::informational();
+            },
+            LockViolation::NotLocked {
+                item: LockedRow::Package {
+                    name: PLATFORM_PKG.into(),
+                    arch: "aarch64".into(),
+                },
+            },
+        ),
+        (
             "an ordinary package is locked",
             |s| {
                 let rpm = s.rpm.as_mut().unwrap();
@@ -317,6 +380,26 @@ fn check_locks_refuses_each_contradiction() {
 
     // Positive control: what the scan wrote loads, resumes and exports.
     let good = locked_snapshot();
+    // So does a config row at inspectah's own repo path whose content was
+    // not captured: it has nothing to ship, and the rule does not lock it.
+    let mut uncaptured = good.clone();
+    rpm_mut(&mut uncaptured)
+        .repo_files
+        .retain(|f| f.path != OWN_REPO);
+    let row = own_repo_config(&mut uncaptured);
+    row.content = String::new();
+    row.disposition = Disposition::Informational {
+        advisory: Some(inspectah_core::types::ReportAdvisory::new(
+            inspectah_core::types::AdvisoryType::ContentNotCaptured,
+            "permission denied",
+        )),
+    };
+    load_for_refine(&serde_json::to_string(&uncaptured).unwrap())
+        .expect("an uncaptured own-repo row needs no lock");
+    let session = RefineSession::new(uncaptured);
+    session
+        .export_plan(session.generation())
+        .expect("an uncaptured own-repo row exports");
     let json = serde_json::to_string(&good).unwrap();
     load_for_refine(&json).expect("the scan's locks load");
     let session = RefineSession::new(good.clone());

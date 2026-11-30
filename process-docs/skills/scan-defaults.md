@@ -40,14 +40,17 @@ after the dnf cache pass and before the reconciliation passes
 `inspectah_pipeline::defaults::check_locks` (`defaults/locks.rs`) runs
 in `load_for_refine`, in `resume_from` after the replay, and in
 `export_plan`. It writes nothing and refuses the first contradiction as
-`RefineError::LocksContradicted` (409 `locks_contradicted` at the export
-route):
+`RefineError::LocksContradicted` (422 `locks_contradicted` at the export
+route; not 409, which the client reads as a stale generation):
 
 - A row a name or path rule locks (an enabling state row of an
   incompatible service, inspectah's own repo as a config row or a repo
-  file, an anaconda platform package) that is `Decided` is `NotLocked`.
-  An `Informational` row there is accepted: `decide_host` leaves one as
-  the collector wrote it, so a capture failure at the COPR path is legal.
+  file, an anaconda platform package) that is not `Locked`, `Decided` or
+  `Informational`, is `NotLocked`. The scan and the check read the same
+  facts, so a legal exception lives in the rule, not in the check: the
+  own-repo config rule reads `ConfigFacts::captured`
+  (`ConfigFileEntry::content_captured`) and does not lock a row whose
+  read failed, which has nothing to ship (spec § 3.2 rule 3).
 - A `Locked` row whose rule gives no lock, or another reason, is
   `LockedWithoutRule`. Every other locked row is found by walking the
   serialized snapshot for any `disposition` or `*_disposition` field of

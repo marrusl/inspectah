@@ -5,6 +5,14 @@ use serde_json::json;
 
 pub struct AppError(pub RefineError);
 
+/// The refusal key of an op on a locked row (spec § 9.1).
+pub const ROW_LOCKED: &str = "row_locked";
+/// The refusal key of an export whose locks contradict the lock rules.
+pub const LOCKS_CONTRADICTED: &str = "locks_contradicted";
+/// Every refusal whose body is a key and typed fields. Each key has a
+/// catalog entry, which the UI renders as the refusal's text.
+pub const REFUSAL_KEYS: &[&str] = &[ROW_LOCKED, LOCKS_CONTRADICTED];
+
 /// The server-log line for an error. Its text can carry snapshot paths
 /// and the upload directory, which derives from the tarball's filename,
 /// so control characters are escaped: a newline would forge a log line
@@ -21,18 +29,19 @@ impl IntoResponse for AppError {
             RefineError::RowLocked(item_id) => {
                 return (
                     StatusCode::UNPROCESSABLE_ENTITY,
-                    Json(json!({ "error": "row_locked", "item_id": item_id })),
+                    Json(json!({ "error": ROW_LOCKED, "item_id": item_id })),
                 )
                     .into_response();
             }
             // The session's locks contradict the lock rules, found before
-            // an export is written: the session's state refuses the
-            // request, as a stale generation does.
+            // an export is written: a well-formed request the session
+            // refuses. Not 409, which the client reads as a stale
+            // generation and answers by re-fetching the view.
             RefineError::LocksContradicted(violation) => {
                 eprintln!("{}", log_line(&self.0));
                 return (
-                    StatusCode::CONFLICT,
-                    Json(json!({ "error": "locks_contradicted", "violation": violation })),
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({ "error": LOCKS_CONTRADICTED, "violation": violation })),
                 )
                     .into_response();
             }
@@ -127,6 +136,18 @@ mod tests {
         );
     }
 
+    /// Every key-only refusal has a catalog entry, so the UI renders it as
+    /// a sentence and never shows the key.
+    #[test]
+    fn refusal_keys_are_catalog_keys() {
+        for key in REFUSAL_KEYS {
+            assert!(
+                inspectah_core::catalog::label(key).is_some(),
+                "{key} has no catalog entry"
+            );
+        }
+    }
+
     /// A lock refusal is a key and typed fields: the row an op named, or
     /// the contradiction an export found.
     #[tokio::test]
@@ -148,7 +169,7 @@ mod tests {
             },
         }))
         .await;
-        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(
             body,
             r#"{"error":"locks_contradicted","violation":{"item":{"kind":"unit","unit":"packagekit.service"},"kind":"not_locked"}}"#

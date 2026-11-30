@@ -81,6 +81,7 @@ fn decide_configs(snapshot: &mut InspectionSnapshot) {
             kind: entry.kind.clone(),
             package: entry.package.as_deref(),
             unresolved_hint,
+            captured: entry.content_captured(),
         });
         write(&mut entry.disposition, decided);
     }

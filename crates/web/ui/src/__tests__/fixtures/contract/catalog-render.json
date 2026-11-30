@@ -663,6 +663,18 @@
         "kind": "unresolved_redaction_hint"
       },
       "sentence": "Redaction flagged a possible secret in this file that it could not resolve. Review the file before you include it."
+    },
+    {
+      "message": {
+        "kind": "row_locked"
+      },
+      "sentence": "This row is locked: inspectah is certain it is wrong for the image, so it cannot be changed."
+    },
+    {
+      "message": {
+        "kind": "locks_contradicted"
+      },
+      "sentence": "This snapshot's locks are not the ones the scan writes, so refine cannot export it. Re-scan the host."
     }
   ],
   "lists": [

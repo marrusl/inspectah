@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { ExportDialog } from "../ExportDialog";
 import type { NotCarriedRow, ViewResponse } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
+import { catalogSentence } from "../../catalog/catalog";
 
 /** Views the real handlers return for the machine-state host. */
 const MACHINE_STATE_FIXTURES = import.meta.glob<{ default: ViewResponse }>(
@@ -809,6 +810,41 @@ describe("ExportDialog", () => {
       expect(screen.getByText("Export failed")).toBeInTheDocument();
       expect(screen.getByText("internal server error")).toBeInTheDocument();
     });
+  });
+
+  it("shows a lock refusal as the catalog's sentence, not its key", async () => {
+    const user = userEvent.setup();
+
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      json: () =>
+        Promise.resolve({
+          error: "locks_contradicted",
+          violation: { kind: "not_locked", item: { kind: "unit", unit: "packagekit.service" } },
+        }),
+    });
+
+    render(
+      <ExportDialog
+        isOpen={true}
+        onClose={vi.fn()}
+        stats={MOCK_STATS}
+        generation={7}
+        sessionIsSensitive={false}
+        onViewUpdate={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Export failed")).toBeInTheDocument();
+      expect(
+        screen.getByText(catalogSentence({ kind: "locks_contradicted" })),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/locks_contradicted/)).not.toBeInTheDocument();
   });
 
   it("shows unmatched upload warning and gates export when unmatched uploads exist", async () => {

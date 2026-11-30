@@ -42,10 +42,13 @@ A key whose enum lives outside core, which core cannot name, is listed in
 a field-free reason message, `{"kind": "<key>"}`: the placeholder test holds
 its sentence to no placeholders, and the fixture needs a case for that
 message, as for any example. The enum's own crate tests that its wire name
-equals the key, has a label and renders as the fixture's case. One does
+equals the key, has a label and renders as the fixture's case. Three do
 today: `unresolved_redaction_hint`, the
 `inspectah_pipeline::classify::TriageReason` variant
-(`unresolved_redaction_hint_is_a_catalog_key`).
+(`unresolved_redaction_hint_is_a_catalog_key`), and the web layer's
+key-only refusals `row_locked` and `locks_contradicted` (`REFUSAL_KEYS` in
+`crates/web/src/error.rs`, `refusal_keys_are_catalog_keys`), which the UI
+renders as the error's message.
 
 ## Rendering rules
 

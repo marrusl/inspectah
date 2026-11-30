@@ -3,6 +3,7 @@
 // inspectah-web/src/handlers.rs
 
 import type { ExportWarning } from "./exportWarnings";
+import { catalogSentence, isCatalogKey } from "../catalog/catalog";
 
 // --- Finding disposition (inspectah-core/src/types/finding.rs) ---
 
@@ -1775,12 +1776,22 @@ export interface SectionGroupMeta {
 
 // --- Error type ---
 
+/**
+ * The text an error body shows. A refusal whose `error` is a catalog key
+ * (`row_locked`, `locks_contradicted`) carries no display text: its
+ * sentence comes from the catalog. Any other `error` is the server's own
+ * message and shows as sent.
+ */
+export function errorText(body: { error: string }): string {
+  return isCatalogKey(body.error) ? catalogSentence({ kind: body.error }) : body.error;
+}
+
 export class ApiError extends Error {
   status: number;
   body: { error: string };
 
   constructor(status: number, body: { error: string }) {
-    super(body.error);
+    super(errorText(body));
     this.name = "ApiError";
     this.status = status;
     this.body = body;

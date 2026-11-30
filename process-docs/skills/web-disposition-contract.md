@@ -44,7 +44,10 @@ offers the toggle produces a visible error rather than a silent no-op.
 An op on a `Locked` row (`SetInclude` either way, `SelectVariant`,
 `EditVariant`, `DiscardVariant`) is refused the same way, with the body
 `{"error": "row_locked", "item_id": ...}`: keys and typed data, no
-message.
+message. Each key-only refusal (`REFUSAL_KEYS` in `error.rs`:
+`row_locked`, `locks_contradicted`) has a catalog entry, and the UI's
+`ApiError` takes its message from the catalog when `error` is a catalog
+key (`errorText` in `api/types.ts`); any other `error` is shown as sent.
 
 ## 1a. `ContextItem` — the reference-row decision path
 
@@ -357,11 +360,11 @@ it and staged an empty file.
 in `crates/cli/tests/not_carried_parity_test.rs` holds this. A locked row
 cannot be included, so there is no clamp pass.
 
-`/etc/fstab` and `/etc/crypttab` are never config rows: the config
-collector leaves storage's files out on both branches and in the unowned
-walk (`fstab_and_crypttab_are_never_config_rows`), and every fstab entry
-is `Informational` from the storage collector. Refine has no pass for
-them.
+`/etc/fstab` and `/etc/crypttab` are never config rows:
+`ConfigCollector::admit` and `admit_advisory` refuse storage's files on
+every branch (`fstab_and_crypttab_are_never_config_rows`), and every
+fstab entry is `Informational` from the storage collector. Refine has no
+pass for them.
 
 ## 4. `SectionStats` — three buckets, and `excluded` means a decision
 

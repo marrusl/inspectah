@@ -401,8 +401,9 @@ fn a_content_changed_rpm_config_is_included_at_collect() {
 
 /// `/etc/fstab` and `/etc/crypttab` are storage's, never configuration
 /// rows, on either branch: on the RPM branch as the `%ghost` files RHEL
-/// 9.8 and 10.2 ship them as, edited, and as files no package owns, which
-/// the unowned walk finds; on the ostree branch as an `/etc` file that
+/// 9.8 and 10.2 ship them as, edited, as RPM configs `rpm -Va` reports
+/// content-changed, and as files no package owns, which the unowned walk
+/// finds; on the ostree branch as an `/etc` file that
 /// differs from its `/usr/etc` copy and as an `/etc`-only file. A control
 /// file beside them is collected each time.
 #[test]
@@ -445,6 +446,19 @@ fn fstab_and_crypttab_are_never_config_rows() {
 
     for (branch, exec, source, state) in [
         ("rpm", &rpm_exec, pkg_source(), rpm_state),
+        (
+            "rpm, verified",
+            &rpm_exec,
+            pkg_source(),
+            RpmState {
+                verification_results: Some(parse_rpm_va(
+                    "S.5....T.  c /etc/fstab\nS.5....T.  c /etc/crypttab\n",
+                    &[],
+                )),
+                owned_paths: STORAGE.iter().map(PathBuf::from).collect(),
+                ..Default::default()
+            },
+        ),
         ("rpm, unowned", &rpm_exec, pkg_source(), RpmState::default()),
         ("ostree", &ostree_exec, ostree_source, RpmState::default()),
     ] {

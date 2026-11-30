@@ -258,6 +258,11 @@ pub struct ConfigFacts<'a> {
     /// unresolved redaction hint. Such a file stays included by default
     /// (spec § 5.1), so the orphan default does not apply to it.
     pub unresolved_hint: bool,
+    /// Whether the collector captured the file's content
+    /// (`ConfigFileEntry::content_captured`). A row whose read failed has
+    /// nothing to ship, and an item with nothing to ship is not locked
+    /// (spec § 3.2 rule 3), so no lock rule applies to it.
+    pub captured: bool,
 }
 
 /// A carriable machine-state path is excluded with its member, by path.
@@ -270,9 +275,11 @@ pub fn machine_state(f: &ConfigFacts<'_>) -> Option<Candidate> {
     }
 }
 
-/// inspectah's own COPR repo file is locked, as a config row.
+/// inspectah's own COPR repo file is locked, as a config row, when its
+/// content was captured: an uncaptured row has nothing to ship.
 pub fn inspectah_own_repo_config(f: &ConfigFacts<'_>) -> Option<Candidate> {
-    is_inspectah_own_repo_path(f.path).then_some(Candidate::Lock(LockReason::InspectahOwnRepo))
+    (f.captured && is_inspectah_own_repo_path(f.path))
+        .then_some(Candidate::Lock(LockReason::InspectahOwnRepo))
 }
 
 /// An Orphaned config is excluded with the removed package its name
@@ -641,6 +648,7 @@ mod tests {
                     kind: ConfigFileKind::RpmOwnedModified,
                     package: Some("httpd"),
                     unresolved_hint: false,
+                    captured: true,
                 },
                 Disposition::included(),
             ),
@@ -650,6 +658,7 @@ mod tests {
                     kind: ConfigFileKind::Orphaned,
                     package: Some("oldapp"),
                     unresolved_hint: false,
+                    captured: true,
                 },
                 excluded(DefaultReason::RemovedPackageLeftover {
                     package: "oldapp".into(),
@@ -661,6 +670,7 @@ mod tests {
                     kind: ConfigFileKind::Unowned,
                     package: None,
                     unresolved_hint: false,
+                    captured: true,
                 },
                 Disposition::Locked {
                     reason: LockReason::InspectahOwnRepo,
@@ -672,6 +682,7 @@ mod tests {
                     kind: ConfigFileKind::Unowned,
                     package: None,
                     unresolved_hint: false,
+                    captured: true,
                 },
                 excluded(DefaultReason::MachineState {
                     member: CarriableMember::Hostname,
@@ -683,6 +694,7 @@ mod tests {
                     kind: ConfigFileKind::Orphaned,
                     package: Some("oldapp"),
                     unresolved_hint: true,
+                    captured: true,
                 },
                 Disposition::included(),
             ),
@@ -692,6 +704,7 @@ mod tests {
                     kind: ConfigFileKind::Orphaned,
                     package: Some("hostname"),
                     unresolved_hint: true,
+                    captured: true,
                 },
                 excluded(DefaultReason::MachineState {
                     member: CarriableMember::Hostname,
@@ -703,6 +716,7 @@ mod tests {
                     kind: ConfigFileKind::Orphaned,
                     package: Some("inspectah"),
                     unresolved_hint: true,
+                    captured: true,
                 },
                 Disposition::Locked {
                     reason: LockReason::InspectahOwnRepo,
@@ -712,6 +726,16 @@ mod tests {
         for (facts, want) in cases {
             assert_eq!(decide_config(&facts), want, "{}", facts.path);
         }
+        // An uncaptured row at inspectah's own repo path has nothing to
+        // ship: the lock rule does not apply to it.
+        let uncaptured = ConfigFacts {
+            path: own,
+            kind: ConfigFileKind::Unowned,
+            package: None,
+            unresolved_hint: false,
+            captured: false,
+        };
+        assert_eq!(inspectah_own_repo_config(&uncaptured), None);
         assert_eq!(
             decide_repo_file(&RepoFileFacts { path: own }),
             Disposition::Locked {

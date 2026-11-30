@@ -30,11 +30,17 @@ const CORE_CATALOG: &str = include_str!("en.json");
 const RENDER_FIXTURE: &str =
     include_str!("../../../web/ui/src/__tests__/fixtures/contract/catalog-render.json");
 
-/// Catalog keys that are wire names of enums outside core, which core
-/// cannot name. The test that owns each enum holds its key equal to its
-/// wire name: `unresolved_redaction_hint` is
-/// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
-const KEYS_OUTSIDE_CORE: &[&str] = &["unresolved_redaction_hint"];
+/// Catalog keys that are wire names defined outside core, which core
+/// cannot name. The test that owns each holds its key equal to its wire
+/// name: `unresolved_redaction_hint` is
+/// `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`;
+/// `row_locked` and `locks_contradicted` are the refusal keys of
+/// `crates/web/src/error.rs` (`REFUSAL_KEYS`).
+const KEYS_OUTSIDE_CORE: &[&str] = &[
+    "unresolved_redaction_hint",
+    "row_locked",
+    "locks_contradicted",
+];
 
 /// The message for each key outside core, as the catalog reads it: a
 /// reason tagged `kind` with no fields. The placeholder test holds each
