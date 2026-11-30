@@ -57,7 +57,9 @@ without the operator having confirmed it, against a bulk path or a
 direct call that goes around the UI's dialog. It authenticates nothing.
 The server enforces its half regardless of the caller: it refuses an
 unacknowledged include with 422, refuses `include: true` on
-`/api/batch-toggle` and any `Batch` posted to `/api/op` with 400, and
+`/api/batch-toggle`, on every slug before the slug is looked up, with
+400 `bulk_include_not_accepted`, and any `Batch` posted to `/api/op`
+with 400 `batch_not_accepted`, and
 builds the one batch it accepts itself. A new request field that
 changes what ships gets the same treatment: the server checks it, the
 UI only sets it.

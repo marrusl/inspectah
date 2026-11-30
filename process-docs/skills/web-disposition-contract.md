@@ -45,8 +45,9 @@ An op on a `Locked` row (`SetInclude` either way, `SelectVariant`,
 `EditVariant`, `DiscardVariant`) is refused the same way, with the body
 `{"error": "row_locked", "item_id": ...}`: keys and typed data, no
 message. Each key-only refusal (`REFUSAL_KEYS` in `error.rs`:
-`row_locked`, `locks_contradicted`, `warn_unacknowledged`) has a catalog
-entry, and the UI's `ApiError` takes its message from the catalog when
+`row_locked`, `locks_contradicted`, `warn_unacknowledged`,
+`warn_rows_left_unchanged`, `batch_not_accepted`,
+`bulk_include_not_accepted`) has a catalog entry, and the UI's `ApiError` takes its message from the catalog when
 `error` is a catalog key (`errorText` in `api/types.ts`); any other
 `error` is shown as sent.
 
@@ -65,7 +66,11 @@ row pass without it. A `warn` reason is written on a package
 no op writes a reason. A repo cascade and a group switch never
 acknowledge: `cascade_include` leaves an excluded `warn` row unchanged
 and the op's `OpOutcome::left_unchanged` lists it, which `/api/op`
-returns as `left_unchanged`. Only a confirmation dialog in the UI sets
+returns as `left_unchanged`. A switch that would move nothing but such
+rows is refused instead of recorded as an empty step:
+`RefineError::WarnRowsLeftUnchanged`, 422 `{"error":
+"warn_rows_left_unchanged", "item_ids": [...]}`, so the client still
+names each row (`leftUnchangedRefusal` in `MainContent`). Only a confirmation dialog in the UI sets
 `acknowledged`: the machine-state dialog in `MachineStateGroup` and the
 package dialog in `MainContent` for `unknown_provenance`.
 
