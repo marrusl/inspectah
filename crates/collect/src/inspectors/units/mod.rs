@@ -1,4 +1,4 @@
-use inspectah_core::baseline::{STOCK_STATE, apply_runtime_updater_default};
+use inspectah_core::baseline::STOCK_STATE;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -844,8 +844,6 @@ fn build_state_changes(
                 // (`inspectah_core::units::row_advisories`).
                 change.adds_links = additive;
                 change.also = members;
-                // § 10.4: a runtime package updater starts excluded.
-                apply_runtime_updater_default(&mut change);
                 change.install_drop_ins = evidence.row_install_drop_ins();
                 change.vendor_drop_ins = evidence.vendor_drop_ins;
                 // § 7.5: what an enabled instance reads and keeps. Its

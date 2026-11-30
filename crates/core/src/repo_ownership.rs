@@ -259,8 +259,8 @@ fn uncarried_by_rule(ownership: &RepoOwnership, kind: OwnedKind, entry: &RepoFil
 
 /// An advisory entry is never materialized, and shadowing it would erase
 /// its warning; a machine-state entry is decided in its own list.
-fn exempt_from_shadow(kind: &Disposition) -> bool {
-    kind.is_advisory() || kind.is_machine_state()
+fn exempt_from_shadow(entry: &ConfigFileEntry) -> bool {
+    entry.disposition.is_advisory() || entry.is_machine_state()
 }
 
 /// Path segment that identifies inspectah's own COPR repo file.
@@ -407,7 +407,7 @@ pub fn check_repo_ownership(snapshot: &InspectionSnapshot) -> Result<(), RepoOwn
         for entry in &config.files {
             let owned = Destination::new(&entry.path).is_ok_and(|d| ownership.contains(&d));
             let shadowed = entry.shadowed_by == Some(ConfigShadow::Repositories);
-            if owned && !exempt_from_shadow(&entry.disposition) && !own_repo_pair(rpm, entry) {
+            if owned && !exempt_from_shadow(entry) && !own_repo_pair(rpm, entry) {
                 if !(shadowed && entry.disposition.is_inventory()) {
                     note(
                         &entry.path,

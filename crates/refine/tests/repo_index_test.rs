@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::helpers::scanned;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::destination::Destination;
@@ -352,7 +353,7 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
         ..Default::default()
     });
 
-    let mut session = RefineSession::new(snap);
+    let mut session = RefineSession::new(scanned(snap));
 
     // Confirm the fixture actually produces Incomplete -- otherwise the
     // apply() below would pass just as well if the section were Verified,
@@ -365,8 +366,8 @@ fn a_repo_op_is_refused_only_when_the_repo_has_no_control() {
     );
 
     // Incomplete -> Ok. `include: true`, not `false`: with no baseline on
-    // this snapshot every package normalizes to Investigate -> excluded at
-    // construction (`normalize_package_defaults`), so package "a" (and the
+    // this snapshot every package is Investigate, which the scan's defaults
+    // exclude (`needs_review { no_baseline }`), so package "a" (and the
     // other two) already start excluded. Before Task 7's member-based no-op
     // rule (§ 3.2, position 29) that didn't matter -- the old rule read only
     // repo-exclusion history, which is empty here, and accepted either
@@ -604,7 +605,7 @@ fn a_duplicate_repo_id_takes_dnfs_definition_in_either_file_order() {
             // `include: true`: with no baseline the package starts
             // excluded, so including the repo is a real change and reaches
             // the provenance gate.
-            let mut session = RefineSession::new(snap);
+            let mut session = RefineSession::new(scanned(snap));
             let toggled = session.apply(RefinementOp::SetInclude {
                 item_id: ItemId::Repo { path: "r".into() },
                 include: true,

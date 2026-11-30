@@ -107,6 +107,19 @@ impl ConfigFileEntry {
             })
         )
     }
+
+    /// Whether this row is a machine-state class member: its disposition
+    /// names a member, or its path is a carriable member's. The collector
+    /// records the class by path alone and `decide_host` writes its
+    /// default, so a pass that runs during the scan, before that default,
+    /// reads the path.
+    pub fn is_machine_state(&self) -> bool {
+        self.disposition.is_machine_state()
+            || matches!(
+                crate::machine_state::classify_path(&self.path),
+                Some(crate::machine_state::RuleTarget::Carriable(_))
+            )
+    }
 }
 
 /// Mark every entry of `config` whose path is one of `owners` as
@@ -129,7 +142,7 @@ pub fn shadow_matching_config_entries(
         return;
     };
     for entry in &mut config.files {
-        if entry.disposition.is_advisory() || entry.disposition.is_machine_state() {
+        if entry.disposition.is_advisory() || entry.is_machine_state() {
             continue;
         }
         if Destination::new(&entry.path).is_ok_and(|d| owners.contains(&d)) {

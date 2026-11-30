@@ -3,12 +3,11 @@
 //!
 //! An auto package that nothing the image installs needs is left out of
 //! the image on both export paths, unless it owns a unit enabled on the
-//! source host, which both carry. The two paths reach that by different
-//! code: the scan applies `apply_scan_package_defaults` to its
-//! snapshot, while refine starts from its own tier defaults and the
-//! not-carried list is read from whatever dispositions result. Nothing
-//! but this test holds the two together, so it compares what each path
-//! writes for one collected host:
+//! source host, which both carry. The scan applies `decide_host` to its
+//! snapshot; refine opens that snapshot, computes no default of its own,
+//! and renders through its own projection and export code. Nothing but
+//! this test holds the two renders together, so it compares what each
+//! path writes for one collected host:
 //!
 //! - the `dnf install` package names, with the two out-of-class packages
 //!   (one `anaconda`-sourced, one repo-less) removed from both sides;
@@ -77,11 +76,12 @@ use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::collect::collect;
+use inspectah_pipeline::defaults::decide_host;
 use inspectah_pipeline::export_warning::{ExportWarning, ExportWarningKind};
 use inspectah_pipeline::redaction::{RedactOptions, redact};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::not_carried::{
-    NOT_CARRIED_REASON, apply_scan_package_defaults, not_carried_notice, not_carried_packages,
+    NOT_CARRIED_REASON, not_carried_notice, not_carried_packages,
 };
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::validate::validate;
@@ -373,7 +373,7 @@ fn collected(exec: &MockExecutor) -> InspectionSnapshot {
 /// The rest of the scan command: its dispositions step, then what it
 /// stages for the tarball.
 pub(crate) fn scan_export(mut snapshot: InspectionSnapshot, out: &Path) -> InspectionSnapshot {
-    apply_scan_package_defaults(&mut snapshot);
+    decide_host(&mut snapshot);
     render::render_all(&snapshot, &RenderContext { target: None }, out).expect("render");
     let warnings =
         render::repoless::write_cached_rpms(&snapshot, out).expect("the cached RPMs are staged");
@@ -561,20 +561,15 @@ fn run() -> Run {
     let scan_snapshot = scan_export(collected.clone(), scan_dir.path());
     let scan = Surfaces::read(scan_dir.path());
 
-    let mut dirs = vec![scan_dir];
-    let mut refine = Vec::new();
-    for (label, snapshot) in [
-        ("refine on the collected snapshot", collected),
-        (
-            "refine on the scan tarball's snapshot",
-            scan_snapshot.clone(),
-        ),
-    ] {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = refine_export(snapshot, dir.path());
-        refine.push((label, Surfaces::read(&root)));
-        dirs.push(dir);
-    }
+    // Refine opens only a scan's output: it computes no single-host
+    // default, so it is never opened on a collected snapshot.
+    let refine_dir = tempfile::tempdir().expect("tempdir");
+    let root = refine_export(scan_snapshot.clone(), refine_dir.path());
+    let refine = vec![(
+        "refine on the scan tarball's snapshot",
+        Surfaces::read(&root),
+    )];
+    let dirs = vec![scan_dir, refine_dir];
     Run {
         scan_snapshot,
         scan,
@@ -866,13 +861,11 @@ pub(crate) fn export_warnings(session: &RefineSession) -> Vec<ExportWarning> {
         .collect()
 }
 
-/// The fixture as refine opens it: as collected, and as the scan tarball
-/// carries it.
-fn refine_snapshots() -> [(&'static str, InspectionSnapshot); 2] {
-    let collected = collected(&host_mock());
-    let mut scanned = collected.clone();
-    apply_scan_package_defaults(&mut scanned);
-    [("collected", collected), ("scan tarball", scanned)]
+/// The fixture as refine opens it: as the scan tarball carries it.
+fn refine_snapshots() -> [(&'static str, InspectionSnapshot); 1] {
+    let mut scanned = collected(&host_mock());
+    decide_host(&mut scanned);
+    [("scan tarball", scanned)]
 }
 
 /// A session on `snapshot` in which the operator excluded both unit

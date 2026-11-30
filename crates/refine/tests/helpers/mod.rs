@@ -3,6 +3,14 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RepoFile, RpmSection};
 
+/// `snap` as the scan writes it: with the scan's defaults
+/// (`decide_host`), which refine reads and never recomputes on a single
+/// host.
+pub fn scanned(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    inspectah_pipeline::defaults::decide_host(&mut snap);
+    snap
+}
+
 fn empty_baseline() -> BaselineData {
     BaselineData {
         image_digest: "sha256:test".into(),

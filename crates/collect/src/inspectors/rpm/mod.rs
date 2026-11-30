@@ -159,7 +159,9 @@ impl RpmInspector {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: Disposition::excluded(),
+                    // Not on the host, so nothing to decide: reports count
+                    // these and read their names.
+                    disposition: Disposition::informational(),
                     ..Default::default()
                 };
                 (key, pkg)
@@ -365,7 +367,9 @@ impl Inspector for RpmInspector {
                     release: bp.release.clone(),
                     arch: bp.arch.clone(),
                     state: PackageState::BaseImageOnly,
-                    disposition: Disposition::excluded(),
+                    // Not on the host, so nothing to decide: reports count
+                    // these and read their names.
+                    disposition: Disposition::informational(),
                     ..Default::default()
                 })
                 .collect(),

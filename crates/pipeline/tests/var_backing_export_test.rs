@@ -1630,9 +1630,16 @@ fn auto_packages_snapshot() -> InspectionSnapshot {
     snap
 }
 
-/// The scan path: the scan's own package defaults applied.
+/// The scan path: the scan's own package defaults applied, with a
+/// baseline, so the classifier sorts the packages into its Site bucket
+/// rather than investigate.
 fn scan_path(mut snap: InspectionSnapshot) -> InspectionSnapshot {
-    inspectah_pipeline::render::not_carried::apply_scan_package_defaults(&mut snap);
+    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        image_digest: "sha256:0".into(),
+        packages: Default::default(),
+        extracted_at: "2026-11-30T00:00:00Z".into(),
+    });
+    inspectah_pipeline::defaults::decide_host(&mut snap);
     snap
 }
 

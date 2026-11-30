@@ -23,3 +23,13 @@ mod decision_surface_test;
 mod fixture_structure_test;
 mod machine_state_api_test;
 mod system_tuning_fixtures_test;
+
+/// `snap` as the scan writes it: with the scan's defaults
+/// (`decide_host`), which refine reads and never recomputes on a single
+/// host.
+fn scanned(
+    mut snap: inspectah_core::snapshot::InspectionSnapshot,
+) -> inspectah_core::snapshot::InspectionSnapshot {
+    inspectah_pipeline::defaults::decide_host(&mut snap);
+    snap
+}

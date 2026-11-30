@@ -118,7 +118,7 @@ const ONE_UNBACKED_STATE: &str = "1 unbacked";
 
 fn state(snap: InspectionSnapshot) -> Arc<AppState> {
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(RefineSession::new(crate::scanned(snap)))),
     })
 }
 

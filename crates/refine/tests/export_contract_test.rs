@@ -586,14 +586,13 @@ fn reimport_is_clean_and_coherent() {
         .render(&tarball_path)
         .unwrap();
 
-    // Second session: re-import the exported tarball.
-    // Normalization runs at construction, so include states are
-    // re-evaluated based on tier classification — not preserved
-    // verbatim from the export.
+    // Second session: re-import the exported tarball. Refine computes no
+    // default on a single host, so the export's dispositions, the
+    // operator's exclusion with its `edited` mark among them, are the
+    // re-imported session's starting point.
     let session2 = inspectah_refine::tarball::from_tarball(&tarball_path).unwrap();
 
-    // The re-imported session should NOT be dirty — normalization
-    // establishes the baseline, and there are no ops.
+    // The re-imported session should NOT be dirty: there are no ops.
     assert!(
         !session2.is_dirty(),
         "re-imported session must not be dirty"

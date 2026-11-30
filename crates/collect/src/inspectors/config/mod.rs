@@ -15,7 +15,7 @@ use inspectah_core::traits::inspector::{
 };
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
-use inspectah_core::types::config::{ConfigFileKind, ConfigSection};
+use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
 use inspectah_core::types::redaction::RedactionHint;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::Warning;
@@ -361,7 +361,7 @@ impl Inspector for ConfigInspector {
                     continue;
                 }
                 if let Some(existing) = collector.entry_mut(&path) {
-                    existing.disposition = with_modernization(&existing.disposition, disposition);
+                    existing.disposition = with_modernization(existing, disposition);
                 } else {
                     collector.admit_advisory(
                         Candidate::new(&path, ConfigFileKind::Unowned),
@@ -840,7 +840,7 @@ fn authselect_edit_advisories(
             continue;
         }
         if let Some(existing) = collector.entry_mut(&path) {
-            existing.disposition = with_modernization(&existing.disposition, advisory());
+            existing.disposition = with_modernization(existing, advisory());
             continue;
         }
         if !matches!(exec.file_kind(Path::new(&path)), Ok(FileKind::Regular))
@@ -861,7 +861,7 @@ fn authselect_edit_advisories(
             ..Candidate::new(&path, kind)
         };
         if let Ok(Some(entry)) = collector.admit(candidate) {
-            entry.disposition = with_modernization(&entry.disposition, advisory());
+            entry.disposition = with_modernization(entry, advisory());
         }
     }
 }
@@ -1087,10 +1087,11 @@ pub(super) fn read_config_content(
 /// The type is what tells every later stage that the entry has no content:
 /// the fleet merge keeps it out of the content variants on that basis.
 /// Any other disposition is replaced by the modernization advisory.
-fn with_modernization(existing: &Disposition, modernization: Disposition) -> Disposition {
+fn with_modernization(entry: &ConfigFileEntry, modernization: Disposition) -> Disposition {
+    let existing = &entry.disposition;
     match (existing, &modernization) {
         // The class decides a member; modernization never replaces it.
-        (class, _) if class.is_machine_state() => existing.clone(),
+        _ if entry.is_machine_state() => existing.clone(),
         (
             Disposition::Informational {
                 advisory:
@@ -1717,19 +1718,32 @@ mod tests {
     /// disposition.
     #[test]
     fn modernization_does_not_replace_the_class() {
-        let class: Disposition = Disposition::decided(
-            false,
-            Some(DefaultReason::MachineState {
-                member: inspectah_core::types::machine_state::CarriableMember::Hostname,
-            }),
-        );
-        let advice = Disposition::Informational {
+        let advice = || Disposition::Informational {
             advisory: Some(ReportAdvisory::new(
                 AdvisoryType::Modernization,
                 "use x instead",
             )),
         };
-        assert_eq!(with_modernization(&class, advice), class);
+        // As the scan records it, before the defaults: the class is the
+        // path's. After them, the disposition names it too.
+        let collected = ConfigFileEntry {
+            path: "/etc/hostname".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            with_modernization(&collected, advice()),
+            collected.disposition
+        );
+        let decided = ConfigFileEntry {
+            disposition: Disposition::decided(
+                false,
+                Some(DefaultReason::MachineState {
+                    member: inspectah_core::types::machine_state::CarriableMember::Hostname,
+                }),
+            ),
+            ..collected
+        };
+        assert_eq!(with_modernization(&decided, advice()), decided.disposition);
     }
 
     // ---- Test 17: test_config_orphaned ----

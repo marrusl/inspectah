@@ -76,7 +76,11 @@ expression: json
         "disposition": {
           "edited": false,
           "include": false,
-          "kind": "decided"
+          "kind": "decided",
+          "reason": {
+            "cause": "no_repo_source",
+            "kind": "needs_review"
+          }
         },
         "epoch": "",
         "name": "httpd",
@@ -103,7 +107,11 @@ expression: json
         "disposition": {
           "edited": false,
           "include": false,
-          "kind": "decided"
+          "kind": "decided",
+          "reason": {
+            "cause": "no_repo_source",
+            "kind": "needs_review"
+          }
         },
         "epoch": "",
         "name": "mod_ssl",

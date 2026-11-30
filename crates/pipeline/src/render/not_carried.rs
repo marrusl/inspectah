@@ -12,8 +12,8 @@
 //! function here reaches the class through it.
 //!
 //! Some packages keep their existing handling and are never in the class:
-//! a locked package, one with `source_repo == "anaconda"` (refine's
-//! anaconda classifier decides those), one whose name is in
+//! a locked package, one with `source_repo == "anaconda"` (the anaconda
+//! rules decide those), one whose name is in
 //! `baseline_package_names`, one with an upload the export proved, and one
 //! that routes as [`PackageRoute::Repoless`]. The `uploaded` flag alone is
 //! not an upload: a package with it set and no proved upload is classified
@@ -84,8 +84,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
 use inspectah_core::defaults::reasons::OwnerHold;
+use inspectah_core::defaults::tables::INCOMPATIBLE_SERVICES;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::group_render::OperatorIncludes;
@@ -229,34 +229,6 @@ impl<'a> ExistingHandling<'a> {
                 route_for(self.rpm, self.repos, pkg),
                 PackageRoute::Upload(_) | PackageRoute::Repoless
             )
-    }
-}
-
-/// Exclude every [`AutoCarriage::Unneeded`] and
-/// [`AutoCarriage::HeldOwner`] package from a scan snapshot.
-///
-/// This is the scan's default disposition for the class; every other
-/// package, an [`AutoCarriage::UnitOwner`] included, is left as it is,
-/// and under the fallback nothing changes.
-/// Idempotent: only leaves and carried unit owners contribute to
-/// `pulled_in_by_default_roots`, and an excluded package is neither, so
-/// excluding one cannot change the class.
-pub fn apply_scan_package_defaults(snap: &mut InspectionSnapshot) {
-    // A scan stages no upload, so it proves none.
-    let Some(classes) = classify_auto_carriage(snap, &VerifiedUploads::new()) else {
-        return;
-    };
-    let Some(rpm) = snap.rpm.as_mut() else {
-        return;
-    };
-    for pkg in &mut rpm.packages_added {
-        let id = format!("{}.{}", pkg.name, pkg.arch);
-        if matches!(
-            classes.get(&id),
-            Some(AutoCarriage::Unneeded | AutoCarriage::HeldOwner(_))
-        ) {
-            pkg.disposition = Disposition::excluded();
-        }
     }
 }
 
@@ -475,7 +447,7 @@ pub fn named_unit_owners(
 /// carried by default, if any: an auto package, not a leaf, outside the
 /// existing handling, that owns an enabled unit. Empty for an aggregate,
 /// or when the collector had no leaf data.
-fn unit_owner_holds(
+pub(crate) fn unit_owner_holds(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> HashMap<String, Option<OwnerHold>> {
@@ -609,7 +581,7 @@ fn loses_its_repo(rpm: &RpmSection, repos: &InstallRepos, entry: &PackageEntry) 
 /// group's, whichever reached it last.
 ///
 /// The scan's defaults exclude such an owner with the other held ones
-/// ([`apply_scan_package_defaults`]). Refine sets its defaults when it
+/// (`decide_host`). Refine sets its defaults when it
 /// opens a snapshot, before the operator excludes any repo, so it runs
 /// this over every projection: the owner is held while the repo is
 /// excluded and carried again once it is back. An owner the operator
@@ -931,6 +903,30 @@ pub fn not_carried_notice_for(list: &[NotCarriedPackage]) -> Option<ExportWarnin
     not_carried_notice_for_owners(&owners)
 }
 
+/// For listing tests: the auto-class half of `decide_host`'s package
+/// defaults, alone. A listing test's fixture has no baseline, so the
+/// whole pass would put every package in the investigate bucket; this
+/// excludes only what the class excludes, with the reasons `decide_host`
+/// gives it.
+#[cfg(test)]
+pub(crate) fn exclude_the_auto_class(snap: &mut InspectionSnapshot) {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    let Some(classes) = classify_auto_carriage(snap, &VerifiedUploads::new()) else {
+        return;
+    };
+    let Some(rpm) = snap.rpm.as_mut() else {
+        return;
+    };
+    for pkg in &mut rpm.packages_added {
+        let reason = match classes.get(&format!("{}.{}", pkg.name, pkg.arch)) {
+            Some(AutoCarriage::Unneeded) => DefaultReason::NotNeeded,
+            Some(AutoCarriage::HeldOwner(hold)) => DefaultReason::UnitOwnerHeld { hold: *hold },
+            _ => continue,
+        };
+        pkg.disposition = Disposition::decided(false, Some(reason));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// A carried unit from the vendor directory, owned as given.
@@ -1117,42 +1113,35 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scan_defaults_exclude_unneeded_packages_and_nothing_else() {
-        let before = snapshot();
-        let classes =
-            classify_auto_carriage(&before, &Default::default()).expect("leaf data is available");
-        let mut after = before.clone();
-        apply_scan_package_defaults(&mut after);
-
-        let before_pkgs = &before.rpm.as_ref().expect("rpm section").packages_added;
-        let after_pkgs = &after.rpm.as_ref().expect("rpm section").packages_added;
-        assert_eq!(after_pkgs.len(), before_pkgs.len());
-        for (old, new) in before_pkgs.iter().zip(after_pkgs) {
-            let id = format!("{}.{}", old.name, old.arch);
-            if classes[&id] == AutoCarriage::Unneeded {
-                assert_eq!(new.disposition, Disposition::excluded(), "{id} is Unneeded");
-                let mut rest = new.clone();
-                rest.disposition = old.disposition.clone();
-                assert_eq!(&rest, old, "{id}: only the disposition changes");
-            } else {
-                assert_eq!(new, old, "{id} is not Unneeded and is untouched");
-            }
-        }
-        let mut rest = after.clone();
-        rest.rpm.as_mut().expect("rpm section").packages_added = before_pkgs.clone();
-        assert_eq!(rest, before, "nothing outside packages_added changes");
-    }
-
     /// The scan writes `repoless_annotation` late (the dnf-cache pass), and
-    /// the Repoless exception reads it, so the defaults must run after it.
-    /// The same unneeded auto package is excluded without the annotation
-    /// and kept with it.
+    /// `decide_host` reads it through the install route, so the defaults
+    /// must run after it. The same unneeded auto package is `not_needed`
+    /// without the annotation and `unknown_provenance` with it.
     #[test]
     fn scan_defaults_read_the_repoless_annotation() {
+        use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
+        use inspectah_core::defaults::reasons::DefaultReason;
         const ID: &str = "firewalld.noarch";
         let disposition_after_defaults = |annotation: &str| {
             let mut snap = snapshot();
+            // A baseline, so the classifier sorts the packages into its
+            // Site bucket rather than investigate.
+            snap.baseline = Some(BaselineData {
+                image_digest: "sha256:0".into(),
+                packages: [(
+                    "bash.x86_64".to_string(),
+                    BaselinePackageEntry {
+                        name: "bash".into(),
+                        epoch: None,
+                        version: "5".into(),
+                        release: "1".into(),
+                        arch: "x86_64".into(),
+                    },
+                )]
+                .into_iter()
+                .collect(),
+                extracted_at: "2026-11-30T00:00:00Z".into(),
+            });
             let rpm = snap.rpm.as_mut().expect("rpm section");
             let pkg = rpm
                 .packages_added
@@ -1160,7 +1149,7 @@ mod tests {
                 .find(|p| format!("{}.{}", p.name, p.arch) == ID)
                 .expect("fixture lists the package");
             pkg.repoless_annotation = annotation.into();
-            apply_scan_package_defaults(&mut snap);
+            crate::defaults::decide_host(&mut snap);
             snap.rpm
                 .expect("rpm section")
                 .packages_added
@@ -1171,39 +1160,14 @@ mod tests {
         };
         assert_eq!(
             disposition_after_defaults(""),
-            Disposition::excluded(),
+            Disposition::decided(false, Some(DefaultReason::NotNeeded)),
             "{ID} with no annotation is Unneeded"
         );
         assert_eq!(
             disposition_after_defaults("No repo source \u{2014} manual resolution needed"),
-            Disposition::included(),
-            "{ID} annotated repo-less keeps its disposition"
+            Disposition::decided(false, Some(DefaultReason::UnknownProvenance)),
+            "{ID} annotated repo-less is of unknown provenance"
         );
-    }
-
-    #[test]
-    fn scan_defaults_are_idempotent() {
-        let mut once = snapshot();
-        apply_scan_package_defaults(&mut once);
-        let mut twice = once.clone();
-        apply_scan_package_defaults(&mut twice);
-        assert_eq!(twice, once);
-        assert_eq!(
-            classify_auto_carriage(&twice, &Default::default()),
-            classify_auto_carriage(&snapshot(), &Default::default()),
-            "excluding Unneeded packages leaves the class unchanged"
-        );
-    }
-
-    #[test]
-    fn scan_defaults_change_nothing_under_each_fallback() {
-        for (why, degrade) in fallback_cases() {
-            let mut snap = snapshot();
-            degrade(&mut snap);
-            let before = snap.clone();
-            apply_scan_package_defaults(&mut snap);
-            assert_eq!(snap, before, "{why}");
-        }
     }
 
     fn vendor_unit(unit: &str) -> String {
@@ -1308,7 +1272,7 @@ mod tests {
     /// own an enabled unit, so the scan keeps both.
     fn scanned_host() -> InspectionSnapshot {
         let mut snap = host();
-        apply_scan_package_defaults(&mut snap);
+        exclude_the_auto_class(&mut snap);
         snap
     }
 
@@ -1530,7 +1494,7 @@ mod tests {
                     state,
                     preset: Some(PresetDefault::Disable),
                 });
-            apply_scan_package_defaults(&mut snap);
+            exclude_the_auto_class(&mut snap);
             let carried = snap
                 .rpm
                 .as_ref()
@@ -1584,7 +1548,7 @@ mod tests {
             "httpd.x86_64": ["apr.x86_64"],
             "cups.x86_64": ["cups-libs.x86_64"],
         });
-        apply_scan_package_defaults(&mut both);
+        exclude_the_auto_class(&mut both);
         for id in HOST_UNIT_OWNERS {
             set_disposition(&mut both, id, Disposition::excluded());
         }

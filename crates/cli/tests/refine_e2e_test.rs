@@ -19,7 +19,13 @@ fn create_test_tarball(dir: &std::path::Path) -> std::path::PathBuf {
                     "name": "httpd",
                     "arch": "x86_64",
                     "state": "added",
-                    "include": true,
+                    // As the scan writes it: no baseline, so excluded for
+                    // review.
+                    "disposition": {
+                        "kind": "decided",
+                        "include": false,
+                        "reason": {"kind": "needs_review", "cause": "no_baseline"}
+                    },
                     "source_repo": "appstream"
                 }
             ],
@@ -112,9 +118,9 @@ async fn refine_server_lifecycle() {
     assert_eq!(view["generation"], 0);
     assert_eq!(pkg_stat(&view, "total"), 1);
 
-    // 3. Apply an operation (include httpd — normalization sets it to
-    //    exclude by default, so including it is a real state change
-    //    that bumps generation)
+    // 3. Apply an operation (include httpd: the scan excluded it by
+    //    default, so including it is a real state change that bumps
+    //    generation)
     let resp = client
         .post(format!("{base}/api/op"))
         .json(&serde_json::json!({

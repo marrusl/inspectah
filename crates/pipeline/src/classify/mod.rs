@@ -18,9 +18,7 @@ pub use types::{
 
 use std::collections::{HashMap, HashSet};
 
-use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::Disposition;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::rpm::{
@@ -172,30 +170,6 @@ fn is_installer_noise(name: &str) -> bool {
 
 fn is_config_only_promotable(name: &str) -> bool {
     CONFIG_ONLY_PROMOTION.contains(&name)
-}
-
-/// Reclassify anaconda-sourced packages that survived baseline subtraction.
-/// Runs as a post-pass after the main classify_packages logic.
-/// The disposition a package row's primary reason sets, or `None` when
-/// the reason leaves the row's own.
-///
-/// Only the anaconda tiers and an `@commandline` package whose files the
-/// config section captured decide a package's disposition; every other
-/// reason keeps the snapshot's.
-pub fn package_disposition(reason: &TriageReason) -> Option<Disposition> {
-    match reason {
-        TriageReason::PackagePlatformPlumbing => Some(Disposition::Locked {
-            reason: LockReason::InstallerPlatform,
-        }),
-        TriageReason::PackageInstallerDefault | TriageReason::PackageConfigCaptured => {
-            Some(Disposition::excluded())
-        }
-        TriageReason::PackageInstallerPromotedService
-        | TriageReason::PackageInstallerPromotedConfig
-        | TriageReason::PackageInstallerAmbiguous
-        | TriageReason::PackageInstallerEvidenceUnavailable => Some(Disposition::included()),
-        _ => None,
-    }
 }
 
 /// Reclassify anaconda-sourced packages that survived baseline subtraction.
@@ -362,8 +336,8 @@ fn build_modified_config_set(snap: &InspectionSnapshot) -> HashSet<&str> {
 
 /// Classify `rpm.packages_added`, keyed by `name.arch`.
 ///
-/// A row whose reason decides its disposition says so through
-/// [`package_disposition`].
+/// The tag decides no disposition: `decide_host` reads it, with the
+/// package's other facts, and writes the package's default.
 pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<Classified<String>> {
     let rpm = match &snap.rpm {
         Some(r) => r,

@@ -226,8 +226,36 @@ fn staged_files(root: &Path) -> Vec<String> {
     out
 }
 
+/// The cached RPMs the scan bundles for repo-less packages its defaults
+/// exclude (`unknown_provenance`), by staged path. Each is refine's input,
+/// not this export's image content: refine extracts it from the scan
+/// tarball when the operator includes the package, and only then does a
+/// `COPY` name it.
+fn refine_input_rpms(root: &Path) -> BTreeSet<String> {
+    let Ok(json) = std::fs::read_to_string(root.join("inspection-snapshot.json")) else {
+        return BTreeSet::new();
+    };
+    let snap: serde_json::Value = serde_json::from_str(&json).expect("the snapshot parses");
+    snap["rpm"]["packages_added"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["cache_path"].is_string() && p["disposition"]["include"] == false)
+        .map(|p| {
+            format!(
+                "repoless-packages/{}-{}-{}.{}.rpm",
+                p["name"].as_str().unwrap_or_default(),
+                p["version"].as_str().unwrap_or_default(),
+                p["release"].as_str().unwrap_or_default(),
+                p["arch"].as_str().unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
 /// Panics naming every staged file that no `COPY` carries into the image
-/// and that does not live under a declared non-content member.
+/// and that does not live under a declared non-content member or is not a
+/// cached RPM bundled for refine ([`refine_input_rpms`]).
 fn assert_every_staged_file_is_copied(path_label: &str, root: &Path) {
     let containerfile = std::fs::read_to_string(root.join("Containerfile"))
         .unwrap_or_else(|e| panic!("{path_label}: no Containerfile in the export: {e}"));
@@ -252,9 +280,11 @@ fn assert_every_staged_file_is_copied(path_label: &str, root: &Path) {
         })
     };
 
+    let refine_inputs = refine_input_rpms(root);
     let orphaned: Vec<&String> = files
         .iter()
         .filter(|rel| !exempt.contains(top_of(rel).as_str()) && !carried(rel))
+        .filter(|rel| !refine_inputs.contains(rel.as_str()))
         .collect();
 
     assert!(
@@ -491,8 +521,11 @@ fn populated_host_mock(cache_dir: &Path) -> MockExecutor {
         .with_file("/home/appuser/.ssh/authorized_keys", KEY_USER_KEYS)
 }
 
-/// `collect()` then `validate`, `redact` and the dnf cache scan: the calls
-/// the scan command makes, in its order.
+/// `collect()` then `validate`, `redact`, the dnf cache scan and the
+/// scan's defaults (`decide_host`): the calls the scan command makes, in
+/// its order. The scan has a baseline, so the classifier sorts the host's
+/// packages into its Site bucket and the defaults keep them; the
+/// `@commandline` one is repo-less and excluded (`unknown_provenance`).
 fn scan_like(exec: &MockExecutor) -> InspectionSnapshot {
     let inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
@@ -505,22 +538,29 @@ fn scan_like(exec: &MockExecutor) -> InspectionSnapshot {
             ..Default::default()
         })),
     ];
+    let baseline = inspectah_core::baseline::BaselineData {
+        image_digest: "sha256:0".into(),
+        packages: Default::default(),
+        extracted_at: "2026-11-30T00:00:00Z".into(),
+    };
     let collected = collect(
         &pkg_source(),
         &inspectah_core::machine_state::ScreenedExecutor::new(exec),
         &inspectors,
-        None,
+        Some(&baseline),
         &NullProgress,
         &AtomicBool::new(false),
     );
     let validated = validate(collected).expect("the snapshot validates");
     let mut snapshot = validated.state.snapshot;
+    snapshot.baseline = Some(baseline);
     // `--preserve ssh-keys`, so redaction keeps the user's key.
     snapshot.preserved_ssh_keys = true;
     redact(&mut snapshot, &RedactOptions::default());
     if let Some(rpm) = snapshot.rpm.as_mut() {
         scan_dnf_cache_for_repoless(exec, rpm);
     }
+    inspectah_pipeline::defaults::decide_host(&mut snapshot);
     // The operator's refine decision for the user with keys, the host's
     // one local user: create it in the image. The scan delivers users at
     // provisioning.
@@ -728,7 +768,6 @@ fn the_fixture_populates_the_optional_export_directories() {
         "COPY drop-ins/",
         "COPY language-packages/npm/",
         "COPY flatpak/",
-        "COPY repoless-packages/custom-tool-",
     ] {
         assert!(
             containerfile.contains(expected),
@@ -792,21 +831,19 @@ fn the_refine_web_export_satisfies_every_copy_it_emits() {
     pack(&staged, &source);
 
     let mut session = RefineSession::new(snapshot);
-    // With no baseline the classifier starts both packages excluded, and
-    // the repo-less trust gate would pre-exclude the `@commandline` one in
-    // any case. Include both, so the export has an active COPY to satisfy
-    // and a disabled-repo install whose stale RPM it must leave behind.
-    for name in ["custom-tool", "openh264"] {
-        session
-            .apply(inspectah_refine::types::RefinementOp::SetInclude {
-                item_id: inspectah_refine::types::ItemId::Package {
-                    name: name.into(),
-                    arch: "x86_64".into(),
-                },
-                include: true,
-            })
-            .unwrap_or_else(|e| panic!("{name} can be included: {e:?}"));
-    }
+    // The scan excludes the `@commandline` one as repo-less and keeps the
+    // disabled-repo one. Include the first, so the export has an active
+    // COPY to satisfy beside a disabled-repo install whose stale RPM it
+    // must leave behind.
+    session
+        .apply(inspectah_refine::types::RefinementOp::SetInclude {
+            item_id: inspectah_refine::types::ItemId::Package {
+                name: "custom-tool".into(),
+                arch: "x86_64".into(),
+            },
+            include: true,
+        })
+        .unwrap_or_else(|e| panic!("custom-tool can be included: {e:?}"));
     session.set_tarball_path(source);
 
     let tarball = dir.path().join("export.tar.gz");

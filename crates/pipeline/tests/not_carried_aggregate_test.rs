@@ -1,7 +1,7 @@
 //! The scan defaults never reach an aggregate.
 //!
-//! `apply_scan_package_defaults` excludes auto packages nothing included
-//! needs, but the aggregate merge keeps only leaves in `packages_added`
+//! `decide_host` excludes the auto packages, one a leaf pulls in
+//! and ones nothing included needs, but the aggregate merge keeps only leaves in `packages_added`
 //! and normalizes every disposition, so a fleet merged from hosts with
 //! the defaults applied must match one merged from the same hosts
 //! without them.
@@ -10,7 +10,7 @@ use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
-use inspectah_pipeline::render::not_carried::apply_scan_package_defaults;
+use inspectah_pipeline::defaults::decide_host;
 
 fn pkg(name: &str, arch: &str) -> PackageEntry {
     PackageEntry {
@@ -43,6 +43,13 @@ fn host(hostname: &str, extra_leaf: &str) -> InspectionSnapshot {
             leaf_dep_tree: serde_json::json!({ "httpd.x86_64": ["apr.x86_64"] }),
             ..Default::default()
         }),
+        // A baseline, so the classifier sorts the packages into its Site
+        // bucket rather than investigate.
+        baseline: Some(inspectah_core::baseline::BaselineData {
+            image_digest: "sha256:0".into(),
+            packages: Default::default(),
+            extracted_at: "2026-11-30T00:00:00Z".into(),
+        }),
         ..Default::default()
     };
     snap.meta.insert("hostname".into(), hostname.into());
@@ -57,7 +64,7 @@ fn packages_added(snap: &InspectionSnapshot) -> &[PackageEntry] {
 fn aggregate_merge_is_the_same_with_or_without_scan_defaults() {
     let raw = vec![host("web1", "mod_ssl"), host("web2", "tmux")];
     let mut defaulted = raw.clone();
-    apply_scan_package_defaults(&mut defaulted[0]);
+    decide_host(&mut defaulted[0]);
     let excluded: Vec<String> = packages_added(&defaulted[0])
         .iter()
         .filter(|p| !p.disposition.is_included())
@@ -65,8 +72,8 @@ fn aggregate_merge_is_the_same_with_or_without_scan_defaults() {
         .collect();
     assert_eq!(
         excluded,
-        ["firewalld.noarch", "python3-firewall.noarch"],
-        "precondition: the defaults exclude web1's unneeded auto packages"
+        ["apr.x86_64", "firewalld.noarch", "python3-firewall.noarch"],
+        "precondition: the defaults exclude web1's auto packages"
     );
 
     let (from_raw, _) = merge_snapshots(raw, Some("fleet"), None).expect("raw hosts merge");

@@ -4,9 +4,9 @@
 //! walk, orphans, the ostree path, the authselect advisories) hands its
 //! candidates to [`ConfigCollector::admit`], which reads them through the
 //! machine-state read gate and records the class: a withheld member as a
-//! [`WithheldConfigEntry`], with no content; a carriable member as a
-//! `MachineState` entry, excluded by default, and a link to one under
-//! another name as a withheld row of that member; anything else as before. A
+//! [`WithheldConfigEntry`], with no content; a carriable member as an
+//! entry at its own path, whose default the scan's `decide_host` writes,
+//! and a link to one under another name as a withheld row of that member; anything else as before. A
 //! branch keeps its own skips (DHCP, dev artifacts, rpm ownership, the
 //! silent lists), but it cannot add a file any other way, so a new branch
 //! cannot carry a member's bytes.
@@ -14,7 +14,6 @@
 use super::admit;
 use super::classify::classify_config_path;
 use super::{CaptureFailure, read_config_content};
-use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::machine_state::{
     RuleTarget, Screened, ScreenedExecutor, classify_path, normal_path,
 };
@@ -115,8 +114,8 @@ impl<'e> ConfigCollector<'e> {
     }
 
     /// Read the candidate through the gate and record it: a withheld row
-    /// when the gate refuses it by path, alias, inode or content; a
-    /// `MachineState` entry for a carriable member; otherwise the entry as
+    /// when the gate refuses it by path, alias, inode or content; an
+    /// entry at its own path for a carriable member; otherwise the entry as
     /// the inspector always recorded it, a `ContentNotCaptured` advisory
     /// when the read failed. A carriable member whose read failed is
     /// withheld, since there is nothing to ship.
@@ -161,16 +160,11 @@ impl<'e> ConfigCollector<'e> {
         } else {
             read_config_content(self.exec, from, &mut self.degraded)
         };
+        // A carriable member is recorded by its path, as any file is: the
+        // class's default is the scan's (`decide_host`), not the
+        // collector's.
         let (content, disposition) = match read {
-            Ok(content) => (
-                content,
-                match carriable {
-                    Some(member) => {
-                        Disposition::decided(false, Some(DefaultReason::MachineState { member }))
-                    }
-                    None => Disposition::default(),
-                },
-            ),
+            Ok(content) => (content, Disposition::default()),
             Err(CaptureFailure::Refused(member)) => {
                 self.withhold(&c, member);
                 return Ok(None);

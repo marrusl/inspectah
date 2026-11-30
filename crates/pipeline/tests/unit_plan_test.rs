@@ -9,10 +9,10 @@ use inspectah_core::types::units::{
 };
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_core::types::{Disposition, ReportAdvisory};
+use inspectah_pipeline::defaults::decide_host;
 use inspectah_pipeline::render::comment::LINE_TERMINATORS;
 use inspectah_pipeline::render::configtree::staged_writes;
 use inspectah_pipeline::render::containerfile::render_containerfile;
-use inspectah_pipeline::render::not_carried::apply_scan_package_defaults;
 use inspectah_pipeline::render::not_carried::not_carried_packages;
 use inspectah_pipeline::render::repoless::InstallRepos;
 use inspectah_pipeline::render::safety::shell_word;
@@ -948,6 +948,20 @@ fn added(name: &str, arch: &str, disposition: Disposition) -> PackageEntry {
 /// (all included, as the collector records them), `leaves` and `autos` are
 /// `name.arch` ids, and `tree` is the leaf dependency tree. The baseline
 /// ships none of them.
+/// An operator's exclusion of the added package `name.arch`, after the
+/// scan's defaults.
+fn exclude_by_edit(snap: &mut InspectionSnapshot, name: &str, arch: &str) {
+    let pkg = snap
+        .rpm
+        .as_mut()
+        .expect("rpm section")
+        .packages_added
+        .iter_mut()
+        .find(|p| p.name == name && p.arch == arch)
+        .expect("the package is added");
+    pkg.disposition = pkg.disposition.with_edit(false);
+}
+
 fn leaf_snapshot(
     packages: Vec<PackageEntry>,
     leaves: &[&str],
@@ -973,6 +987,13 @@ fn leaf_snapshot(
         })
         .collect();
     let mut snap = InspectionSnapshot::new();
+    // A baseline, so `decide_host`'s classifier sorts the packages into
+    // its Site bucket rather than investigate.
+    snap.baseline = Some(inspectah_core::baseline::BaselineData {
+        image_digest: "sha256:0".into(),
+        packages: Default::default(),
+        extracted_at: "2026-11-30T00:00:00Z".into(),
+    });
     snap.rpm = Some(RpmSection {
         baseline_package_names: Some(vec!["bash".into()]),
         packages_added: packages,
@@ -1081,7 +1102,7 @@ fn units_of_a_not_carried_package_are_omitted_as_not_carried_on_the_scan_path() 
             serde_json::json!({ "vim.x86_64": [] }),
             vec![state_change(unit, state, preset, Some(owner))],
         );
-        apply_scan_package_defaults(&mut snap);
+        decide_host(&mut snap);
 
         let plan = render(&snap);
         assert!(
@@ -1165,7 +1186,7 @@ fn rhcd_renders_the_exact_not_carried_comment() {
             Some("rhc"),
         )],
     );
-    apply_scan_package_defaults(&mut snap);
+    decide_host(&mut snap);
     let plan = render(&snap);
     assert!(
         plan.lines
@@ -1196,7 +1217,7 @@ fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
             Some("foo"),
         )],
     );
-    apply_scan_package_defaults(&mut snap);
+    decide_host(&mut snap);
     let listed: Vec<String> =
         inspectah_pipeline::render::not_carried::not_carried_packages(&snap, &Default::default())
             .iter()
@@ -1225,7 +1246,7 @@ fn a_not_carried_arch_does_not_omit_a_unit_another_arch_carries() {
 fn an_excluded_leaf_makes_its_dependency_not_carried_and_stays_excluded_itself() {
     let mut snap = leaf_snapshot(
         vec![
-            added("cockpit", "x86_64", Disposition::excluded()),
+            added("cockpit", "x86_64", Disposition::included()),
             added("cockpit-ws", "x86_64", Disposition::included()),
         ],
         &["cockpit.x86_64"],
@@ -1246,7 +1267,8 @@ fn an_excluded_leaf_makes_its_dependency_not_carried_and_stays_excluded_itself()
             ),
         ],
     );
-    apply_scan_package_defaults(&mut snap);
+    decide_host(&mut snap);
+    exclude_by_edit(&mut snap, "cockpit", "x86_64");
     let plan = render(&snap);
 
     let reasons: Vec<(&str, OmissionReason)> = plan
@@ -1288,7 +1310,7 @@ fn an_owner_with_an_entry_outside_the_list_stays_excluded() {
         vec![
             added("vim", "x86_64", Disposition::included()),
             added("foo", "x86_64", Disposition::included()),
-            added("foo", "i686", Disposition::excluded()),
+            added("foo", "i686", Disposition::included()),
         ],
         &["vim.x86_64", "foo.i686"],
         &["foo.x86_64"],
@@ -1300,7 +1322,8 @@ fn an_owner_with_an_entry_outside_the_list_stays_excluded() {
             Some("foo"),
         )],
     );
-    apply_scan_package_defaults(&mut snap);
+    decide_host(&mut snap);
+    exclude_by_edit(&mut snap, "foo", "i686");
     let plan = render(&snap);
     assert_eq!(plan.omissions.len(), 1, "{:?}", plan.lines);
     assert_eq!(
@@ -1333,7 +1356,7 @@ fn a_pulled_in_auto_package_keeps_its_unit() {
                 Some("cockpit-ws"),
             )],
         );
-        apply_scan_package_defaults(&mut snap);
+        decide_host(&mut snap);
         let plan = render(&snap);
         assert!(
             plan.omissions.is_empty(),
@@ -1647,7 +1670,7 @@ fn a_dependency_of_a_manual_only_leaf_is_not_carried() {
             Some("dnf-plugins-core"),
         )],
     );
-    apply_scan_package_defaults(&mut snap);
+    decide_host(&mut snap);
 
     let listed: Vec<String> = not_carried_packages(&snap, &Default::default())
         .into_iter()
@@ -1733,7 +1756,7 @@ fn omitted_comment_keeps_a_hostile_owner_inside_the_comment() {
             serde_json::json!({ "vim.x86_64": [] }),
             vec![change()],
         );
-        apply_scan_package_defaults(&mut not_carried);
+        decide_host(&mut not_carried);
 
         let package = owner.clone();
         for (reason, snap) in [
@@ -2082,7 +2105,7 @@ fn a_staged_shadow_needs_no_package_under_any_presence_reason() {
         changes(),
     );
     not_carried.config = units_snapshot(vec![], vec![(SHADOW, "[Unit]\n")]).config;
-    apply_scan_package_defaults(&mut not_carried);
+    decide_host(&mut not_carried);
     let package = OWNER.to_owned();
     let cases = [
         (

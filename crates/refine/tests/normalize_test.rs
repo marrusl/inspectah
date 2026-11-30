@@ -524,15 +524,13 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             },
             "{unit}"
         );
+        // Decision 13: a drop-in for the unit is an ordinary row.
         let di = section
             .drop_ins
             .iter()
             .find(|d| d.unit == unit)
             .unwrap_or_else(|| panic!("{unit} must keep its drop-in"));
-        assert!(
-            di.disposition.is_locked() && !di.disposition.is_included(),
-            "{unit}'s drop-in must be locked and excluded, got {di:?}"
-        );
+        assert_eq!(di.disposition, Disposition::included(), "{unit}'s drop-in");
         assert!(
             !section.inventory.iter().any(|e| e.unit.as_str() == unit),
             "{unit}'s enabled inventory entry must be removed"

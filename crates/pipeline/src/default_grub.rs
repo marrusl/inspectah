@@ -107,7 +107,7 @@ fn is_default_grub(entry: &ConfigFileEntry) -> bool {
 /// Whether `entry`'s disposition already keeps it out of the export for a
 /// reason of its own, which this pass leaves in place.
 fn keeps_its_disposition(entry: &ConfigFileEntry) -> bool {
-    entry.disposition.is_machine_state()
+    entry.is_machine_state()
         || matches!(
             entry.disposition,
             Disposition::Informational {

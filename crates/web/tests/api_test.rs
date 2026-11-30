@@ -1,5 +1,6 @@
 use crate::unit_hosts;
 
+use crate::scanned;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -56,7 +57,7 @@ fn test_state() -> Arc<AppState> {
         }],
     });
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(RefineSession::new(scanned(snap)))),
     })
 }
 
@@ -385,7 +386,7 @@ fn container_group_state() -> Arc<AppState> {
         ..Default::default()
     });
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(RefineSession::new(scanned(snap)))),
     })
 }
 
@@ -489,7 +490,7 @@ fn not_carried_state() -> Arc<AppState> {
         ..Default::default()
     });
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(RefineSession::new(scanned(snap)))),
     })
 }
 
@@ -3413,7 +3414,7 @@ fn locked_package_state() -> Arc<AppState> {
         files: vec![],
     });
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(RefineSession::new(scanned(snap)))),
     })
 }
 
@@ -6470,7 +6471,7 @@ async fn one_refine_op_parses_repo_files_within_a_fixed_budget() {
     });
     // Building the session parses too; only the operation is counted.
     let app = app(Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+        session: Arc::new(Mutex::new(RefineSession::new(scanned(snap)))),
     }));
 
     // A current-thread runtime runs the handler on this thread, so the

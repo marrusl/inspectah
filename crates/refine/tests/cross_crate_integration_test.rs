@@ -231,9 +231,11 @@ fn service_surface_agreement() {
         ..Default::default()
     });
 
+    // As the scan writes it: `decide_host` locks the enabling row and
+    // drops the unit from the enabled inventory; refine loads it as is.
+    inspectah_pipeline::defaults::decide_host(&mut snap);
     let raw_json = serde_json::to_string(&snap).unwrap();
 
-    // Cross-crate: load_for_refine calls normalize_incompatible_services
     let normalized = load_for_refine(&raw_json).unwrap();
     let services = normalized.units.as_ref().unwrap();
 

@@ -3926,8 +3926,8 @@ fn test_carried_unit(
 /// every merged row does today.
 #[test]
 fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
-    use inspectah_core::baseline::apply_runtime_updater_default;
     use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::defaults::rules::apply_runtime_updater_default;
     let make_sc = |unit: &str| {
         let mut change = UnitStateChange::new(
             test_carried_unit(unit.to_owned().try_into().unwrap(), None),

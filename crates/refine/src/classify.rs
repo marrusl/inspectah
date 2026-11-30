@@ -10,7 +10,7 @@ use crate::types::{
     RefinedServiceState, RefinedTunedSelection,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_pipeline::classify::{self, Classified, package_disposition};
+use inspectah_pipeline::classify::{self, Classified};
 
 /// Pair each classified row with the snapshot entry it keys. The
 /// classifier returns one row per entry, in the snapshot's order.
@@ -29,8 +29,7 @@ fn paired<K: PartialEq + std::fmt::Debug, E>(
     })
 }
 
-/// Package rows. A row whose reason decides its disposition
-/// ([`package_disposition`]) carries that disposition.
+/// Package rows, each with the disposition the snapshot holds.
 pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<RefinedPackage> {
     let Some(rpm) = snap.rpm.as_ref() else {
         return Vec::new();
@@ -40,15 +39,9 @@ pub fn classify_packages(snap: &InspectionSnapshot) -> Vec<RefinedPackage> {
         &rpm.packages_added,
         |e| format!("{}.{}", e.name, e.arch),
     )
-    .map(|(entry, c)| {
-        let mut entry = entry.clone();
-        if let Some(disposition) = package_disposition(&c.tag.primary_reason) {
-            entry.disposition = disposition;
-        }
-        RefinedPackage {
-            entry,
-            triage: c.tag,
-        }
+    .map(|(entry, c)| RefinedPackage {
+        entry: entry.clone(),
+        triage: c.tag,
     })
     .collect()
 }

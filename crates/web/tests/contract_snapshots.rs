@@ -283,7 +283,9 @@ fn contract_snapshot() -> InspectionSnapshot {
 
 fn contract_state() -> Arc<AppState> {
     Arc::new(AppState {
-        session: Arc::new(Mutex::new(RefineSession::new(contract_snapshot()))),
+        session: Arc::new(Mutex::new(RefineSession::new(crate::scanned(
+            contract_snapshot(),
+        )))),
     })
 }
 
@@ -393,7 +395,7 @@ async fn grouped_view_contract() {
         ..Default::default()
     });
 
-    let session = RefineSession::new(snap);
+    let session = RefineSession::new(crate::scanned(snap));
     let state = Arc::new(AppState {
         session: Arc::new(Mutex::new(session)),
     });

@@ -38,8 +38,9 @@ fn package(name: &str) -> PackageEntry {
 }
 
 /// The leaf `cockpit` and its dependency `cockpit-ws`, which owns
-/// `cockpit.socket`. The baseline ships neither, so the classifier puts
-/// both in Site and refine excludes the non-leaf one by default.
+/// `cockpit.socket`, as the scan writes them. The baseline ships neither,
+/// so the classifier puts both in Site and the scan's defaults exclude the
+/// non-leaf one (`installed_with`).
 fn snapshot() -> InspectionSnapshot {
     let mut packages = HashMap::new();
     packages.insert(
@@ -99,6 +100,7 @@ fn snapshot() -> InspectionSnapshot {
         default_target: None,
         enabled_on_any_host: Vec::new(),
     });
+    inspectah_pipeline::defaults::decide_host(&mut snap);
     snap
 }
 
@@ -166,7 +168,7 @@ fn a_dependency_of_an_included_leaf_keeps_its_unit_on_both_paths() {
     let session = RefineSession::new(snapshot());
     assert!(
         !cockpit_ws_included(&session),
-        "refine starts the non-leaf dependency excluded, so this case is the default one"
+        "the scan starts the non-leaf dependency excluded, so this case is the default one"
     );
     let refine = export_containerfile(&session);
     assert!(
@@ -201,16 +203,15 @@ fn a_dependency_whose_parent_is_excluded_too_loses_its_unit() {
 #[test]
 fn an_excluded_parent_omits_the_dependency_unit_alike_on_both_paths() {
     let mut scan_snap = snapshot();
-    scan_snap
+    let cockpit = scan_snap
         .rpm
         .as_mut()
         .expect("rpm section")
         .packages_added
         .iter_mut()
         .find(|p| p.name == "cockpit")
-        .expect("cockpit")
-        .disposition = Disposition::excluded();
-    render::not_carried::apply_scan_package_defaults(&mut scan_snap);
+        .expect("cockpit");
+    cockpit.disposition = cockpit.disposition.with_edit(false);
     let scan = scan_containerfile(&scan_snap);
 
     let mut session = RefineSession::new(snapshot());

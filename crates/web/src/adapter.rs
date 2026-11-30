@@ -2648,7 +2648,15 @@ mod tests {
                     name: "buildah".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: Disposition::included(),
+                    // Neither is a leaf: the scan excludes both.
+                    disposition: Disposition::decided(
+                        false,
+                        Some(
+                            inspectah_core::defaults::reasons::DefaultReason::InstalledWith {
+                                parents: Vec::new(),
+                            },
+                        ),
+                    ),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },
@@ -2656,7 +2664,15 @@ mod tests {
                     name: "containernetworking-plugins".into(),
                     arch: "x86_64".into(),
                     state: PackageState::Added,
-                    disposition: Disposition::included(),
+                    // Neither is a leaf: the scan excludes both.
+                    disposition: Disposition::decided(
+                        false,
+                        Some(
+                            inspectah_core::defaults::reasons::DefaultReason::InstalledWith {
+                                parents: Vec::new(),
+                            },
+                        ),
+                    ),
                     source_repo: "appstream".into(),
                     ..Default::default()
                 },

@@ -34,26 +34,29 @@ pub enum PipelineError {
 
 /// The scan's last snapshot changes, run after redaction (or after
 /// `--no-redaction` marks the snapshot raw) and before anything
-/// serializes or renders it: the repo-less cache annotation, the scan
-/// package defaults, then `settle_repo_ownership`. Nothing after it
-/// writes the snapshot. The scan command and [`run_pipeline`] both call
+/// serializes or renders it: the repo-less cache annotation, the scan's
+/// defaults (`decide_host`), then the reconciliation passes,
+/// `settle_repo_ownership` and the generated-timer pass. No later step
+/// writes a disposition. The scan command and [`run_pipeline`] both call
 /// it, so the two paths cannot drift.
 ///
 /// - The dnf cache pass writes `repoless_annotation`, which the defaults
-///   read: without it a repo-less package routes by name and an unneeded
-///   one is excluded instead of keeping its repo-less handling.
-/// - The package defaults exclude auto packages nothing included needs,
-///   and must follow every step that writes `repoless_annotation`.
+///   read: without it a repo-less package routes by name and is not given
+///   `unknown_provenance`.
+/// - `decide_host` writes every single-host default, and must follow
+///   every step that writes `repoless_annotation`.
 /// - Redaction rewrites repo file content after collection, so a
 ///   `gpgkey=` reference that matched a credential pattern no longer names
 ///   its key. Settling repo ownership again excludes such a key, which no
 ///   stored repo file names any more, and keeps every config twin shadowed.
+/// - A generated timer follows its cron job's decision.
 pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     if let Some(rpm) = snapshot.rpm.as_mut() {
         scan_dnf_cache_for_repoless(executor, rpm);
     }
-    render::not_carried::apply_scan_package_defaults(snapshot);
+    crate::defaults::decide_host(snapshot);
     inspectah_core::repo_ownership::settle_repo_ownership(snapshot);
+    crate::defaults::exclude_timers_of_excluded_cron_jobs(snapshot);
 }
 
 /// Run the full pipeline: collect -> validate -> redact -> render -> tarball.

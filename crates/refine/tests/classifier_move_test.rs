@@ -4,8 +4,12 @@
 //! The classifier decides each row's triage tag in
 //! `inspectah_pipeline::classify`; refine builds its `Refined*` display
 //! rows from that result. The snapshot below was recorded while the
-//! classifier still lived in refine, so any difference in a row is a
-//! change in behavior, not in where the code lives.
+//! classifier still lived in refine, so any difference in a row's tag is a
+//! change in behavior, not in where the code lives. A row's disposition
+//! is the snapshot's own: the scan's `decide_host` writes it, and the
+//! builder copies it, so these unscanned fixtures show each row as
+//! collected (the anaconda and `@commandline` rows were re-recorded when
+//! the builder stopped applying their tier's disposition).
 //!
 //! The fixtures reach every branch of the classifier: each package path
 //! (baseline match, suppressed, user added, version upgrade and

@@ -77,7 +77,8 @@ fn host_with(mut host: SysctlHost, files: &[(&str, Vec<u8>)]) -> (MockExecutor, 
 /// The scan with `--include-unmanaged`, in `scan.rs`'s order: the
 /// collectors that read these files, validation, redaction (none when
 /// `raw`, as `--no-redaction` runs), then the unmanaged walk through the
-/// read gate into the same ownership recorder, then the ownership pass.
+/// read gate into the same ownership recorder, then the ownership pass,
+/// then `finish_scan`.
 fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> InspectionSnapshot {
     let mut inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
@@ -121,6 +122,7 @@ fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> Inspe
     // As the scan does: the walk runs after redaction.
     inspectah_pipeline::redaction::engine::redact_unmanaged_link_targets(&mut snap);
     inspectah_pipeline::collect::finish_ownership(&mut snap, &gate, &accounts, ownership);
+    inspectah_pipeline::orchestrate::finish_scan(&mut snap, exec);
     reload(&snap)
 }
 
@@ -2145,4 +2147,68 @@ fn hosts_differing_only_in_a_redacted_secret_are_one_fleet_variant() {
         service_conf(6432, "alpha-secret-1"),
     );
     assert_eq!(rows.len(), 2, "{rows:#?}");
+}
+
+/// Every disposition in `snap`, by its JSON pointer: each `disposition`
+/// and `tuned_disposition` value, wherever it sits.
+fn dispositions(snap: &InspectionSnapshot) -> Vec<(String, serde_json::Value)> {
+    fn walk(value: &serde_json::Value, at: &str, out: &mut Vec<(String, serde_json::Value)>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    let here = format!("{at}/{key}");
+                    if key == "disposition" || key == "tuned_disposition" {
+                        out.push((here.clone(), child.clone()));
+                    }
+                    walk(child, &here, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    walk(child, &format!("{at}/{i}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        &serde_json::to_value(snap).expect("the snapshot serializes"),
+        "",
+        &mut out,
+    );
+    out
+}
+
+/// Spec § 4.2: after `finish_scan` nothing writes a disposition. The
+/// bundler records each payload's redaction and digest, and every
+/// disposition after it equals the one `decide_host` wrote.
+#[test]
+fn dispositions_unchanged_by_unmanaged_bundling() {
+    let (exec, root) = host();
+    let mut snap = scan(&exec, false, Vec::new());
+    let decided = dispositions(&snap);
+    assert!(
+        decided
+            .iter()
+            .any(|(at, _)| at.starts_with("/unmanaged_files/")),
+        "the unmanaged rows have dispositions: {decided:?}"
+    );
+
+    let _tree = bundled_export(&mut snap, &exec, root.path());
+
+    let env = snap
+        .unmanaged_files
+        .as_ref()
+        .expect("a section")
+        .items
+        .iter()
+        .find(|f| f.path == ENV_PATH)
+        .expect("the env file is an item");
+    assert_eq!(
+        env.payload_redaction,
+        PayloadRedaction::Redacted,
+        "the bundler ran and recorded the redaction"
+    );
+    assert_eq!(dispositions(&snap), decided);
 }

@@ -6,7 +6,6 @@
 use inspectah_collect::executor::mock::MockExecutor;
 use inspectah_collect::inspectors::config::ConfigInspector;
 use inspectah_collect::inspectors::rpm::modules::parse_rpm_va;
-use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::traits::inspector::{InspectionContext, Inspector, InspectorError, RpmState};
 use inspectah_core::traits::progress::NullProgress;
 use inspectah_core::types::ReportAdvisory;
@@ -1416,18 +1415,12 @@ fn a_ghost_config_on_the_host_is_collected_and_host_identity_is_not() {
         "the ghost sssd.conf, the rpm -Va row and the hostname as a class entry"
     );
 
-    // Collect case 7: the hostname is a carriable member, held and excluded
-    // by default; the machine-id, the SSH host key and the TLS key are
-    // withheld rows, never opened.
-    assert_eq!(
-        section.files[0].disposition,
-        Disposition::decided(
-            false,
-            Some(DefaultReason::MachineState {
-                member: inspectah_core::types::machine_state::CarriableMember::Hostname
-            })
-        )
-    );
+    // Collect case 7: the hostname is a carriable member, held at its own
+    // path with no default (the scan's `decide_host` excludes it); the
+    // machine-id, the SSH host key and the TLS key are withheld rows,
+    // never opened.
+    assert_eq!(section.files[0].disposition, Disposition::included());
+    assert!(section.files[0].is_machine_state());
     let withheld: Vec<(&str, &str)> = section
         .withheld
         .iter()

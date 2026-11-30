@@ -2,6 +2,7 @@ pub mod build;
 pub mod classify;
 pub mod collect;
 mod default_grub;
+pub mod defaults;
 pub mod export_warning;
 pub mod orchestrate;
 pub mod redaction;

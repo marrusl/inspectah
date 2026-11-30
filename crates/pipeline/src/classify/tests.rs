@@ -1,10 +1,14 @@
 //! The classifier's unit tests, moved with it from refine.
 //!
 //! The tests read each row as refine's display rows held it: the
-//! snapshot's entry beside its tag, with the disposition the tag sets
-//! ([`package_disposition`]) applied to a package's entry.
+//! snapshot's entry beside its tag. A package's entry carries the
+//! disposition `decide_host` gives an anaconda class
+//! ([`anaconda_disposition`]), so the anaconda cases read as the scan
+//! writes them.
 
 use super::*;
+use inspectah_core::defaults::reasons::LockReason;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::{FlatpakApp, QuadletUnit};
 use inspectah_core::types::units::SystemdDropIn;
@@ -48,11 +52,31 @@ fn package_rows(snap: &InspectionSnapshot) -> Vec<Row<PackageEntry>> {
         format!("{}.{}", e.name, e.arch)
     });
     for row in &mut out {
-        if let Some(d) = package_disposition(&row.triage.primary_reason) {
+        if let Some(d) = anaconda_disposition(&row.triage.primary_reason) {
             row.entry.disposition = d;
         }
     }
     out
+}
+
+/// The disposition core's package rules give an anaconda class, with no
+/// other fact about the package.
+fn anaconda_disposition(reason: &TriageReason) -> Option<Disposition> {
+    use inspectah_core::defaults::rules::{
+        AutoCarriageFact, PackageFacts, UnitOwnerFact, decide_package,
+    };
+    reason.anaconda_class().map(|class| {
+        decide_package(&PackageFacts {
+            explicit: None,
+            parents: Vec::new(),
+            in_base_image: false,
+            repo_less: false,
+            investigate: None,
+            anaconda: Some(class),
+            carriage: AutoCarriageFact::Unjudged,
+            unit_owner: UnitOwnerFact::NotOwner,
+        })
+    })
 }
 
 fn config_rows(snap: &InspectionSnapshot) -> Vec<Row<ConfigFileEntry>> {
@@ -140,7 +164,8 @@ fn unresolved_redaction_hint_is_a_catalog_key() {
 }
 
 #[test]
-fn package_disposition_follows_the_reason() {
+fn anaconda_class_follows_the_reason() {
+    use inspectah_core::defaults::reasons::DefaultReason;
     let cases = [
         (
             TriageReason::PackagePlatformPlumbing,
@@ -150,11 +175,10 @@ fn package_disposition_follows_the_reason() {
         ),
         (
             TriageReason::PackageInstallerDefault,
-            Some(Disposition::excluded()),
-        ),
-        (
-            TriageReason::PackageConfigCaptured,
-            Some(Disposition::excluded()),
+            Some(Disposition::decided(
+                false,
+                Some(DefaultReason::InstallerDefault),
+            )),
         ),
         (
             TriageReason::PackageInstallerPromotedService,
@@ -172,12 +196,13 @@ fn package_disposition_follows_the_reason() {
             TriageReason::PackageInstallerEvidenceUnavailable,
             Some(Disposition::included()),
         ),
+        (TriageReason::PackageConfigCaptured, None),
         (TriageReason::PackageUserAdded, None),
         (TriageReason::PackageBaselineMatch, None),
         (TriageReason::PackageNoRepoSource, None),
     ];
     for (reason, expected) in cases {
-        assert_eq!(package_disposition(&reason), expected, "{reason:?}");
+        assert_eq!(anaconda_disposition(&reason), expected, "{reason:?}");
     }
 }
 
@@ -659,10 +684,6 @@ mod package_classification {
 
         let result = package_rows(&snap);
         assert_eq!(result.len(), 1);
-        assert!(
-            !result[0].entry.disposition.is_included(),
-            "should be auto-excluded"
-        );
         assert_eq!(
             result[0].triage.primary_reason,
             TriageReason::PackageConfigCaptured,

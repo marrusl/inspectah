@@ -556,7 +556,7 @@ fn test_non_leaf_needs_review_stays_visible_and_counted_with_leaf_data() {
         ..Default::default()
     });
 
-    let session = RefineSession::new(snap);
+    let session = RefineSession::new(scanned(snap));
     let view = session.view();
     let mystery = view
         .packages
@@ -602,7 +602,7 @@ fn test_user_included_non_leaf_package_stays_visible_under_leaf_filter() {
         ..Default::default()
     });
 
-    let mut session = RefineSession::new(snap);
+    let mut session = RefineSession::new(scanned(snap));
     assert!(
         !session
             .view()
@@ -770,8 +770,10 @@ fn test_aggregate_snapshot_skips_leaf_only_filter() {
 
 // -- Normalization at construction tests --
 
+/// Refine opens a single host with the scan's defaults and recomputes
+/// none: a package the base image matches is included.
 #[test]
-fn test_session_normalizes_at_construction() {
+fn test_session_opens_with_the_scan_defaults() {
     let mut snap = InspectionSnapshot::new();
     // Put glibc.x86_64 in the baseline so it classifies as Tier 1 (Baseline).
     let mut baseline_pkgs = std::collections::HashMap::new();
@@ -796,23 +798,23 @@ fn test_session_normalizes_at_construction() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "baseos".into(),
-            disposition: Disposition::excluded(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         baseline_package_names: Some(vec!["glibc".into()]),
         ..Default::default()
     });
-    let session = RefineSession::new(snap);
+    let session = RefineSession::new(scanned(snap));
     let view = session.view();
     assert!(
         view.packages[0].entry.disposition.is_included(),
-        "Tier 1 should be auto-included after normalization"
+        "a base image match is included by the scan's defaults"
     );
     assert!(
         session.snapshot().rpm.as_ref().unwrap().packages_added[0]
             .disposition
             .is_included(),
-        "Original snapshot must reflect normalized state"
+        "the opened snapshot holds the scan's default"
     );
 }
 
@@ -826,16 +828,16 @@ fn test_session_preview_export_parity() {
             arch: "x86_64".into(),
             state: PackageState::Added,
             source_repo: "appstream".into(),
-            disposition: Disposition::excluded(),
+            disposition: Disposition::included(),
             ..Default::default()
         }],
         baseline_package_names: Some(vec![]),
         ..Default::default()
     });
-    let session = RefineSession::new(snap);
+    let session = RefineSession::new(scanned(snap));
     assert!(
         session.view().packages[0].entry.disposition.is_included(),
-        "View should show Tier 2 as included"
+        "View should show a Site leaf as included"
     );
     assert!(
         session
@@ -1411,7 +1413,7 @@ fn container_management_session() -> RefineSession {
         }]),
         ..Default::default()
     });
-    RefineSession::new(snap)
+    RefineSession::new(scanned(snap))
 }
 
 /// A group whose two declared members are both present and locked, so the
@@ -1532,8 +1534,8 @@ fn group_info(s: &RefineSession, name: &str) -> TestGroupInfo {
 #[test]
 fn group_exclude_on_an_already_excluded_set_is_refused() {
     // § 8.8: Container Management, two non-leaf present members, one
-    // baseline-suppressed. Both present members normalize to excluded at
-    // construction, so a fresh exclude is a no-op before any op runs.
+    // baseline-suppressed. The scan's defaults exclude both present
+    // members, so a fresh exclude is a no-op before any op runs.
     let mut s = container_management_session();
     match s.apply(set_include_group("Container Management", false)) {
         Err(RefineError::NoopTarget(msg)) => assert_eq!(
@@ -2883,7 +2885,7 @@ mod unit_rows {
             vendor("dnf-automatic.timer", None),
             UnitState::Enabled,
         );
-        inspectah_core::baseline::apply_runtime_updater_default(&mut updater);
+        inspectah_core::defaults::rules::apply_runtime_updater_default(&mut updater);
         let session = RefineSession::new(snapshot(
             vec![
                 updater,
@@ -3639,10 +3641,10 @@ mod operator_writes {
                 vec![package],
             ),
             (
-                "cron job, with its generated unit",
+                "cron job",
                 snapshot(),
                 set(ItemId::CronJob { path: CRON.into() }, false),
-                vec![cron, timer],
+                vec![cron],
             ),
             (
                 "generated timer",
@@ -3705,6 +3707,26 @@ mod operator_writes {
                 assert_eq!(row(&projected), edited(&opened), "{label}");
             }
         }
+        // The generated timer of an excluded cron job follows it: the
+        // reconciliation writes `cron_job_excluded`, naming the cron job,
+        // and keeps the timer's `edited`, which the cascade set.
+        let mut session = RefineSession::new(snapshot());
+        session
+            .apply(set(ItemId::CronJob { path: CRON.into() }, false))
+            .expect("the cron job excludes");
+        let Disposition::Decided {
+            reason: Some(DefaultReason::CronJobExcluded { cron_job }),
+            include: false,
+            edited: true,
+        } = timer(&session.snapshot_projected())
+        else {
+            panic!(
+                "the timer follows its cron job: {:?}",
+                timer(&session.snapshot_projected())
+            );
+        };
+        assert!(cron_job.trim_start_matches('/') == CRON.trim_start_matches('/'));
+
         // The rows that load with a reason keep it through the edit.
         let session = RefineSession::new(snapshot());
         for row in [

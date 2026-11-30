@@ -154,6 +154,8 @@ pub struct UnitHost {
     available: Vec<(String, String)>,
     /// The host's `/etc/os-release`, when not RHEL 9.4.
     os_release: Option<OsRelease>,
+    /// Other commands, each by its full key, with what it prints.
+    commands: Vec<(String, String)>,
 }
 
 /// An installed package of an architecture other than `x86_64`
@@ -512,6 +514,13 @@ impl UnitHost {
         self
     }
 
+    /// The command `key` (`cmd` and its arguments, space-joined) exits 0
+    /// printing `stdout`, for a command no other method answers.
+    pub fn command(mut self, key: &str, stdout: &str) -> Self {
+        self.commands.push((key.into(), stdout.into()));
+        self
+    }
+
     /// The executor the inspectors run over.
     pub fn build(mut self) -> MockExecutor {
         self.add_enable_links();
@@ -580,6 +589,9 @@ impl UnitHost {
             .with_command(RPM_FILE_OWNERSHIP, ok(&ownership))
             .with_command(LIST_UNIT_FILES, ok(&listing))
             .with_command_prefix(DNF_SOURCE_REPO, ok(&source_repos));
+        for (key, stdout) in &this.commands {
+            mock = mock.with_command(key, ok(stdout));
+        }
         if let Some(ids) = &this.enabled_repos {
             let listing: String = std::iter::once("repo id    repo name\n".to_owned())
                 .chain(ids.iter().map(|id| format!("{id}    {id}\n")))
@@ -982,12 +994,15 @@ fn scan_collected(host: UnitHost) -> (InspectionSnapshot, MockExecutor) {
 }
 
 /// The scan path: `collect()` then `validate` then `redact`, the three
-/// calls the scan command makes, in its order, then the repo ownership
-/// pass `finish_scan` runs after redaction, which a snapshot needs to
-/// load. The rest of `finish_scan` is [`scan_finished`]'s.
+/// calls the scan command makes, in its order, then the two passes
+/// `finish_scan` runs after redaction that a snapshot needs to load: the
+/// defaults (`decide_host`, which writes the machine-state class's) and
+/// the repo ownership pass. The rest of `finish_scan`, the dnf cache pass
+/// and the generated-timer pass, is [`scan_finished`]'s.
 pub fn scan(host: UnitHost) -> InspectionSnapshot {
     let mut snapshot = scan_unredacted(host);
     redact(&mut snapshot, &RedactOptions::default());
+    inspectah_pipeline::defaults::decide_host(&mut snapshot);
     inspectah_core::repo_ownership::settle_repo_ownership(&mut snapshot);
     snapshot
 }

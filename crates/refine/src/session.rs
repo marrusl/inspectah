@@ -450,40 +450,6 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
     }
 }
 
-/// § 8: a generated unit is carried only with the cron job it was
-/// generated from. Every generated unit whose cron-job row is excluded is
-/// excluded too, whatever its own row says, so the cron-job row and the
-/// generated-timer row can never disagree in an export. Applied to every
-/// projected snapshot, after the operations.
-fn exclude_units_of_excluded_cron_jobs(snapshot: &mut InspectionSnapshot) {
-    let Some(sched) = snapshot.scheduled_tasks.as_mut() else {
-        return;
-    };
-    let excluded: Vec<&str> = sched
-        .cron_jobs
-        .iter()
-        .filter(|c| !c.disposition.is_included())
-        .map(|c| c.path.as_str())
-        .collect();
-    for unit in &mut sched.generated_timer_units {
-        if excluded.iter().any(|path| unit.generated_from(path))
-            && let Disposition::Decided {
-                include: true,
-                reason,
-                edited,
-            } = &unit.disposition
-        {
-            // The row's reason and `edited` are kept: this follows from the
-            // cron job's row, and is not a decision about this one.
-            unit.disposition = Disposition::Decided {
-                include: false,
-                reason: reason.clone(),
-                edited: *edited,
-            };
-        }
-    }
-}
-
 impl RefineSession {
     pub fn new(mut snapshot: InspectionSnapshot) -> Self {
         let repo_index = RepoIndex::build(&snapshot);
@@ -501,8 +467,10 @@ impl RefineSession {
             rpm.leaf_packages = None;
         }
 
-        // Classify then normalize — materializes tier-aware defaults
-        // into the snapshot BEFORE the op stack begins.
+        // A fleet snapshot: classify then normalize, which materializes
+        // tier-aware defaults into the snapshot BEFORE the op stack
+        // begins. A single host's defaults are the scan's (`decide_host`),
+        // and refine writes none.
         //
         // Config and repo-file defaults settle first: the package trust
         // gate asks which repo files and keys the export stages
@@ -511,12 +479,14 @@ impl RefineSession {
         // removes a staging conflict would ship a repo file the gate had
         // already judged missing, and the package would never be
         // reconsidered.
-        let pkgs = classify_packages(&snapshot);
-        let configs = classify_configs(&snapshot);
-        normalize_config_defaults(&mut snapshot, &configs);
-        normalize_inspectah_repo_files(&mut snapshot);
-        normalize_package_defaults(&mut snapshot, &pkgs);
-        normalize_language_env_defaults(&mut snapshot);
+        if is_aggregate_snapshot {
+            let pkgs = classify_packages(&snapshot);
+            let configs = classify_configs(&snapshot);
+            normalize_config_defaults(&mut snapshot, &configs);
+            normalize_inspectah_repo_files(&mut snapshot);
+            normalize_package_defaults(&mut snapshot, &pkgs);
+            normalize_language_env_defaults(&mut snapshot);
+        }
 
         // Detect aggregate mode from snapshot metadata.
         let refine_mode = if let Some(ref aggregate_meta) = snapshot.aggregate_meta {
@@ -3326,7 +3296,7 @@ impl RefineSession {
             }
         }
 
-        exclude_units_of_excluded_cron_jobs(&mut snap);
+        inspectah_pipeline::defaults::exclude_timers_of_excluded_cron_jobs(&mut snap);
 
         // § 3.3: a repo-enabling package whose serving repo definition
         // this export no longer carries is demoted to the repo-less
@@ -3803,6 +3773,12 @@ impl RefineSession {
                     .iter()
                     .filter(|p| {
                         if p.disposition.is_included() {
+                            return false;
+                        }
+                        // An exclusion an operator made, read back from a
+                        // refined export, is a user exclusion: it stays
+                        // visible, as one made in this session does.
+                        if matches!(p.disposition, Disposition::Decided { edited: true, .. }) {
                             return false;
                         }
                         // In aggregate mode, skip packages excluded by the merge
@@ -6991,11 +6967,10 @@ mod tests {
 
     #[test]
     fn locked_platform_plumbing_package_rejects_set_include() {
-        // End-to-end: the package enters as a normal anaconda-sourced
-        // PackageEntry (include=true, locked=false). The anaconda
-        // classifier in RefineSession::new() must classify it as Tier 1
-        // platform plumbing and set include=false, locked=true. Then
-        // SetInclude(true) must be a silent no-op.
+        // The package enters as the scan's defaults leave an anaconda
+        // platform package (`decide_host`): locked as `installer_platform`.
+        // Refine keeps the lock, and SetInclude(true) must be a silent
+        // no-op.
         use inspectah_core::types::config::ConfigSection;
         use inspectah_core::types::units::UnitSection;
         let snap = InspectionSnapshot {
@@ -7006,7 +6981,9 @@ mod tests {
                     arch: "aarch64".into(),
                     state: PackageState::Added,
                     source_repo: "anaconda".into(),
-                    disposition: Disposition::included(),
+                    disposition: Disposition::Locked {
+                        reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                    },
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -7861,9 +7838,9 @@ mod tests {
     fn leaf_filtered_member_still_counted_in_group_eval() {
         // Setup: group "Core Libs" has members vim and glibc.
         // glibc is a transitive dep (not a leaf), so leaf filtering hides it
-        // from the individual Packages view and construction-time
-        // normalization excludes it (non-leaf, Site bucket). vim is a leaf
-        // and remains visible with include=true.
+        // from the individual Packages view and the scan's defaults exclude
+        // it (`installed_with`). vim is a leaf and remains visible with
+        // include=true.
         //
         // § 3.7: group evaluation uses the effective set built from the raw
         // `packages_added` (present, actionable, not locked), BEFORE the
@@ -7875,10 +7852,11 @@ mod tests {
         // filter says what the user sees per-package; group evaluation says
         // whether the group's members, in full, are safe to install as one
         // `dnf group install`.
-        let mut snap = InspectionSnapshot {
-            schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
-            rpm: Some(RpmSection {
-                packages_added: vec![
+        let mut snap =
+            InspectionSnapshot {
+                schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+                rpm: Some(RpmSection {
+                    packages_added: vec![
                     PackageEntry {
                         name: "vim".into(),
                         arch: "x86_64".into(),
@@ -7889,22 +7867,27 @@ mod tests {
                     PackageEntry {
                         name: "glibc".into(),
                         arch: "x86_64".into(),
-                        disposition: Disposition::included(),
+                        disposition: Disposition::decided(
+                            false,
+                            Some(inspectah_core::defaults::reasons::DefaultReason::InstalledWith {
+                                parents: Vec::new(),
+                            }),
+                        ),
                         source_repo: "baseos".into(),
                         ..Default::default()
                     },
                 ],
-                leaf_packages: Some(vec!["vim.x86_64".into()]),
-                auto_packages: Some(vec!["glibc.x86_64".into()]),
-                installed_groups: Some(vec![InstalledGroup {
-                    name: "Core Libs".into(),
-                    members: vec!["vim".into(), "glibc".into()],
+                    leaf_packages: Some(vec!["vim.x86_64".into()]),
+                    auto_packages: Some(vec!["glibc.x86_64".into()]),
+                    installed_groups: Some(vec![InstalledGroup {
+                        name: "Core Libs".into(),
+                        members: vec!["vim".into(), "glibc".into()],
+                        ..Default::default()
+                    }]),
                     ..Default::default()
-                }]),
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
+            };
         snap.baseline = Some(inspectah_core::baseline::BaselineData {
             image_digest: "sha256:test".into(),
             packages: std::collections::HashMap::new(),

@@ -1,26 +1,35 @@
 use crate::types::{RefineError, RefinedConfig, RefinedPackage};
-use inspectah_core::baseline::INCOMPATIBLE_SERVICES;
 use inspectah_core::defaults::reasons::LockReason;
+use inspectah_core::defaults::rules::{
+    AnacondaClass, AutoCarriageFact, PackageFacts, UnitFacts, UnitOwnerFact, decide_package,
+    incompatible_service,
+};
+use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::repo_ownership::is_inspectah_own_repo_path;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
-use inspectah_pipeline::classify::{TriageBucket, TriageReason};
+use inspectah_pipeline::classify::TriageBucket;
 use inspectah_pipeline::render::language_packages::is_language_env;
 use inspectah_pipeline::render::not_carried::default_carried_unit_owners;
 use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
 
-fn is_anaconda_classified(reason: &TriageReason) -> bool {
-    matches!(
-        reason,
-        TriageReason::PackagePlatformPlumbing
-            | TriageReason::PackageInstallerDefault
-            | TriageReason::PackageInstallerPromotedService
-            | TriageReason::PackageInstallerPromotedConfig
-            | TriageReason::PackageInstallerAmbiguous
-            | TriageReason::PackageInstallerEvidenceUnavailable
-    )
+/// The default core's package rules give an anaconda class, with no other
+/// fact about the package: the fleet pass's anaconda default until
+/// `decide_fleet` replaces it. A scan's packages take theirs from
+/// `decide_host`.
+fn anaconda_default(class: AnacondaClass) -> Disposition {
+    decide_package(&PackageFacts {
+        explicit: None,
+        parents: Vec::new(),
+        in_base_image: false,
+        repo_less: false,
+        investigate: None,
+        anaconda: Some(class),
+        carriage: AutoCarriageFact::Unjudged,
+        unit_owner: UnitOwnerFact::NotOwner,
+    })
 }
 
 fn canonical_package_id(name: &str, arch: &str) -> String {
@@ -33,11 +42,16 @@ fn canonical_package_id(name: &str, arch: &str) -> String {
 /// machine-state validation and the repo ownership check are the same as
 /// every other loader's. A row whose `disposition` is absent takes its
 /// field's named serde default, as on every other load path.
+///
+/// A single host's defaults are the scan's (`decide_host`), so the
+/// incompatible-service pass runs on a fleet snapshot only.
 pub fn load_for_refine(raw_json: &str) -> Result<InspectionSnapshot, RefineError> {
     let mut snap =
         InspectionSnapshot::load(raw_json).map_err(|e| RefineError::SnapshotLoad(e.to_string()))?;
 
-    normalize_incompatible_services(&mut snap);
+    if snap.aggregate_meta.is_some() {
+        normalize_incompatible_services(&mut snap);
+    }
     normalize_merge_hostile_configs(&mut snap);
 
     Ok(snap)
@@ -117,10 +131,10 @@ pub fn normalize_package_defaults(snapshot: &mut InspectionSnapshot, packages: &
             continue;
         }
 
-        // Anaconda classifier already made tier-specific include/locked
-        // decisions — respect them instead of applying generic bucket defaults.
-        if is_anaconda_classified(&refined.triage.primary_reason) {
-            rpm.packages_added[i].disposition = refined.entry.disposition.clone();
+        // An anaconda-classified package takes its class's default instead
+        // of the generic bucket defaults.
+        if let Some(class) = refined.triage.primary_reason.anaconda_class() {
+            rpm.packages_added[i].disposition = anaconda_default(class);
         } else {
             let bucket = refined.triage.bucket();
             match bucket {
@@ -232,41 +246,28 @@ pub fn normalize_merge_hostile_configs(snapshot: &mut InspectionSnapshot) {
     }
 }
 
-/// Exclude systemd services incompatible with immutable /usr.
-///
-/// Walks `units.state_changes` and locks the units listed in
-/// `INCOMPATIBLE_SERVICES` as `incompatible_service`. Also locks any
-/// drop-ins belonging to those units and removes their enabled entries
-/// from `units.inventory`.
+/// Lock the state rows that would enable a service incompatible with an
+/// image-based host, on a fleet snapshot, by core's rule (spec § 6.5,
+/// decision 13): a row that disables or masks one, and a drop-in for one,
+/// are ordinary rows. Removes the enabled entries of those units from
+/// `units.inventory`, so they never count as enabled.
 pub fn normalize_incompatible_services(snapshot: &mut InspectionSnapshot) {
     let services = match snapshot.units.as_mut() {
         Some(s) => s,
         None => return,
     };
 
-    let incompatible_units: Vec<&str> = INCOMPATIBLE_SERVICES.iter().map(|e| e.unit).collect();
-
-    // Lock incompatible services
     for sc in &mut services.state_changes {
-        if incompatible_units.contains(&sc.unit().name().as_str()) {
+        if incompatible_service(&UnitFacts::of(sc)).is_some() {
             sc.disposition = Disposition::Locked {
                 reason: LockReason::IncompatibleService,
             };
         }
     }
 
-    // Lock drop-ins owned by incompatible services
-    for di in &mut services.drop_ins {
-        if incompatible_units.contains(&di.unit.as_str()) {
-            di.disposition = Disposition::Locked {
-                reason: LockReason::IncompatibleService,
-            };
-        }
-    }
-
-    services.inventory.retain(|e| {
-        !(e.state == UnitState::Enabled && incompatible_units.contains(&e.unit.as_str()))
-    });
+    services
+        .inventory
+        .retain(|e| !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str())));
 }
 
 /// Exclude inspectah's own COPR repo file from the RPM repo files list.
@@ -603,8 +604,10 @@ mod tests {
         );
     }
 
+    /// Decision 13: only an enabling state row is locked; a drop-in for
+    /// the unit is an ordinary row.
     #[test]
-    fn incompatible_service_dropin_is_locked() {
+    fn incompatible_service_dropin_stays_ordinary() {
         let mut snap = InspectionSnapshot {
             schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
             units: Some(UnitSection {
@@ -621,16 +624,40 @@ mod tests {
         };
         normalize_incompatible_services(&mut snap);
         let services = snap.units.as_ref().unwrap();
-        // Service itself locked
+        // The enabling row is locked.
         assert!(!services.state_changes[0].disposition.is_included());
         assert!(services.state_changes[0].disposition.is_locked());
-        // Drop-in also locked
-        assert_eq!(
-            services.drop_ins[0].disposition,
-            Disposition::Locked {
-                reason: LockReason::IncompatibleService
-            }
-        );
+        // The drop-in is ordinary.
+        assert_eq!(services.drop_ins[0].disposition, Disposition::included());
+    }
+
+    /// Decision 13: a state row that disables or masks an incompatible
+    /// unit is an ordinary row.
+    #[test]
+    fn incompatible_service_disable_or_mask_stays_ordinary() {
+        use inspectah_core::types::units::UnitState;
+        for state in [UnitState::Disabled, UnitState::Masked] {
+            let mut change = UnitStateChange::new(
+                test_carried_unit("dnf-makecache.timer".to_string().try_into().unwrap(), None),
+                state,
+                None,
+            )
+            .unwrap();
+            change.disposition = Disposition::included();
+            let mut snap = InspectionSnapshot {
+                units: Some(UnitSection {
+                    state_changes: vec![change],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            normalize_incompatible_services(&mut snap);
+            assert_eq!(
+                snap.units.unwrap().state_changes[0].disposition,
+                Disposition::included(),
+                "{state}"
+            );
+        }
     }
 
     #[test]

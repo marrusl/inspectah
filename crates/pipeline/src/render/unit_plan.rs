@@ -4,10 +4,9 @@
 //! it uses, and the package installability helpers the package sections
 //! share, live here too.
 
-use inspectah_core::baseline::{
-    TARGET_NEEDS_UNIT, TMP_MOUNT, is_runtime_updater, target_needs_unit,
-};
+use inspectah_core::baseline::{TARGET_NEEDS_UNIT, TMP_MOUNT, target_needs_unit};
 use inspectah_core::catalog;
+use inspectah_core::defaults::tables::is_runtime_updater;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::redaction::{RedactionKind, RedactionState};

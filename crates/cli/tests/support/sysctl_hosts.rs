@@ -419,7 +419,9 @@ pub fn pkg_source() -> SourceSystem {
 }
 
 /// `collect()` then `validate` then `redact`: the three calls the scan
-/// command makes, in its order.
+/// command makes, in its order, then the scan's defaults (`decide_host`),
+/// which every written snapshot has (a machine-state member's default is
+/// one of them).
 pub fn scan_with(host: SysctlHost, inspectors: Vec<Box<dyn Inspector>>) -> InspectionSnapshot {
     scan_exec(&host.build(), inspectors)
 }
@@ -438,11 +440,13 @@ pub fn scan_exec(exec: &MockExecutor, inspectors: Vec<Box<dyn Inspector>>) -> In
     let validated = validate(collected).expect("the snapshot validates");
     let mut snapshot = validated.state.snapshot;
     redact(&mut snapshot, &RedactOptions::default());
+    inspectah_pipeline::defaults::decide_host(&mut snapshot);
     snapshot
 }
 
 /// [`scan_exec`] as `--no-redaction --ack-sensitive` runs it: no
-/// redaction pass, the snapshot marked raw and sensitive.
+/// redaction pass, the snapshot marked raw and sensitive, then the scan's
+/// defaults.
 pub fn scan_exec_raw(
     exec: &MockExecutor,
     inspectors: Vec<Box<dyn Inspector>>,
@@ -461,6 +465,7 @@ pub fn scan_exec_raw(
         .snapshot;
     snapshot.sensitive_snapshot = true;
     snapshot.redaction_state = Some(inspectah_core::types::redaction::RedactionState::Raw);
+    inspectah_pipeline::defaults::decide_host(&mut snapshot);
     snapshot
 }
 

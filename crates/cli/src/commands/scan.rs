@@ -843,8 +843,9 @@ pub fn run_scan(args: &ScanArgs, assume_yes: bool) -> Result<ScanOutcome> {
     finish_ownership(&mut snapshot, &executor, &accounts, ownership);
 
     // The scan's last snapshot changes (`finish_scan`): the repo-less
-    // cache annotation, the package defaults that read it, and the repo
-    // ownership pass that redaction made necessary. After the unmanaged
+    // cache annotation, the scan's defaults that read it (`decide_host`),
+    // and the reconciliation passes: repo ownership, which redaction made
+    // necessary, and the generated timers. After the unmanaged
     // scan, which writes only `unmanaged_files`, and before the
     // --inspect-only branch, so its JSON and the tarball's snapshot are
     // one value. Nothing after this point writes the snapshot.

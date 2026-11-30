@@ -65,7 +65,11 @@
         "disposition": {
           "edited": false,
           "include": false,
-          "kind": "decided"
+          "kind": "decided",
+          "reason": {
+            "cause": "no_repo_source",
+            "kind": "needs_review"
+          }
         },
         "epoch": "0",
         "name": "bash",

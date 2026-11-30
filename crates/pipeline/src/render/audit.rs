@@ -2605,7 +2605,7 @@ mod tests {
 
     fn scanned_not_carried_host() -> InspectionSnapshot {
         let mut snap = not_carried_host();
-        super::super::not_carried::apply_scan_package_defaults(&mut snap);
+        super::super::not_carried::exclude_the_auto_class(&mut snap);
         snap
     }
 
@@ -2686,7 +2686,7 @@ mod tests {
                 let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
                 rpm.leaf_packages = None;
                 rpm.auto_packages = None;
-                super::super::not_carried::apply_scan_package_defaults(&mut snap);
+                super::super::not_carried::exclude_the_auto_class(&mut snap);
                 snap
             }),
         ];

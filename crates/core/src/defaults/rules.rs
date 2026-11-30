@@ -1,0 +1,740 @@
+//! The default rules, one per row of the single-host table (spec § 5.1),
+//! and how their results combine into one disposition.
+//!
+//! A rule reads a row's facts and answers with a [`Candidate`]: a lock, a
+//! reason that excludes the row by default, or nothing. Each `*Facts`
+//! struct holds core types only, so pipeline fills it from what it alone
+//! computes (the classifier, the install route, the auto-carriage class)
+//! and core decides. [`resolve`] turns a row's candidates into its
+//! disposition, and the `decide_*` functions run every rule that applies
+//! to one kind of row.
+
+use crate::defaults::reasons::{DefaultReason, LockReason, NeedsReviewCause, OwnerHold};
+use crate::defaults::tables::{is_incompatible_service, is_runtime_updater};
+use crate::machine_state::{RuleTarget, classify_path};
+use crate::repo_ownership::is_inspectah_own_repo_path;
+use crate::types::Disposition;
+use crate::types::config::ConfigFileKind;
+use crate::types::machine_state::OverrideLevel;
+use crate::types::units::{UnitState, UnitStateChange};
+
+/// What one rule says about a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Candidate {
+    /// The row is locked.
+    Lock(LockReason),
+    /// The row is excluded by default, for this reason.
+    Reason(DefaultReason),
+}
+
+/// The one disposition a row's candidates give (spec § 4.5).
+///
+/// A lock wins; then a reason at `warn`; then the reason first in § 4.5's
+/// table order ([`table_rank`]); with two locks, or two reasons of one
+/// rank, the first given. With no candidate the row is included with no
+/// reason. Every default reason excludes the row.
+pub fn resolve(candidates: impl IntoIterator<Item = Candidate>) -> Disposition {
+    let mut lock: Option<LockReason> = None;
+    let mut reason: Option<DefaultReason> = None;
+    for candidate in candidates {
+        match candidate {
+            Candidate::Lock(r) => {
+                lock.get_or_insert(r);
+            }
+            Candidate::Reason(r) => {
+                if reason.as_ref().is_none_or(|best| precedes(&r, best)) {
+                    reason = Some(r);
+                }
+            }
+        }
+    }
+    match (lock, reason) {
+        (Some(reason), _) => Disposition::Locked { reason },
+        (None, Some(reason)) => Disposition::decided(false, Some(reason)),
+        (None, None) => Disposition::included(),
+    }
+}
+
+/// Whether `a` takes precedence over `b`: a reason at `warn` before one at
+/// `plain`, then the earlier in table order. Equal is not before, so the
+/// first given keeps its place.
+fn precedes(a: &DefaultReason, b: &DefaultReason) -> bool {
+    let key = |r: &DefaultReason| (r.level() != OverrideLevel::Warn, table_rank(r));
+    key(a) < key(b)
+}
+
+/// A reason's place in § 4.5's table of default reasons, which is the
+/// order `decide_host` breaks ties in. The fleet-only reasons follow in
+/// their declaration order; `decide_fleet` orders its rules by § 4.6, not
+/// by this. The two reconciliation reasons come last: no default rule
+/// writes them.
+pub fn table_rank(reason: &DefaultReason) -> u8 {
+    match reason {
+        DefaultReason::MachineState { .. } => 0,
+        DefaultReason::RuntimeUpdater => 1,
+        DefaultReason::RemovedPackageLeftover { .. } => 2,
+        DefaultReason::LowConfidence => 3,
+        DefaultReason::InstallerDefault => 4,
+        DefaultReason::UnknownProvenance => 5,
+        DefaultReason::NeedsReview { .. } => 6,
+        DefaultReason::InstalledWith { .. } => 7,
+        DefaultReason::NotNeeded => 8,
+        DefaultReason::UnitOwnerHeld { .. } => 9,
+        DefaultReason::ValueDiffersAcrossHosts => 10,
+        DefaultReason::MachineStateVaries { .. } => 11,
+        DefaultReason::NotOnEveryHost => 12,
+        DefaultReason::PerHostContent => 13,
+        DefaultReason::NotIncludedOnEveryHost => 14,
+        DefaultReason::UnitNotInImage { .. } => 15,
+        DefaultReason::StockTunedProfile => 16,
+        DefaultReason::EntryKindsDiffer => 17,
+        DefaultReason::RepoOwnership { .. } => 18,
+        DefaultReason::CronJobExcluded { .. } => 19,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Packages
+// ---------------------------------------------------------------------------
+
+/// How the anaconda classifier classed a package installed at system
+/// install time. `None` on [`PackageFacts`] when it did not class it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnacondaClass {
+    /// Boot chain plumbing the image provides: locked.
+    Platform,
+    /// Installed by the installer with no sign of use: excluded.
+    InstallerDefault,
+    /// Promoted by a service or config signal, or ambiguous: included.
+    Kept,
+}
+
+/// Where an added package stands in the auto-carriage class (the
+/// pipeline's `AutoCarriage`), in core terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoCarriageFact {
+    /// The scan cannot judge the class (no leaf or auto data, a tree that
+    /// cannot support it, or a fleet).
+    Unjudged,
+    /// Not an auto package, or one that keeps its existing handling.
+    NotAuto,
+    /// An auto package a leaf or carried unit owner pulls in.
+    PulledIn,
+    /// An auto package nothing pulls in that owns a unit enabled on the
+    /// host: carried by default.
+    UnitOwner,
+    /// A [`Self::UnitOwner`] the image cannot install as it stands.
+    HeldOwner(OwnerHold),
+    /// An auto package nothing pulls in and that owns no enabled unit.
+    Unneeded,
+}
+
+/// Whether an added package owns a unit enabled on the host, as the scan
+/// carries one by default (the pipeline's `default_carried_unit_owners`),
+/// whether or not a leaf also pulls it in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnitOwnerFact {
+    /// Owns no enabled unit, or is outside the auto class.
+    NotOwner,
+    /// Owns an enabled unit and the image can install it: carried.
+    Carried,
+    /// Owns an enabled unit and the image cannot install it as it stands.
+    Held(OwnerHold),
+}
+
+/// The facts the package rules read about one added package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageFacts {
+    /// Whether it is a leaf: user-installed and pulled in by no other leaf.
+    /// `None` when the scan has no leaf data.
+    pub explicit: Option<bool>,
+    /// The leaves whose recorded dependencies name it, by `name.arch`.
+    pub parents: Vec<String>,
+    /// Whether the classifier matched it to the base image.
+    pub in_base_image: bool,
+    /// Whether its install route is repo-less: no repo the export stages
+    /// can install it by name.
+    pub repo_less: bool,
+    /// Why the classifier put it in its investigate bucket, when it did and
+    /// the anaconda rules did not class it.
+    pub investigate: Option<NeedsReviewCause>,
+    /// How the anaconda classifier classed it, when it did.
+    pub anaconda: Option<AnacondaClass>,
+    /// Its place in the auto-carriage class.
+    pub carriage: AutoCarriageFact,
+    /// Whether it owns a unit enabled on the host.
+    pub unit_owner: UnitOwnerFact,
+}
+
+/// An anaconda platform package is locked.
+pub fn installer_platform(f: &PackageFacts) -> Option<Candidate> {
+    (f.anaconda == Some(AnacondaClass::Platform))
+        .then_some(Candidate::Lock(LockReason::InstallerPlatform))
+}
+
+/// An anaconda installer-default package is excluded.
+pub fn installer_default(f: &PackageFacts) -> Option<Candidate> {
+    (f.anaconda == Some(AnacondaClass::InstallerDefault))
+        .then_some(Candidate::Reason(DefaultReason::InstallerDefault))
+}
+
+/// A package whose install route is repo-less is excluded, at `warn`.
+pub fn unknown_provenance(f: &PackageFacts) -> Option<Candidate> {
+    f.repo_less
+        .then_some(Candidate::Reason(DefaultReason::UnknownProvenance))
+}
+
+/// A package the classifier puts in its investigate bucket is excluded
+/// with the cause (decision 42).
+pub fn needs_review(f: &PackageFacts) -> Option<Candidate> {
+    f.investigate
+        .map(|cause| Candidate::Reason(DefaultReason::NeedsReview { cause }))
+}
+
+/// A package that is not a leaf is excluded with the leaves that pull it
+/// in. Not a package the anaconda rules classed or one matched to the base
+/// image, which keep their own default; not the owner of an enabled unit,
+/// which is carried or held in its own right, whether or not a leaf pulls
+/// it in (Mark Russell, 2026-11-21); and not an auto package nothing pulls
+/// in, which is `not_needed`.
+pub fn installed_with(f: &PackageFacts) -> Option<Candidate> {
+    let own_case =
+        f.unit_owner != UnitOwnerFact::NotOwner || f.carriage == AutoCarriageFact::Unneeded;
+    (f.explicit == Some(false) && f.anaconda.is_none() && !f.in_base_image && !own_case).then(
+        || {
+            Candidate::Reason(DefaultReason::InstalledWith {
+                parents: f.parents.clone(),
+            })
+        },
+    )
+}
+
+/// An auto package nothing included pulls in is excluded.
+pub fn not_needed(f: &PackageFacts) -> Option<Candidate> {
+    (f.carriage == AutoCarriageFact::Unneeded)
+        .then_some(Candidate::Reason(DefaultReason::NotNeeded))
+}
+
+/// A held unit owner is excluded with its hold.
+pub fn unit_owner_held(f: &PackageFacts) -> Option<Candidate> {
+    match f.unit_owner {
+        UnitOwnerFact::Held(hold) => Some(Candidate::Reason(DefaultReason::UnitOwnerHeld { hold })),
+        UnitOwnerFact::NotOwner | UnitOwnerFact::Carried => None,
+    }
+}
+
+/// An added package's default.
+pub fn decide_package(f: &PackageFacts) -> Disposition {
+    resolve(
+        [
+            installer_platform,
+            installer_default,
+            unknown_provenance,
+            needs_review,
+            installed_with,
+            not_needed,
+            unit_owner_held,
+        ]
+        .iter()
+        .filter_map(|rule| rule(f)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Configuration files and repo files
+// ---------------------------------------------------------------------------
+
+/// The facts the config rules read about one configuration file row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigFacts<'a> {
+    /// The path the row is recorded under.
+    pub path: &'a str,
+    /// How the collector found it.
+    pub kind: ConfigFileKind,
+    /// The package the collector names for it; for an Orphaned file, the
+    /// removed package its name contains.
+    pub package: Option<&'a str>,
+}
+
+/// A carriable machine-state path is excluded with its member, by path.
+pub fn machine_state(f: &ConfigFacts<'_>) -> Option<Candidate> {
+    match classify_path(f.path) {
+        Some(RuleTarget::Carriable(member)) => {
+            Some(Candidate::Reason(DefaultReason::MachineState { member }))
+        }
+        _ => None,
+    }
+}
+
+/// inspectah's own COPR repo file is locked, as a config row.
+pub fn inspectah_own_repo_config(f: &ConfigFacts<'_>) -> Option<Candidate> {
+    is_inspectah_own_repo_path(f.path).then_some(Candidate::Lock(LockReason::InspectahOwnRepo))
+}
+
+/// An Orphaned config is excluded with the removed package its name
+/// matched (decision 6).
+pub fn removed_package_leftover(f: &ConfigFacts<'_>) -> Option<Candidate> {
+    (f.kind == ConfigFileKind::Orphaned).then(|| {
+        Candidate::Reason(DefaultReason::RemovedPackageLeftover {
+            package: f.package.unwrap_or_default().to_string(),
+        })
+    })
+}
+
+/// A configuration file row's default.
+pub fn decide_config(f: &ConfigFacts<'_>) -> Disposition {
+    resolve(
+        [
+            machine_state,
+            inspectah_own_repo_config,
+            removed_package_leftover,
+        ]
+        .iter()
+        .filter_map(|rule| rule(f)),
+    )
+}
+
+/// The facts the repo file rule reads about one `rpm.repo_files` row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RepoFileFacts<'a> {
+    /// The repo file's path.
+    pub path: &'a str,
+}
+
+/// inspectah's own COPR repo file is locked, as a repo file.
+pub fn inspectah_own_repo_file(f: &RepoFileFacts<'_>) -> Option<Candidate> {
+    is_inspectah_own_repo_path(f.path).then_some(Candidate::Lock(LockReason::InspectahOwnRepo))
+}
+
+/// A repo file row's default.
+pub fn decide_repo_file(f: &RepoFileFacts<'_>) -> Disposition {
+    resolve(inspectah_own_repo_file(f))
+}
+
+// ---------------------------------------------------------------------------
+// Units and language environments
+// ---------------------------------------------------------------------------
+
+/// The facts the unit rules read about one unit state row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitFacts<'a> {
+    /// The unit's name.
+    pub name: &'a str,
+    /// The state the host has it in.
+    pub state: UnitState,
+}
+
+impl<'a> UnitFacts<'a> {
+    /// The facts of a recorded state change.
+    pub fn of(change: &'a UnitStateChange) -> Self {
+        Self {
+            name: change.unit().name().as_str(),
+            state: change.current_state(),
+        }
+    }
+}
+
+/// A state row that enables an incompatible service is locked; one that
+/// disables or masks it is an ordinary row (§ 6.5, decision 13).
+pub fn incompatible_service(f: &UnitFacts<'_>) -> Option<Candidate> {
+    (f.state == UnitState::Enabled && is_incompatible_service(f.name))
+        .then_some(Candidate::Lock(LockReason::IncompatibleService))
+}
+
+/// A runtime package updater is excluded, whatever its state.
+pub fn runtime_updater(f: &UnitFacts<'_>) -> Option<Candidate> {
+    is_runtime_updater(f.name).then_some(Candidate::Reason(DefaultReason::RuntimeUpdater))
+}
+
+/// A unit state row's default.
+pub fn decide_unit(f: &UnitFacts<'_>) -> Disposition {
+    resolve(
+        [incompatible_service, runtime_updater]
+            .iter()
+            .filter_map(|rule| rule(f)),
+    )
+}
+
+/// The fleet merge's default for a merged runtime updater row: excluded
+/// with the reason; any other row is left as it is. A scan's rows take
+/// theirs from `decide_host`, and the merge's call goes when
+/// `decide_fleet` replaces it.
+pub fn apply_runtime_updater_default(change: &mut UnitStateChange) {
+    if let Some(Candidate::Reason(reason)) = runtime_updater(&UnitFacts::of(change)) {
+        change.disposition = Disposition::decided(false, Some(reason));
+    }
+}
+
+/// The facts the language environment rule reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LanguageEnvFacts {
+    /// Whether the collector's confidence in it is high.
+    pub high_confidence: bool,
+}
+
+/// A language environment below high confidence is excluded.
+pub fn low_confidence(f: &LanguageEnvFacts) -> Option<Candidate> {
+    (!f.high_confidence).then_some(Candidate::Reason(DefaultReason::LowConfidence))
+}
+
+/// A language environment row's default.
+pub fn decide_language_env(f: &LanguageEnvFacts) -> Disposition {
+    resolve(low_confidence(f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::machine_state::CarriableMember;
+
+    fn reason(r: DefaultReason) -> Candidate {
+        Candidate::Reason(r)
+    }
+
+    fn excluded(r: DefaultReason) -> Disposition {
+        Disposition::decided(false, Some(r))
+    }
+
+    /// A lock beats a `warn` reason, which beats table order; with none
+    /// the row is included.
+    #[test]
+    fn one_reason_precedence() {
+        let needs_review = DefaultReason::NeedsReview {
+            cause: NeedsReviewCause::LocalInstall,
+        };
+        let cases: Vec<(Vec<Candidate>, Disposition)> = vec![
+            (vec![], Disposition::included()),
+            (
+                vec![
+                    reason(DefaultReason::UnknownProvenance),
+                    Candidate::Lock(LockReason::InstallerPlatform),
+                ],
+                Disposition::Locked {
+                    reason: LockReason::InstallerPlatform,
+                },
+            ),
+            (
+                vec![
+                    reason(DefaultReason::InstallerDefault),
+                    reason(needs_review.clone()),
+                    reason(DefaultReason::UnknownProvenance),
+                ],
+                excluded(DefaultReason::UnknownProvenance),
+            ),
+            (
+                vec![
+                    reason(DefaultReason::NotNeeded),
+                    reason(needs_review.clone()),
+                    reason(DefaultReason::InstallerDefault),
+                ],
+                excluded(DefaultReason::InstallerDefault),
+            ),
+            (
+                vec![
+                    reason(DefaultReason::InstalledWith { parents: vec![] }),
+                    reason(needs_review.clone()),
+                ],
+                excluded(needs_review),
+            ),
+            (
+                vec![
+                    Candidate::Lock(LockReason::IncompatibleService),
+                    Candidate::Lock(LockReason::InspectahOwnRepo),
+                ],
+                Disposition::Locked {
+                    reason: LockReason::IncompatibleService,
+                },
+            ),
+        ];
+        for (candidates, want) in cases {
+            assert_eq!(resolve(candidates.clone()), want, "{candidates:?}");
+        }
+    }
+
+    /// Machine state is first in table order, so it beats every other
+    /// `plain` reason, whichever is given first.
+    #[test]
+    fn machine_state_ranks_first() {
+        let member = CarriableMember::Hostname;
+        let got = resolve([
+            reason(DefaultReason::RemovedPackageLeftover {
+                package: "x".into(),
+            }),
+            reason(DefaultReason::MachineState { member }),
+        ]);
+        assert_eq!(got, excluded(DefaultReason::MachineState { member }));
+    }
+
+    fn package() -> PackageFacts {
+        PackageFacts {
+            explicit: Some(true),
+            parents: vec![],
+            in_base_image: false,
+            repo_less: false,
+            investigate: None,
+            anaconda: None,
+            carriage: AutoCarriageFact::NotAuto,
+            unit_owner: UnitOwnerFact::NotOwner,
+        }
+    }
+
+    /// One case per package row of § 5.1.
+    #[test]
+    fn package_rows_follow_section_5_1() {
+        let cases: Vec<(&str, PackageFacts, Disposition)> = vec![
+            ("leaf", package(), Disposition::included()),
+            (
+                "not a leaf",
+                PackageFacts {
+                    explicit: Some(false),
+                    parents: vec!["httpd.x86_64".into()],
+                    carriage: AutoCarriageFact::PulledIn,
+                    ..package()
+                },
+                excluded(DefaultReason::InstalledWith {
+                    parents: vec!["httpd.x86_64".into()],
+                }),
+            ),
+            (
+                "no leaf data",
+                PackageFacts {
+                    explicit: None,
+                    carriage: AutoCarriageFact::Unjudged,
+                    ..package()
+                },
+                Disposition::included(),
+            ),
+            (
+                "repo-less",
+                PackageFacts {
+                    repo_less: true,
+                    ..package()
+                },
+                excluded(DefaultReason::UnknownProvenance),
+            ),
+            (
+                "investigate",
+                PackageFacts {
+                    investigate: Some(NeedsReviewCause::VersionDowngrade),
+                    ..package()
+                },
+                excluded(DefaultReason::NeedsReview {
+                    cause: NeedsReviewCause::VersionDowngrade,
+                }),
+            ),
+            (
+                "investigate, repo-less",
+                PackageFacts {
+                    investigate: Some(NeedsReviewCause::LocalInstall),
+                    repo_less: true,
+                    ..package()
+                },
+                excluded(DefaultReason::UnknownProvenance),
+            ),
+            (
+                "anaconda platform",
+                PackageFacts {
+                    anaconda: Some(AnacondaClass::Platform),
+                    repo_less: true,
+                    ..package()
+                },
+                Disposition::Locked {
+                    reason: LockReason::InstallerPlatform,
+                },
+            ),
+            (
+                "anaconda installer default",
+                PackageFacts {
+                    anaconda: Some(AnacondaClass::InstallerDefault),
+                    explicit: Some(false),
+                    ..package()
+                },
+                excluded(DefaultReason::InstallerDefault),
+            ),
+            (
+                "anaconda installer default, repo-less",
+                PackageFacts {
+                    anaconda: Some(AnacondaClass::InstallerDefault),
+                    repo_less: true,
+                    ..package()
+                },
+                excluded(DefaultReason::UnknownProvenance),
+            ),
+            (
+                "anaconda kept, not a leaf",
+                PackageFacts {
+                    anaconda: Some(AnacondaClass::Kept),
+                    explicit: Some(false),
+                    ..package()
+                },
+                Disposition::included(),
+            ),
+            (
+                "base image match, not a leaf",
+                PackageFacts {
+                    in_base_image: true,
+                    explicit: Some(false),
+                    ..package()
+                },
+                Disposition::included(),
+            ),
+            (
+                "unit owner, not a leaf",
+                PackageFacts {
+                    explicit: Some(false),
+                    carriage: AutoCarriageFact::UnitOwner,
+                    unit_owner: UnitOwnerFact::Carried,
+                    ..package()
+                },
+                Disposition::included(),
+            ),
+            (
+                "unit owner a leaf pulls in",
+                PackageFacts {
+                    explicit: Some(false),
+                    parents: vec!["httpd.x86_64".into()],
+                    carriage: AutoCarriageFact::PulledIn,
+                    unit_owner: UnitOwnerFact::Carried,
+                    ..package()
+                },
+                Disposition::included(),
+            ),
+            (
+                "held unit owner",
+                PackageFacts {
+                    explicit: Some(false),
+                    carriage: AutoCarriageFact::HeldOwner(OwnerHold::DisabledRepo),
+                    unit_owner: UnitOwnerFact::Held(OwnerHold::DisabledRepo),
+                    ..package()
+                },
+                excluded(DefaultReason::UnitOwnerHeld {
+                    hold: OwnerHold::DisabledRepo,
+                }),
+            ),
+            (
+                "unneeded",
+                PackageFacts {
+                    explicit: Some(false),
+                    carriage: AutoCarriageFact::Unneeded,
+                    ..package()
+                },
+                excluded(DefaultReason::NotNeeded),
+            ),
+        ];
+        for (name, facts, want) in cases {
+            assert_eq!(decide_package(&facts), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn config_rows_follow_section_5_1() {
+        let own = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:x:inspectah.repo";
+        let cases: Vec<(ConfigFacts<'_>, Disposition)> = vec![
+            (
+                ConfigFacts {
+                    path: "/etc/httpd/conf/httpd.conf",
+                    kind: ConfigFileKind::RpmOwnedModified,
+                    package: Some("httpd"),
+                },
+                Disposition::included(),
+            ),
+            (
+                ConfigFacts {
+                    path: "/etc/oldapp.conf",
+                    kind: ConfigFileKind::Orphaned,
+                    package: Some("oldapp"),
+                },
+                excluded(DefaultReason::RemovedPackageLeftover {
+                    package: "oldapp".into(),
+                }),
+            ),
+            (
+                ConfigFacts {
+                    path: own,
+                    kind: ConfigFileKind::Unowned,
+                    package: None,
+                },
+                Disposition::Locked {
+                    reason: LockReason::InspectahOwnRepo,
+                },
+            ),
+            (
+                ConfigFacts {
+                    path: "/etc/hostname",
+                    kind: ConfigFileKind::Unowned,
+                    package: None,
+                },
+                excluded(DefaultReason::MachineState {
+                    member: CarriableMember::Hostname,
+                }),
+            ),
+        ];
+        for (facts, want) in cases {
+            assert_eq!(decide_config(&facts), want, "{}", facts.path);
+        }
+        assert_eq!(
+            decide_repo_file(&RepoFileFacts { path: own }),
+            Disposition::Locked {
+                reason: LockReason::InspectahOwnRepo
+            }
+        );
+        assert_eq!(
+            decide_repo_file(&RepoFileFacts {
+                path: "/etc/yum.repos.d/epel.repo"
+            }),
+            Disposition::included()
+        );
+    }
+
+    /// § 6.5: only an enabling row is locked.
+    #[test]
+    fn unit_rows_follow_section_6_5() {
+        let cases = [
+            ("dnf-makecache.timer", UnitState::Enabled, true),
+            ("dnf-makecache.timer", UnitState::Disabled, false),
+            ("dnf-makecache.timer", UnitState::Masked, false),
+            ("packagekit.service", UnitState::Enabled, true),
+            ("httpd.service", UnitState::Enabled, false),
+        ];
+        for (name, state, locked) in cases {
+            let want = if locked {
+                Disposition::Locked {
+                    reason: LockReason::IncompatibleService,
+                }
+            } else {
+                Disposition::included()
+            };
+            assert_eq!(
+                decide_unit(&UnitFacts { name, state }),
+                want,
+                "{name} {state}"
+            );
+        }
+        for state in [UnitState::Enabled, UnitState::Disabled, UnitState::Masked] {
+            assert_eq!(
+                decide_unit(&UnitFacts {
+                    name: "dnf-automatic.timer",
+                    state
+                }),
+                excluded(DefaultReason::RuntimeUpdater),
+                "{state}"
+            );
+        }
+    }
+
+    #[test]
+    fn language_env_rows_follow_section_5_1() {
+        assert_eq!(
+            decide_language_env(&LanguageEnvFacts {
+                high_confidence: true
+            }),
+            Disposition::included()
+        );
+        assert_eq!(
+            decide_language_env(&LanguageEnvFacts {
+                high_confidence: false
+            }),
+            excluded(DefaultReason::LowConfidence)
+        );
+    }
+}

@@ -8937,7 +8937,7 @@ RUN dnf install -y \
 
     fn scanned_not_carried_host() -> InspectionSnapshot {
         let mut snap = not_carried_host();
-        super::super::not_carried::apply_scan_package_defaults(&mut snap);
+        super::super::not_carried::exclude_the_auto_class(&mut snap);
         snap
     }
 
@@ -9037,7 +9037,7 @@ RUN dnf install -y \
                 let rpm = snap.rpm.as_mut().expect("fixture has an rpm section");
                 rpm.leaf_packages = None;
                 rpm.auto_packages = None;
-                super::super::not_carried::apply_scan_package_defaults(&mut snap);
+                super::super::not_carried::exclude_the_auto_class(&mut snap);
                 snap
             }),
         ];
@@ -9143,7 +9143,7 @@ RUN dnf install -y \
         assert_eq!(refused, UnitNameError::InvalidCharacter { ch: '\n' });
 
         for (field, mut snap) in cases {
-            super::super::not_carried::apply_scan_package_defaults(&mut snap);
+            super::super::not_carried::exclude_the_auto_class(&mut snap);
             let listed =
                 super::super::not_carried::not_carried_packages(&snap, &Default::default()).len();
             let output = render_containerfile(&snap, None, None);

@@ -356,6 +356,9 @@ fn test_exported_snapshot_carries_trust_state() {
 /// and was excluded and listed as not carried instead of keeping its
 /// repo-less handling. `rhc` is the control: an ordinary auto package
 /// nothing needs, so the class is computed and the check is not vacuous.
+/// The pipeline runs with no baseline, so `httpd` is excluded for review
+/// (`needs_review { no_baseline }`) and `httpd-core`, which only it pulls
+/// in, is listed too.
 #[test]
 fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
     use inspectah_pipeline::render::not_carried::not_carried_packages;
@@ -427,7 +430,11 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         .into_iter()
         .map(|pkg| pkg.name)
         .collect();
-    assert_eq!(listed, ["rhc"], "only the ordinary unneeded package");
+    assert_eq!(
+        listed,
+        ["httpd-core", "rhc"],
+        "the unneeded package and the excluded leaf's dependency, not the repo-less one"
+    );
 
     let agent = snapshot
         .rpm
@@ -441,9 +448,13 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         !agent.repoless_annotation.is_empty(),
         "the dnf-cache pass ran"
     );
-    assert!(
-        agent.disposition.is_included(),
-        "a repo-less package keeps its handling"
+    assert_eq!(
+        agent.disposition,
+        Disposition::decided(
+            false,
+            Some(inspectah_core::defaults::reasons::DefaultReason::UnknownProvenance)
+        ),
+        "a repo-less package keeps its handling: excluded for its provenance, not as unneeded"
     );
 
     let containerfile = extract_text_files(&tarball_path)
@@ -456,8 +467,8 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
         .skip_while(|l| !l.starts_with("# Not carried:"))
         .take_while(|l| !l.is_empty())
         .collect();
-    assert_eq!(block.len(), 2, "{containerfile}");
-    assert_eq!(block[1], "#   rhc", "{containerfile}");
+    assert_eq!(block.len(), 3, "{containerfile}");
+    assert_eq!(block[1..], ["#   httpd-core", "#   rhc"], "{containerfile}");
 }
 
 // ---------------------------------------------------------------------------

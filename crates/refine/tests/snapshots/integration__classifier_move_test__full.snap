@@ -230,7 +230,7 @@ expression: rows(&full_fixture())
         "state": "added",
         "disposition": {
           "kind": "decided",
-          "include": false,
+          "include": true,
           "edited": false
         },
         "source_repo": "@commandline",
@@ -283,10 +283,9 @@ expression: rows(&full_fixture())
         "arch": "x86_64",
         "state": "added",
         "disposition": {
-          "kind": "locked",
-          "reason": {
-            "kind": "installer_platform"
-          }
+          "kind": "decided",
+          "include": true,
+          "edited": false
         },
         "source_repo": "anaconda",
         "repo_attribution": {
@@ -366,7 +365,7 @@ expression: rows(&full_fixture())
         "state": "added",
         "disposition": {
           "kind": "decided",
-          "include": false,
+          "include": true,
           "edited": false
         },
         "source_repo": "anaconda",

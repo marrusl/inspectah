@@ -2,6 +2,8 @@
 //! primary reason and its annotations.
 
 use inspectah_core::catalog;
+use inspectah_core::defaults::reasons::NeedsReviewCause;
+use inspectah_core::defaults::rules::AnacondaClass;
 use serde::{Deserialize, Serialize};
 
 /// The wire name of [`TriageReason::UnresolvedRedactionHint`], which is
@@ -95,6 +97,20 @@ pub enum TriageReason {
 }
 
 impl TriageReason {
+    /// How the anaconda classifier classed a package, when this is one of
+    /// its reasons.
+    pub fn anaconda_class(&self) -> Option<AnacondaClass> {
+        match self {
+            Self::PackagePlatformPlumbing => Some(AnacondaClass::Platform),
+            Self::PackageInstallerDefault => Some(AnacondaClass::InstallerDefault),
+            Self::PackageInstallerPromotedService
+            | Self::PackageInstallerPromotedConfig
+            | Self::PackageInstallerAmbiguous
+            | Self::PackageInstallerEvidenceUnavailable => Some(AnacondaClass::Kept),
+            _ => None,
+        }
+    }
+
     pub fn display_string(&self) -> &'static str {
         match self {
             Self::PackageBaselineMatch => "Matches base image",
@@ -151,6 +167,22 @@ pub struct TriageTag {
 }
 
 impl TriageTag {
+    /// Why a package is in the investigate bucket (decision 42), or `None`
+    /// when it is not, or when the anaconda rules put it there (they
+    /// decide those themselves).
+    pub fn needs_review_cause(&self) -> Option<NeedsReviewCause> {
+        if self.bucket() != TriageBucket::Investigate {
+            return None;
+        }
+        match self.primary_reason {
+            TriageReason::PackageLocalInstall => Some(NeedsReviewCause::LocalInstall),
+            TriageReason::PackageNoRepoSource => Some(NeedsReviewCause::NoRepoSource),
+            TriageReason::PackageVersionChanged => Some(NeedsReviewCause::VersionDowngrade),
+            TriageReason::PackageProvenanceUnavailable => Some(NeedsReviewCause::NoBaseline),
+            _ => None,
+        }
+    }
+
     /// Returns the single-host bucket, or maps aggregate buckets to the closest
     /// single-host equivalent for filtering/counting purposes.
     pub fn bucket(&self) -> TriageBucket {

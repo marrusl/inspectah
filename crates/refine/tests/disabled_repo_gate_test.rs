@@ -4,6 +4,7 @@
 //! with no changes installs it the way the scan tarball does: from that
 //! repo, with `--enablerepo`.
 
+use crate::helpers::scanned;
 use std::collections::HashMap;
 
 use inspectah_core::baseline::{BaselineData, BaselinePackageEntry};
@@ -134,7 +135,7 @@ fn the_trust_gate_exempts_only_a_shipped_disabled_repo() {
         ),
     ];
     for (name, snap, expected) in cases {
-        let session = RefineSession::new(snap);
+        let session = RefineSession::new(scanned(snap));
         assert_eq!(openh264_included(&session), expected, "{name}");
     }
 }
@@ -154,10 +155,15 @@ fn scan_tarball_and_unchanged_refine_export_agree_on_the_package() {
     };
 
     let scan_dir = tempfile::tempdir().expect("tempdir");
-    render::render_all(&snap, &RenderContext { target: None }, scan_dir.path()).expect("render");
+    render::render_all(
+        &scanned(snap.clone()),
+        &RenderContext { target: None },
+        scan_dir.path(),
+    )
+    .expect("render");
     let scan = std::fs::read_to_string(scan_dir.path().join("Containerfile")).expect("read");
 
-    let session = RefineSession::new(snap);
+    let session = RefineSession::new(scanned(snap));
     let export_dir = tempfile::tempdir().expect("tempdir");
     let tarball = export_dir.path().join("export.tar.gz");
     session
@@ -253,7 +259,7 @@ fn a_non_leaf_disabled_repo_package_renders_the_same_on_both_paths() {
             .collect()
     };
 
-    let scan = scan_containerfile(&snap);
+    let scan = scan_containerfile(&scanned(snap.clone()));
     assert!(
         scan.lines().any(|l| l == "    gst-openh264 \\"),
         "the leaf installs:\n{scan}"
@@ -267,7 +273,7 @@ fn a_non_leaf_disabled_repo_package_renders_the_same_on_both_paths() {
         "and it is not offered for upload:\n{scan}"
     );
 
-    let mut session = RefineSession::new(snap);
+    let mut session = RefineSession::new(scanned(snap));
     let refine = export_containerfile(&session);
     assert_eq!(
         about_the_packages(&scan),
@@ -346,7 +352,7 @@ fn a_disabled_repo_dependency_of_an_enabled_repo_leaf_installs_from_its_repo() {
             .collect()
     };
 
-    let scan = scan_containerfile(&snap);
+    let scan = scan_containerfile(&scanned(snap.clone()));
     let flagged = scan
         .find(&format!("RUN dnf install -y {ENABLEREPO}"))
         .unwrap_or_else(|| panic!("the disabled repo's transaction:\n{scan}"));
@@ -361,7 +367,7 @@ fn a_disabled_repo_dependency_of_an_enabled_repo_leaf_installs_from_its_repo() {
         "the dependency is in the flagged transaction, before the leaf's:\n{scan}"
     );
 
-    let mut session = RefineSession::new(snap);
+    let mut session = RefineSession::new(scanned(snap));
     assert!(
         !openh264_included(&session),
         "refine starts the non-leaf dependency excluded"
@@ -396,7 +402,10 @@ fn a_disabled_repo_dependency_of_an_enabled_repo_leaf_installs_from_its_repo() {
 /// fail on it.
 #[test]
 fn a_repo_file_excluded_after_the_gate_falls_back_to_repoless() {
-    let mut session = RefineSession::new(snapshot(REPO_ID, Some((DISABLED_WITH_SOURCE, true))));
+    let mut session = RefineSession::new(scanned(snapshot(
+        REPO_ID,
+        Some((DISABLED_WITH_SOURCE, true)),
+    )));
     assert!(openh264_included(&session), "the gate let it through");
     session
         .apply(RefinementOp::SetInclude {
@@ -503,7 +512,7 @@ fn the_trust_gate_reads_the_config_defaults_refine_settles() {
                 ..Default::default()
             }],
         });
-        let session = RefineSession::new(snap);
+        let session = RefineSession::new(scanned(snap));
         assert_eq!(openh264_included(&session), installs, "{what}: disposition");
         let containerfile = export_containerfile(&session);
         assert_eq!(

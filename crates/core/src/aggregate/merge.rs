@@ -1985,7 +1985,7 @@ pub fn merge_service_sections(
     // `merge_items` includes every row on every host, so a runtime updater
     // each host excluded would come out included (§ 12 "The exception").
     for change in &mut state_changes {
-        crate::baseline::apply_runtime_updater_default(change);
+        crate::defaults::rules::apply_runtime_updater_default(change);
     }
     let drop_ins = merge_items(
         collect_items(&sections, |s| &s.drop_ins),

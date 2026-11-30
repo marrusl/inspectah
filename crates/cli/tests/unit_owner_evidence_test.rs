@@ -61,10 +61,9 @@ use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::units::UnitState;
 use inspectah_pipeline::collect::collect;
+use inspectah_pipeline::defaults::decide_host;
 use inspectah_pipeline::redaction::{RedactOptions, redact};
-use inspectah_pipeline::render::not_carried::{
-    apply_scan_package_defaults, not_carried_notice, not_carried_packages,
-};
+use inspectah_pipeline::render::not_carried::{not_carried_notice, not_carried_packages};
 use inspectah_pipeline::render::tarball::create_tarball;
 use inspectah_pipeline::validate::validate;
 use inspectah_refine::session::RefineSession;
@@ -153,8 +152,17 @@ fn collected_with(
     snapshot
 }
 
+/// `snapshot` as the scan writes it: its dispositions step
+/// (`decide_host`). Refine opens only a scan's output and computes no
+/// single-host default.
+fn as_scanned(mut snapshot: InspectionSnapshot) -> InspectionSnapshot {
+    decide_host(&mut snapshot);
+    snapshot
+}
+
 /// Both exports of one host: the scan tarball's tree, and an unchanged
-/// refine export of the collected snapshot.
+/// refine export of the scan's snapshot. `snapshot` is the collected one,
+/// before the dispositions step.
 struct Exports {
     snapshot: InspectionSnapshot,
     paths: Vec<(&'static str, Surfaces)>,
@@ -166,7 +174,10 @@ fn exports(host: UnitHost) -> Exports {
     let scan_dir = tempfile::tempdir().expect("tempdir");
     scan_export(snapshot.clone(), scan_dir.path());
     let refine_dir = tempfile::tempdir().expect("tempdir");
-    let refine_root = export_session(RefineSession::new(snapshot.clone()), refine_dir.path());
+    let refine_root = export_session(
+        RefineSession::new(as_scanned(snapshot.clone())),
+        refine_dir.path(),
+    );
     Exports {
         paths: vec![
             ("scan", Surfaces::read(scan_dir.path())),
@@ -233,7 +244,7 @@ fn an_enabled_instance_carries_its_templates_owner() {
         );
     }
 
-    let mut session = RefineSession::new(run.snapshot.clone());
+    let mut session = RefineSession::new(as_scanned(run.snapshot.clone()));
     let before = surfaces_of(&session);
     set_package(&mut session, TEMPLATE_OWNER, "x86_64", false);
     let row = session
@@ -302,7 +313,7 @@ fn an_instance_file_of_its_own_outranks_the_template() {
         );
     }
     let mut scanned = run.snapshot.clone();
-    apply_scan_package_defaults(&mut scanned);
+    decide_host(&mut scanned);
     assert_eq!(not_carried_packages(&scanned, &Default::default()).len(), 1);
     assert_eq!(not_carried_notice(&scanned, &Default::default()), None);
 }
@@ -382,7 +393,7 @@ fn an_owner_needing_a_repo_the_image_does_not_enable_is_not_carried_by_default()
         let (block_line, notice_entry, table_reason) = held_agent_surfaces(reason);
 
         let mut scanned = run.snapshot.clone();
-        apply_scan_package_defaults(&mut scanned);
+        decide_host(&mut scanned);
         let notice =
             not_carried_notice(&scanned, &Default::default()).expect("the scan notices agent");
         assert!(
@@ -390,7 +401,7 @@ fn an_owner_needing_a_repo_the_image_does_not_enable_is_not_carried_by_default()
             "{case}: {}",
             notice.text()
         );
-        let warnings = export_warnings(&RefineSession::new(run.snapshot.clone()));
+        let warnings = export_warnings(&RefineSession::new(as_scanned(run.snapshot.clone())));
         assert_eq!(warnings, vec![notice], "{case}: refine notices agent alike");
 
         for (label, surfaces) in &run.paths {
@@ -609,10 +620,11 @@ fn excluding_the_repo_holds_the_owner(path: &str, content: &str, repo: &str) {
     });
     let collected = collected_with_repos(host, VENDOR_ENABLED_REPOS);
     let mut scanned = collected.clone();
-    apply_scan_package_defaults(&mut scanned);
+    decide_host(&mut scanned);
     let (block_line, notice_entry, _) = held_agent_surfaces(REPO_EXCLUDED_HOLD);
 
-    for (opened, snapshot) in [("collected", collected), ("scan tarball", scanned)] {
+    // Refine opens only a scan's output.
+    for (opened, snapshot) in [("scan tarball", scanned)] {
         let mut session = RefineSession::new(snapshot);
         // Refine leaves a dependency to dnf by default, and the repo
         // toggle refuses a repo with nothing included: the operator
@@ -710,7 +722,7 @@ fn a_stale_upload_flag_does_not_spare_an_owner_installed_by_name() {
     assert_eq!(agent.source_repo, "appstream");
     agent.uploaded = true;
 
-    let mut session = RefineSession::new(collected);
+    let mut session = RefineSession::new(as_scanned(collected));
     set_package(&mut session, "helper", "x86_64", true);
     set_repo(&mut session, "vendor", false);
 
@@ -806,7 +818,7 @@ fn with_tuning_group(exec: MockExecutor) -> MockExecutor {
 /// after it.
 fn include_after_losing_vendor(snapshot: InspectionSnapshot, item_id: ItemId) -> Surfaces {
     let via = format!("{item_id:?}");
-    let mut session = RefineSession::new(snapshot);
+    let mut session = RefineSession::new(as_scanned(snapshot));
     set_package(&mut session, "dmidecode", "x86_64", true);
     set_repo(&mut session, "vendor", false);
     let held = surfaces_of(&session);
@@ -914,9 +926,9 @@ const VENDOR_TAB_REPO_PATH: &str = "/etc/yum.repos.d/vendor\t.repo";
 /// repo `tools` and recommends `worker`, from `tools` too. `worker` owns
 /// the enabled `worker.service`, as its preset says, and requires
 /// `vendor-runtime`, which only `vendor` serves, from a repo file the
-/// stager refuses. The scan keeps `worker` included, since `app` may pull
-/// it in, while the lost `vendor` holds it; no operator included it, so
-/// nothing names it. The install line is beta.6's, `app`, and dnf may skip
+/// stager refuses. The lost `vendor` holds it, so the scan excludes it as
+/// a held owner, as an untouched refine export does, whether or not `app`
+/// may pull it in; no operator included it, so nothing names it. The install line is beta.6's, `app`, and dnf may skip
 /// the recommendation it cannot satisfy. Naming `worker` would make its
 /// missing requirement fail the build.
 #[test]
@@ -946,12 +958,20 @@ fn a_held_owner_the_operator_never_included_is_not_named() {
         .flat_map(|rpm| &rpm.packages_added)
         .find(|p| p.name == "worker")
         .expect("worker is an added package");
-    assert!(
-        worker.disposition.is_included(),
-        "app may pull worker in, so the scan keeps it: {worker:?}"
+    assert_eq!(
+        worker.disposition,
+        inspectah_core::types::Disposition::decided(
+            false,
+            Some(
+                inspectah_core::defaults::reasons::DefaultReason::UnitOwnerHeld {
+                    hold: inspectah_core::defaults::reasons::OwnerHold::RepoExcluded
+                }
+            )
+        ),
+        "the lost repo holds worker: {worker:?}"
     );
     let refine_dir = tempfile::tempdir().expect("tempdir");
-    let refine_root = export_session(RefineSession::new(collected), refine_dir.path());
+    let refine_root = export_session(RefineSession::new(as_scanned(collected)), refine_dir.path());
 
     for (label, surfaces) in [
         ("scan", Surfaces::read(scan_dir.path())),
@@ -993,7 +1013,7 @@ fn including_an_owner_that_needs_a_disabled_repo_installs_it_as_released() {
         "the dnf cache pass marked it: {helper:?}"
     );
 
-    let mut session = RefineSession::new(snapshot);
+    let mut session = RefineSession::new(as_scanned(snapshot));
     assert!(
         projected_not_carried(&session).contains(&"agent".to_string()),
         "{:?}",
@@ -1194,7 +1214,7 @@ fn a_provider_the_image_may_skip_is_never_named() {
             .file("/etc/yum.repos.d/partner.repo", PARTNER_REPO)
             .preset("disable *");
         let run = exports(host);
-        let mut session = RefineSession::new(run.snapshot.clone());
+        let mut session = RefineSession::new(as_scanned(run.snapshot.clone()));
         set_package(&mut session, "helper", "x86_64", false);
         set_package(&mut session, "vendor-runtime", "x86_64", false);
         let excluded = surfaces_of(&session);
@@ -1355,7 +1375,7 @@ fn including_an_auto_package_by_hand_keeps_a_conditional_dependencys_disable() {
         .vendor_unit("plugin.service", WANTED_UNIT, Some("plugin"))
         .preset("enable plugin.service")
         .preset("disable *");
-    let mut session = RefineSession::new(collected(host));
+    let mut session = RefineSession::new(as_scanned(collected(host)));
     set_package(&mut session, "tool", "x86_64", true);
     let surfaces = surfaces_of(&session);
     assert!(
@@ -1439,7 +1459,7 @@ fn a_nested_condition_never_makes_an_excluded_package_certain() {
         rpm.dep_closures
     );
 
-    let mut session = RefineSession::new(snapshot);
+    let mut session = RefineSession::new(as_scanned(snapshot));
     set_package(&mut session, "alternate", "x86_64", false);
     let surfaces = surfaces_of(&session);
     assert!(
@@ -1537,7 +1557,7 @@ fn the_branch_the_image_takes_keeps_its_disable() {
         );
     }
 
-    let mut session = RefineSession::new(run.snapshot.clone());
+    let mut session = RefineSession::new(as_scanned(run.snapshot.clone()));
     set_package(&mut session, "switch", "x86_64", false);
     let surfaces = surfaces_of(&session);
     assert!(
@@ -1576,7 +1596,7 @@ fn a_recommended_package_is_never_certain() {
         rpm.dep_closures
     );
 
-    let mut session = RefineSession::new(snapshot);
+    let mut session = RefineSession::new(as_scanned(snapshot));
     set_package(&mut session, "helper", "x86_64", false);
     let surfaces = surfaces_of(&session);
     assert!(
@@ -1621,7 +1641,7 @@ fn including_an_auto_package_by_hand_carries_its_dependencies() {
             .vendor_unit("helper.service", WANTED_UNIT, Some("helper"))
             .preset(preset)
             .preset("disable *");
-        let mut session = RefineSession::new(collected(host));
+        let mut session = RefineSession::new(as_scanned(collected(host)));
         set_package(&mut session, "helper", "x86_64", false);
         let before = surfaces_of(&session);
         assert!(
@@ -1674,7 +1694,7 @@ fn including_an_auto_package_by_hand_routes_as_released() {
         .requires("tool", &["helper"])
         .file("/etc/yum.repos.d/partner.repo", PARTNER_REPO)
         .preset("disable *");
-    let mut session = RefineSession::new(collected(host));
+    let mut session = RefineSession::new(as_scanned(collected(host)));
     set_package(&mut session, "tool", "x86_64", true);
     let surfaces = surfaces_of(&session);
     assert!(
@@ -1940,7 +1960,7 @@ fn excluding_the_only_provider_guards_its_unit() {
 #[test]
 fn a_target_only_provider_leaves_an_excluded_dependency_guarded() {
     let host = transport_host(None).target_only_package("base-provider");
-    let mut session = RefineSession::new(collected(host));
+    let mut session = RefineSession::new(as_scanned(collected(host)));
     set_package(&mut session, "alternate", "x86_64", false);
     let excluded = surfaces_of(&session);
     assert_eq!(
@@ -2147,7 +2167,7 @@ fn a_fleet_does_not_list_an_owner_a_kept_leaf_pulls_in() {
 fn the_fleet_hosts_notice_their_owner_once_excluded() {
     let snapshot = collected(daemon_host("enabled"));
     assert_eq!(not_carried_notice(&snapshot, &Default::default()), None);
-    let mut session = RefineSession::new(snapshot);
+    let mut session = RefineSession::new(as_scanned(snapshot));
     set_package(&mut session, "daemon", "x86_64", false);
     assert_eq!(projected_not_carried(&session), ["daemon"]);
 }
