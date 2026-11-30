@@ -1,6 +1,4 @@
-use inspectah_core::baseline::{
-    STOCK_STATE, apply_runtime_updater_default, target_needs_unit, target_needs_unit_text,
-};
+use inspectah_core::baseline::{STOCK_STATE, apply_runtime_updater_default};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -11,11 +9,11 @@ use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystem
 use inspectah_core::types::finding::ShadowType;
 use inspectah_core::types::redaction::{Confidence, RedactionHint};
 use inspectah_core::types::units::{
-    AdminStorageFragment, AdvisoryUnit, AlsoMember, Classified, DefaultTarget,
-    INSTANCE_READS_UNKNOWN, InstallUnknown, ManualLink, MountUnitFinding, PresetDefault,
-    StorageKind, SystemdDropIn, TargetUnit, UNIT_FILE_WHITESPACE, UNIT_TYPE_SUFFIXES,
-    UndeterminedInstall, UnitFragment, UnitInventoryEntry, UnitKind, UnitName, UnitSection,
-    UnitState, UnitStateChange, UnitSubject, holds_install_section, logical_lines,
+    AdminStorageFragment, AdvisoryUnit, AlsoMember, Classified, DefaultTarget, InstallUnknown,
+    ManualLink, MountUnitFinding, PresetDefault, StorageKind, SystemdDropIn, TargetUnit,
+    UNIT_FILE_WHITESPACE, UNIT_TYPE_SUFFIXES, UndeterminedInstall, UnitFragment,
+    UnitInventoryEntry, UnitKind, UnitName, UnitSection, UnitState, UnitStateChange, UnitSubject,
+    holds_install_section, logical_lines,
 };
 use inspectah_core::types::warnings::{Warning, WarningSeverity};
 use std::borrow::Cow;
@@ -788,7 +786,6 @@ fn build_state_changes(
                 evidence,
                 additive,
                 members,
-                member_off,
             });
         }
     }
@@ -807,7 +804,6 @@ fn build_state_changes(
             evidence,
             additive,
             members,
-            member_off,
         },
         fragment,
     ) in found.into_iter().zip(fragments)
@@ -847,24 +843,12 @@ fn build_state_changes(
         match UnitStateChange::new(unit, candidate.state, candidate.default_state) {
             Ok(mut change) => {
                 // § 7.4: the `/etc` files add links the package's unit
-                // does not make. The notes below take its place when they
-                // apply.
-                if additive {
-                    change.attention_reason = Some(ADDS_LINKS_REASON.to_owned());
-                }
-                // § 7.4: a unit it enables through `Also=` is off on the
-                // host.
-                if member_off {
-                    change.attention_reason = Some(MEMBER_OFF_REASON.to_owned());
-                }
+                // does not make. An owner at its preset whose member is
+                // off, and a command the target refuses, need no fact of
+                // their own: their advisories are computed from the row
+                // (`inspectah_core::units::row_advisories`).
+                change.adds_links = additive;
                 change.also = members;
-                // § 10.3: the plan refuses this command, and refine shows
-                // why in the plan's own words.
-                let name = change.unit().name().as_str();
-                let action = change.implied_action();
-                if target_needs_unit(name, action) {
-                    change.attention_reason = Some(target_needs_unit_text(name, action));
-                }
                 // § 10.4: a runtime package updater starts excluded.
                 apply_runtime_updater_default(&mut change);
                 change.install_drop_ins = evidence.row_install_drop_ins();
@@ -910,18 +894,17 @@ fn build_state_changes(
                         change.install_drop_ins = paths.into_iter().collect();
                     }
                     // § 7.5: an instance of a template on no list that
-                    // names nothing it reads gets a note saying so; the
-                    // plan adds that it is carried on its unit file alone
-                    // once its enable is planned.
+                    // names nothing it reads records that what it reads is
+                    // unknown; the plan says it is carried on its unit
+                    // file alone once its enable is planned.
                     let unknown = change
                         .unit()
                         .name()
                         .instance()
                         .is_some_and(|parts| !instance::on_a_list(&parts.template()));
-                    if unknown && change.required_config.is_empty() && change.data_paths.is_empty()
-                    {
-                        add_note(&mut change.attention_reason, INSTANCE_READS_UNKNOWN);
-                    }
+                    change.reads_unknown = unknown
+                        && change.required_config.is_empty()
+                        && change.data_paths.is_empty();
                 }
                 state_changes.push(change);
             }
@@ -938,24 +921,6 @@ fn build_state_changes(
     }
 }
 
-/// Add `note` to a row's attention reason, after any note it has.
-fn add_note(reason: &mut Option<String>, note: &str) {
-    *reason = Some(match reason.take() {
-        Some(earlier) => format!("{earlier} {note}"),
-        None => note.to_owned(),
-    });
-}
-
-/// The attention note of an additive row (§ 7.4 of the units spec): the
-/// unit's `/etc` files add links the package's unit does not make.
-const ADDS_LINKS_REASON: &str = "Its /etc files add links the package's unit does not make.";
-
-/// The attention note of an owner at its preset that is a row because a
-/// unit its `Also=` reaches is `Unlinked` or `Other` (§ 7.4 of the units
-/// spec, "An owner at its preset whose member is off"). It names no host,
-/// so it reads true on a fleet aggregate's merged row too.
-const MEMBER_OFF_REASON: &str = "A unit it enables through Also= is not enabled alongside it.";
-
 /// A unit kept for a state change or as an enabled storage unit, with what
 /// [`build_state_changes`] read for it.
 struct Found {
@@ -967,8 +932,6 @@ struct Found {
     /// Every unit `Also=` reaches from it (§ 7.3), for a state change or an
     /// owner at its preset.
     members: Vec<AlsoMember>,
-    /// An owner at its preset made a row by a member that is off (§ 7.4).
-    member_off: bool,
 }
 
 /// § 7.4's comparison of `name`'s effective `[Install]` with its

@@ -150,13 +150,6 @@ pub const INCOMPATIBLE_SERVICES: &[IncompatibleServiceEntry] = &[
 pub const RUNTIME_UPDATERS: &[&str] =
     &["dnf-automatic*.timer", "packagekit-offline-update.service"];
 
-/// The attention reason [`apply_runtime_updater_default`] gives a runtime
-/// updater's row.
-pub const RUNTIME_UPDATER_REASON: &str = "This unit updates packages in place, which the \
-     target does not support: an image-based host is updated by a new image. \
-     bootc-fetch-apply-updates.timer is the equivalent there. Excluded by default; include it \
-     to carry it anyway.";
-
 /// Whether `unit` is on [`RUNTIME_UPDATERS`].
 pub fn is_runtime_updater(unit: &str) -> bool {
     RUNTIME_UPDATERS
@@ -171,15 +164,17 @@ pub fn is_runtime_updater(unit: &str) -> bool {
         })
 }
 
-/// § 10.4's default for a runtime updater's row: excluded, with
-/// [`RUNTIME_UPDATER_REASON`], and not locked, so the operator can include
+/// § 10.4's default for a runtime updater's row: excluded, with the
+/// `runtime_updater` reason, and not locked, so the operator can include
 /// it. Any other row is left as it is. Called on a fresh scan by the
 /// collector and on a fresh aggregate row by the fleet merge; never by
 /// refine's loader, so an operator's include survives export and reload.
 pub fn apply_runtime_updater_default(change: &mut crate::types::units::UnitStateChange) {
     if is_runtime_updater(change.unit().name().as_str()) {
-        change.disposition = crate::types::Disposition::excluded();
-        change.attention_reason = Some(RUNTIME_UPDATER_REASON.to_owned());
+        change.disposition = crate::types::Disposition::decided(
+            false,
+            Some(crate::defaults::reasons::DefaultReason::RuntimeUpdater),
+        );
     }
 }
 
@@ -213,14 +208,9 @@ pub const TARGET_NEEDED_UNITS: &[&str] = &["bootc-*", "ostree-*", "systemd-remou
 /// (§ 10.3); its `enable` and `disable` are.
 pub const TMP_MOUNT: &str = "tmp.mount";
 
-/// Why § 10.3 refuses a command, as the FIXME and the row's attention
-/// reason say it after the unit's state on the source host.
+/// Why § 10.3 refuses a command, as the FIXME says it after the unit's
+/// state on the source host.
 pub const TARGET_NEEDS_UNIT: &str = "the image needs this unit";
-
-/// § 10.3's FIXME text for a masked [`TMP_MOUNT`], after its name.
-const TMP_MOUNT_MASKED: &str = "is masked on the source host, where /tmp is then a directory on \
-     the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and \
-     without it /tmp is read-only.";
 
 /// Whether `unit` is on [`TARGET_NEEDED_UNITS`].
 pub fn is_target_needed_unit(unit: &str) -> bool {
@@ -240,23 +230,6 @@ pub fn target_needs_unit(unit: &str, action: UnitAction) -> bool {
         UnitAction::Enable => false,
         UnitAction::Disable => is_target_needed_unit(unit),
         UnitAction::Mask => is_target_needed_unit(unit) || unit == TMP_MOUNT,
-    }
-}
-
-/// The text of § 10.3's FIXME for `action` on `unit`, without the
-/// `# FIXME: ` prefix: the one source for the Containerfile line and the
-/// collector's attention reason. Meaningful where [`target_needs_unit`]
-/// holds.
-pub fn target_needs_unit_text(unit: &str, action: UnitAction) -> String {
-    let state = match action {
-        UnitAction::Enable => UnitState::Enabled,
-        UnitAction::Disable => UnitState::Disabled,
-        UnitAction::Mask => UnitState::Masked,
-    };
-    if action == UnitAction::Mask && unit == TMP_MOUNT {
-        format!("{unit} {TMP_MOUNT_MASKED}")
-    } else {
-        format!("{unit} is {state} on the source host. Not carried: {TARGET_NEEDS_UNIT}.")
     }
 }
 
@@ -742,7 +715,6 @@ mod tests {
             RUNTIME_UPDATERS,
             ["dnf-automatic*.timer", "packagekit-offline-update.service"]
         );
-        assert!(RUNTIME_UPDATER_REASON.contains("bootc-fetch-apply-updates.timer"));
     }
 
     /// The two lists share no unit: a unit on both would be locked by the
@@ -809,11 +781,12 @@ mod tests {
         for state in [UnitState::Enabled, UnitState::Disabled, UnitState::Masked] {
             let mut updater = change("dnf-automatic-notifyonly.timer", state);
             apply_runtime_updater_default(&mut updater);
-            assert!(!updater.disposition.is_included(), "{state}");
-            assert!(!updater.disposition.is_locked(), "{state}");
             assert_eq!(
-                updater.attention_reason.as_deref(),
-                Some(RUNTIME_UPDATER_REASON),
+                updater.disposition,
+                crate::types::Disposition::decided(
+                    false,
+                    Some(crate::defaults::reasons::DefaultReason::RuntimeUpdater)
+                ),
                 "{state}"
             );
 

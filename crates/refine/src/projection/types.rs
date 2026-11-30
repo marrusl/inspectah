@@ -6,6 +6,7 @@ use crate::types::{
     TriageTag,
 };
 use inspectah_core::types::Disposition;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::config::{ConfigCategory, ConfigShadow};
 use inspectah_core::types::containers::ComposeService;
 use inspectah_core::types::ownership::{Ownership, PathRecord};
@@ -233,7 +234,16 @@ pub struct UnitStateView {
     pub include: bool,
     pub locked: bool,
     pub triage: TriageTag,
+    /// The slug of a locked row's lock reason ([`unit_lock_slug`]), a key
+    /// the web UI maps to its words. Never a sentence.
+    ///
+    /// [`unit_lock_slug`]: crate::projection::unit_lock_slug
     pub attention_reason: Option<String>,
+    /// Every carry advisory of the row (§ 3.4 rule 4 of the aggregate
+    /// contract convergence spec), as
+    /// [`unit_row_advisories`](inspectah_pipeline::render::unit_plan::unit_row_advisories)
+    /// computes them: wire keys and typed fields, never a sentence.
+    pub advisories: Vec<CarryAdvisory>,
     /// Present when the plan writes no command for the row.
     pub declined: Option<DeclinedView>,
 }

@@ -181,7 +181,8 @@ Eleven bumps, two different arguments, all landing on "reject":
   format: `decided` with `include`, an optional typed `reason` and
   `edited`; `locked` with its reason; `informational` with an optional
   advisory. The rows' `locked` and `attention_reason` fields went (a unit
-  state row keeps `attention_reason`), and so did
+  state row records the facts `adds_links` and `reads_unknown` in place of
+  its notes), and so did
   `kernel_boot.grub_defaults`, which no collector wrote. A schema-34
   payload does not deserialize at the current version: its `actionable`
   and `machine_state` kinds are no variant. It is also semantically stale:

@@ -3926,7 +3926,8 @@ fn test_carried_unit(
 /// every merged row does today.
 #[test]
 fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
-    use inspectah_core::baseline::{RUNTIME_UPDATER_REASON, apply_runtime_updater_default};
+    use inspectah_core::baseline::apply_runtime_updater_default;
+    use inspectah_core::defaults::reasons::DefaultReason;
     let make_sc = |unit: &str| {
         let mut change = UnitStateChange::new(
             test_carried_unit(unit.to_owned().try_into().unwrap(), None),
@@ -3964,11 +3965,10 @@ fn a_runtime_updater_excluded_on_every_host_merges_excluded() {
             .unwrap_or_else(|| panic!("no merged row for {unit}"))
     };
     let updater = row("dnf-automatic.timer");
-    assert!(!updater.disposition.is_included(), "{updater:?}");
-    assert!(!updater.disposition.is_locked(), "{updater:?}");
     assert_eq!(
-        updater.attention_reason.as_deref(),
-        Some(RUNTIME_UPDATER_REASON)
+        updater.disposition,
+        Disposition::decided(false, Some(DefaultReason::RuntimeUpdater)),
+        "{updater:?}"
     );
     assert_eq!(updater.aggregate.as_ref().map(|a| a.count), Some(2));
     assert!(row("httpd.service").disposition.is_included());

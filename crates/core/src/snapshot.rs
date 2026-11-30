@@ -174,9 +174,10 @@ impl InspectionSnapshot {
     ///
     /// Schema 35 replaces every row's disposition with the `Disposition`
     /// format (`decided` with its reason and `edited`, `locked` with its
-    /// reason, `informational`), and removes the rows' `locked` and
-    /// `attention_reason` fields (a unit state row keeps the latter) and
-    /// `kernel_boot.grub_defaults`. An older payload's dispositions use
+    /// reason, `informational`), removes the rows' `locked` and
+    /// `attention_reason` fields and `kernel_boot.grub_defaults`, and gives
+    /// a unit state row the facts `adds_links` and `reads_unknown` in
+    /// place of its notes. An older payload's dispositions use
     /// the old `kind` names, which nothing reads, and a lock it records
     /// has no reason. Only a re-scan writes the new format.
     const MIN_SCHEMA: u32 = 35;

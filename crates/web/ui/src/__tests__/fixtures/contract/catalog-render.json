@@ -431,9 +431,10 @@
         "key": "instance_data_under_var",
         "paths": [
           "/var/lib/app"
-        ]
+        ],
+        "unit": "app@main.service"
       },
-      "sentence": "This instance keeps data under /var/lib/app, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+      "sentence": "app@main.service keeps data under /var/lib/app, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
     },
     {
       "message": {
@@ -443,9 +444,10 @@
           "/var/cache/app",
           "/var/log/app",
           "/var/spool/app"
-        ]
+        ],
+        "unit": "app@main.service"
       },
-      "sentence": "This instance keeps data under /var/lib/app, /var/cache/app, /var/log/app and 1 more, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
+      "sentence": "app@main.service keeps data under /var/lib/app, /var/cache/app, /var/log/app and 1 more, which the image does not carry. The carried enable may start the unit on first boot: put the data in place before that boot, or the unit starts without it."
     },
     {
       "message": {

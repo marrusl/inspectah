@@ -5,18 +5,19 @@
 //! share, live here too.
 
 use inspectah_core::baseline::{
-    TARGET_NEEDS_UNIT, TMP_MOUNT, is_runtime_updater, target_needs_unit, target_needs_unit_text,
+    TARGET_NEEDS_UNIT, TMP_MOUNT, is_runtime_updater, target_needs_unit,
 };
+use inspectah_core::catalog;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::redaction::{RedactionKind, RedactionState};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::scheduled::TimerTrigger;
 use inspectah_core::types::units::{
-    AlsoMember, CarriedUnit, INSTANCE_CARRIED_ALONE, INSTANCE_READS_UNKNOWN, InstallUnknown,
-    InstanceNeedsUnknown, LinkRelation, ManualLink, ManualLinkCause, MemberLinks, MountUnitFinding,
-    OrdinaryKind, StorageKind, SystemdDropIn, TargetUnitName, UndeterminedInstall, UnitAction,
-    UnitFragment, UnitKind, UnitName, UnitState, UnitStateChange, holds_install_section,
-    systemd_reads_drop_in,
+    AlsoMember, CarriedUnit, InstallUnknown, InstanceNeedsUnknown, LinkRelation, ManualLink,
+    ManualLinkCause, MemberLinks, MountUnitFinding, OrdinaryKind, StorageKind, SystemdDropIn,
+    TargetUnitName, UndeterminedInstall, UnitAction, UnitFragment, UnitKind, UnitName, UnitState,
+    UnitStateChange, holds_install_section, systemd_reads_drop_in,
 };
 
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -966,18 +967,18 @@ pub struct UnitPlan {
     pub declined: Vec<(UnitName, UnitAction, OmissionReason)>,
     /// Planned units whose package's presence could not be proved.
     pub advisories: Vec<ServiceAdvisory>,
-    /// The attention notes of carried instance enables (§ 10.8): a
-    /// configuration path staged from a scan with no redaction, or holding
-    /// a value the redaction pass flagged and did not change, and
-    /// [`INSTANCE_CARRIED_ALONE`] for a row the collector gave
-    /// [`INSTANCE_READS_UNKNOWN`]. Not a Containerfile line: refine shows
-    /// each on its row.
-    pub instance_notes: Vec<(UnitName, String)>,
-    /// § 10.8 "Data under `/var`": one sentence per carried instance
-    /// enable whose `data_paths` is not empty ([`data_advisory`]). Written
-    /// as an `# Advisory:` line before the `RUN` lines, and refine shows
-    /// the same sentence on the row.
-    pub data_advisories: Vec<(UnitName, String)>,
+    /// The carry advisories of carried instance enables (§ 10.8), which
+    /// depend on the plan, in this order for each: one
+    /// [`CarryAdvisory::InstanceConfigUnchecked`] per configuration path
+    /// staged from a scan with no redaction or holding a value the
+    /// redaction pass flagged and did not change;
+    /// [`CarryAdvisory::InstanceCarriedAlone`] for a row whose
+    /// `reads_unknown` fact is set; and § 10.8's "Data under `/var`",
+    /// [`CarryAdvisory::InstanceDataUnderVar`], for one whose `data_paths`
+    /// is not empty. Refine shows each on its row
+    /// ([`unit_row_advisories`]); the data one is also an `# Advisory:`
+    /// line before the `RUN` lines ([`unit_state_lines`]).
+    pub instance_advisories: Vec<(UnitName, CarryAdvisory)>,
     /// The enables of the units the scheduled section generates from cron
     /// entries, which that section copies and enables (§ 10.2 item 3,
     /// § 10.7).
@@ -1343,6 +1344,26 @@ impl DeclinedLine {
     }
 }
 
+/// § 10.3's FIXME text for a masked [`TMP_MOUNT`], after its name.
+const TMP_MOUNT_MASKED: &str = "is masked on the source host, where /tmp is then a directory on \
+     the root filesystem. Not carried: the bootc base image mounts /tmp from this unit, and \
+     without it /tmp is read-only.";
+
+/// The text of § 10.3's FIXME for `action` on `unit`, without the
+/// `# FIXME: ` prefix. Meaningful where [`target_needs_unit`] holds.
+fn target_needs_unit_text(unit: &str, action: UnitAction) -> String {
+    let state = match action {
+        UnitAction::Enable => UnitState::Enabled,
+        UnitAction::Disable => UnitState::Disabled,
+        UnitAction::Mask => UnitState::Masked,
+    };
+    if action == UnitAction::Mask && unit == TMP_MOUNT {
+        format!("{unit} {TMP_MOUNT_MASKED}")
+    } else {
+        format!("{unit} is {state} on the source host. Not carried: {TARGET_NEEDS_UNIT}.")
+    }
+}
+
 /// The line for one entry of [`UnitPlan::declined`]: the one place the
 /// marker and the text are chosen, for the Containerfile and refine alike.
 /// [`OmissionReason::TargetNeedsUnit`] is a FIXME with § 10.3's sentence
@@ -1439,11 +1460,21 @@ pub fn unit_state_lines(plan: &UnitPlan) -> Vec<String> {
             .iter()
             .map(|name| escape_comment_text(&excluded_updater_line(name).comment())),
     );
-    // § 10.8: a carried instance's data advisory precedes the `RUN` lines.
+    // § 10.8: a carried instance's data advisory precedes the `RUN` lines,
+    // in the catalog's sentence for the advisory refine shows on the row.
     // Its paths come from the snapshot, so each line is escaped.
-    lines.extend(plan.data_advisories.iter().map(|(_, sentence)| {
-        escape_comment_text(&format!("{}{sentence}", DeclinedMarker::Advisory.prefix()))
-    }));
+    lines.extend(
+        plan.instance_advisories
+            .iter()
+            .filter(|(_, advisory)| matches!(advisory, CarryAdvisory::InstanceDataUnderVar { .. }))
+            .map(|(_, advisory)| {
+                escape_comment_text(&format!(
+                    "{}{}",
+                    DeclinedMarker::Advisory.prefix(),
+                    catalog::sentence(advisory)
+                ))
+            }),
+    );
     lines.extend(systemctl_lines(plan.default_target.as_ref(), &plan.planned));
     // Rule 7's blocks (§ 10.1's order). An install file's path comes from
     // the snapshot, so each line is escaped.
@@ -2900,46 +2931,6 @@ fn holds_variants(snap: &InspectionSnapshot, dest: &Destination) -> bool {
 // Rule 6, an instance's configuration
 // ---------------------------------------------------------------------------
 
-/// The attention note of a carried instance whose configuration file was
-/// staged by a scan taken with no redaction (§ 10.8), before the path.
-const CONFIG_UNREDACTED: &str = "Its configuration";
-
-/// [`CONFIG_UNREDACTED`]'s text after the path.
-const CONFIG_UNREDACTED_REST: &str = "is staged as the source host had it: the scan was taken \
-     with --no-redaction, so no secret in it was redacted.";
-
-/// The attention note of a carried instance whose configuration holds a
-/// value the redaction pass flagged and did not change (§ 10.8), after the
-/// path.
-const CONFIG_FLAGGED_REST: &str = "holds a value the redaction pass flagged and did not \
-     change. Check it before the image is used.";
-
-/// § 10.8's data sentence, after the unit, its paths and the pronoun that
-/// stands for them. "May start": enabling makes the install links, and
-/// whether the unit starts at that boot depends on the dependency graph
-/// and its conditions.
-const DATA_ADVISORY_REST: &str = ", and the carried enable may start the unit on first boot. \
-     Put the data in place before that boot, or the unit starts without it.";
-
-/// § 10.8 "Data under `/var`": the sentence for a carried instance enable
-/// whose data sits at `paths`, which the image does not carry. Several
-/// paths are named in one sentence (`a, b and c`) and are "them" where
-/// one path is "it". Written as an `# Advisory:` line before the `RUN`
-/// lines ([`unit_state_lines`]) and, unchanged, on the refine row's
-/// `attention_reason`. `None` when `paths` is empty: an instance with no
-/// data has no sentence, so no caller can render one that names nothing.
-pub fn data_advisory(unit: &UnitName, paths: &[String]) -> Option<String> {
-    let (named, pronoun) = match paths {
-        [] => return None,
-        [one] => (one.clone(), "it"),
-        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "them"),
-    };
-    Some(format!(
-        "{} keeps data under {named}. The image does not carry {pronoun}{DATA_ADVISORY_REST}",
-        unit.as_str()
-    ))
-}
-
 /// Rule 6 (§ 10.2, § 10.8), for an `enable` on a template instance: what
 /// it reads is known ([`OmissionReason::InstanceNeedsUnknown`] when the
 /// row's `needs_unknown` says it is not, whatever the row's name), and
@@ -2961,14 +2952,15 @@ pub fn data_advisory(unit: &UnitName, paths: &[String]) -> Option<String> {
 ///   variant, whichever is staged: [`ConfigGap::FleetVariants`], as rule 5
 ///   declines such an install file ([`one_variant`]).
 ///
-/// Each but the first names the entry's path. `Ok` holds the attention
-/// notes of a passing instance: one per entry with a `Flagged` finding,
-/// and one per entry when the snapshot was taken with no redaction.
+/// Each but the first names the entry's path. `Ok` holds the
+/// [`CarryAdvisory::InstanceConfigUnchecked`] advisories of a passing
+/// instance: one per entry with a `Flagged` finding, and one per entry when
+/// the snapshot was taken with no redaction.
 fn rule_6_instance_config(
     snap: &InspectionSnapshot,
     change: &UnitStateChange,
     staged: &StagedWrites<'_>,
-) -> Result<Vec<String>, OmissionReason> {
+) -> Result<Vec<CarryAdvisory>, OmissionReason> {
     let mut notes = Vec::new();
     if let Some(cause) = &change.needs_unknown {
         return Err(OmissionReason::InstanceNeedsUnknown {
@@ -3032,12 +3024,10 @@ fn rule_6_instance_config(
             if holds_variants(snap, &dest) {
                 return Err(gap(path, ConfigGap::FleetVariants));
             }
-            if unredacted {
-                notes.push(format!(
-                    "{CONFIG_UNREDACTED} {path} {CONFIG_UNREDACTED_REST}"
-                ));
-            } else if findings.contains(&&RedactionKind::Flagged) {
-                notes.push(format!("{CONFIG_UNREDACTED} {path} {CONFIG_FLAGGED_REST}"));
+            if unredacted || findings.contains(&&RedactionKind::Flagged) {
+                notes.push(CarryAdvisory::InstanceConfigUnchecked {
+                    path: path.to_owned(),
+                });
             }
         }
     }
@@ -3268,6 +3258,26 @@ impl<'a> Presence<'a> {
 // plan_units: the main entry point
 // ---------------------------------------------------------------------------
 
+/// Every carry advisory of the unit state row for `unit` (§ 3.4 rule 4
+/// of the aggregate contract convergence spec): the row's own, from its
+/// facts ([`inspectah_core::units::row_advisories`]), followed by the ones
+/// `plan` gives it ([`UnitPlan::instance_advisories`]). The single-host
+/// projection and the aggregate handler both read a row's list here.
+pub fn unit_row_advisories(
+    snapshot: &InspectionSnapshot,
+    plan: &UnitPlan,
+    unit: &str,
+) -> Vec<CarryAdvisory> {
+    let mut advisories = inspectah_core::units::row_advisories(snapshot, unit);
+    advisories.extend(
+        plan.instance_advisories
+            .iter()
+            .filter(|(name, _)| name.as_str() == unit)
+            .map(|(_, advisory)| advisory.clone()),
+    );
+    advisories
+}
+
 /// The one check of the assembled export (§ 10.2): every included state
 /// change, planned against `staged`, the decision the stager acts on. The
 /// single authority for which unit-state `systemctl` lines the
@@ -3297,7 +3307,7 @@ impl<'a> Presence<'a> {
 ///    emitted: there is no separate path without one.
 /// 6. Rule 6 ([`rule_6_instance_config`]), `enable` on a template
 ///    instance: its configuration is in the export as the host had it.
-///    Its attention notes go to `instance_notes` once the enable is
+///    Its advisories go to `instance_advisories` once the enable is
 ///    planned.
 /// 7. Rule 7 ([`rule_7_also`]), `enable` and `disable` with `Also=`
 ///    members, once every row's result under the rules above is known:
@@ -3339,13 +3349,13 @@ pub fn plan_units(
         .cloned()
         .collect();
     // The rows that pass rules 1 to 6, with their presence advisories and
-    // instance notes. Rule 7 reads every row's result, so it runs once all
-    // are known.
+    // instance configuration advisories. Rule 7 reads every row's result,
+    // so it runs once all are known.
     type Passed<'s> = (
         &'s UnitStateChange,
         PlannedUnit,
         Option<ServiceAdvisory>,
-        Vec<String>,
+        Vec<CarryAdvisory>,
     );
     let mut passed: Vec<Passed<'_>> = Vec::new();
     for sc in units
@@ -3446,28 +3456,28 @@ pub fn plan_units(
         match rule_7_also(snap, staged, sc, planned.action, &rows, &carried) {
             Ok(()) => {
                 plan.advisories.extend(advisory.clone());
-                plan.instance_notes.extend(
+                plan.instance_advisories.extend(
                     notes
                         .iter()
                         .map(|note| (planned.name.clone(), note.clone())),
                 );
-                // § 7.5, R3: the unknown-template note claims carriage only
-                // for an instance enable the plan carries.
-                if planned.action == UnitAction::Enable
-                    && planned.name.instance().is_some()
-                    && sc
-                        .attention_reason
-                        .as_deref()
-                        .is_some_and(|reason| reason.contains(INSTANCE_READS_UNKNOWN))
-                {
-                    plan.instance_notes
-                        .push((planned.name.clone(), INSTANCE_CARRIED_ALONE.to_owned()));
+                let carried_instance =
+                    planned.action == UnitAction::Enable && planned.name.instance().is_some();
+                // § 7.5, R3: an instance whose reads are unknown is said to
+                // be carried on its unit file alone only when the plan
+                // carries its enable.
+                if carried_instance && sc.reads_unknown {
+                    plan.instance_advisories
+                        .push((planned.name.clone(), CarryAdvisory::InstanceCarriedAlone));
                 }
-                if planned.action == UnitAction::Enable
-                    && planned.name.instance().is_some()
-                    && let Some(sentence) = data_advisory(&planned.name, &sc.data_paths)
-                {
-                    plan.data_advisories.push((planned.name.clone(), sentence));
+                if carried_instance && !sc.data_paths.is_empty() {
+                    plan.instance_advisories.push((
+                        planned.name.clone(),
+                        CarryAdvisory::InstanceDataUnderVar {
+                            unit: planned.name.clone(),
+                            paths: sc.data_paths.clone(),
+                        },
+                    ));
                 }
                 plan.planned.push(PlannedUnit {
                     name: planned.name.clone(),

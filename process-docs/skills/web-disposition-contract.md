@@ -172,9 +172,10 @@ wrong:
   field reaches the browser only once the DTO names it. The units list
   shows the three under the row (`instance-of-<unit>`,
   `required-config-<unit>`, `data-paths-<unit>`) and ties them to the
-  row's toggle. A carried instance's § 10.8 data sentence needs no field
-  of its own: it is already in `attention_reason`, and the row does not
-  repeat it.
+  row's toggle. A carried instance's § 10.8 data advisory is in the
+  projection's `UnitStateView.advisories` (`unit_row_advisories`), with
+  the row's other carry advisories; `ServiceDecisionDto` does not send
+  that list yet.
 - **Link rows and undetermined records have no toggle.** They carry no
   `include`; their state follows the unit's install files, and
   `not_applied` lists the files the export leaves out, absent while the
@@ -269,8 +270,9 @@ own toggle. The fleet view shows none of these rows and still calls its section 
 `LanguagePackageEnvDto`, `UnmanagedFileItemDto` and the aggregate
 `AggregateItem` collapse the disposition: `include` from
 `.is_included()`, `locked` from the `Locked` variant, and
-`attention_reason` `None`, except on a unit state row, which keeps its
-own. A unit state row locked as `incompatible_service` sends the slug
+`attention_reason` `None`. A unit state row's carry advisories are typed
+(`UnitStateView.advisories`), never text, so its `attention_reason` holds
+nothing but a lock slug: a row locked as `incompatible_service` sends the slug
 `service-image-mode-incompatible` there (`projection::unit_lock_slug`),
 a key the UI maps to its words. `UnmanagedFileItemDto` also carries
 `withheld`, as a config row does, found by the row's recorded `path` and

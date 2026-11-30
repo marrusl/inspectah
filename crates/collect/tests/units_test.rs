@@ -4645,8 +4645,6 @@ const APP_DROP_IN_DIR: &str = "/etc/systemd/system/app.service.d";
 const APP_VENDOR_DROP_IN_DIR: &str = "/usr/lib/systemd/system/app.service.d";
 /// A unit section with no `[Install]`.
 const NO_INSTALL: &str = "[Service]\nExecStart=/bin/true\n";
-/// The attention note of an additive row.
-const ADDS_LINKS_NOTE: &str = "Its /etc files add links the package's unit does not make.";
 
 /// One T30 host: `app.service` under `/usr/lib` with `vendor` as its
 /// file, listed with `state`, and the `/etc` files and links given.
@@ -4874,9 +4872,10 @@ fn t30_added_links_are_an_enabled_row() {
         let expected_drop_ins: Vec<String> =
             case.drop_in.map(|_| case.etc_file()).into_iter().collect();
         assert_eq!(change.install_drop_ins, expected_drop_ins, "{name}");
+        assert!(change.adds_links, "{name}");
         assert_eq!(
-            change.attention_reason.as_deref(),
-            Some(ADDS_LINKS_NOTE),
+            inspectah_core::units::change_advisories(change),
+            [inspectah_core::types::advisory::CarryAdvisory::AddsLinks],
             "{name}"
         );
         assert_eq!(findings(&section), [], "{name}");
@@ -5125,7 +5124,12 @@ fn t30_other_presets_and_controls() {
             "{name}"
         );
         let change = &section.state_changes[0];
-        assert_eq!(change.attention_reason, None, "{name}");
+        assert!(!change.adds_links, "{name}");
+        assert_eq!(
+            inspectah_core::units::change_advisories(change),
+            [],
+            "{name}"
+        );
         assert_eq!(findings(&section), [], "{name}");
     }
 
@@ -5169,9 +5173,6 @@ fn t30_other_presets_and_controls() {
 // § 7.3 "`Also=` members" and § 7.4 "An owner at its preset whose member
 // is off" (T24's `Also=` reset, T25 (l), T39's owner cases).
 // ---------------------------------------------------------------------
-
-/// The attention note of an owner at its preset whose member is off.
-const MEMBER_OFF_NOTE: &str = "A unit it enables through Also= is not enabled alongside it.";
 
 /// A unit file wanted by `multi-user.target` whose `[Install]` also holds
 /// `extra` (`Also=...`, `DefaultInstance=...`).
@@ -5491,7 +5492,11 @@ fn t39_an_owner_at_its_preset_whose_member_is_off() {
         .iter()
         .find(|c| c.unit().name().as_str() == "m.service")
         .expect("the owner's row");
-    assert_eq!(owner.attention_reason.as_deref(), Some(MEMBER_OFF_NOTE));
+    assert!(!owner.adds_links);
+    assert_eq!(
+        inspectah_core::units::change_advisories(owner),
+        [inspectah_core::types::advisory::CarryAdvisory::AlsoMemberOff]
+    );
     assert_eq!(
         entry_of(&section, "m.socket"),
         Some((UnitState::Disabled, Some(PresetDefault::Disable)))

@@ -974,11 +974,21 @@ pub struct UnitStateChange {
     /// only: the plan decides from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_unknown: Option<InstanceNeedsUnknown>,
+    /// The unit's `/etc` files add links its package's unit does not make
+    /// (§ 7.4): an additive row. Recorded only: the `adds_links` advisory
+    /// is computed from it ([`crate::units::row_advisories`]).
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub adds_links: bool,
+    /// An enabled instance of a template on no list of § 7.5 whose unit
+    /// file names no path under `/etc` or `/var` for it: inspectah does not
+    /// know what it reads. Recorded only: the `instance_reads_unknown`
+    /// advisory is computed from it, and the plan reads it to say the
+    /// enable is carried on the unit file alone.
+    #[serde(default, skip_serializing_if = "crate::is_false")]
+    pub reads_unknown: bool,
     #[serde(default)]
     pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
 }
 
 /// The unchecked wire form [`UnitStateChange`] is deserialized through.
@@ -1001,10 +1011,12 @@ struct UnitStateChangeWire {
     #[serde(default)]
     needs_unknown: Option<InstanceNeedsUnknown>,
     #[serde(default)]
+    adds_links: bool,
+    #[serde(default)]
+    reads_unknown: bool,
+    #[serde(default)]
     disposition: Disposition,
     aggregate: Option<AggregatePrevalence>,
-    #[serde(default)]
-    attention_reason: Option<String>,
 }
 
 impl TryFrom<UnitStateChangeWire> for UnitStateChange {
@@ -1040,9 +1052,10 @@ impl TryFrom<UnitStateChangeWire> for UnitStateChange {
         change.required_config = wire.required_config;
         change.data_paths = wire.data_paths;
         change.needs_unknown = wire.needs_unknown;
+        change.adds_links = wire.adds_links;
+        change.reads_unknown = wire.reads_unknown;
         change.disposition = wire.disposition;
         change.aggregate = wire.aggregate;
-        change.attention_reason = wire.attention_reason;
         Ok(change)
     }
 }
@@ -1088,18 +1101,6 @@ pub enum UnitStateChangeError {
     )]
     InstanceDataPath { path: String },
 }
-
-/// The attention note the collector gives an enabled instance of a
-/// template on no list of § 7.5 whose unit file names no path under `/etc`
-/// or `/var` for it. It says nothing of
-/// carriage: the plan decides that ([`INSTANCE_CARRIED_ALONE`]).
-pub const INSTANCE_READS_UNKNOWN: &str = "inspectah does not know what this instance reads: its \
-     template is on no list, and its unit file names no path under /etc or /var for it.";
-
-/// What the plan adds after [`INSTANCE_READS_UNKNOWN`] on the refine row
-/// once that instance's enable is planned, and only then: an omitted
-/// instance keeps its other notes and gets no carriage claim.
-pub const INSTANCE_CARRIED_ALONE: &str = "It is carried on its unit file alone.";
 
 /// The directory an instance's required configuration sits under (§ 7.5).
 const INSTANCE_CONFIG_ROOT: &str = "/etc";
@@ -1309,9 +1310,10 @@ impl UnitStateChange {
             required_config: Vec::new(),
             data_paths: Vec::new(),
             needs_unknown: None,
+            adds_links: false,
+            reads_unknown: false,
             disposition: Disposition::included(),
             aggregate: None,
-            attention_reason: None,
         })
     }
 
@@ -1538,9 +1540,10 @@ mod tests {
                 required_config: _,  // identifiers: paths under /etc, no content
                 data_paths: _,       // identifiers: paths under /var, no content
                 needs_unknown: _,    // identifiers: a key, a path and a line, never the value
+                adds_links: _,       // exempt: a flag
+                reads_unknown: _,    // exempt: a flag
                 disposition: _,      // decision
                 aggregate: _,        // fleet counts
-                attention_reason: _, // generated prose, never file content
             } = change;
         }
     }

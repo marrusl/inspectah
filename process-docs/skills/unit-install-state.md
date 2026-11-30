@@ -284,7 +284,8 @@ when the comparison applies (a `Vendor` or `Shadowed` fragment, an
 `read_vendor_install` reads the package's side with nothing from `/etc`,
 and `compare_install` compares link sets and `Also=` name sets, never
 text. `Same` does nothing, so an unchanged shadow is a no-op. `Additive`
-makes an `Enabled` row with an attention note. `NotAdditive` makes one
+makes an `Enabled` row with the `adds_links` fact, which core's
+`units::row_advisories` turns into the `adds_links` advisory. `NotAdditive` makes one
 finding per difference, and a link the host has is never advised for
 removal. `VendorUndetermined` (the package's section has an `UpheldBy=`,
 a specifier and the rest) is handled as an effective-side `Undetermined`
@@ -346,14 +347,16 @@ gives it, or only an inventory entry under its own `disable` preset (the
 owner's `Also=` check reports it). An instance with its own unit file is
 read by its own name, so a bare template rule does not match it.
 
-**The unknown-template note.** An `Enabled` instance of a template on no
+**The unknown-template fact.** An `Enabled` instance of a template on no
 § 7.5 list (`instance::on_a_list`: the config and data tables and the
-device templates) with both lists empty gets `INSTANCE_READS_UNKNOWN`
-(in core) as its `attention_reason` (appended to any earlier note). The
-note claims no carriage: the plan adds `INSTANCE_CARRIED_ALONE` to
-`instance_notes` only once that enable is planned, so an omitted instance
-keeps its other notes with no carriage claim (a provisional ruling for the
-owner, 2026-11-15).
+device templates) with both lists empty gets `reads_unknown: true`, which
+core's `units::row_advisories` turns into `instance_reads_unknown`. The
+fact claims no carriage: the plan adds `instance_carried_alone` to
+`instance_advisories` only once that enable is planned, so an omitted
+instance keeps its other advisories with no carriage claim (a provisional
+ruling for the owner, 2026-11-15). The owner at its preset whose member
+is off and a command the target refuses need no fact: core computes
+`also_member_off` and `target_needs_unit { action }` from the row.
 
 **What an enabled instance needs** (`instance.rs`). An `Enabled` instance
 row records `required_config` (paths under `/etc`, kept whether or not

@@ -741,10 +741,10 @@ fn build_aggregate_sections(
                     item_id,
                     include: s.entry.disposition.is_included(),
                     locked: s.entry.disposition.is_locked(),
-                    attention_reason: s.entry.attention_reason.clone().or_else(|| {
-                        inspectah_refine::projection::unit_lock_slug(&s.entry.disposition)
-                            .map(str::to_owned)
-                    }),
+                    attention_reason: inspectah_refine::projection::unit_lock_slug(
+                        &s.entry.disposition,
+                    )
+                    .map(str::to_owned),
                     triage: build_triage_dto(&s.triage, fp, ctx),
                     prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants: None,

@@ -1,6 +1,6 @@
 ---
 name: unit-state-correctness
-description: Correctness requirements found while building unit state for every kind. A type that feeds an unchecked constructor of a proved type has no public fields, and a source-level test guards PlannedUnit because stable rustdoc does not check compile_fail error codes; zero length is decided without decoding a unit file, and a file that is not text never degrades the scan; every staged-file question goes to staged_writes through Destination, which covers every file under config/, drop-ins/ and flatpak/ except the flatpak manifest and the tmpfiles fragment; settings are extracted from logical lines; a path is one destination per staging filesystem, not only per spelling; absence tests on systemctl lines use the strict helper.
+description: Correctness requirements found while building unit state for every kind. A type that feeds an unchecked constructor of a proved type has no public fields, and a source-level test guards PlannedUnit because stable rustdoc does not check compile_fail error codes; zero length is decided without decoding a unit file, and a file that is not text never degrades the scan; every staged-file question goes to staged_writes through Destination, which covers every file under config/, drop-ins/ and flatpak/ except the flatpak manifest and the tmpfiles fragment; settings are extracted from logical lines; a path is one destination per staging filesystem, not only per spelling; absence tests on systemctl lines use the strict helper; a unit row's notes are typed facts and advisories, and the plan never reads text.
 ---
 
 # Unit State Correctness
@@ -230,6 +230,21 @@ passes `!acts(...)`. `in_no_systemctl_instruction` checks that the name
 appears in no `systemctl` instruction in any form, quoted, bare or inside
 another word, and `only_comments_name` that no instruction of any kind
 names it. Use one of those, after proving presence on the same route.
+
+## A unit row's notes are facts, and the plan never reads text
+
+A unit state row stores no operator sentence. The collector records
+facts (`adds_links`, `reads_unknown`, the `Also=` members' links), core's
+`units::row_advisories` derives the row's carry advisories from them, and
+the plan adds its own (`UnitPlan.instance_advisories`); every surface
+reads the joined list through `unit_row_advisories` and renders it from
+the catalog. The plan once found the unknown-template case by searching
+the row's note for a sentence, so rewording the sentence would have
+changed what the export claims. A decision reads a typed fact, never a
+display string. The Containerfile's data-under-`/var` line is the
+catalog sentence of the same advisory the row shows, so the two cannot
+drift; that sentence names the unit because the line sits apart from the
+unit's `RUN` line.
 
 ## Related
 

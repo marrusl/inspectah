@@ -27,6 +27,7 @@ use inspectah_pipeline::render::configtree::{
 use inspectah_pipeline::render::unit_plan::{
     DeclinedLine, DeclinedMarker, DropInRole, GeneratedSource, OmissionReason, UnitPlan,
     declined_line, default_target_line, etc_unit_path, install_drop_in_role, plan_units,
+    unit_row_advisories,
 };
 
 use super::types::{
@@ -255,10 +256,6 @@ fn unit_state_views(
         .iter()
         .map(|(name, action, reason)| (name, (*action, reason)))
         .collect();
-    let mut notes: BTreeMap<&UnitName, Vec<&str>> = BTreeMap::new();
-    for (name, note) in plan.instance_notes.iter().chain(&plan.data_advisories) {
-        notes.entry(name).or_default().push(note);
-    }
     states
         .into_iter()
         .map(|RefinedServiceState { entry, triage }| {
@@ -306,16 +303,8 @@ fn unit_state_views(
                 include: entry.disposition.is_included(),
                 locked: entry.disposition.is_locked(),
                 triage,
-                attention_reason: {
-                    let sentences: Vec<&str> = entry
-                        .attention_reason
-                        .as_deref()
-                        .or(unit_lock_slug(&entry.disposition))
-                        .into_iter()
-                        .chain(notes.get(name).into_iter().flatten().copied())
-                        .collect();
-                    (!sentences.is_empty()).then(|| sentences.join(" "))
-                },
+                attention_reason: unit_lock_slug(&entry.disposition).map(str::to_owned),
+                advisories: unit_row_advisories(snap, plan, name.as_str()),
                 declined: declined
                     .get(name)
                     .map(|(action, reason)| declined_view(name, *action, reason)),

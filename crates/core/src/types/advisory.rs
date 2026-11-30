@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::account_name::AccountName;
 use super::ownership::{AccountRef, AccountSource, Mode};
-use super::units::UnitAction;
+use super::units::{UnitAction, UnitName};
 
 /// A finding with nothing to carry. Stored in the snapshot, inside
 /// `Disposition::Informational`. `rationale` is stored English text, as
@@ -72,7 +72,10 @@ pub enum CarryAdvisory {
     /// with no redaction, or holds a value redaction flagged and kept.
     InstanceConfigUnchecked { path: String },
     /// Enabling may start the instance before its data under /var exists.
-    InstanceDataUnderVar { paths: Vec<String> },
+    /// Names the instance: the Containerfile's `# Advisory:` line renders
+    /// this sentence ahead of the `RUN` lines, apart from the instance's
+    /// own command.
+    InstanceDataUnderVar { unit: UnitName, paths: Vec<String> },
     /// The winning variant is tied with `tied_count` others.
     TiedWinner {
         winner_hosts_list: Vec<String>,

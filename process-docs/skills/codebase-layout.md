@@ -75,7 +75,7 @@ Each module defines the data model for a snapshot section:
 
 **Core traits:** `crates/core/src/traits/` — Inspector, Executor, Renderer, Detector, Progress
 
-**Core data containers:** `snapshot.rs`, `pipeline.rs`, `baseline.rs` at `crates/core/src/`. `baseline.rs` also holds the named unit lists: `TARGET_NEEDED_UNITS` and `TMP_MOUNT` (units the export never switches off, with `target_needs_unit_text`), `RUNTIME_UPDATERS`, `STOCK_STATE` and `INCOMPATIBLE_SERVICES`
+**Core data containers:** `snapshot.rs`, `pipeline.rs`, `baseline.rs` at `crates/core/src/`. `baseline.rs` also holds the named unit lists: `TARGET_NEEDED_UNITS` and `TMP_MOUNT` (units the export never switches off, with the `target_needs_unit` rule), `RUNTIME_UPDATERS`, `STOCK_STATE` and `INCOMPATIBLE_SERVICES`
 
 **Machine-state class:** `crates/core/src/machine_state.rs` (the rule table, `classify_path`, `normal_path`, the content sniffs, the `ScreenedExecutor` read gate, `validate`) and `crates/core/src/types/machine_state.rs` (members, notices, `WithheldConfigEntry`, `WithheldUnmanagedEntry`); `crates/pipeline/src/render/machine_state.rs` builds the provisioning surfaces; `crates/collect/clippy.toml` refuses the direct routes around the gate (see `machine-state-class.md`)
 
@@ -86,6 +86,8 @@ Each module defines the data model for a snapshot section:
 **Defaults module:** `crates/core/src/defaults/`: `ownership.rs` (`ownership_clamp`, re-exported as `core::defaults::ownership_clamp`) and `reasons.rs`: `DefaultReason` (why a decided row's default is what it is; tag `kind`; `level()` gives `Plain` or `Warn`), `LockReason` (why a row is `Locked`), and the cause enums they hold (`NeedsReviewCause`, `OwnerHold`, moved from `pipeline::render::not_carried`, which keeps the display text, and `RepoOwnershipCause`). Reasons are typed data; their sentences belong in the catalog, never in the snapshot
 
 **Catalog:** `crates/core/src/catalog/`: `en.json`, the English display text for every wire name of `DefaultReason`, `LockReason`, `ReportAdvisoryType` and `CarryAdvisory` (a `label`, a `sentence` or its `one`/`other` forms chosen by `plural_on`, and optional `variants` and `items` templates), and `mod.rs`: `label(wire_name)`, `sentence(&message)`, which reads the tag `kind` or `key` and fills `{field}` placeholders, and `format_list`. The UI has a byte-equal copy at `crates/web/ui/src/catalog/en.json`, read by `catalog.ts`. How to add a key: [catalog](catalog.md)
+
+**Unit advisories:** `crates/core/src/units.rs`: `row_advisories(snapshot, unit)` (and `change_advisories` for one row) computes a unit state row's own carry advisories from its facts: `adds_links`, `instance_reads_unknown` (the row's `adds_links` and `reads_unknown`), `also_member_off` (a packaged owner at its `enable` preset with an `Unlinked` or `Other` member) and `target_needs_unit { action }`. The plan-dependent ones are in `UnitPlan.instance_advisories`, and `pipeline::render::unit_plan::unit_row_advisories` joins both lists for every surface
 
 **Repo ownership:** `crates/core/src/repo_ownership.rs` (`repo_ownership`, who owns each `.repo` file and key; `settle_repo_ownership`, run by the collector, `finish_scan` and the aggregate merge; `check_repo_ownership`, run at load); `crates/pipeline/src/render/repo_owned.rs` writes the Containerfile lines and export notices about them; refine's `RepoIndex` reads its owner maps from it
 

@@ -551,7 +551,6 @@ fn incompatible_units_are_locked_out_and_others_left_alone() {
             !control.disposition.is_locked() && control.disposition.is_included(),
             "{unit}"
         );
-        assert_eq!(control.attention_reason, None, "{unit}");
         let control_di = section
             .drop_ins
             .iter()

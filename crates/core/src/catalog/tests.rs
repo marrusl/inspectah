@@ -280,9 +280,17 @@ fn carry_advisory_examples() -> Vec<CarryAdvisory> {
             path: "/etc/app/app.conf".into(),
         },
         CarryAdvisory::InstanceDataUnderVar {
+            unit: "app@main.service"
+                .to_owned()
+                .try_into()
+                .expect("a unit name"),
             paths: hosts(&["/var/lib/app"]),
         },
         CarryAdvisory::InstanceDataUnderVar {
+            unit: "app@main.service"
+                .to_owned()
+                .try_into()
+                .expect("a unit name"),
             paths: hosts(&[
                 "/var/lib/app",
                 "/var/cache/app",

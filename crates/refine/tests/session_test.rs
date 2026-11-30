@@ -2593,17 +2593,18 @@ fn test_carried_unit(
 
 // ---------------------------------------------------------------------------
 // § 11.1: unit rows carry the plan's reasons, offered files the stager's.
-// Hand-built snapshots stand for imported ones: their rows hold no
-// `attention_reason` unless a test sets one.
+// Hand-built snapshots stand for imported ones: their rows hold no fact
+// unless a test sets one.
 // ---------------------------------------------------------------------------
 
 mod unit_rows {
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::types::Disposition;
+    use inspectah_core::types::advisory::CarryAdvisory;
     use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
     use inspectah_core::types::units::{
-        AdvisoryUnit, CarriedUnit, MountUnitFinding, SystemdDropIn, UnitFragment, UnitName,
-        UnitSection, UnitState, UnitStateChange, UnitSubject,
+        AdvisoryUnit, CarriedUnit, MountUnitFinding, SystemdDropIn, UnitAction, UnitFragment,
+        UnitName, UnitSection, UnitState, UnitStateChange, UnitSubject,
     };
     use inspectah_refine::projection::{
         DeclinedRenders, DeclinedView, FragmentView, UnitStateView, WithheldView,
@@ -2616,7 +2617,7 @@ mod unit_rows {
     }
 
     /// A state change for `unit` recorded from `fragment`, included, with
-    /// no `attention_reason`.
+    /// no fact set.
     fn change(unit: &str, fragment: UnitFragment, state: UnitState) -> UnitStateChange {
         let subject = UnitSubject::new(name(unit), fragment).expect("a subject");
         let carried = CarriedUnit::try_from(subject).expect("a carried unit");
@@ -2685,9 +2686,10 @@ mod unit_rows {
          this unit, and without it /tmp is read-only.";
 
     /// T12, last sentence: each refusal is a structured `declined` on its
-    /// row, for rows whose `attention_reason` is null, with the
-    /// Containerfile's text. The preview carries the same line. Control:
-    /// an `enable` of a protected unit is carried and its row has none.
+    /// row, with the Containerfile's text, and the row's advisories hold
+    /// `target_needs_unit` with the refused action. The preview carries the
+    /// same line. Control: an `enable` of a protected unit is carried and
+    /// its row has neither.
     #[test]
     fn t12_each_refusal_is_a_structured_decline_on_an_imported_row() {
         let session = RefineSession::new(snapshot(
@@ -2717,19 +2719,26 @@ mod unit_rows {
             vec![],
         ));
         let preview = &session.view().containerfile_preview;
-        for (unit, text) in [
+        for (unit, action, text) in [
             (
                 "bootc-fetch-apply-updates.timer",
+                UnitAction::Disable,
                 needed("bootc-fetch-apply-updates.timer", "disabled"),
             ),
             (
                 "ostree-remount.service",
+                UnitAction::Mask,
                 needed("ostree-remount.service", "masked"),
             ),
-            ("tmp.mount", TMP_MOUNT_TEXT.to_owned()),
+            ("tmp.mount", UnitAction::Mask, TMP_MOUNT_TEXT.to_owned()),
         ] {
             let r = row(&session, unit);
             assert_eq!(r.attention_reason, None, "{unit}");
+            assert_eq!(
+                r.advisories,
+                [CarryAdvisory::TargetNeedsUnit { action }],
+                "{unit}"
+            );
             assert_eq!(r.declined, fixme(&text), "{unit}");
             assert!(
                 preview.contains(&format!("# FIXME: {text}")),
@@ -2738,6 +2747,7 @@ mod unit_rows {
         }
         let control = row(&session, "systemd-remount-fs.service");
         assert_eq!(control.declined, None);
+        assert_eq!(control.advisories, []);
         assert!(control.include);
     }
 
@@ -2834,26 +2844,24 @@ mod unit_rows {
         );
     }
 
-    /// A row can carry the collector's § 10.3 sentence while the plan
-    /// declines it for another rule: the view reports the plan's reason
-    /// and leaves `attention_reason` as the row holds it.
+    /// The plan declines a row for its own rule: the view reports the
+    /// plan's reason on `declined`, and the row has no advisory, since no
+    /// fact of the row gives one.
     #[test]
-    fn declined_is_the_plans_reason_whatever_attention_reason_says() {
-        const SENTENCE: &str = "kdump.service is masked on the source host. Not carried: the \
-             image needs this unit.";
-        let mut masked = change(
+    fn declined_is_the_plans_reason() {
+        let masked = change(
             "kdump.service",
             vendor("kdump.service", None),
             UnitState::Masked,
         );
-        masked.attention_reason = Some(SENTENCE.into());
         let session = RefineSession::new(snapshot(
             vec![masked],
             vec![config("/etc/systemd/system/kdump.service", "[Service]\n")],
             vec![],
         ));
         let r = row(&session, "kdump.service");
-        assert_eq!(r.attention_reason.as_deref(), Some(SENTENCE));
+        assert_eq!(r.attention_reason, None);
+        assert_eq!(r.advisories, []);
         assert_eq!(
             r.declined,
             Some(DeclinedView {
@@ -2867,7 +2875,8 @@ mod unit_rows {
     }
 
     /// § 10.4: a runtime updater is an ordinary row, excluded with its
-    /// reason, and has no `declined`: the plan did not decline it. Control
+    /// reason on the disposition and no advisory, and has no `declined`:
+    /// the plan did not decline it. Control
     /// on the same snapshot: a protected unit's disable is declined.
     #[test]
     fn a_runtime_updater_row_is_excluded_and_not_declined() {
@@ -2891,10 +2900,8 @@ mod unit_rows {
         ));
         let r = row(&session, "dnf-automatic.timer");
         assert!(!r.include);
-        assert_eq!(
-            r.attention_reason.as_deref(),
-            Some(inspectah_core::baseline::RUNTIME_UPDATER_REASON)
-        );
+        assert_eq!(r.attention_reason, None);
+        assert_eq!(r.advisories, []);
         assert_eq!(r.declined, None);
         assert!(
             row(&session, "bootc-fetch-apply-updates.timer")

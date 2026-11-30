@@ -110,30 +110,31 @@ administrator did not change has no config entry and fails, by design
 before not staged, since an uncaptured entry is never staged either.
 Rule 6 has no secret detection of its own: "redacted" is whatever the
 redaction pass recorded, so the WireGuard key comes out right. A passing
-instance can carry notes: one per entry when `redaction_state` is `Raw`
-(a `--no-redaction` scan), one per entry with a `Flagged` finding. They go
-to `UnitPlan.instance_notes` only once the enable is planned (after rule
-7), and refine's `unit_state_views` appends them to the row's own
-`attention_reason`; they are not Containerfile lines. An instance with an
-empty `required_config` passes; when its template is on no § 7.5 list and
-`data_paths` is empty too, the collector gives the row
-`INSTANCE_READS_UNKNOWN` as its note, and a planned enable of such a row
-gets `INSTANCE_CARRIED_ALONE` in `instance_notes` (found by the note on
-the row, the only trace of the lists the plan cannot read).
+instance can carry `instance_config_unchecked { path }` carry advisories:
+one per entry when `redaction_state` is `Raw` (a `--no-redaction` scan),
+one per entry with a `Flagged` finding. They go to
+`UnitPlan.instance_advisories` only once the enable is planned (after rule
+7), and refine reads them through `unit_row_advisories`; they are not
+Containerfile lines. An instance with an empty `required_config` passes;
+when its template is on no § 7.5 list and `data_paths` is empty too, the
+collector sets the row's `reads_unknown` fact (core's `row_advisories`
+turns it into `instance_reads_unknown`), and a planned enable of such a
+row gets `instance_carried_alone` in `instance_advisories`. The plan reads
+the fact, the only trace of the lists the plan cannot read, never a
+sentence.
 
 **Data under `/var` (§ 10.8).** A carried instance `enable` (after rule
-7) whose row has a non-empty `data_paths` gets one sentence in
-`UnitPlan.data_advisories` (`data_advisory`, every path in one sentence,
-`a, b and c`, "it" for one path and "them" for several; `None` for an
-empty list, so no caller can write a sentence that names no path). It
-says the enable *may* start the unit on first boot: enabling makes the
-install links, and activation depends on the dependency graph and the
-unit's conditions (a provisional ruling for the owner, 2026-11-15; § 10.8
-still quotes "starts").
-`unit_state_lines` writes it as an `# Advisory:` line
-after the `# Omitted:` lines and before the `RUN` lines, escaped, and
-refine appends the same sentence to the row's `attention_reason` after
-the instance notes. A declined enable, a `disable` or `mask`, and a row
+7) whose row has a non-empty `data_paths` gets one
+`instance_data_under_var { unit, paths }` in
+`UnitPlan.instance_advisories`. Its catalog sentence names the unit
+because the line sits apart from the unit's own `RUN` line, and prints
+the paths through the catalog's list function. It says the enable *may*
+start the unit on first boot: enabling makes the install links, and
+activation depends on the dependency graph and the unit's conditions (a
+provisional ruling for the owner, 2026-11-15; § 10.8 still quotes
+"starts"). `unit_state_lines` writes the catalog sentence as an
+`# Advisory:` line after the `# Omitted:` lines and before the `RUN`
+lines, escaped, and refine shows the same advisory on the row. A declined enable, a `disable` or `mask`, and a row
 with no `data_paths` get none; the collector records `data_paths` only
 for an `Enabled` instance anyway.
 
@@ -455,8 +456,9 @@ emitted-with-context tiers.
 `declined_line` is the one place the marker (`# Omitted:` or
 `# FIXME:`) and the text of a declined command are built, from
 `OmissionReason::describe` (a FIXME for `GeneratedNameCollision`) or,
-for `TargetNeedsUnit`, `target_needs_unit_text` (in `core/baseline.rs`, beside the list it
-reads). The Containerfile and refine's `declined` view both call it, so
+for `TargetNeedsUnit`, `target_needs_unit_text` (private to
+`unit_plan.rs`; the rule it follows, `target_needs_unit`, stays in
+`core/baseline.rs` beside the list it reads). The Containerfile and refine's `declined` view both call it, so
 the surfaces cannot drift. `OmissionReason::name` is the one spelling of
 the variant, which refine's view sends as the reason.
 

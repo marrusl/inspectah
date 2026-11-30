@@ -15,10 +15,11 @@ use inspectah_core::baseline::{ResolutionStrategy, TargetImageIdentity};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::Disposition;
+use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::units::{
     AdminStorageFragment, CarriedUnit, InstallUnknown, LinkRelation, ManualLink, ManualLinkCause,
-    MountUnitFinding, PresetDefault, UnitFragment, UnitName, UnitState,
+    MountUnitFinding, PresetDefault, UnitAction, UnitFragment, UnitName, UnitState,
 };
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::safety::shell_word;
@@ -762,6 +763,19 @@ fn change<'a>(
         .iter()
         .find(|c| c.unit().name().as_str() == unit)
         .unwrap_or_else(|| panic!("no state change for {unit}"))
+}
+
+/// The carry advisories `unit`'s state change has from its own facts.
+fn advisories(snap: &InspectionSnapshot, unit: &str) -> Vec<CarryAdvisory> {
+    inspectah_core::units::row_advisories(snap, unit)
+}
+
+/// The decided disposition of a runtime updater's row (§ 10.4).
+fn updater_disposition() -> Disposition {
+    Disposition::decided(
+        false,
+        Some(inspectah_core::defaults::reasons::DefaultReason::RuntimeUpdater),
+    )
 }
 
 /// The fragment `unit` was recorded with.
@@ -1761,8 +1775,8 @@ const VENDOR_SERVICE: &str =
 
 /// T12 through the scan and through a refine export: a protected unit
 /// disabled against its preset and one masked get the FIXME, no command and
-/// the same sentence as their `attention_reason`; a protected unit enabled
-/// against its preset is enabled, with no attention reason (the control).
+/// the `target_needs_unit` advisory for the refused action; a protected unit
+/// enabled against its preset is enabled, with no advisory (the control).
 #[test]
 fn t12_protected_units_through_the_scan() {
     const TIMER: &str = "bootc-fetch-apply-updates.timer";
@@ -1790,9 +1804,12 @@ fn t12_protected_units_through_the_scan() {
         (REMOUNT, None),
     ];
     for (unit, fixme) in &expected {
+        let refused = fixme.is_some().then(|| CarryAdvisory::TargetNeedsUnit {
+            action: change(&snap, unit).implied_action(),
+        });
         assert_eq!(
-            change(&snap, unit).attention_reason.as_deref(),
-            fixme.as_deref().and_then(|l| l.strip_prefix("# FIXME: ")),
+            advisories(&snap, unit),
+            refused.into_iter().collect::<Vec<_>>(),
             "{unit}"
         );
     }
@@ -1954,10 +1971,12 @@ fn t12_a_masked_tmp_mount_through_the_scan() {
             .mask("dev-hugepages.mount"),
     );
     assert_eq!(
-        change(&snap, "tmp.mount").attention_reason.as_deref(),
-        TMP_MOUNT_FIXME.strip_prefix("# FIXME: ")
+        advisories(&snap, "tmp.mount"),
+        [CarryAdvisory::TargetNeedsUnit {
+            action: UnitAction::Mask
+        }]
     );
-    assert_eq!(change(&snap, "dev-hugepages.mount").attention_reason, None);
+    assert_eq!(advisories(&snap, "dev-hugepages.mount"), []);
     let containerfile = containerfile_in(&render_export(&snap));
     assert_eq!(
         fixme_for(&containerfile, "tmp.mount"),
@@ -1983,7 +2002,7 @@ fn t12_a_masked_tmp_mount_through_the_scan() {
                 .preset(&format!("{preset} tmp.mount"))
                 .vendor_unit("tmp.mount", mount, Some("systemd")),
         );
-        assert_eq!(change(&snap, "tmp.mount").attention_reason, None, "{verb}");
+        assert_eq!(advisories(&snap, "tmp.mount"), [], "{verb}");
         let containerfile = containerfile_in(&render_export(&snap));
         assert!(
             carries(&containerfile, verb, "tmp.mount"),
@@ -3336,13 +3355,7 @@ fn t17_a_runtime_updater_is_excluded_by_default_and_can_be_included() {
     let snap = scan(updater_host("enabled"));
     for (unit, _) in UPDATERS {
         let row = change(&snap, unit);
-        assert!(!row.disposition.is_included(), "{unit}");
-        assert!(!row.disposition.is_locked(), "{unit}");
-        assert_eq!(
-            row.attention_reason.as_deref(),
-            Some(inspectah_core::baseline::RUNTIME_UPDATER_REASON),
-            "{unit}"
-        );
+        assert_eq!(row.disposition, updater_disposition(), "{unit}");
     }
     assert!(change(&snap, UPDATER_CONTROL).disposition.is_included());
 
@@ -3451,14 +3464,7 @@ fn t18_b_a_runtime_updater_merges_excluded_and_can_be_included() {
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     let row = change(&merged, UNIT);
-    assert!(
-        !row.disposition.is_included() && !row.disposition.is_locked(),
-        "{row:?}"
-    );
-    assert_eq!(
-        row.attention_reason.as_deref(),
-        Some(inspectah_core::baseline::RUNTIME_UPDATER_REASON)
-    );
+    assert_eq!(row.disposition, updater_disposition(), "{row:?}");
     let containerfile = containerfile_in(&render_export(&merged));
     assert_eq!(
         omitted(&containerfile, UNIT),
@@ -10107,14 +10113,12 @@ fn t40_an_excluded_install_file_omits_the_undetermined_block() {
 const T_TEMPLATE: &str = "t@.service";
 const T_TEMPLATE_PATH: &str = "/usr/lib/systemd/system/t@.service";
 
-/// § 7.5's attention note for an instance of a template on no list whose
-/// unit file names nothing it reads, as the collector records it.
-const INSTANCE_READS_UNKNOWN: &str = "inspectah does not know what this instance reads: its \
-     template is on no list, and its unit file names no path under /etc or /var for it.";
-
-/// The note the plan adds to [`INSTANCE_READS_UNKNOWN`] on the refine row
-/// once the instance's enable is planned.
-const INSTANCE_CARRIED_ALONE: &str = "It is carried on its unit file alone.";
+/// The refine row's advisories for an instance of a template on no list
+/// whose unit file names nothing it reads, once its enable is planned.
+const UNKNOWN_CARRIED: [CarryAdvisory; 2] = [
+    CarryAdvisory::InstanceReadsUnknown,
+    CarryAdvisory::InstanceCarriedAlone,
+];
 
 /// A template `t@.service` wanted by `multi-user.target`, with
 /// `DefaultInstance=` when given.
@@ -10282,14 +10286,8 @@ fn t27_an_enabled_instance_found_by_its_link_is_carried() {
             owning_package: None,
         }
     );
-    assert_eq!(
-        change(&snap, UNIT).attention_reason.as_deref(),
-        Some(INSTANCE_READS_UNKNOWN)
-    );
-    assert_eq!(
-        unit_row(&snap, UNIT).attention_reason,
-        Some(format!("{INSTANCE_READS_UNKNOWN} {INSTANCE_CARRIED_ALONE}"))
-    );
+    assert!(change(&snap, UNIT).reads_unknown);
+    assert_eq!(unit_row(&snap, UNIT).advisories, UNKNOWN_CARRIED);
     assert_instance_carried(&snap, UNIT, "one parent");
 
     let two_parents = "[Service]\nExecStart=/usr/bin/t %i\n\n[Install]\n\
@@ -10354,29 +10352,25 @@ fn t27_an_enabled_instance_found_by_its_link_is_carried() {
         "InstanceConfigNotStaged",
     );
     let present = scan(host(true));
-    assert_eq!(change(&present, UNIT).attention_reason, None);
+    assert!(!change(&present, UNIT).reads_unknown);
+    assert_eq!(unit_row(&present, UNIT).advisories, []);
     assert_instance_carried(&present, UNIT, "configuration present");
 }
 
-/// R3: the unknown-template note claims carriage only for an enable the
-/// plan carries. `worker@a.timer`'s template is on no list and names
-/// nothing it reads, so its row has the collector's note; carried, refine
+/// R3: the unknown-template advisory claims carriage only for an enable
+/// the plan carries. `worker@a.timer`'s template is on no list and names
+/// nothing it reads, so its row records `reads_unknown`; carried, refine
 /// adds that it is carried on its unit file alone. With its trigger's file
 /// excluded, the enable is declined as `TimerTriggerNotStaged` and the row
-/// keeps the collector's note with no carriage claim. With its unit file
-/// excluded, likewise.
+/// keeps `instance_reads_unknown` with no carriage claim. With its unit
+/// file excluded, likewise.
 #[test]
 fn the_unknown_template_note_claims_carriage_only_when_carried() {
     let snap = scan(t37_instance_host(""));
+    assert!(change(&snap, WORKER_INSTANCE_TIMER).reads_unknown);
     assert_eq!(
-        change(&snap, WORKER_INSTANCE_TIMER)
-            .attention_reason
-            .as_deref(),
-        Some(INSTANCE_READS_UNKNOWN)
-    );
-    assert_eq!(
-        unit_row(&snap, WORKER_INSTANCE_TIMER).attention_reason,
-        Some(format!("{INSTANCE_READS_UNKNOWN} {INSTANCE_CARRIED_ALONE}"))
+        unit_row(&snap, WORKER_INSTANCE_TIMER).advisories,
+        UNKNOWN_CARRIED
     );
     for (label, file, reason) in [
         ("trigger", "worker@.service", "TimerTriggerNotStaged"),
@@ -10397,8 +10391,8 @@ fn the_unknown_template_note_claims_carriage_only_when_carried() {
             .cloned()
             .expect("the row");
         assert_eq!(
-            row.attention_reason.as_deref(),
-            Some(INSTANCE_READS_UNKNOWN),
+            row.advisories,
+            [CarryAdvisory::InstanceReadsUnknown],
             "{label}"
         );
     }
@@ -12580,9 +12574,9 @@ fn t28_a_carried_instance() {
         }
     );
     assert_eq!(row.required_config, [OPENVPN_CONF]);
-    assert_eq!(row.attention_reason, None);
+    assert!(!row.reads_unknown);
     assert_instance_carried(&snap, OPENVPN_SITE, "T28");
-    assert_eq!(unit_row(&snap, OPENVPN_SITE).attention_reason, None);
+    assert_eq!(unit_row(&snap, OPENVPN_SITE).advisories, []);
 }
 
 /// The OpenVPN server template as EPEL ships it for RHEL 9
@@ -12681,18 +12675,19 @@ const DIRSRV: &str = "[Unit]\nDescription=389 Directory Server %i.\n\n[Service]\
 const DIRSRV_EXAMPLE: &str = "dirsrv@example.service";
 const DIRSRV_DATA: &str = "/var/lib/dirsrv/slapd-example";
 
-/// § 10.8's data sentence for `dirsrv@example.service`.
+/// § 10.8's data sentence for `dirsrv@example.service`, the catalog's
+/// `instance_data_under_var`.
 const DIRSRV_DATA_SENTENCE: &str = "dirsrv@example.service keeps data under \
-     /var/lib/dirsrv/slapd-example. The image does not carry it, and the carried enable may \
-     start the unit on first boot. Put the data in place before that boot, or the unit starts \
+     /var/lib/dirsrv/slapd-example, which the image does not carry. The carried enable may \
+     start the unit on first boot: put the data in place before that boot, or the unit starts \
      without it.";
 
 /// T28's data case (§ 10.8 "Data under `/var`"), through the real
 /// inspectors: `dirsrv@example.service` with its configuration in the
 /// export and an existing data directory has `data_paths`, its enable
 /// carried, one `# Advisory:` line before the `RUN` lines on both routes,
-/// and the same sentence as its refine row's `attention_reason`; the row
-/// shows `required_config` and `data_paths`. With the configuration
+/// and the same advisory on its refine row; the row shows
+/// `required_config` and `data_paths`. With the configuration
 /// missing, the enable is omitted and there is no data advisory. The
 /// WireGuard row shows its `required_config` too.
 #[test]
@@ -12731,7 +12726,17 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
         );
     }
     let view = unit_row(&snap, DIRSRV_EXAMPLE);
-    assert_eq!(view.attention_reason.as_deref(), Some(DIRSRV_DATA_SENTENCE));
+    assert_eq!(
+        view.advisories,
+        [CarryAdvisory::InstanceDataUnderVar {
+            unit: name(DIRSRV_EXAMPLE),
+            paths: vec![DIRSRV_DATA.into()],
+        }]
+    );
+    assert_eq!(
+        inspectah_core::catalog::sentence(&view.advisories[0]),
+        DIRSRV_DATA_SENTENCE
+    );
     assert_eq!(view.required_config, ["/etc/dirsrv/slapd-example"]);
     assert_eq!(view.data_paths, [DIRSRV_DATA]);
 
@@ -12750,7 +12755,7 @@ fn t28_a_carried_instance_with_data_has_the_data_advisory() {
             "{route}:\n{containerfile}"
         );
     }
-    assert_eq!(unit_row(&omitted, DIRSRV_EXAMPLE).attention_reason, None);
+    assert_eq!(unit_row(&omitted, DIRSRV_EXAMPLE).advisories, []);
 
     let wg = scan(
         instance_host("wireguard-tools", "wg-quick@.service", WG_QUICK, WG0)
@@ -12893,10 +12898,10 @@ fn t29_an_instance_whose_configuration_is_not_in_the_export() {
     );
 }
 
-/// T29's notes (§ 10.8): under `--no-redaction` the WireGuard instance is
-/// carried with an attention note naming the path, on its refine row; a
-/// `Flagged` finding on the configuration leaves the enable carried with
-/// its own note. The notes are not Containerfile lines.
+/// T29's advisories (§ 10.8): under `--no-redaction` the WireGuard
+/// instance is carried with `instance_config_unchecked` naming the path, on
+/// its refine row; a `Flagged` finding on the configuration leaves the
+/// enable carried with the same advisory. Neither is a Containerfile line.
 #[test]
 fn t29_an_unredacted_or_flagged_configuration_is_carried_with_a_note() {
     let wg_conf = format!("[Interface]\nPrivateKey = {WG_KEY}\nAddress = 10.0.0.1/24\n");
@@ -12911,11 +12916,10 @@ fn t29_an_unredacted_or_flagged_configuration_is_carried_with_a_note() {
     raw.redaction_state = Some(inspectah_core::types::redaction::RedactionState::Raw);
     assert_instance_carried(&raw, WG0, "--no-redaction");
     assert_eq!(
-        unit_row(&raw, WG0).attention_reason.as_deref(),
-        Some(
-            "Its configuration /etc/wireguard/wg0.conf is staged as the source host had it: the \
-             scan was taken with --no-redaction, so no secret in it was redacted."
-        )
+        unit_row(&raw, WG0).advisories,
+        [CarryAdvisory::InstanceConfigUnchecked {
+            path: WG0_CONF.into()
+        }]
     );
 
     // A `Flagged` finding on a clean file.
@@ -12936,23 +12940,25 @@ fn t29_an_unredacted_or_flagged_configuration_is_carried_with_a_note() {
         });
     assert_instance_carried(&flagged, OPENVPN_SITE, "flagged");
     assert_eq!(
-        unit_row(&flagged, OPENVPN_SITE).attention_reason.as_deref(),
-        Some(
-            "Its configuration /etc/openvpn/client/site.conf holds a value the redaction pass \
-             flagged and did not change. Check it before the image is used."
-        )
+        unit_row(&flagged, OPENVPN_SITE).advisories,
+        [CarryAdvisory::InstanceConfigUnchecked {
+            path: OPENVPN_CONF.into()
+        }]
     );
+    let unchecked = inspectah_core::catalog::sentence(&CarryAdvisory::InstanceConfigUnchecked {
+        path: OPENVPN_CONF.into(),
+    });
     for (route, containerfile) in both_routes(&flagged) {
         assert!(
-            !containerfile.contains("redaction pass flagged"),
+            !containerfile.contains(&unchecked),
             "{route}:\n{containerfile}"
         );
     }
 }
 
-/// T29's notes (§ 10.8): only a scan taken with `--no-redaction` (`Raw`)
-/// gets the unredacted note. A `SensitiveRetained` snapshot ran the
-/// redaction pass, so the same carried instance gets no note. `Raw` is the
+/// T29's advisories (§ 10.8): only a scan taken with `--no-redaction`
+/// (`Raw`) gets the unchecked advisory. A `SensitiveRetained` snapshot ran
+/// the redaction pass, so the same carried instance gets none. `Raw` is the
 /// control.
 #[test]
 fn t29_only_a_raw_scan_gets_the_unredacted_note() {
@@ -12970,11 +12976,12 @@ fn t29_only_a_raw_scan_gets_the_unredacted_note() {
 
     let raw = with_state(RedactionState::Raw);
     assert_instance_carried(&raw, WG0, "raw");
-    assert!(
-        unit_row(&raw, WG0)
-            .attention_reason
-            .is_some_and(|note| note.contains("--no-redaction")),
-        "the control gets the note"
+    assert_eq!(
+        unit_row(&raw, WG0).advisories,
+        [CarryAdvisory::InstanceConfigUnchecked {
+            path: WG0_CONF.into()
+        }],
+        "the control gets the advisory"
     );
 
     let retained = with_state(RedactionState::SensitiveRetained {
@@ -12984,7 +12991,7 @@ fn t29_only_a_raw_scan_gets_the_unredacted_note() {
         unresolved_hints: Vec::new(),
     });
     assert_instance_carried(&retained, WG0, "sensitive retained");
-    assert_eq!(unit_row(&retained, WG0).attention_reason, None);
+    assert_eq!(unit_row(&retained, WG0).advisories, []);
 }
 
 // ---------------------------------------------------------------------
@@ -13177,13 +13184,14 @@ fn t39_an_owner_whose_member_is_off_is_an_advisory() {
     }
 }
 
-/// T39's owner note (§ 7.4), on one host and on a fleet aggregate of two
-/// hosts, in the scanned snapshot, the scan and refine exports' snapshots
-/// and refine's row: one sentence that names no host, so it fits a merged
-/// row as well as a single host's.
+/// T39's owner advisory (§ 7.4), on one host and on a fleet aggregate of
+/// two hosts, from the scanned snapshot, the scan and refine exports'
+/// snapshots and refine's row: `also_member_off`, computed from the row's
+/// members, names no host, so it fits a merged row as well as a single
+/// host's.
 #[test]
 fn t39_the_member_off_note_fits_a_host_and_a_fleet() {
-    const NOTE: &str = "A unit it enables through Also= is not enabled alongside it.";
+    const NOTE: [CarryAdvisory; 1] = [CarryAdvisory::AlsoMemberOff];
     let socket = "[Socket]\nListenStream=/run/m.sock\n\n[Install]\nWantedBy=sockets.target\n";
     let host = |hostname: &str| {
         reload(&scan(
@@ -13204,14 +13212,10 @@ fn t39_the_member_off_note_fits_a_host_and_a_fleet() {
     let merged = reload(&merged);
     assert!(merged.aggregate_meta.is_some(), "an aggregate");
     for (label, snap) in [("single host", &single), ("fleet", &merged)] {
+        assert_eq!(advisories(snap, "m.service"), NOTE, "{label}");
         assert_eq!(
-            change(snap, "m.service").attention_reason.as_deref(),
-            Some(NOTE),
-            "{label}"
-        );
-        assert_eq!(
-            unit_row(snap, "m.service").attention_reason.as_deref(),
-            Some(NOTE),
+            unit_row(snap, "m.service").advisories,
+            NOTE,
             "{label}: the refine row"
         );
         for (route, export) in [
@@ -13221,11 +13225,7 @@ fn t39_the_member_off_note_fits_a_host_and_a_fleet() {
             let json = std::fs::read_to_string(export.path().join("inspection-snapshot.json"))
                 .expect("the export holds the snapshot");
             let exported = InspectionSnapshot::load(&json).expect("the exported snapshot loads");
-            assert_eq!(
-                change(&exported, "m.service").attention_reason.as_deref(),
-                Some(NOTE),
-                "{label} {route}"
-            );
+            assert_eq!(advisories(&exported, "m.service"), NOTE, "{label} {route}");
         }
     }
 }
@@ -13921,15 +13921,15 @@ fn with_row_included(snap: &InspectionSnapshot, unit: &str) -> InspectionSnapsho
 /// both routes: the scan's export of the aggregate, and a refine session
 /// that includes the row and [`INSTALL_PACKAGE`] (an aggregate starts
 /// refine with its added packages excluded). Then that the plan declines
-/// it with `FleetAggregate`, and that the row the fleet view shows carries
-/// no reason from the plan (§ 12): its one text field, `attention_reason`,
-/// is `collected`, what the scan recorded on the host.
+/// it with `FleetAggregate`, and that the row carries no advisory from the
+/// plan (§ 12): its advisories are `collected`, the ones its facts give, as
+/// the scan recorded them on the host.
 fn assert_fleet_advisory(
     fleet: &InspectionSnapshot,
     unit: &str,
     block: &[String],
     quiet: &[&str],
-    collected: Option<&str>,
+    collected: &[CarryAdvisory],
 ) {
     let snap = &with_row_included(fleet, unit);
     let ops = [
@@ -13972,9 +13972,9 @@ fn assert_fleet_advisory(
     let row = change(snap, unit);
     assert!(row.aggregate.is_some(), "a fleet row");
     assert_eq!(
-        row.attention_reason.as_deref(),
+        advisories(snap, unit),
         collected,
-        "the fleet row carries no reason from the plan"
+        "the fleet row carries no advisory from the plan"
     );
 }
 
@@ -14025,7 +14025,7 @@ fn t25_j_a_fleet_aggregate_advises_every_command_with_members() {
     for drop_in in [false, true] {
         let fleet = merged(named(host_a(), "host-a"), named(host_b(drop_in), "host-b"));
         assert_eq!(changes_named(&fleet, HELPER), 0, "no row for the helper");
-        assert_fleet_advisory(&fleet, BUNDLE, &block, &[HELPER], None);
+        assert_fleet_advisory(&fleet, BUNDLE, &block, &[HELPER], &[]);
     }
 }
 
@@ -14046,9 +14046,7 @@ fn an_owner_row_from_one_host_is_a_fleet_advisory() {
             ],
         )
     };
-    let collected = change(&scan(host("disabled")), "m.service")
-        .attention_reason
-        .clone();
+    let collected = advisories(&scan(host("disabled")), "m.service");
     let fleet = merged(
         named(host("disabled"), "host-a"),
         named(host("enabled"), "host-b"),
@@ -14062,7 +14060,7 @@ fn an_owner_row_from_one_host_is_a_fleet_advisory() {
         "the owner row is host A's"
     );
     let block = fleet_block("m.service", "enable", "m.socket");
-    assert_fleet_advisory(&fleet, "m.service", &block, &[], collected.as_deref());
+    assert_fleet_advisory(&fleet, "m.service", &block, &[], &collected);
 }
 
 /// § 12 for the other verbs (T25 (j)'s fleet rule, `disable` and `mask`).
@@ -14091,7 +14089,7 @@ fn a_fleet_aggregate_advises_a_disable_and_carries_a_mask() {
     assert_also_carried(&alone, BUNDLE, "disable", "one host");
     let fleet = merged(named(host(), "host-a"), named(host(), "host-b"));
     let block = fleet_block(BUNDLE, "disable", "c.service");
-    assert_fleet_advisory(&fleet, BUNDLE, &block, &["c.service"], None);
+    assert_fleet_advisory(&fleet, BUNDLE, &block, &["c.service"], &[]);
 
     let masked = || {
         rule7_host(

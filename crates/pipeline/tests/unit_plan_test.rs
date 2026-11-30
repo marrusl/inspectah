@@ -4255,7 +4255,15 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
         })
     };
     let notes = |snap: &InspectionSnapshot| {
-        plan_units(snap, &staged_writes(snap), &Default::default()).instance_notes
+        plan_units(snap, &staged_writes(snap), &Default::default()).instance_advisories
+    };
+    let unchecked = |path: &str| {
+        [(
+            UnitName::try_from("w@a.service".to_owned()).unwrap(),
+            inspectah_core::types::advisory::CarryAdvisory::InstanceConfigUnchecked {
+                path: path.to_owned(),
+            },
+        )]
     };
 
     let clean = units_snapshot(
@@ -4306,27 +4314,12 @@ fn rule_6_needs_each_instance_configuration_in_the_export() {
     let mut flagged = clean.clone();
     flagged.redactions = vec![finding(CONF, RedactionKind::Flagged)];
     assert_eq!(rule_5_outcome(&flagged, "w@a.service"), Ok(()), "flagged");
-    assert_eq!(
-        notes(&flagged),
-        [(
-            UnitName::try_from("w@a.service".to_owned()).unwrap(),
-            format!(
-                "Its configuration {CONF} holds a value the redaction pass flagged and did not \
-                 change. Check it before the image is used."
-            )
-        )]
-    );
+    assert_eq!(notes(&flagged), unchecked(CONF));
 
     let mut raw = clean.clone();
     raw.redaction_state = Some(RedactionState::Raw);
     assert_eq!(rule_5_outcome(&raw, "w@a.service"), Ok(()), "raw");
-    assert_eq!(
-        notes(&raw)[0].1,
-        format!(
-            "Its configuration {CONF} is staged as the source host had it: the scan was taken \
-             with --no-redaction, so no secret in it was redacted."
-        )
-    );
+    assert_eq!(notes(&raw), unchecked(CONF));
 
     // A directory: the entries under it decide, and the one that falls
     // short is named.
@@ -4515,13 +4508,13 @@ fn rule_6_omits_an_instance_whose_needs_are_unknown() {
 }
 
 /// § 10.8 "Data under `/var`", on the plan: a carried instance enable
-/// with `data_paths` gets one data advisory naming every path, written as
-/// one `# Advisory:` line before the `RUN` lines. No advisory for an
-/// instance whose enable is declined, for a `disable`, or for an enable
-/// with no `data_paths`.
+/// with `data_paths` gets one data advisory naming the instance and every
+/// path. No advisory for an instance whose enable is declined, for a
+/// `disable`, or for an enable with no `data_paths`. The Containerfile
+/// line is `var_data_containerfile_line_from_catalog`'s.
 #[test]
 fn a_carried_instance_with_data_paths_has_one_data_advisory() {
-    use inspectah_pipeline::render::unit_plan::unit_state_lines;
+    use inspectah_core::types::advisory::CarryAdvisory;
     const CONF: &str = "/etc/w/a.conf";
     let instance = |data: &[&str], state| {
         let mut change = change_with("w@a.service", vendor("w@.service"), state);
@@ -4529,11 +4522,10 @@ fn a_carried_instance_with_data_paths_has_one_data_advisory() {
         change.data_paths = data.iter().map(|p| (*p).to_owned()).collect();
         change
     };
-    let plan_of =
-        |snap: &InspectionSnapshot| plan_units(snap, &staged_writes(snap), &Default::default());
-    let sentence = "w@a.service keeps data under /var/lib/w/a and /var/lib/w/b. The image does \
-                    not carry them, and the carried enable may start the unit on first boot. Put \
-                    the data in place before that boot, or the unit starts without it.";
+    let advisories_of = |snap: &InspectionSnapshot| {
+        plan_units(snap, &staged_writes(snap), &Default::default()).instance_advisories
+    };
+    let name = UnitName::try_from("w@a.service".to_owned()).unwrap();
 
     let carried = units_snapshot(
         vec![instance(
@@ -4542,56 +4534,29 @@ fn a_carried_instance_with_data_paths_has_one_data_advisory() {
         )],
         vec![(CONF, "x")],
     );
-    let plan = plan_of(&carried);
     assert_eq!(
-        plan.data_advisories,
+        advisories_of(&carried),
         [(
-            UnitName::try_from("w@a.service".to_owned()).unwrap(),
-            sentence.to_owned()
+            name.clone(),
+            CarryAdvisory::InstanceDataUnderVar {
+                unit: name.clone(),
+                paths: vec!["/var/lib/w/a".into(), "/var/lib/w/b".into()],
+            }
         )]
-    );
-    let lines = unit_state_lines(&plan);
-    let advisory = format!("# Advisory: {sentence}");
-    let at = lines
-        .iter()
-        .position(|l| *l == advisory)
-        .unwrap_or_else(|| panic!("no data advisory: {lines:#?}"));
-    let run = lines
-        .iter()
-        .position(|l| l.starts_with("RUN systemctl enable"))
-        .unwrap_or_else(|| panic!("no RUN line: {lines:#?}"));
-    assert!(at < run, "{lines:#?}");
-
-    let one = units_snapshot(
-        vec![instance(&["/var/lib/w/a"], UnitState::Enabled)],
-        vec![(CONF, "x")],
-    );
-    assert!(
-        plan_of(&one).data_advisories[0]
-            .1
-            .starts_with("w@a.service keeps data under /var/lib/w/a. The image does not carry it,"),
-        "{:?}",
-        plan_of(&one).data_advisories
-    );
-    let name = UnitName::try_from("w@a.service".to_owned()).unwrap();
-    assert_eq!(
-        inspectah_pipeline::render::unit_plan::data_advisory(&name, &[]),
-        None,
-        "no paths, no sentence"
     );
 
     let declined = units_snapshot(
         vec![instance(&["/var/lib/w/a"], UnitState::Enabled)],
         vec![],
     );
-    assert!(plan_of(&declined).data_advisories.is_empty(), "declined");
+    assert!(advisories_of(&declined).is_empty(), "declined");
     let disabled = units_snapshot(
         vec![instance(&["/var/lib/w/a"], UnitState::Disabled)],
         vec![],
     );
-    assert!(plan_of(&disabled).data_advisories.is_empty(), "disable");
+    assert!(advisories_of(&disabled).is_empty(), "disable");
     let no_data = units_snapshot(vec![instance(&[], UnitState::Enabled)], vec![(CONF, "x")]);
-    assert!(plan_of(&no_data).data_advisories.is_empty(), "no data");
+    assert!(advisories_of(&no_data).is_empty(), "no data");
 }
 
 /// § 10.2 rule 6 on a fleet aggregate: an instance's configuration whose
@@ -5323,4 +5288,221 @@ fn t25_h_install_files_for_rule_7() {
         )],
     );
     assert_eq!(also_why(&snap, "a-b.service"), None);
+}
+
+// ---------------------------------------------------------------------------
+// Unit advisories (§ 3.4 rule 4 of the aggregate contract convergence spec)
+// ---------------------------------------------------------------------------
+
+/// Every unit advisory of § 3.4's table, each from the fact it is computed
+/// from, through the one function both shells call. A row with no fact has
+/// none.
+#[test]
+fn unit_advisories_from_facts() {
+    use inspectah_core::types::advisory::CarryAdvisory;
+    use inspectah_core::types::redaction::RedactionState;
+    use inspectah_core::types::units::MemberLinks;
+    use inspectah_pipeline::render::unit_plan::unit_row_advisories;
+    const CONF: &str = "/etc/w/a.conf";
+    const INSTANCE: &str = "w@a.service";
+    let advisories = |snap: &InspectionSnapshot, unit: &str| {
+        let plan = plan_units(snap, &staged_writes(snap), &Default::default());
+        unit_row_advisories(snap, &plan, unit)
+    };
+    let instance = |required: &[&str], data: &[&str]| {
+        let mut change = change_with(INSTANCE, vendor("w@.service"), UnitState::Enabled);
+        change.required_config = required.iter().map(|p| (*p).to_owned()).collect();
+        change.data_paths = data.iter().map(|p| (*p).to_owned()).collect();
+        change
+    };
+
+    let plain = units_snapshot(
+        vec![change_with(
+            "a.service",
+            vendor("a.service"),
+            UnitState::Enabled,
+        )],
+        vec![],
+    );
+    assert_eq!(advisories(&plain, "a.service"), [], "no fact");
+    assert_eq!(advisories(&plain, "absent.service"), [], "no row");
+
+    let mut additive = change_with("a.service", vendor("a.service"), UnitState::Enabled);
+    additive.adds_links = true;
+    assert_eq!(
+        advisories(&units_snapshot(vec![additive], vec![]), "a.service"),
+        [CarryAdvisory::AddsLinks],
+        "adds_links"
+    );
+
+    let mut unknown = instance(&[], &[]);
+    unknown.reads_unknown = true;
+    assert_eq!(
+        advisories(&units_snapshot(vec![unknown], vec![]), INSTANCE),
+        [
+            CarryAdvisory::InstanceReadsUnknown,
+            CarryAdvisory::InstanceCarriedAlone
+        ],
+        "instance_reads_unknown, and instance_carried_alone once the enable is planned"
+    );
+
+    let mut member_off = owner(
+        "o.service",
+        UnitState::Enabled,
+        vec![also_member("m.service", MemberLinks::Unlinked)],
+    );
+    member_off.default_state = Some(PresetDefault::Enable);
+    assert_eq!(
+        advisories(
+            &units_snapshot(vec![member_off.clone()], vec![]),
+            "o.service"
+        ),
+        [CarryAdvisory::AlsoMemberOff],
+        "also_member_off"
+    );
+    // Not at its preset, or every member on: no advisory.
+    let mut off_preset = member_off.clone();
+    off_preset.default_state = Some(PresetDefault::Disable);
+    let mut members_on = member_off.clone();
+    members_on.also = vec![also_member("m.service", MemberLinks::Installed)];
+    for (case, change) in [("off preset", off_preset), ("members on", members_on)] {
+        assert_eq!(
+            advisories(&units_snapshot(vec![change], vec![]), "o.service"),
+            [],
+            "{case}"
+        );
+    }
+
+    for (unit, state, action) in [
+        ("tmp.mount", UnitState::Masked, UnitAction::Mask),
+        (
+            "bootc-fetch-apply-updates.timer",
+            UnitState::Disabled,
+            UnitAction::Disable,
+        ),
+    ] {
+        let packaged = UnitFragment::Vendor {
+            file: unit.to_owned().try_into().unwrap(),
+            owning_package: Some("systemd".into()),
+        };
+        let snap = units_snapshot(vec![change_with(unit, packaged, state)], vec![]);
+        assert_eq!(
+            advisories(&snap, unit),
+            [CarryAdvisory::TargetNeedsUnit { action }],
+            "target_needs_unit {unit}"
+        );
+    }
+
+    let mut raw = units_snapshot(vec![instance(&[CONF], &[])], vec![(CONF, "x")]);
+    raw.redaction_state = Some(RedactionState::Raw);
+    assert_eq!(
+        advisories(&raw, INSTANCE),
+        [CarryAdvisory::InstanceConfigUnchecked { path: CONF.into() }],
+        "instance_config_unchecked"
+    );
+
+    let data = units_snapshot(
+        vec![instance(&[CONF], &["/var/lib/w/a"])],
+        vec![(CONF, "x")],
+    );
+    assert_eq!(
+        advisories(&data, INSTANCE),
+        [CarryAdvisory::InstanceDataUnderVar {
+            unit: INSTANCE.to_owned().try_into().unwrap(),
+            paths: vec!["/var/lib/w/a".into()],
+        }],
+        "instance_data_under_var"
+    );
+}
+
+/// The plan reads the `reads_unknown` fact, not a note's text, to say an
+/// unknown-template instance is carried on its unit file alone: the export
+/// plan is the one the same row with no fact gets, and only a planned
+/// enable gets the advisory.
+#[test]
+fn plan_finds_unknown_template_from_fact() {
+    use inspectah_core::types::advisory::CarryAdvisory;
+    const INSTANCE: &str = "t@site.service";
+    let instance = |fragment, reads_unknown| {
+        let mut change = change_with(INSTANCE, fragment, UnitState::Enabled);
+        change.reads_unknown = reads_unknown;
+        change
+    };
+    let plan_of =
+        |snap: &InspectionSnapshot| plan_units(snap, &staged_writes(snap), &Default::default());
+
+    let with_fact = units_snapshot(vec![instance(vendor("t@.service"), true)], vec![]);
+    let without = units_snapshot(vec![instance(vendor("t@.service"), false)], vec![]);
+    let (plan, bare) = (plan_of(&with_fact), plan_of(&without));
+    assert_eq!(plan.planned, bare.planned);
+    assert_eq!(plan.declined, bare.declined);
+    assert_eq!(unit_state_lines(&plan), unit_state_lines(&bare));
+    assert_eq!(
+        plan.planned
+            .iter()
+            .map(|p| (p.name().as_str(), p.action()))
+            .collect::<Vec<_>>(),
+        [(INSTANCE, UnitAction::Enable)]
+    );
+    let name: UnitName = INSTANCE.to_owned().try_into().unwrap();
+    assert_eq!(
+        plan.instance_advisories,
+        [(name.clone(), CarryAdvisory::InstanceCarriedAlone)]
+    );
+    assert_eq!(bare.instance_advisories, []);
+
+    // A declined enable claims no carriage: its unit file is not staged.
+    let declined = units_snapshot(vec![instance(local("t@.service"), true)], vec![]);
+    let declined_plan = plan_of(&declined);
+    assert!(
+        declined_plan.declined.iter().any(|(n, ..)| *n == name),
+        "{:?}",
+        declined_plan.declined
+    );
+    assert_eq!(declined_plan.instance_advisories, []);
+}
+
+/// The Containerfile's `# Advisory:` line for data under `/var` is the
+/// catalog's sentence for the same advisory the refine row shows, written
+/// before the `RUN` lines.
+#[test]
+fn var_data_containerfile_line_from_catalog() {
+    use inspectah_core::catalog;
+    use inspectah_core::types::advisory::CarryAdvisory;
+    const CONF: &str = "/etc/w/a.conf";
+    const INSTANCE: &str = "w@a.service";
+    let mut change = change_with(INSTANCE, vendor("w@.service"), UnitState::Enabled);
+    change.required_config = vec![CONF.into()];
+    change.data_paths = vec!["/var/lib/w/a".into(), "/var/lib/w/b".into()];
+    let snap = units_snapshot(vec![change], vec![(CONF, "x")]);
+    let plan = plan_units(&snap, &staged_writes(&snap), &Default::default());
+    let advisory = CarryAdvisory::InstanceDataUnderVar {
+        unit: INSTANCE.to_owned().try_into().unwrap(),
+        paths: vec!["/var/lib/w/a".into(), "/var/lib/w/b".into()],
+    };
+    let expected = format!("# Advisory: {}", catalog::sentence(&advisory));
+    assert_eq!(
+        expected,
+        "# Advisory: w@a.service keeps data under /var/lib/w/a and /var/lib/w/b, which the \
+         image does not carry. The carried enable may start the unit on first boot: put the \
+         data in place before that boot, or the unit starts without it."
+    );
+    let lines = unit_state_lines(&plan);
+    let at = lines
+        .iter()
+        .position(|l| *l == expected)
+        .unwrap_or_else(|| panic!("no data advisory: {lines:#?}"));
+    let run = lines
+        .iter()
+        .position(|l| l.starts_with("RUN systemctl enable"))
+        .unwrap_or_else(|| panic!("no RUN line: {lines:#?}"));
+    assert!(at < run, "{lines:#?}");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.contains("keeps data under"))
+            .count(),
+        1,
+        "{lines:#?}"
+    );
 }
