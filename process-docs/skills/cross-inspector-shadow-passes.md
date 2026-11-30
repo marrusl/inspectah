@@ -96,7 +96,17 @@ no stored repo file names, and `merge_snapshots` runs it once after every
 section is merged, because the config merge clones one host's entry per
 content variant and repo files and keys pick their representatives
 independently. `InspectionSnapshot::load` checks the result
-(`check_repo_ownership`) and refuses a snapshot that breaks it. Both
+(`check_repo_ownership`) and refuses a snapshot that breaks it, with one
+exception. inspectah's own COPR repo file may sit at one path as a config
+row and a repo file row, unshadowed, when the config row is `Locked {
+inspectah_own_repo }`, its path passes `is_inspectah_own_repo_path`, and
+a repo file row at the same destination carries the same lock
+(`own_repo_pair`). The lock already keeps the file out of the image, and
+the convergence spec's § 7.1 lock table allows the pair. The exception is
+in the check only: settlement still shadows that config row like any
+other, so both outcomes load. Do not widen it to the lock alone (a
+locked config row with no matching locked repo row, or at another path,
+is still refused), and do not drop it to restore the rejection. Both
 passes compare paths by `Destination` (through core's
 `shadow_matching_config_entries`), so an ostree scan's relative
 `etc/...` spelling and a `//` path are shadowed too. When the body of
