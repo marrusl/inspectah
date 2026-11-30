@@ -11,6 +11,7 @@ import type {
   TriageTag,
 } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
+import { catalogSentence } from "../../catalog/catalog";
 
 // --- Mock fetch globally ---
 const mockFetch = vi.fn();
@@ -471,7 +472,6 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     return makeDropin({
       path: SHADOW_PATH,
       shadow_type: "full_shadow",
-      shadow_rationale: "This service is critical for bootc",
       config_paths: [overrides.path ?? "/etc/systemd/system/httpd.service.d/override.conf"],
       ...overrides,
     });
@@ -493,7 +493,7 @@ describe("ServiceSection full shadow on the drop-in row", () => {
     expect(within(shadowRow).getByText("Shadow override")).toBeInTheDocument();
     expect(
       within(shadowRow).getByTestId(`shadow-rationale-dropin-${SHADOW_PATH}`),
-    ).toHaveTextContent("This service is critical for bootc");
+    ).toHaveTextContent(catalogSentence({ key: "full_shadow" }));
 
     const plainRow = screen.getByTestId(`dropin-item-${PLAIN_PATH}`);
     expect(within(plainRow).queryByText("Shadow override")).toBeNull();
@@ -563,33 +563,6 @@ describe("ServiceSection full shadow on the drop-in row", () => {
       rationale.id,
     );
   });
-
-  it.each([
-    ["null", null],
-    ["absent", undefined],
-  ])(
-    "leaves the checkbox undescribed when a full shadow's rationale is %s",
-    (_label, rationale) => {
-      render(
-        <ServiceSection
-          {...defaultProps}
-          dropins={[shadowDropin({ shadow_rationale: rationale })]}
-        />,
-      );
-
-      const row = screen.getByTestId(`dropin-item-${SHADOW_PATH}`);
-      // Still a full shadow: the badge renders.
-      expect(
-        within(row).getByTestId(`shadow-badge-dropin-${SHADOW_PATH}`),
-      ).toHaveTextContent("Shadow override");
-      expect(
-        within(row).queryByTestId(`shadow-rationale-dropin-${SHADOW_PATH}`),
-      ).toBeNull();
-      expect(within(row).getByRole("checkbox")).not.toHaveAttribute(
-        "aria-describedby",
-      );
-    },
-  );
 
   it("badge order is triage then shadow when not locked", () => {
     render(

@@ -247,6 +247,7 @@ expression: stable
       <th>Release</th>
       <th>Arch</th>
       <th>Repo</th>
+      
     </tr>
   </thead>
   <tbody>
@@ -257,6 +258,7 @@ expression: stable
       <td>5.el9</td>
       <td>x86_64</td>
       <td>appstream</td>
+      
     </tr>
     
   </tbody>
@@ -318,6 +320,7 @@ expression: stable
       <th>Kind</th>
       <th>Category</th>
       
+      
     </tr>
   </thead>
   <tbody>
@@ -326,6 +329,7 @@ expression: stable
       <td>&#x2f;etc&#x2f;sysconfig&#x2f;network</td>
       <td>unowned</td>
       <td>other</td>
+      
       
     </tr>
     
@@ -460,6 +464,7 @@ expression: stable
       <th>Current State</th>
       <th>Default State</th>
       <th>Action</th>
+      
     </tr>
   </thead>
   <tbody>
@@ -469,11 +474,12 @@ expression: stable
       <td>enabled</td>
       <td>n&#x2f;a</td>
       <td>include</td>
+      
     </tr>
-    
     
   </tbody>
 </table>
+
 
 
 

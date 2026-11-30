@@ -1788,7 +1788,6 @@ mod tests {
                 content: "[Service]\nExecStart=...".into(),
                 disposition: Disposition::included(),
                 shadow_type: Some(ShadowType::FullShadow),
-                shadow_rationale: Some("Full unit override replaces vendor sshd.service".into()),
                 ..Default::default()
             }],
             inventory: vec![],
@@ -1809,10 +1808,18 @@ mod tests {
             .find(|d| d.unit == "sshd.service")
             .expect("sshd.service drop-in should be in unit_dropins");
         assert_eq!(dropin.shadow_type.as_deref(), Some("full_shadow"));
-        assert!(dropin.shadow_rationale.is_some());
 
-        // The state change row is present and holds no shadow copy.
+        // The state change row is present and holds no shadow copy, and
+        // the drop-in sends no rationale text: its advisory's sentence is
+        // in the catalog.
         let json = serde_json::to_value(&response).expect("serialize");
+        let sent = json["unit_dropins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["unit"] == "sshd.service")
+            .expect("sshd.service drop-in should be in unit_dropins");
+        assert!(sent.get("shadow_rationale").is_none(), "{sent}");
         let sshd = json["unit_states"]
             .as_array()
             .unwrap()
@@ -1820,7 +1827,6 @@ mod tests {
             .find(|s| s["unit"] == "sshd.service")
             .expect("sshd.service should be in unit_states");
         assert!(sshd.get("shadow_type").is_none(), "{sshd}");
-        assert!(sshd.get("shadow_rationale").is_none(), "{sshd}");
     }
 
     // -- Batch toggle handler slug migration tests ---------------------------

@@ -394,7 +394,6 @@ describe("MainContent: unit section", () => {
       include: true,
       locked: false,
       shadow_type: "full_shadow",
-      shadow_rationale: "Full unit override replaces vendor sshd.service",
     },
     {
       unit: "kdump.service",

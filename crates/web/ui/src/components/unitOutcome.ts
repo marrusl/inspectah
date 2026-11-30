@@ -17,6 +17,7 @@ import type {
   TriageTag,
   UndeterminedInstallView,
 } from "../api/types";
+import { catalogSentence } from "../catalog/catalog";
 import {
   attentionLabelColor,
   formatTriageReason,
@@ -565,7 +566,7 @@ export interface DropInRowPresentation {
   installDropIn: boolean;
   /** A full shadow: the "Shadow override" badge. */
   fullShadow: boolean;
-  /** A full shadow's rationale, under the row, when it has one. */
+  /** A full shadow's advisory sentence, from the catalog, under the row. */
   shadowRationale: string | null;
 }
 
@@ -597,7 +598,7 @@ export function dropinRowPresentation(
     triageBadge: parentExcluded || locked ? null : triageBadge(dropin.triage),
     installDropIn: parent?.install_drop_ins?.includes(dropin.path) ?? false,
     fullShadow,
-    shadowRationale: fullShadow && dropin.shadow_rationale ? dropin.shadow_rationale : null,
+    shadowRationale: fullShadow ? catalogSentence({ key: "full_shadow" }) : null,
   };
 }
 

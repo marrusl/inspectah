@@ -180,7 +180,6 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                 .as_ref()
                 .and_then(|st| serde_json::to_value(st).ok())
                 .and_then(|v| v.as_str().map(|s| s.to_string())),
-            shadow_rationale: d.entry.shadow_rationale.clone(),
             kind: d.kind.clone(),
             withheld: d.withheld.clone(),
             config_paths: shadowed_config_paths(

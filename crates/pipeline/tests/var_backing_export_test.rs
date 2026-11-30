@@ -721,11 +721,6 @@ const CROND_SHADOW_CONTENT: &str = "[Unit]\n\
      [Install]\n\
      WantedBy=multi-user.target\n";
 
-/// The rationale string the collector writes beside a `FullShadow`.
-const FULL_SHADOW_RATIONALE: &str = "Full shadow: this unit file in /etc/systemd/system/ \
-     overrides the vendor unit in /usr/lib/systemd/system/. Base image updates to this unit \
-     will be silently ignored.";
-
 /// An admin full shadow of a vendor unit, as a real scan reports it.
 ///
 /// **Provenance: measured, not constructed.** Every field below comes
@@ -784,7 +779,6 @@ fn crond_full_shadow_snapshot(shadow_included: bool) -> InspectionSnapshot {
                 Disposition::excluded()
             },
             shadow_type: Some(ShadowType::FullShadow),
-            shadow_rationale: Some(FULL_SHADOW_RATIONALE.into()),
             ..Default::default()
         }],
         ..Default::default()

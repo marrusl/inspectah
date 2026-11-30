@@ -39,11 +39,6 @@ use resolve::{ETC_UNIT_DIR, Entry, ResolveError, Resolved, VENDOR_UNIT_DIR};
 /// Secret-like environment variable name fragments that trigger redaction hints.
 const SECRET_PATTERNS: &[&str] = &["PASSWORD", "SECRET", "TOKEN", "KEY", "CREDENTIAL"];
 
-/// Why a full shadow matters, recorded on its drop-in row.
-const FULL_SHADOW_RATIONALE: &str = "Full shadow: this unit file in /etc/systemd/system/ overrides \
-     the vendor unit in /usr/lib/systemd/system/. Base image updates to this unit will be \
-     silently ignored.";
-
 /// The prefix of a D-Bus activation alias (`dbus-org.freedesktop.*`): a
 /// link D-Bus activation manages, not a unit an administrator switched.
 const DBUS_ACTIVATION_ALIAS_PREFIX: &str = "dbus-org.";
@@ -2490,7 +2485,7 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
                 }
             }
 
-            // Detect shadow type and set rationale for full shadows
+            // Detect shadow type
             let shadow_type = match detect_shadow_type(exec, unit) {
                 Ok(shadow_type) => shadow_type,
                 Err(failure) => {
@@ -2498,22 +2493,12 @@ fn collect_drop_ins(exec: &dyn Executor) -> (Vec<SystemdDropIn>, Vec<RedactionHi
                     None
                 }
             };
-            let shadow_rationale = if shadow_type == Some(ShadowType::FullShadow) {
-                Some(
-                    "Full unit shadow: base image updates to this unit will be silently ignored"
-                        .to_string(),
-                )
-            } else {
-                None
-            };
-
             drop_ins.push(SystemdDropIn {
                 unit: unit.to_string(),
                 path: path_str,
                 content,
                 disposition: Disposition::included(),
                 shadow_type,
-                shadow_rationale,
                 ..Default::default()
             });
         }
@@ -2587,7 +2572,6 @@ fn full_shadow(exec: &dyn Executor, entry: &str) -> Result<Option<SystemdDropIn>
         content,
         disposition: Disposition::included(),
         shadow_type: Some(ShadowType::FullShadow),
-        shadow_rationale: Some(FULL_SHADOW_RATIONALE.to_string()),
         ..Default::default()
     }))
 }
@@ -4070,8 +4054,8 @@ mod tests {
     }
 
     #[test]
-    fn test_full_shadow_carries_rationale() {
-        // Full shadow should populate shadow_rationale field
+    fn test_full_shadow_is_typed_full_shadow() {
+        // A fully shadowed unit's row is typed as a full shadow
         let exec = svc_base_mock()
             .with_dir_entry("/etc/systemd/system", "httpd.service.d")
             .with_dir("/etc/systemd/system/httpd.service.d", vec!["override.conf"])
@@ -4108,21 +4092,14 @@ mod tests {
             assert!(dropin.is_some(), "httpd.service drop-in must be captured");
             let dropin = dropin.unwrap();
             assert_eq!(dropin.shadow_type, Some(ShadowType::FullShadow));
-            assert_eq!(
-                dropin.shadow_rationale,
-                Some(
-                    "Full unit shadow: base image updates to this unit will be silently ignored"
-                        .to_string()
-                )
-            );
         } else {
             panic!("expected SectionData::Units");
         }
     }
 
     #[test]
-    fn test_drop_in_no_rationale() {
-        // Drop-in (not full shadow) should have shadow_type but no rationale
+    fn test_drop_in_is_typed_drop_in() {
+        // A drop-in with no full shadow beside it is typed as a drop-in
         let exec = svc_base_mock()
             .with_dir_entry("/etc/systemd/system", "httpd.service.d")
             .with_dir("/etc/systemd/system/httpd.service.d", vec!["override.conf"])
@@ -4158,7 +4135,6 @@ mod tests {
             assert!(dropin.is_some(), "httpd.service drop-in must be captured");
             let dropin = dropin.unwrap();
             assert_eq!(dropin.shadow_type, Some(ShadowType::DropIn));
-            assert_eq!(dropin.shadow_rationale, None);
         } else {
             panic!("expected SectionData::Units");
         }
@@ -4167,34 +4143,19 @@ mod tests {
     /// A drop-in's `shadow_type` follows the form of its parent's path, as
     /// the resolver and the full shadow scan read it: a zero-length file
     /// and a link to `/dev/null` are masks, so a drop-in beside either is an
-    /// ordinary drop-in with no full-shadow rationale. Control: a non-empty
+    /// ordinary drop-in. Control: a non-empty
     /// file there, comment-only, replaces the vendor unit, and the drop-in
     /// is labelled a full shadow as before.
     #[test]
     fn a_drop_in_under_a_mask_is_not_a_full_shadow() {
         const UNIT: &str = "quiet.service";
         let parent = format!("/etc/systemd/system/{UNIT}");
-        let cases: &[(&str, &str, Option<ShadowType>, bool)] = &[
-            (
-                "zero-length file",
-                "masked",
-                Some(ShadowType::DropIn),
-                false,
-            ),
-            (
-                "link to /dev/null",
-                "masked",
-                Some(ShadowType::DropIn),
-                false,
-            ),
-            (
-                "comment-only file",
-                "static",
-                Some(ShadowType::FullShadow),
-                true,
-            ),
+        let cases: &[(&str, &str, Option<ShadowType>)] = &[
+            ("zero-length file", "masked", Some(ShadowType::DropIn)),
+            ("link to /dev/null", "masked", Some(ShadowType::DropIn)),
+            ("comment-only file", "static", Some(ShadowType::FullShadow)),
         ];
-        for (form, state, expected, rationale) in cases {
+        for (form, state, expected) in cases {
             let exec = MockExecutor::new()
                 .with_command(
                     "systemctl list-unit-files --no-pager",
@@ -4253,7 +4214,6 @@ mod tests {
                 .collect();
             assert_eq!(rows.len(), 1, "{form}: {:?}", units.drop_ins);
             assert_eq!(&rows[0].shadow_type, expected, "{form}");
-            assert_eq!(rows[0].shadow_rationale.is_some(), *rationale, "{form}");
         }
     }
 
@@ -4337,10 +4297,6 @@ mod tests {
                 svc.drop_ins
             );
             let shadow = shadow.unwrap();
-            assert!(
-                shadow.shadow_rationale.is_some(),
-                "full shadow must carry a rationale"
-            );
             assert!(
                 shadow.content.contains("Custom sshd"),
                 "shadow content must be read from /etc/systemd/system/sshd.service"

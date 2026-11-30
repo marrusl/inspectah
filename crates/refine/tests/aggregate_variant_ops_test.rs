@@ -689,7 +689,6 @@ fn make_dropin_variant_snapshot(
                 content: content_a.into(),
                 disposition: Disposition::included(),
                 shadow_type: None,
-                shadow_rationale: None,
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: count_a,
@@ -704,7 +703,6 @@ fn make_dropin_variant_snapshot(
                 content: content_b.into(),
                 disposition: Disposition::included(),
                 shadow_type: None,
-                shadow_rationale: None,
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: count_b,

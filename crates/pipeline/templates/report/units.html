@@ -18,6 +18,9 @@
       <th>Current State</th>
       <th>Default State</th>
       <th>Action</th>
+      {% if has_svc_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -27,40 +30,56 @@
       <td>{{ s.current_state }}</td>
       <td>{{ s.default_state }}</td>
       <td>{% if s.include %}include{% else %}exclude{% endif %}</td>
+      {% if has_svc_reasons %}
+      <td>{{ s.reason or "" }}</td>
+      {% endif %}
     </tr>
-    {% if s.shadow_rationale %}
-    <tr class="shadow-rationale-row">
-      <td colspan="4">
-        <small class="shadow-rationale">
-          <span class="shadow-icon" aria-hidden="true">&#x26A0;</span> {{ s.shadow_rationale }}
-        </small>
-      </td>
-    </tr>
-    {% endif %}
     {% endfor %}
   </tbody>
 </table>
+{% else %}
+<p class="empty-state">No service state changes detected</p>
+{% endif %}
 
-{% if svc_advisory_count > 0 %}
-<div class="advisory-list" role="list" aria-label="Advisory findings">
-  {% for s in services if s.is_advisory %}
+{% if unit_files %}
+<h4>Unit Files ({{ unit_files | length }})</h4>
+<table class="report-table">
+  <thead>
+    <tr>
+      <th>Path</th>
+      <th>Unit</th>
+      <th>Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for f in unit_files %}
+    <tr>
+      <td><code>{{ f.path }}</code></td>
+      <td>{{ f.unit }}</td>
+      <td>{% if f.include %}include{% else %}exclude{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if svc_advisories %}
+<h4>Advisories</h4>
+<div class="advisory-list" role="list" aria-label="Advisories">
+  {% for a in svc_advisories %}
   <div class="advisory-item" role="listitem"
-       aria-label="Advisory: {{ s.advisory_type }} - {{ s.rationale }}"
+       aria-label="Advisory: {{ a.label }} - {{ a.text }}"
        tabindex="0">
     <div class="advisory-item__header">
       <span class="advisory-badge">
-        <span aria-hidden="true">&#x2139;</span> Advisory
+        <span aria-hidden="true">&#x2139;</span> {{ a.label }}
       </span>
-      <span>{{ s.unit }}</span>
+      <span>{{ a.subject }}</span>
     </div>
-    <div class="advisory-rationale">{{ s.rationale }}</div>
+    <div class="advisory-rationale">{{ a.text }}</div>
   </div>
   {% endfor %}
 </div>
-{% endif %}
-
-{% else %}
-<p class="empty-state">No service state changes detected</p>
 {% endif %}
 
 {% endcall %}

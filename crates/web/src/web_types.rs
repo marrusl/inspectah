@@ -296,9 +296,6 @@ pub struct DropInDecisionDto {
     /// overrides a service unit file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shadow_type: Option<String>,
-    /// Rationale text for the shadow override.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shadow_rationale: Option<String>,
     /// The parent unit's kind, lowercase; absent when the parent's name is
     /// not a unit name.
     #[serde(skip_serializing_if = "Option::is_none")]

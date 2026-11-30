@@ -1362,8 +1362,6 @@ pub struct SystemdDropIn {
     pub aggregate: Option<AggregatePrevalence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow_type: Option<ShadowType>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shadow_rationale: Option<String>,
 }
 
 /// One unit's enablement on the source host.

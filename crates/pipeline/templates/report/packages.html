@@ -19,6 +19,9 @@
       <th>Release</th>
       <th>Arch</th>
       <th>Repo</th>
+      {% if has_pkg_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -29,6 +32,9 @@
       <td>{{ pkg.release }}</td>
       <td>{{ pkg.arch }}</td>
       <td>{{ pkg.repo }}</td>
+      {% if has_pkg_reasons %}
+      <td>{{ pkg.reason or "" }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>

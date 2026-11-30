@@ -10,7 +10,6 @@
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
-use inspectah_core::types::finding::ShadowType;
 use inspectah_core::types::ownership::Ownership;
 use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, UnknownInput,
@@ -21,7 +20,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_core::types::{Disposition, ReportAdvisory};
 use minijinja::{Environment, Value, context};
 
-use super::advisory::{advisory_type_str, config_advisories};
+use super::advisory::{catalog_label, config_advisories, reason_sentence};
 use super::md_literal::literal_text;
 use super::report_data::{SectionState, build_filter_data, script_safe_json, section_state};
 use super::selinux;
@@ -38,11 +37,6 @@ use super::sysctl_report::{
     VENDOR_VERB_DISABLES, VENDOR_VERB_REPLACES, line_link_target, sysctl_report,
 };
 use super::users::{PRESERVED_HASH_NOTICE, preserved_hash_in_image};
-
-/// Advisory discriminant for synthesized orphan full-shadow entries. Not an
-/// `AdvisoryType` variant — the finding lives on the drop-in's `shadow_type`,
-/// so this mirrors the `ShadowType::FullShadow` serialized name instead.
-const ORPHAN_SHADOW_ADVISORY_TYPE: &str = "full_shadow";
 
 const PF_CSS: &str = include_str!("../../assets/patternfly.min.css");
 const REPORT_CSS: &str = include_str!("../../assets/report.css");
@@ -398,6 +392,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "release": p.release,
                         "arch": p.arch,
                         "repo": p.source_repo,
+                        "reason": reason_sentence(&p.disposition),
                     }))
                 })
                 .collect()
@@ -405,6 +400,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .unwrap_or_default();
 
     let pkg_count = packages.len();
+    let has_pkg_reasons = snap.rpm.as_ref().is_some_and(|rpm| {
+        rpm.packages_added
+            .iter()
+            .any(|p| reason_sentence(&p.disposition).is_some())
+    });
     let pkg_state = section_state(InspectorId::Rpm, &snap.completeness);
     let pkg_state_str = match pkg_state {
         SectionState::Normal => "normal",
@@ -456,14 +456,14 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         .to_string();
                     // An advisory config entry is not an include decision:
                     // it renders in the advisory list, not the table.
-                    let (advisory_type_str, rationale_str) = match &f.disposition {
+                    let (advisory_label, rationale_str) = match &f.disposition {
                         Disposition::Informational {
                             advisory:
                                 Some(ReportAdvisory {
                                     advisory_type,
                                     rationale,
                                 }),
-                        } => (advisory_type_str(advisory_type), rationale.clone()),
+                        } => (catalog_label(advisory_type), rationale.clone()),
                         _ => (String::new(), String::new()),
                     };
                     Value::from_serialize(serde_json::json!({
@@ -472,8 +472,9 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "category": cat_str,
                         "package": f.package.as_deref().unwrap_or(""),
                         "is_advisory": f.disposition.is_advisory(),
-                        "advisory_type": advisory_type_str,
+                        "advisory_label": advisory_label,
                         "rationale": rationale_str,
+                        "reason": reason_sentence(&f.disposition),
                     }))
                 })
                 .collect()
@@ -481,6 +482,11 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .unwrap_or_default();
 
     let config_count = config_files.len();
+    let has_config_reasons = snap.config.as_ref().is_some_and(|cfg| {
+        cfg.files
+            .iter()
+            .any(|f| reason_sentence(&f.disposition).is_some())
+    });
     // Carried tmpfiles.d lines naming an account the image lacks: the
     // rows the Markdown audit report and the Containerfile name.
     // Only the scan writes the HTML report, and a scan proves no upload.
@@ -517,24 +523,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .unwrap_or(0);
 
     // ── Services section data ────────────────────────────────────
-    // Build shadow rationale lookup: unit name → rationale string
-    let shadow_rationales: std::collections::HashMap<String, String> = snap
-        .units
-        .as_ref()
-        .map(|svc| {
-            svc.drop_ins
-                .iter()
-                .filter(|d| matches!(d.shadow_type, Some(ShadowType::FullShadow)))
-                .filter_map(|d| {
-                    d.shadow_rationale
-                        .as_ref()
-                        .map(|r| (d.unit.clone(), r.clone()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut services: Vec<Value> = snap
+    let services: Vec<Value> = snap
         .units
         .as_ref()
         .map(|svc| {
@@ -546,78 +535,58 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         .as_ref()
                         .map(|d| d.to_string())
                         .unwrap_or_else(|| "n/a".to_string());
-                    let is_advisory = s.disposition.is_advisory();
-                    let (advisory_type_str, rationale_str) = match &s.disposition {
-                        Disposition::Informational {
-                            advisory:
-                                Some(ReportAdvisory {
-                                    advisory_type,
-                                    rationale,
-                                }),
-                        } => {
-                            let type_str = serde_json::to_string(advisory_type)
-                                .unwrap_or_default()
-                                .trim_matches('"')
-                                .to_string();
-                            (type_str, rationale.clone())
-                        }
-                        _ => (String::new(), String::new()),
-                    };
-                    let shadow_rat = shadow_rationales
-                        .get(s.unit().name().as_str())
-                        .cloned()
-                        .unwrap_or_default();
                     Value::from_serialize(serde_json::json!({
                         "unit": s.unit().name(),
                         "current_state": s.current_state().to_string(),
                         "default_state": default_str,
                         "include": s.disposition.is_included(),
-                        "is_advisory": is_advisory,
-                        "advisory_type": advisory_type_str,
-                        "rationale": rationale_str,
-                        "shadow_rationale": shadow_rat,
+                        "is_advisory": s.disposition.is_advisory(),
+                        "reason": reason_sentence(&s.disposition),
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let has_svc_reasons = snap.units.as_ref().is_some_and(|svc| {
+        svc.state_changes
+            .iter()
+            .any(|s| reason_sentence(&s.disposition).is_some())
+    });
+
+    // Every unit file the scan recorded under /etc/systemd/system, with
+    // the decision on it. A full shadow is one of them: a carried file
+    // with an advisory, never a services row of its own.
+    let unit_files: Vec<Value> = snap
+        .units
+        .as_ref()
+        .map(|svc| {
+            svc.drop_ins
+                .iter()
+                .map(|d| {
+                    Value::from_serialize(serde_json::json!({
+                        "path": d.path,
+                        "unit": d.unit,
+                        "include": d.disposition.is_included(),
                     }))
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    // Synthesize advisory entries for orphan full-shadow drop-ins.
-    // These are preset-matched services with full shadows — they have no
-    // state_changes entry, so the loop above misses them entirely. With no
-    // state change there is nothing to include or exclude, so they carry
-    // advisory semantics, matching how the audit report lists full shadows.
-    let mut orphan_shadow_advisories = 0usize;
-    if let Some(svc) = snap.units.as_ref() {
-        let state_change_units: std::collections::HashSet<&str> = svc
-            .state_changes
-            .iter()
-            .map(|s| s.unit().name().as_str())
+    // The section's advisories, each under its catalog label. Only a
+    // state change's stored advisory is an informational row and counts
+    // as an advisory; a full shadow is a carried file.
+    let svc_advisories: Vec<Value> =
+        super::advisory::unit_advisories(snap, &VerifiedUploads::new())
+            .into_iter()
+            .map(|a| {
+                Value::from_serialize(serde_json::json!({
+                    "label": a.label,
+                    "subject": a.subject,
+                    "text": a.text,
+                }))
+            })
             .collect();
-        for d in &svc.drop_ins {
-            if !matches!(d.shadow_type, Some(ShadowType::FullShadow)) {
-                continue;
-            }
-            if state_change_units.contains(d.unit.as_str()) {
-                continue;
-            }
-            let rationale = d
-                .shadow_rationale
-                .as_deref()
-                .unwrap_or("Full shadow overrides vendor unit");
-            services.push(Value::from_serialize(serde_json::json!({
-                "unit": d.unit,
-                "current_state": "preset-matched",
-                "default_state": "n/a",
-                "include": false,
-                "is_advisory": true,
-                "advisory_type": ORPHAN_SHADOW_ADVISORY_TYPE,
-                "rationale": rationale,
-                "shadow_rationale": rationale,
-            })));
-            orphan_shadow_advisories += 1;
-        }
-    }
 
     let svc_count = services.len();
     let svc_advisory_count = snap
@@ -629,8 +598,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                 .filter(|s| s.disposition.is_advisory())
                 .count()
         })
-        .unwrap_or(0)
-        + orphan_shadow_advisories;
+        .unwrap_or(0);
     let svc_state = section_state(InspectorId::Units, &snap.completeness);
     let svc_state_str = match svc_state {
         SectionState::Normal => "normal",
@@ -1265,6 +1233,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     let version_changes_val = Value::from(version_changes);
     let config_files_val = Value::from(config_files);
     let services_val = Value::from(services);
+    let unit_files_val = Value::from(unit_files);
+    let svc_advisories_val = Value::from(svc_advisories);
     let storage_items_val = Value::from(storage_items);
     let unbacked_var_dirs_val = Value::from(unbacked_var_dirs);
     let selinux_modules_val = Value::from(selinux_modules);
@@ -1315,6 +1285,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         aggregate_section_coverage => Value::from(aggregate_section_coverage),
         packages => packages_val,
         pkg_count,
+        has_pkg_reasons,
         pkg_state => pkg_state_str,
         version_changes => version_changes_val,
         config_files => config_files_val,
@@ -1323,11 +1294,15 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         config_state => config_state_str,
         config_conflict_count,
         has_config_packages,
+        has_config_reasons,
         tmpfiles_owners,
         tmpfiles_owner_remedy => super::tmpfiles_accounts::remedy_text(),
         services => services_val,
         svc_count,
         svc_advisory_count,
+        has_svc_reasons,
+        unit_files => unit_files_val,
+        svc_advisories => svc_advisories_val,
         svc_state => svc_state_str,
         svc_extra_badge,
         // Storage (conditional)
@@ -1778,53 +1753,6 @@ mod tests {
             ..Default::default()
         });
         snap
-    }
-
-    /// A full-shadow drop-in whose unit has no `state_changes` row is not a
-    /// decision the user can act on — it belongs in the advisory list, and it
-    /// has to reach the group advisory badge or the badge under-reports.
-    #[test]
-    fn orphan_full_shadow_renders_as_advisory_and_counts() {
-        use inspectah_core::types::units::{SystemdDropIn, UnitSection};
-
-        const ORPHAN_UNIT: &str = "sshd.service";
-        const RATIONALE: &str = "Full shadow: base image updates are ignored";
-
-        let mut snap = test_snapshot();
-        snap.units = Some(UnitSection {
-            state_changes: vec![],
-            drop_ins: vec![SystemdDropIn {
-                unit: ORPHAN_UNIT.into(),
-                path: format!("/etc/systemd/system/{ORPHAN_UNIT}"),
-                shadow_type: Some(ShadowType::FullShadow),
-                shadow_rationale: Some(RATIONALE.into()),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-
-        let html = render_report(&snap, &RenderContext { target: None });
-
-        assert!(
-            html.contains(&format!(
-                "Advisory: {ORPHAN_SHADOW_ADVISORY_TYPE} - {RATIONALE}"
-            )),
-            "orphan full shadow must render in the advisory list: {html}"
-        );
-        assert!(
-            html.contains(r#"<div class="advisory-rationale">Full shadow: base image updates are ignored</div>"#),
-            "advisory entry must carry its rationale text: {html}"
-        );
-        assert!(
-            !html.contains(&format!("<td>{ORPHAN_UNIT}</td>")),
-            "orphan full shadow must not render as an actionable table row: {html}"
-        );
-        // group.html renders "[N actionable, M advisories]" only when the
-        // group's advisory count is non-zero.
-        assert!(
-            html.contains("[0 actionable, 1 advisories]"),
-            "group advisory badge must count the orphan shadow: {html}"
-        );
     }
 
     /// A modernization or cross-tree-symlink finding lives on the config
@@ -3854,62 +3782,6 @@ mod tests {
     // -----------------------------------------------------------------------
     // Structure snapshot test (T13 — spec proof #11)
     // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_orphan_full_shadow_dropin_appears_in_services() {
-        // A preset-matched service with a full shadow has no state_changes
-        // entry, only a drop_in. It must appear in the HTML advisory section.
-        let mut snap = test_snapshot();
-        snap.units = Some(inspectah_core::types::units::UnitSection {
-            state_changes: vec![], // No state changes — sshd matches preset
-            inventory: vec![UnitInventoryEntry {
-                unit: "sshd.service"
-                    .to_owned()
-                    .try_into()
-                    .expect("valid unit name"),
-                state: UnitState::Enabled,
-                preset: Some(PresetDefault::Enable),
-            }],
-            drop_ins: vec![inspectah_core::types::units::SystemdDropIn {
-                unit: "sshd.service".into(),
-                path: "/etc/systemd/system/sshd.service".into(),
-                content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
-                shadow_type: Some(ShadowType::FullShadow),
-                shadow_rationale: Some("Full shadow: overrides vendor unit".to_string()),
-                ..Default::default()
-            }],
-            mount_findings: Vec::new(),
-            manual_links: Vec::new(),
-            undetermined_installs: Vec::new(),
-            default_target: None,
-            enabled_on_any_host: Vec::new(),
-        });
-        let html = render_report(&snap, &RenderContext { target: None });
-
-        // Scope both assertions to the services section: a bare
-        // `html.contains("Advisory")` is satisfied by unrelated markup
-        // elsewhere in the report and passes whether or not the drop-in
-        // rendered as an advisory.
-        let services_section = html
-            .split_once(r#"<details id="units">"#)
-            .and_then(|(_, rest)| rest.split_once("</details>"))
-            .map(|(body, _)| body)
-            .expect("services section must render");
-        let advisory_list = services_section
-            .split_once(r#"<div class="advisory-list""#)
-            .map(|(_, rest)| rest)
-            .expect("services section must render an advisory list");
-
-        assert!(
-            advisory_list.contains("sshd.service"),
-            "orphan full-shadow drop-in must appear in the services advisory list: {services_section}"
-        );
-        assert!(
-            !services_section.contains("<td>sshd.service</td>"),
-            "orphan full-shadow drop-in has no state change to act on and must not \
-             render as an actionable table row: {services_section}"
-        );
-    }
 
     #[test]
     fn test_report_html_structure_snapshot() {

@@ -438,7 +438,6 @@ describe("Sidebar", () => {
             include: true,
             locked: false,
             shadow_type: "full_shadow",
-            shadow_rationale: null,
           },
         ],
       });

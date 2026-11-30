@@ -516,7 +516,6 @@
       "kind": "service",
       "locked": false,
       "path": "/etc/systemd/system/sshd.service",
-      "shadow_rationale": "Full shadow: this unit file in /etc/systemd/system/ overrides the vendor unit in /usr/lib/systemd/system/. Base image updates to this unit will be silently ignored.",
       "shadow_type": "full_shadow",
       "triage": {
         "primary_reason": "service_drop_in_present",

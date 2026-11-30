@@ -2101,7 +2101,6 @@ fn full_shadow_snapshot() -> InspectionSnapshot {
                     .into(),
             disposition: Disposition::included(),
             shadow_type: Some(ShadowType::FullShadow),
-            shadow_rationale: Some("replaces the vendor unit".into()),
             ..Default::default()
         }],
         mount_findings: Vec::new(),
@@ -2425,7 +2424,6 @@ fn cascade_snapshot() -> InspectionSnapshot {
             drop_in(CASCADE_UNIT, CASCADE_DROP_IN),
             SystemdDropIn {
                 shadow_type: Some(ShadowType::FullShadow),
-                shadow_rationale: Some("replaces the vendor unit".into()),
                 ..drop_in(CASCADE_UNIT, CASCADE_FULL_SHADOW)
             },
             drop_in(OTHER_UNIT, OTHER_DROP_IN),

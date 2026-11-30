@@ -26,14 +26,14 @@ Sysctl explanation unavailable: (empty). Sysctl files are still carried as Confi
 
 ### Advisories
 
-- ℹ **/etc/systemd/system/httpd.service.d/override.conf** — Full shadow replaces base unit; review for conflicts
+- ℹ **Full shadow:** `/etc/systemd/system/httpd.service.d/override.conf`. This unit file in /etc/systemd/system replaces the vendor unit of the same name, so base image updates to that unit will not take effect. The image carries this file.
 
 ## Storage
 
 ### Advisories
 
-- ℹ **/var/lib/foo** — No tmpfiles.d backing for ephemeral directories
-- ℹ **/var/cache/bar** — No tmpfiles.d backing for ephemeral directories
+- ℹ **Unbacked /var directory:** `/var/lib/foo`. No tmpfiles.d backing for ephemeral directories
+- ℹ **Unbacked /var directory:** `/var/cache/bar`. No tmpfiles.d backing for ephemeral directories
 
 ## Carried File Ownership
 

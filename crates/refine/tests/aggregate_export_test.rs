@@ -359,7 +359,6 @@ fn aggregate_snapshot_with_dropin_variants() -> InspectionSnapshot {
                 content: "[Service]\nTimeoutStartSec=90".into(),
                 disposition: Disposition::included(),
                 shadow_type: None,
-                shadow_rationale: None,
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 3,
@@ -374,7 +373,6 @@ fn aggregate_snapshot_with_dropin_variants() -> InspectionSnapshot {
                 content: "[Service]\nTimeoutStartSec=120".into(),
                 disposition: Disposition::included(),
                 shadow_type: None,
-                shadow_rationale: None,
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,

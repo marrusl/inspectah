@@ -20,6 +20,9 @@
       {% if has_config_packages %}
       <th>Package</th>
       {% endif %}
+      {% if has_config_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -31,20 +34,24 @@
       {% if has_config_packages %}
       <td>{{ f.package }}</td>
       {% endif %}
+      {% if has_config_reasons %}
+      <td>{{ f.reason or "" }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
 
 {% if config_advisory_count > 0 %}
-<div class="advisory-list" role="list" aria-label="Advisory findings">
+<h4>Advisories</h4>
+<div class="advisory-list" role="list" aria-label="Advisories">
   {% for f in config_files if f.is_advisory %}
   <div class="advisory-item" role="listitem"
-       aria-label="Advisory: {{ f.advisory_type }} - {{ f.rationale }}"
+       aria-label="Advisory: {{ f.advisory_label }} - {{ f.rationale }}"
        tabindex="0">
     <div class="advisory-item__header">
       <span class="advisory-badge">
-        <span aria-hidden="true">&#x2139;</span> Advisory
+        <span aria-hidden="true">&#x2139;</span> {{ f.advisory_label }}
       </span>
       <span>{{ f.path }}</span>
     </div>

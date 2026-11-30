@@ -895,8 +895,6 @@ export interface DropInDecisionDto {
   attention_reason?: string | null;
   /** Shadow type (e.g. "full_shadow", "drop_in"). */
   shadow_type?: string | null;
-  /** Rationale text for the shadow override. */
-  shadow_rationale?: string | null;
   /** The parent unit's kind, lowercase as served. */
   kind?: string;
   /** Present when the export does not write the file this row offers. */

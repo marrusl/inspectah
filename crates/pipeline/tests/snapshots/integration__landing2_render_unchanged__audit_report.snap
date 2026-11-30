@@ -43,12 +43,12 @@ As the export resolves them. The Storage advisory lists them as found on the hos
 
 ### Advisories
 
-- ℹ **/var/lib/appsvc** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
-- ℹ **/var/lib/shared/cache** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
-- ℹ **/var/lib/svcsys** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
-- ℹ **/var/lib/plain** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
-- ℹ **/var/lib/orphan** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
-- ℹ **/var/lib/unread** — These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **Unbacked /var directory:** `/var/lib/appsvc`. These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **Unbacked /var directory:** `/var/lib/shared/cache`. These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **Unbacked /var directory:** `/var/lib/svcsys`. These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **Unbacked /var directory:** `/var/lib/plain`. These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **Unbacked /var directory:** `/var/lib/orphan`. These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
+- ℹ **Unbacked /var directory:** `/var/lib/unread`. These /var directories have no declarative backing (tmpfiles.d, StateDirectory=, CacheDirectory=, LogsDirectory=). Consider adding tmpfiles.d entries for a more reproducible, declarative approach.
 
 ## Carried File Ownership
 

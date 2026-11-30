@@ -24,6 +24,7 @@ mod parallel_test;
 mod redaction_2b_surfaces_test;
 mod redaction_2c_surfaces_test;
 mod redaction_new_surfaces_test;
+mod report_labels_test;
 mod selinux_block_shell_test;
 mod smoke_render;
 mod smoke_render_2b;

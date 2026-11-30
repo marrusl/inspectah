@@ -3,6 +3,7 @@ import { getDefaultNormalizer, render, screen, within } from "@testing-library/r
 import userEvent from "@testing-library/user-event";
 // Rendered with a real pending guard, as its owner supplies one in the app.
 import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/withPendingGuard";
+import { catalogSentence } from "../../catalog/catalog";
 import type {
   DropInDecisionDto,
   MountFindingDto,
@@ -409,7 +410,6 @@ describe("ServiceSection: a drop-in's notes at a path with whitespace", () => {
           makeDropin({
             path,
             shadow_type: "full_shadow",
-            shadow_rationale: "replaces the vendor unit",
             withheld: { outcome: "withheld", why: "Conflict", text },
           }),
         ]}
@@ -417,7 +417,7 @@ describe("ServiceSection: a drop-in's notes at a path with whitespace", () => {
     );
     const row = screen.getByTestId(`dropin-item-${path}`);
     expect(describedBy(within(row).getByRole("checkbox"))).toEqual([
-      "replaces the vendor unit",
+      catalogSentence({ key: "full_shadow" }),
       text,
     ]);
   });

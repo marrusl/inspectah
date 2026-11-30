@@ -662,7 +662,6 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
                 content: "[Service]\nRestart=always\n".into(),
                 disposition: Disposition::included(),
                 shadow_type: None,
-                shadow_rationale: None,
                 variant_selection: VariantSelection::Selected,
                 aggregate: Some(AggregatePrevalence {
                     count: 2,
@@ -677,7 +676,6 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
                 content: "[Service]\nRestart=on-failure\n".into(),
                 disposition: Disposition::included(),
                 shadow_type: None,
-                shadow_rationale: None,
                 variant_selection: VariantSelection::Alternative,
                 aggregate: Some(AggregatePrevalence {
                     count: 1,

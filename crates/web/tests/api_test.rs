@@ -673,7 +673,6 @@ fn units_view_state() -> Arc<AppState> {
                 content: "[Service]\nExecStart=/usr/sbin/sshd -D\n".into(),
                 disposition: Disposition::included(),
                 shadow_type: Some(inspectah_core::types::ShadowType::FullShadow),
-                shadow_rationale: Some("Full unit override replaces vendor sshd.service".into()),
                 ..Default::default()
             },
         ],

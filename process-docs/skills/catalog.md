@@ -54,6 +54,16 @@ together, and the fixture will tell you if they drift.
   template for that field, whose placeholders equal the item's fields.
 - Catalog sentences are user-facing text and follow the Voice Rules.
 
+## In the reports
+
+The HTML report and the audit markdown take every advisory label and every
+row reason from `crates/pipeline/src/render/advisory.rs`: `catalog_label`
+for a `ReportAdvisoryType` or a `CarryAdvisory`, and `reason_sentence` for a
+row's `DefaultReason` or `LockReason`. A report never prints a wire key. A
+stored advisory's `rationale` is still stored English text and is shown as
+the body under its label. The full shadow is a carried unit file with the
+`full_shadow` advisory, not a services row and not counted informational.
+
 ## Unknown keys
 
 The Rust renderers cannot meet an unknown key: their keys are enum

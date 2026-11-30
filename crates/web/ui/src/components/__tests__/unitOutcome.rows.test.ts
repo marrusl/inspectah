@@ -4,6 +4,7 @@
  * and 2, § 9.3).
  */
 import { describe, it, expect } from "vitest";
+import { catalogSentence } from "../../catalog/catalog";
 import type {
   DeclinedView,
   DropInDecisionDto,
@@ -259,7 +260,7 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
     expect(p.toggleLabel).toBe(`Toggle ${httpdDropin.path}`);
   });
 
-  it("marks one of its parent's install drop-ins, and the full shadow with its rationale", () => {
+  it("marks one of its parent's install drop-ins, and the full shadow with its catalog sentence", () => {
     const path = "/etc/systemd/system/install-dropin-demo.service.d/install.conf";
     const installParent = planted.unit_states.find((r) => r.unit === "install-dropin-demo.service")!;
     expect(dropinRowPresentation(dropin({ path }), installParent).installDropIn).toBe(true);
@@ -267,9 +268,9 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
     const shadow = kitchenSink.unit_dropins.find((d) => d.shadow_type === "full_shadow")!;
     const p = dropinRowPresentation(shadow, null);
     expect(p.fullShadow).toBe(true);
-    expect(p.shadowRationale).toBe(shadow.shadow_rationale);
-    expect(dropinRowPresentation(dropin({ shadow_type: "full_shadow", shadow_rationale: null }), parent))
-      .toMatchObject({ fullShadow: true, shadowRationale: null });
+    expect(p.shadowRationale).toBe(catalogSentence({ key: "full_shadow" }));
+    expect(dropinRowPresentation(dropin({ shadow_type: "full_shadow" }), parent))
+      .toMatchObject({ fullShadow: true, shadowRationale: catalogSentence({ key: "full_shadow" }) });
     expect(dropinRowPresentation(dropin({}), parent)).toMatchObject({ fullShadow: false, shadowRationale: null });
   });
 

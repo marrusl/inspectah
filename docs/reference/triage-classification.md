@@ -278,12 +278,13 @@ Two related reports are not advisory dispositions:
 
 - **Full unit shadows.** A unit file in `/etc/systemd/system/` that replaces the
   vendor unit in `/usr/lib/systemd/system/` is collected as a Service Drop-ins
-  entry with a shadow rationale: base image updates to that unit are silently
-  ignored. It is detected even when the unit's state matches its preset. A
+  entry, included by default: base image updates to that unit do not take
+  effect. It is detected even when the unit's state matches its preset. A
   shadowed unit at its preset has no unit row, and refine does not add one:
-  the shadow's own row is the decision. In refine the full shadow is an
-  Actionable row with the rationale attached. The audit report lists it under
-  Advisories.
+  the shadow's own row is the decision. In refine the full shadow is a
+  drop-in row with that explanation beneath it. The HTML report shows it with
+  the carried unit files, and both reports list it under Advisories as "Full
+  shadow", saying whether the image carries it.
 - **The ifcfg note.** When a network connection was collected from
   `/etc/sysconfig/network-scripts/`, the Network section shows a deprecation
   banner: RHEL 9 and later use NetworkManager keyfiles, and ifcfg support is

@@ -5,7 +5,6 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::config::ConfigFileKind;
-use inspectah_core::types::finding::ShadowType;
 use inspectah_core::types::selinux::FcontextSource;
 use inspectah_core::types::sysctl::{
     RuntimeObservation, SysctlDir, SysctlExplanation, SysctlLineRef, SysctlOutcome, SysctlSetting,
@@ -14,6 +13,7 @@ use inspectah_core::types::sysctl::{
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupDecision};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
+use super::advisory::{catalog_label, reason_sentence, unit_advisories};
 use super::baseline_fmt;
 use super::md_literal::{md_code, md_code_cell};
 use super::not_carried::{NotCarriedPackage, export_not_carried_packages};
@@ -36,9 +36,18 @@ use crate::section_group::SectionGroup;
 /// Advisory entry for the Advisories section within a group.
 #[derive(Debug, Clone)]
 struct Advisory {
+    /// The advisory's catalog label.
+    label: String,
     path_or_pattern: String,
     rationale: String,
 }
+
+/// What the audit line of a unit file advisory adds when the image
+/// carries the file.
+const FILE_CARRIED: &str = "The image carries this file.";
+
+/// What it adds when the operator excluded the file.
+const FILE_NOT_CARRIED: &str = "The image does not carry this file: it is excluded.";
 
 /// Finds packages that appear in multiple groups.
 /// Returns a map from package name to the list of group names containing it.
@@ -79,8 +88,13 @@ fn find_package_overlaps(
     overlaps
 }
 
-/// Collect advisories for a given group from the snapshot.
-fn collect_group_advisories(snap: &InspectionSnapshot, group: SectionGroup) -> Vec<Advisory> {
+/// Collect advisories for a given group from the snapshot, each with its
+/// catalog label.
+fn collect_group_advisories(
+    snap: &InspectionSnapshot,
+    group: SectionGroup,
+    uploads: &VerifiedUploads,
+) -> Vec<Advisory> {
     let mut advisories = Vec::new();
 
     match group {
@@ -89,11 +103,16 @@ fn collect_group_advisories(snap: &InspectionSnapshot, group: SectionGroup) -> V
             if let Some(storage) = &snap.storage
                 && let Some(ref unbacked) = storage.unbacked_var_advisory
                 && let inspectah_core::types::Disposition::Informational {
-                    advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }),
+                    advisory:
+                        Some(inspectah_core::types::ReportAdvisory {
+                            advisory_type,
+                            rationale,
+                        }),
                 } = &unbacked.disposition
             {
                 for path in &unbacked.paths {
                     advisories.push(Advisory {
+                        label: catalog_label(advisory_type),
                         path_or_pattern: path.clone(),
                         rationale: rationale.clone(),
                     });
@@ -106,24 +125,26 @@ fn collect_group_advisories(snap: &InspectionSnapshot, group: SectionGroup) -> V
             // entries the user excluded deliberately.
             for advisory in super::advisory::config_advisories(snap) {
                 advisories.push(Advisory {
+                    label: catalog_label(advisory.advisory_type),
                     path_or_pattern: advisory.path.to_string(),
                     rationale: advisory.rationale.to_string(),
                 });
             }
         }
         SectionGroup::Services => {
-            // Service drop-ins with FullShadow
-            if let Some(services) = &snap.units {
-                for drop_in in &services.drop_ins {
-                    if drop_in.shadow_type == Some(ShadowType::FullShadow)
-                        && let Some(ref rationale) = drop_in.shadow_rationale
-                    {
-                        advisories.push(Advisory {
-                            path_or_pattern: drop_in.path.clone(),
-                            rationale: rationale.clone(),
-                        });
-                    }
-                }
+            // Every unit advisory, stored or computed. A full shadow is a
+            // file row, so its line says whether the image carries it.
+            for advisory in unit_advisories(snap, uploads) {
+                let rationale = match advisory.file_carried {
+                    Some(true) => format!("{} {FILE_CARRIED}", advisory.text),
+                    Some(false) => format!("{} {FILE_NOT_CARRIED}", advisory.text),
+                    None => advisory.text,
+                };
+                advisories.push(Advisory {
+                    label: advisory.label,
+                    path_or_pattern: advisory.subject,
+                    rationale,
+                });
             }
         }
         _ => {}
@@ -345,7 +366,7 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
         }
 
         // Collect advisories for this group
-        let advisories = collect_group_advisories(snap, *group);
+        let advisories = collect_group_advisories(snap, *group, uploads);
 
         // Only emit group if it has content or advisories
         if !group_lines.is_empty() || !advisories.is_empty() {
@@ -361,8 +382,10 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
                 lines.push(String::new());
                 for advisory in advisories {
                     lines.push(format!(
-                        "- ℹ **{}** — {}",
-                        advisory.path_or_pattern, advisory.rationale
+                        "- ℹ **{}:** {}. {}",
+                        advisory.label,
+                        md_code(&advisory.path_or_pattern),
+                        advisory.rationale
                     ));
                 }
                 lines.push(String::new());
@@ -419,18 +442,33 @@ fn render_packages_section(
         .filter(|p| p.disposition.is_included())
         .count();
     if included > 0 {
+        // A Reason column only when a listed package has a reason.
+        let has_reasons = rpm
+            .packages_added
+            .iter()
+            .any(|p| p.disposition.is_included() && reason_sentence(&p.disposition).is_some());
         lines.push(format!("### Added Packages ({included})"));
         lines.push(String::new());
-        lines.push("| Name | Version | Release | Arch | Repo |".into());
-        lines.push("|------|---------|---------|------|------|".into());
+        if has_reasons {
+            lines.push("| Name | Version | Release | Arch | Repo | Reason |".into());
+            lines.push("|------|---------|---------|------|------|--------|".into());
+        } else {
+            lines.push("| Name | Version | Release | Arch | Repo |".into());
+            lines.push("|------|---------|---------|------|------|".into());
+        }
         for p in &rpm.packages_added {
             if !p.disposition.is_included() {
                 continue;
             }
-            lines.push(format!(
+            let mut row = format!(
                 "| {} | {} | {} | {} | {} |",
                 p.name, p.version, p.release, p.arch, p.source_repo
-            ));
+            );
+            if has_reasons {
+                let reason = reason_sentence(&p.disposition).unwrap_or_default();
+                row.push_str(&format!(" {} |", reason.replace('|', "\\|")));
+            }
+            lines.push(row);
         }
         lines.push(String::new());
     }
@@ -604,6 +642,10 @@ fn render_system_config_sections(
                 }
                 lines.push(format!("**{}**", md_code(&f.path)));
                 lines.push(String::new());
+                if let Some(reason) = reason_sentence(&f.disposition) {
+                    lines.push(reason);
+                    lines.push(String::new());
+                }
                 if let Some(ref diff) = f.diff_against_rpm
                     && !diff.is_empty()
                 {
@@ -626,7 +668,12 @@ fn render_system_config_sections(
                     .unwrap_or_default()
                     .trim_matches('"')
                     .to_string();
-                lines.push(format!("- {} ({})", md_code(&f.path), category));
+                match reason_sentence(&f.disposition) {
+                    Some(reason) => {
+                        lines.push(format!("- {} ({category}): {reason}", md_code(&f.path)));
+                    }
+                    None => lines.push(format!("- {} ({})", md_code(&f.path), category)),
+                }
             }
             lines.push(String::new());
         }
@@ -1114,8 +1161,18 @@ fn render_services_sections(
         lines.push(String::new());
         let plan =
             super::unit_plan::plan_units(snap, &super::configtree::staged_writes(snap), uploads);
-        lines.push("| Unit | Current | Default | Host change | In the image |".into());
-        lines.push("|------|---------|---------|-------------|--------------|".into());
+        // A Reason column only when a row has a reason.
+        let has_reasons = services
+            .state_changes
+            .iter()
+            .any(|sc| reason_sentence(&sc.disposition).is_some());
+        if has_reasons {
+            lines.push("| Unit | Current | Default | Host change | In the image | Reason |".into());
+            lines.push("|------|---------|---------|-------------|--------------|--------|".into());
+        } else {
+            lines.push("| Unit | Current | Default | Host change | In the image |".into());
+            lines.push("|------|---------|---------|-------------|--------------|".into());
+        }
         for sc in &services.state_changes {
             let state_str = match sc.current_state() {
                 inspectah_core::types::units::UnitState::Enabled => "enabled",
@@ -1132,14 +1189,19 @@ fn render_services_sections(
                 inspectah_core::types::units::UnitAction::Disable => "disable",
                 inspectah_core::types::units::UnitAction::Mask => "mask",
             };
-            lines.push(format!(
+            let mut row = format!(
                 "| {} | {} | {} | {} | {} |",
                 sc.unit().name().as_str(),
                 state_str,
                 default_str,
                 action_str,
                 image_outcome(&plan, sc)
-            ));
+            );
+            if has_reasons {
+                let reason = reason_sentence(&sc.disposition).unwrap_or_default();
+                row.push_str(&format!(" {} |", reason.replace('|', "\\|")));
+            }
+            lines.push(row);
         }
         lines.push(String::new());
         let guarded = guarded_unit_commands(snap, uploads);
@@ -2298,7 +2360,7 @@ mod tests {
 
     #[test]
     fn test_grouped_audit_report_with_advisories() {
-        use inspectah_core::types::finding::AdvisoryType;
+        use inspectah_core::types::finding::{AdvisoryType, ShadowType};
         use inspectah_core::types::rpm::InstalledGroup;
         use inspectah_core::types::storage::{StorageSection, UnbackedVarAdvisory};
         use inspectah_core::types::units::{SystemdDropIn, UnitSection};
@@ -2341,9 +2403,6 @@ mod tests {
                 path: "/etc/systemd/system/httpd.service.d/override.conf".into(),
                 disposition: Disposition::included(),
                 shadow_type: Some(ShadowType::FullShadow),
-                shadow_rationale: Some(
-                    "Full shadow replaces base unit; review for conflicts".into(),
-                ),
                 ..Default::default()
             }],
             ..Default::default()
@@ -2376,18 +2435,27 @@ mod tests {
 
         // Unbacked /var advisory entries
         assert!(
-            md.contains("- ℹ **/var/lib/foo** — No tmpfiles.d backing for ephemeral directories"),
+            md.contains(
+                "- ℹ **Unbacked /var directory:** `/var/lib/foo`. No tmpfiles.d backing for ephemeral directories"
+            ),
             "must show unbacked /var advisory for /var/lib/foo"
         );
         assert!(
-            md.contains("- ℹ **/var/cache/bar** — No tmpfiles.d backing for ephemeral directories"),
+            md.contains(
+                "- ℹ **Unbacked /var directory:** `/var/cache/bar`. No tmpfiles.d backing for ephemeral directories"
+            ),
             "must show unbacked /var advisory for /var/cache/bar"
         );
 
         // FullShadow service advisory
         assert!(
-            md.contains("- ℹ **/etc/systemd/system/httpd.service.d/override.conf** — Full shadow replaces base unit; review for conflicts"),
-            "must show FullShadow service advisory with rationale"
+            md.contains(&format!(
+                "- ℹ **Full shadow:** `/etc/systemd/system/httpd.service.d/override.conf`. {} The image carries this file.",
+                inspectah_core::catalog::sentence(
+                    &inspectah_core::types::advisory::CarryAdvisory::FullShadow
+                )
+            )),
+            "must show the FullShadow advisory with its label and sentence"
         );
 
         insta::assert_snapshot!(md);

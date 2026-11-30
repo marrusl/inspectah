@@ -390,7 +390,6 @@ mod tests {
             variant_selection: _,
             aggregate: _,
             shadow_type: _,
-            shadow_rationale: _,
         } = SystemdDropIn::default();
 
         // `units.state_changes[]`: `UnitStateChange` keeps its unit and

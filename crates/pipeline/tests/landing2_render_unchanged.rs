@@ -28,6 +28,8 @@
 //! Containerfiles, audit report and HTML report have since moved on
 //! purpose once more: the render makes that directory in the directory
 //! block, sets it in the ownership block, and lists it in the notice.
+//! The audit report's advisory lines have moved on purpose too: each leads
+//! with its advisory's catalog label.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;

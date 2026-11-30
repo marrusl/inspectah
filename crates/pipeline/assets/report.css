@@ -260,24 +260,6 @@ body {
   padding-left: var(--pf-t--global--spacer--lg, 1.5rem);
 }
 
-/* Shadow rationale sub-row */
-.shadow-rationale-row td {
-  padding-top: 0;
-}
-
-.shadow-rationale {
-  display: flex;
-  align-items: center;
-  gap: var(--pf-t--global--spacer--xs, 0.25rem);
-  font-size: var(--pf-t--global--font--size--xs, 0.75rem);
-  color: var(--pf-t--global--text--color--subtle, #6a6a6a);
-  font-style: italic;
-}
-
-.shadow-icon {
-  color: var(--pf-t--global--color--status--warning--default, #f0ab00);
-}
-
 /* ── TOC group labels ─────────────────────────────────────────── */
 .toc-group-label {
   width: 100%;
