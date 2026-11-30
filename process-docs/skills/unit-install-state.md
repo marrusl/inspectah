@@ -559,11 +559,17 @@ Since the state comes from the links, a test host that lists a unit
   state, and no host recorded a file. The row keeps its counts and
   `payload_differs`. Never fall back to a losing state, and never drop
   the row: input hosts' presets say nothing about the target image.
-- `UnitFragment::Unrecorded` is fleet-only; the collector never writes
-  it. The plan declines any command on it as `UnitFileNotStaged`, and
-  step 8 excludes it with `unit_not_in_image`, no package named. A
-  storage name with it classifies as advisory
-  (`AdminStorageFragment::Unrecorded`).
+- `UnitFragment::Unrecorded { owner }` is fleet-only; the collector
+  never writes it. `owner` is the package the first winning host's
+  `rpm.file_ownership` names for `/usr/lib/systemd/system/<unit>`, or
+  its template's (`vendor_unit_owners`, passed to
+  `merge_service_sections` per host). With an owner, step 8 and the plan
+  treat the row as a vendor unit of that package: in the image when the
+  package is, `unit_not_in_image { package }` when it is not, and the
+  command planned (guarded when dnf may or may not install it). With
+  none, step 8 excludes it with `unit_not_in_image`, no package named,
+  and the plan declines it as `UnitFileNotStaged`. A storage name with
+  it classifies as advisory (`AdminStorageFragment::Unrecorded`).
 - The merged inventory (`merge_unit_inventory`, read by the README's
   service counts and refine's reference view) breaks a tie by the same
   `unit_state_tie_rank`, so it agrees with a tied state row.
