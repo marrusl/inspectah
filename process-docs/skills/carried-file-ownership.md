@@ -292,7 +292,7 @@ render's plan. Its rows show the scan's record read-only. Config,
 repository, GPG key, firewall zone, drop-in and unmanaged rows each take
 `row_ownership(snap, path)` (`crates/refine/src/projection/reference.rs`),
 the record in `ownership.paths` at the row's own path, joined by
-`Destination` so an ostree scan's relative spelling finds it. The field
+`Destination` so a `//` spelling finds it. The field
 is absent when the scan recorded nothing there. It is the host's record,
 not the plan's result: the image's owner, group and mode come from the
 plan and can differ (a fallback, a clamp).

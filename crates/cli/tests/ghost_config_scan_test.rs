@@ -655,10 +655,10 @@ fn ostree_scan(hostname: &str, grub: &str) -> InspectionSnapshot {
     ))
 }
 
-/// The OSTree collector spells the path `etc/default/grub`. That row is
-/// settled like `/etc/default/grub`: no row when kargs.d carries what it
-/// sets, the advisory when it does not, and neither export nor a fleet
-/// merge of two such hosts copies the file.
+/// The OSTree branch's `/etc/default/grub` row is settled like the RPM
+/// branch's: no row when kargs.d carries what it sets, the advisory when it
+/// does not, and neither export nor a fleet merge of two such hosts copies
+/// the file.
 #[test]
 fn an_ostree_default_grub_is_settled_and_never_copied() {
     let grub_rows = |snap: &InspectionSnapshot| -> Vec<ConfigFileEntry> {
@@ -667,7 +667,7 @@ fn an_ostree_default_grub_is_settled_and_never_copied() {
             .expect("the config section is present")
             .files
             .iter()
-            .filter(|f| f.path.trim_start_matches('/') == "etc/default/grub")
+            .filter(|f| f.path == "/etc/default/grub")
             .cloned()
             .collect()
     };
@@ -697,7 +697,10 @@ fn an_ostree_default_grub_is_settled_and_never_copied() {
         let [row] = rows.as_slice() else {
             panic!("one grub row, got {rows:?}");
         };
-        assert_eq!(row.path, "etc/default/grub", "the OSTree branch's spelling");
+        assert_eq!(
+            row.path, "/etc/default/grub",
+            "the OSTree branch's spelling"
+        );
         assert!(
             matches!(
                 row.disposition,

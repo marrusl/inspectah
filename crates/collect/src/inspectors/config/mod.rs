@@ -1324,11 +1324,7 @@ fn run_ostree_config(exec: &dyn Executor, collector: &mut ConfigCollector<'_>) {
                 continue; // Only in /usr/etc — normal ostree behavior
             }
 
-            let display_path = format!("etc/{rel_path}");
-            let candidate = Candidate {
-                read: &etc_path,
-                ..Candidate::new(&display_path, ConfigFileKind::RpmOwnedModified)
-            };
+            let candidate = Candidate::new(&etc_path, ConfigFileKind::RpmOwnedModified);
 
             let usr_content = match exec.read_file(Path::new(&format!("{usr_etc}/{rel_path}"))) {
                 Ok(c) => c,
@@ -1360,11 +1356,7 @@ fn run_ostree_config(exec: &dyn Executor, collector: &mut ConfigCollector<'_>) {
                 continue;
             }
 
-            let display_path = format!("etc/{rel_path}");
-            let _ = collector.admit(Candidate {
-                read: &abs_path,
-                ..Candidate::new(&display_path, ConfigFileKind::Unowned)
-            });
+            let _ = collector.admit(Candidate::new(&abs_path, ConfigFileKind::Unowned));
         }
     }
 }
@@ -1878,6 +1870,10 @@ mod tests {
                 .filter(|f| f.kind == ConfigFileKind::Unowned)
                 .collect();
             assert!(!unowned.is_empty(), "should detect unowned ostree config");
+            // Recorded under the absolute spelling every other branch uses,
+            // so refine, the export and the fleet merge key see one path.
+            let paths: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+            assert_eq!(paths, ["/etc/base.conf", "/etc/custom.conf"]);
         } else {
             panic!("expected Config section");
         }

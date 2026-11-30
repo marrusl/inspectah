@@ -476,24 +476,12 @@ fn fstab_and_crypttab_are_never_config_rows() {
         let SectionData::Config(section) = &output.section else {
             panic!("{branch}: expected a config section");
         };
-        // Compared without the leading `/`: the ostree branch records its
-        // rows as `etc/...`.
-        let rooted = |p: &str| p.trim_start_matches('/').to_owned();
-        let paths: Vec<String> = section.files.iter().map(|f| rooted(&f.path)).collect();
-        assert!(
-            paths.contains(&rooted(CONTROL)),
-            "{branch}: the control: {paths:?}"
-        );
+        let paths: Vec<&str> = section.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&CONTROL), "{branch}: the control: {paths:?}");
         for path in STORAGE {
+            assert!(!paths.contains(&path), "{branch}: {path} is a config row");
             assert!(
-                !paths.contains(&rooted(path)),
-                "{branch}: {path} is a config row"
-            );
-            assert!(
-                section
-                    .withheld
-                    .iter()
-                    .all(|w| rooted(&w.path) != rooted(path)),
+                section.withheld.iter().all(|w| w.path != path),
                 "{branch}: {path} is withheld"
             );
         }

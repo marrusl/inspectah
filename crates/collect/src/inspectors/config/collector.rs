@@ -40,7 +40,15 @@ pub(super) struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     /// A candidate read from the path it is recorded under.
+    ///
+    /// `path` is the absolute `/etc/...` spelling every branch records:
+    /// the section, refine, the export and the fleet merge key all assume
+    /// one spelling per file.
     pub fn new(path: &'a str, kind: ConfigFileKind) -> Self {
+        debug_assert!(
+            path.starts_with('/'),
+            "a config candidate is recorded under an absolute path, got {path:?}"
+        );
         Self {
             path,
             read: path,
@@ -313,11 +321,9 @@ fn key(path: &str) -> String {
 /// Whether the candidate is one of storage's files, `/etc/fstab` or
 /// `/etc/crypttab`, under any spelling the branch gave: host mount state,
 /// never a configuration row on any branch (spec § 5.3). Checked here, at
-/// the one admission point, so no branch can add one. The ostree branch
-/// records `etc/...` and reads the rooted path, so the read path counts.
+/// the one admission point, so no branch can add one.
 fn is_storage_file(c: &Candidate<'_>, requested: &str) -> bool {
-    [c.path, c.read, requested].iter().any(|p| {
-        let rooted = format!("/{}", p.trim_start_matches('/'));
-        crate::inspectors::storage::OWNED_ETC_FILES.contains(&rooted.as_str())
-    })
+    [c.path, c.read, requested]
+        .iter()
+        .any(|p| crate::inspectors::storage::OWNED_ETC_FILES.contains(&key(p).as_str()))
 }

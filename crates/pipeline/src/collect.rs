@@ -3050,8 +3050,7 @@ mod finalize_tests {
         snap.config = Some(ConfigSection {
             withheld: Vec::new(),
             files: vec![ConfigFileEntry {
-                // An ostree scan's relative spelling of the same file.
-                path: REPO[1..].into(),
+                path: REPO.into(),
                 disposition: Disposition::included(),
                 ..Default::default()
             }],

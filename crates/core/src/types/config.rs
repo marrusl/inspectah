@@ -123,9 +123,8 @@ impl ConfigFileEntry {
 }
 
 /// Mark every entry of `config` whose path is one of `owners` as
-/// inventory shadowed by `shadow`, comparing by [`Destination`], so an
-/// ostree scan's relative `etc/...` spelling and a `//` path match the
-/// absolute path another section records.
+/// inventory shadowed by `shadow`, comparing by [`Destination`], so a
+/// `//` path matches the absolute path another section records.
 ///
 /// An advisory lives in the same field, and shadowing would erase it:
 /// `config_advisories` matches on an informational row's advisory, so the operator

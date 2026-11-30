@@ -108,8 +108,7 @@ other, so both outcomes load. Do not widen it to the lock alone (a
 locked config row with no matching locked repo row, or at another path,
 is still refused), and do not drop it to restore the rejection. Both
 passes compare paths by `Destination` (through core's
-`shadow_matching_config_entries`), so an ostree scan's relative
-`etc/...` spelling and a `//` path are shadowed too. When the body of
+`shadow_matching_config_entries`), so a `//` path is shadowed too. When the body of
 `finalize_cross_inspector` **was** the old sysctl pass, a second pass
 appended to it would not have run on any host that took one of that
 pass's early returns, which was most of them. Nothing would report it:
