@@ -3013,3 +3013,72 @@ fn an_alternative_enabling_a_section_keeps_its_route_lost() {
         PackageRoute::LostRepo(SectionId::new("vendor")),
     );
 }
+
+/// dnf's file precedence holds among the files one host has: a section a
+/// minority host defines in both its `redhat.repo` and its
+/// `z-company.repo` is read from `redhat.repo`, which the base image
+/// supplies, so the custom copy it shadows is no evidence and the package
+/// keeps its route. Only the copies of one path are alternatives.
+#[test]
+fn a_shadowed_alternative_definition_is_no_evidence() {
+    use inspectah_core::defaults::reasons::RepoOwnershipCause;
+    use inspectah_core::types::repo::{RepoAttribution, RepoId};
+    use inspectah_pipeline::render::repoless::{InstallRepos, PackageRoute, route_for};
+    const EXTRA: &str = "[extra]\nname=Extra\nenabled=1\nbaseurl=https://cdn.example.com/extra\n";
+    let host = |extra: bool, packages: Vec<PackageEntry>| {
+        let with = |base: &str| {
+            if extra {
+                format!("{base}{EXTRA}")
+            } else {
+                base.to_string()
+            }
+        };
+        RpmSection {
+            packages_added: packages,
+            repo_files: vec![
+                RepoFile {
+                    path: "/etc/yum.repos.d/redhat.repo".into(),
+                    content: with(
+                        "[rhel-baseos]\nname=BaseOS\nenabled=1\nbaseurl=https://cdn.example.com/baseos\n",
+                    ),
+                    is_default_repo: true,
+                    disposition: excluded_with(DefaultReason::RepoOwnership {
+                        cause: RepoOwnershipCause::DefaultRepo,
+                    }),
+                    ..Default::default()
+                },
+                RepoFile {
+                    path: "/etc/yum.repos.d/z-company.repo".into(),
+                    content: with(
+                        "[company]\nname=Company\nenabled=1\nbaseurl=https://repo.example.com/company\n",
+                    ),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    };
+    let extra_tool = PackageEntry {
+        source_repo: "extra".into(),
+        repo_attribution: RepoAttribution::Exact {
+            id: RepoId::new("extra"),
+        },
+        ..package("extra-tool", Disposition::included())
+    };
+    let fleet = rpm_fleet(&[
+        ("a", host(false, Vec::new())),
+        ("b", host(false, Vec::new())),
+        ("c", host(true, vec![extra_tool])),
+    ]);
+    let rpm = fleet.rpm.as_ref().unwrap();
+    assert!(
+        rpm.selected_repo_files()
+            .all(|f| !f.content.contains("[extra]")),
+        "precondition: only Alternatives define [extra]: {:?}",
+        rpm.repo_files
+    );
+    let repos = InstallRepos::of(&fleet, &Default::default());
+    let tool = package_row(&fleet, "extra-tool");
+    assert_eq!(route_for(rpm, &repos, tool), PackageRoute::ByName);
+}

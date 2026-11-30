@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use inspectah_core::rpm_filename::StagedName;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::group_render::RenderContext;
 use inspectah_core::types::repo::{
     BuildDnf, RepoAttribution, RepoId, RepoSectionDef, SectionId, effective_definition,
@@ -312,23 +311,14 @@ impl InstallRepos {
         // Each repo file is parsed once here, and every section looked up
         // in the result: `route_lost` runs once per candidate, and a
         // subscribed RHEL host's `redhat.repo` holds hundreds of sections.
-        let host = snap.rpm.as_ref().map_or_else(SectionDefs::new, |rpm| {
-            section_defs(
-                rpm.selected_repo_files()
-                    .map(|f| (f.path.as_str(), f.content.as_str())),
-            )
-        });
-        // A fleet's other variants of a path: a section only they define
-        // is still one their hosts' dnf installed from, attributed and
-        // judged as any other. The selected variant decides what the
-        // export ships, never where a package came from.
-        let alternatives = snap
-            .rpm
-            .as_ref()
-            .map_or_else(AlternativeDefs::new, alternative_defs);
-        let spellings = host
-            .keys()
-            .chain(alternatives.keys())
+        // What each host's dnf read. In a fleet that is every host's own
+        // copies, the selected variant and the Alternatives alike: the
+        // selected variant decides what the export ships, never where a
+        // package came from.
+        let hosts = snap.rpm.as_ref().map_or_else(HostDefs::new, host_defs);
+        let spellings = hosts
+            .iter()
+            .flat_map(BTreeMap::keys)
             .map(|id| id.as_str().to_owned())
             .collect();
         let mut repos = Self {
@@ -357,7 +347,7 @@ impl InstallRepos {
             );
             let lost = candidates
                 .into_iter()
-                .filter(|section| route_lost(rpm, &repos, &host, &alternatives, &staged, section))
+                .filter(|section| route_lost(rpm, &repos, &hosts, &staged, section))
                 .collect();
             repos.lost = lost;
         }
@@ -464,26 +454,70 @@ impl InstallRepos {
 /// ([`effective_sections`]).
 type SectionDefs<'a> = BTreeMap<SectionId, (&'a str, RepoSectionDef)>;
 
-/// Each section a fleet's Alternative repo file variants define, with
-/// every variant that defines it and that variant's own effective
-/// definition. The variants are other hosts' copies of one path, so they
-/// are kept apart rather than resolved into one definition.
-type AlternativeDefs<'a> = BTreeMap<SectionId, Vec<(&'a RepoFile, RepoSectionDef)>>;
+/// Each section's effective definition on one host, with the stored copy
+/// of the file that holds it.
+type HostSectionDefs<'a> = BTreeMap<SectionId, (&'a RepoFile, RepoSectionDef)>;
 
-/// [`AlternativeDefs`] for `rpm`, each variant parsed once; empty on a
-/// single host.
-fn alternative_defs(rpm: &RpmSection) -> AlternativeDefs<'_> {
-    let mut defs = AlternativeDefs::new();
-    for file in rpm
+/// [`HostSectionDefs`] for every distinct set of repo file copies a host
+/// held.
+type HostDefs<'a> = Vec<HostSectionDefs<'a>>;
+
+/// What each host's dnf read from its repo files ([`HostDefs`]), each
+/// stored file parsed once.
+///
+/// The files one host has coexist, and dnf's read order picks among them
+/// ([`effective_sections`]): a section a host defines in both
+/// `redhat.repo` and a later custom file is read from `redhat.repo`. A
+/// fleet's copies of one path are different hosts' and exclude one
+/// another, so each host's set holds the copies whose aggregate names it.
+/// A copy with no aggregate, every file on a single host, is in every
+/// set. Hosts holding the same copies share one entry.
+fn host_defs(rpm: &RpmSection) -> HostDefs<'_> {
+    let parsed: Vec<(&RepoFile, Vec<RepoSectionDef>)> = rpm
         .repo_files
         .iter()
-        .filter(|f| f.variant_selection == VariantSelection::Alternative)
-    {
-        for (id, (_, def)) in section_defs([(file.path.as_str(), file.content.as_str())]) {
-            defs.entry(id).or_default().push((file, def));
-        }
-    }
-    defs
+        .map(|f| (f, parse_repo_sections(&f.content)))
+        .collect();
+    let host_names: BTreeSet<&str> = rpm
+        .repo_files
+        .iter()
+        .flat_map(|f| f.aggregate.iter().flat_map(|a| a.hosts.iter()))
+        .map(String::as_str)
+        .collect();
+    let held_by = |file: &RepoFile, host: &str| {
+        file.aggregate
+            .as_ref()
+            .is_none_or(|a| a.hosts.iter().any(|h| h == host))
+    };
+    let sets: BTreeSet<Vec<usize>> = if host_names.is_empty() {
+        [(0..parsed.len()).collect()].into()
+    } else {
+        host_names
+            .iter()
+            .map(|host| {
+                (0..parsed.len())
+                    .filter(|&i| held_by(parsed[i].0, host))
+                    .collect()
+            })
+            .collect()
+    };
+    sets.into_iter()
+        .map(|set| {
+            let files: Vec<&(&RepoFile, Vec<RepoSectionDef>)> =
+                set.iter().map(|&i| &parsed[i]).collect();
+            let defs = effective_sections(files.iter().flat_map(|(file, secs)| {
+                secs.iter()
+                    .cloned()
+                    .map(move |sec| (file.path.as_str(), file.content.as_str(), sec))
+            }));
+            defs.into_iter()
+                .filter_map(|(id, (path, def))| {
+                    let (file, _) = files.iter().find(|(f, _)| f.path == path)?;
+                    Some((id, (*file, def)))
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// [`effective_sections`] over `files` (`(path, content)`), each parsed
@@ -507,10 +541,9 @@ fn section_defs<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Sect
 /// Lost exactly when every one of these holds:
 ///
 /// 1. **The host installed by name from it.** The definition the host's
-///    dnf used, among every `.repo` file the snapshot holds (`host`, the
-///    selected variant of each path, and else `alternatives`, a fleet's
-///    other variants, for a section only other hosts' copies define, any
-///    one of which counts), is
+///    dnf used, among every `.repo` file the snapshot holds (`hosts`: on
+///    each host, the definition its own files give in dnf's read order;
+///    in a fleet any one host's counts), is
 ///    enabled and has a source. A section no stored file defines counts
 ///    too: the collector attributed a package to it from the files as
 ///    captured, before redaction, and nothing the export copies can
@@ -535,8 +568,7 @@ fn section_defs<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Sect
 fn route_lost(
     rpm: &RpmSection,
     repos: &InstallRepos,
-    host: &SectionDefs<'_>,
-    alternatives: &AlternativeDefs<'_>,
+    hosts: &HostDefs<'_>,
     staged: &SectionDefs<'_>,
     section: &SectionId,
 ) -> bool {
@@ -545,21 +577,15 @@ fn route_lost(
     // the section from the files as captured, as for one no file defines.
     let read_by_name =
         |redacted: bool, def: &RepoSectionDef| redacted || (def.enabled && def.has_source);
-    let installed_from = match (host.get(section), alternatives.get(section)) {
-        (Some(&(path, ref def)), _) => {
-            let copies = || rpm.selected_repo_files().filter(move |f| f.path == path);
-            read_by_name(copies().any(|f| f.redaction_changed.contains(section)), def)
-                && !copies().any(base_supplies)
-        }
-        // Each Alternative is another host's own copy, and the hosts'
-        // copies exclude one another: the section counts when any one of
-        // them is a copy its host's dnf read by name and the base image
-        // does not supply, whatever the others say or their order.
-        (None, Some(defs)) => defs.iter().any(|(file, def)| {
-            read_by_name(file.redaction_changed.contains(section), def) && !base_supplies(file)
-        }),
-        (None, None) => return true,
-    };
+    // Each host's own effective definition: one host whose dnf read it
+    // by name, from a file the base image does not supply, is enough.
+    let mut copies = hosts.iter().filter_map(|defs| defs.get(section)).peekable();
+    if copies.peek().is_none() {
+        return true;
+    }
+    let installed_from = copies.any(|(file, def)| {
+        read_by_name(file.redaction_changed.contains(section), def) && !base_supplies(file)
+    });
     if !installed_from {
         return false;
     }

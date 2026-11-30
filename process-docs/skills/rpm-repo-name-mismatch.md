@@ -279,14 +279,15 @@ of the two questions that ask it. Never resolve an id by walking
   a replaced `fedora.repo` passed for the base image's. A fleet keeps the
   mark only where every host has it. And (3) the build's definition of that
   exact spelling does not serve, a key counting only when dnf checks
-  signatures for it. In a fleet the definition is read from the selected
-  variant of each path, and else from the `Alternative` ones, with (1) and
-  (2) judged on the copies that define it. Alternatives are other hosts'
-  copies, so each keeps its own definition and any one that its host read
-  by name and the base image does not supply counts; resolving them into
-  one definition let a disabled copy hide an enabled one
-  (`an_alternative_enabling_a_section_keeps_its_route_lost`): a section only one host's
-  `redhat.repo` defines is still the base image's to provide. Variant
+  signatures for it. In a fleet (1) and (2) are judged per host
+  (`repoless::host_defs`): each host's own copies, the selected variant and
+  the `Alternative` ones alike, give its definition in dnf's read order, so
+  a section a host's `redhat.repo` defines shadows its later custom file's
+  (`a_shadowed_alternative_definition_is_no_evidence`), and the section
+  counts when any one host read it by name from a file the base image does
+  not supply. Copies of one path are other hosts' and never resolved into
+  one definition, or a disabled copy hides an enabled one
+  (`an_alternative_enabling_a_section_keeps_its_route_lost`). Variant
   selection decides what the export ships, never where a package came from
   (`per_host_repo_file_keeps_its_packages_routes`). A package the collector attributed (`Exact` or
   `Resolved`) is routed by that captured section, whatever the stored
