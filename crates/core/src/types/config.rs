@@ -147,7 +147,9 @@ impl ConfigFileEntry {
 /// would lose the warning that the file points outside /etc. An advisory
 /// entry is already never materialized, so the shadow would buy nothing in
 /// exchange. A machine-state entry is decided in its own list and is left
-/// alone too.
+/// alone too, and so is a locked entry: a lock is final (spec § 4.6 step
+/// 9), and the one config lock, inspectah's own repo file, already keeps
+/// the file out of the image.
 pub fn shadow_matching_config_entries(
     config: Option<&mut ConfigSection>,
     owners: &std::collections::BTreeSet<Destination>,
@@ -157,7 +159,10 @@ pub fn shadow_matching_config_entries(
         return;
     };
     for entry in &mut config.files {
-        if entry.disposition.is_advisory() || entry.is_machine_state() {
+        if entry.disposition.is_advisory()
+            || entry.is_machine_state()
+            || entry.disposition.is_locked()
+        {
             continue;
         }
         if Destination::new(&entry.path).is_ok_and(|d| owners.contains(&d)) {

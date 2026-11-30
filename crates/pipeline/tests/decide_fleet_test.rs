@@ -2030,3 +2030,132 @@ fn fleet_rule_precedence_matrix() {
         "row 9: an edited exclusion"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Locks are final through reconciliation; the lock check reads the fleet
+// ---------------------------------------------------------------------------
+
+const OWN_REPO: &str = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:mrussell:inspectah.repo";
+const OWN_REPO_BODY: &str = "[copr:inspectah]\nbaseurl=https://example.invalid/\n";
+
+/// § 4.6 step 9 changes no locked row: inspectah's own repo file, held as
+/// a repo file and as its captured config twin on every host, keeps both
+/// step-3 locks through the repo ownership reconciliation, and the fleet
+/// passes the lock check.
+#[test]
+fn reconciliation_keeps_a_locked_own_repo_config_twin() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_pipeline::defaults::check_locks;
+    let locked = || Disposition::Locked {
+        reason: LockReason::InspectahOwnRepo,
+    };
+    let own = |s: &mut InspectionSnapshot, (): ()| {
+        s.rpm = Some(RpmSection {
+            repo_files: vec![RepoFile {
+                path: OWN_REPO.into(),
+                content: OWN_REPO_BODY.into(),
+                disposition: locked(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        s.config = Some(ConfigSection {
+            files: vec![ConfigFileEntry {
+                path: OWN_REPO.into(),
+                content: OWN_REPO_BODY.into(),
+                disposition: locked(),
+                ..Default::default()
+            }],
+            withheld: Vec::new(),
+        });
+    };
+    let fleet = rows_fleet(&[("a", ()), ("b", ())], own);
+    assert_eq!(
+        fleet.rpm.as_ref().unwrap().repo_files[0].disposition,
+        locked(),
+        "the repo file"
+    );
+    let twin = &fleet.config.as_ref().unwrap().files[0];
+    assert_eq!(twin.disposition, locked(), "the config twin: {twin:#?}");
+    assert_eq!(check_locks(&fleet), Ok(()));
+}
+
+/// § 4.5 and § 4.6 step 9: each exclusion the repo ownership
+/// reconciliation makes carries `repo_ownership { cause }`, one case per
+/// cause, through serialized host snapshots: a key no repo file names, a
+/// default repo file, a rejected key and a key the base image ships. A
+/// repo file and a key it names, neither excluded by a rule, stay
+/// included.
+#[test]
+fn reason_table_repo_ownership() {
+    use inspectah_core::defaults::reasons::RepoOwnershipCause;
+    use inspectah_core::types::rpm::KeyRejection;
+    const PUBLIC: &str =
+        "-----BEGIN PGP PUBLIC KEY BLOCK-----\nmQENB\n-----END PGP PUBLIC KEY BLOCK-----\n";
+    const SITE: &str = "/etc/yum.repos.d/site.repo";
+    const DEFAULT: &str = "/etc/yum.repos.d/redhat.repo";
+    const NAMED: &str = "/etc/pki/rpm-gpg/NAMED";
+    const ORPHAN: &str = "/etc/pki/rpm-gpg/ORPHAN";
+    const REJECTED: &str = "/etc/pki/rpm-gpg/REJECTED";
+    const BASE: &str = "/etc/pki/rpm-gpg/BASE";
+    let entry = |path: &str, content: &str| RepoFile {
+        path: path.into(),
+        content: content.into(),
+        disposition: Disposition::excluded(),
+        ..Default::default()
+    };
+    let rpm = || RpmSection {
+        repo_files: vec![
+            RepoFile {
+                disposition: Disposition::included(),
+                ..entry(
+                    SITE,
+                    "[site]\ngpgkey=file:///etc/pki/rpm-gpg/NAMED \
+                     file:///etc/pki/rpm-gpg/REJECTED file:///etc/pki/rpm-gpg/BASE\n",
+                )
+            },
+            RepoFile {
+                is_default_repo: true,
+                ..entry(DEFAULT, "[rhel]\n")
+            },
+        ],
+        gpg_keys: vec![
+            RepoFile {
+                disposition: Disposition::included(),
+                ..entry(NAMED, PUBLIC)
+            },
+            entry(ORPHAN, PUBLIC),
+            RepoFile {
+                rejected: Some(KeyRejection::NotPgp),
+                ..entry(REJECTED, &KeyRejection::NotPgp.placeholder(REJECTED))
+            },
+            RepoFile {
+                shipped_by_base: Some("redhat-release".into()),
+                ..entry(BASE, PUBLIC)
+            },
+        ],
+        ..Default::default()
+    };
+    let fleet = rows_fleet(&[("a", rpm()), ("b", rpm())], |s, r| s.rpm = Some(r));
+    let rpm = fleet.rpm.as_ref().unwrap();
+    let disposition = |path: &str| {
+        rpm.repo_files
+            .iter()
+            .chain(&rpm.gpg_keys)
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("no row at {path}"))
+            .disposition
+            .clone()
+    };
+    let cause = |cause| excluded_with(DefaultReason::RepoOwnership { cause });
+    for (path, expected) in [
+        (SITE, Disposition::included()),
+        (NAMED, Disposition::included()),
+        (ORPHAN, cause(RepoOwnershipCause::Unnamed)),
+        (DEFAULT, cause(RepoOwnershipCause::DefaultRepo)),
+        (REJECTED, cause(RepoOwnershipCause::RejectedKey)),
+        (BASE, cause(RepoOwnershipCause::BaseImageKey)),
+    ] {
+        assert_eq!(disposition(path), expected, "{path}");
+    }
+}

@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::defaults::reasons::LockReason;
+use crate::defaults::reasons::{DefaultReason, LockReason, RepoOwnershipCause};
 use crate::snapshot::InspectionSnapshot;
 use crate::types::Disposition;
 use crate::types::config::{ConfigFileEntry, ConfigShadow, shadow_matching_config_entries};
@@ -177,12 +177,14 @@ pub fn repo_ownership(rpm: &RpmSection) -> RepoOwnership {
 ///
 /// 1. Excludes every repo file or key no repo op can carry: a default
 ///    repo file, a rejected key, a base-shipped key, and a repo file or
-///    key with no owner.
+///    key with no owner. The row carries the reason
+///    `repo_ownership { cause }` (spec § 4.5), and keeps its `edited`. An
+///    exclusion that already gives another reason keeps it.
 /// 2. Marks every config entry at a destination [`repo_ownership`]
 ///    records, every content variant and every path spelling of it, as
 ///    informational with
-///    `shadowed_by: Some(ConfigShadow::Repositories)`, an advisory or
-///    machine-state entry excepted.
+///    `shadowed_by: Some(ConfigShadow::Repositories)`, an advisory,
+///    machine-state or locked entry excepted.
 /// 3. Replaces the content of every config entry at a rejected key's
 ///    destination, every variant and spelling included, with that key's
 ///    placeholder, and drops its diff: the config walk reads the file on
@@ -200,11 +202,16 @@ pub fn settle_repo_ownership(snapshot: &mut InspectionSnapshot) {
         (OwnedKind::GpgKey, &mut rpm.gpg_keys),
     ] {
         for entry in list.iter_mut() {
-            if !uncarried_by_rule(&ownership, kind, entry) {
+            let Some(cause) = uncarried_by_rule(&ownership, kind, entry) else {
                 continue;
-            }
-            if entry.disposition.is_included() {
-                entry.disposition = Disposition::excluded();
+            };
+            if let Disposition::Decided {
+                include, reason, ..
+            } = &mut entry.disposition
+                && (*include || reason.is_none())
+            {
+                *include = false;
+                *reason = Some(DefaultReason::RepoOwnership { cause });
             }
         }
     }
@@ -242,19 +249,36 @@ fn rejected_key_placeholders(rpm: &RpmSection) -> BTreeMap<Destination, String> 
     out
 }
 
-/// Whether the ownership rules alone keep `entry` out of the export,
-/// whatever any repo op does: no owner, a default repo file, a rejected
-/// key or a base-shipped key. A locked entry is held excluded elsewhere.
-fn uncarried_by_rule(ownership: &RepoOwnership, kind: OwnedKind, entry: &RepoFile) -> bool {
+/// Why the ownership rules alone keep `entry` out of the export, whatever
+/// any repo op does, or `None` when they do not. The entry's own fact
+/// comes first, as the more specific cause: a default repo file, a
+/// rejected key, a base-shipped key; then no owner. A locked entry is held
+/// excluded elsewhere.
+fn uncarried_by_rule(
+    ownership: &RepoOwnership,
+    kind: OwnedKind,
+    entry: &RepoFile,
+) -> Option<RepoOwnershipCause> {
+    let own_fact = match kind {
+        OwnedKind::RepoFile => entry
+            .is_default_repo
+            .then_some(RepoOwnershipCause::DefaultRepo),
+        OwnedKind::GpgKey => {
+            if entry.rejected.is_some() {
+                Some(RepoOwnershipCause::RejectedKey)
+            } else {
+                entry
+                    .shipped_by_base
+                    .is_some()
+                    .then_some(RepoOwnershipCause::BaseImageKey)
+            }
+        }
+    };
     let unowned = Destination::new(&entry.path)
         .ok()
         .and_then(|d| ownership.get(&d))
         .is_none_or(|e| e.owners.is_empty());
-    unowned
-        || match kind {
-            OwnedKind::RepoFile => entry.is_default_repo,
-            OwnedKind::GpgKey => entry.rejected.is_some() || entry.shipped_by_base.is_some(),
-        }
+    own_fact.or(unowned.then_some(RepoOwnershipCause::Unnamed))
 }
 
 /// An advisory entry is never materialized, and shadowing it would erase
@@ -393,7 +417,9 @@ pub fn check_repo_ownership(snapshot: &InspectionSnapshot) -> Result<(), RepoOwn
         (OwnedKind::GpgKey, &rpm.gpg_keys),
     ] {
         for entry in list {
-            if entry.disposition.is_included() && uncarried_by_rule(&ownership, kind, entry) {
+            if entry.disposition.is_included()
+                && uncarried_by_rule(&ownership, kind, entry).is_some()
+            {
                 note(
                     &entry.path,
                     RepoOwnershipViolation::UncarriableIncluded {
