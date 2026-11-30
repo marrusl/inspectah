@@ -816,11 +816,24 @@ The fleet merge reads the digest as variant identity, so this is also
 what makes two hosts whose file differs only in a secret one variant:
 `redact_payload` numbers tokens per payload, so both ship
 `password=REDACTED_PASSWORD_1`. A row with no digest is never a
-variant's vote: it groups by its whole row (`VariantKey::NoDigest`), so
-each distinct link target or withheld payload at a path is an entry naming
-only its own hosts, ranked after every shipped variant. Grouping all such
-rows into one entry would report one host's link target as every
-host's. Refine's `validate_select` refuses a selection with no digest, so
+variant's vote, and how it groups depends on the other hosts at its path
+(`merge_items` picks the branch on whether any row there has a digest):
+
+- **Some host at the path has a digest.** `merge_with_variants` groups a
+  no-digest row by its whole row (`VariantKey::NoDigest`), so each
+  distinct link target or withheld payload is an entry naming only its
+  own hosts, ranked after every shipped variant
+  (`unmanaged_rows_without_a_digest_keep_their_own_metadata`).
+- **No host at the path has a digest.** There are no variants: the path
+  is one entry. Rows are counted by whole row and the most common one is
+  the representative, ties to the first host. Its `count` is every host
+  at the path, so it is included when every host has the path, and
+  `payload_hosts` names the hosts whose row it is when that is not all of
+  them. Two hosts linking the same path to different targets therefore
+  show one target, and only `payload_hosts` says whose. No test pins
+  this case for unmanaged files.
+
+Refine's `validate_select` refuses a selection with no digest, so
 the aggregate view offers only rows with one as variants and lists the
 rest apart (`UnmanagedFileVariantPayload::unshipped`), with no choice
 offered when fewer than two shipped variants remain. The one
