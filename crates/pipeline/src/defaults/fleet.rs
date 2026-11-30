@@ -20,10 +20,11 @@ use inspectah_core::aggregate::{Contribution, Contributions, HostContribution, I
 use inspectah_core::aggregate::{MergedFacts, MergedRows};
 use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
-    Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts, UnitFacts,
-    UnitFileSource, content_and_presence, decide_fleet_unit_state, fleet_installer_platform,
-    fleet_package_rules, host_agreement, incompatible_service, inspectah_own_repo_config,
-    inspectah_own_repo_file, stock_tuned_profile, unknown_provenance,
+    ArgumentValue, Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts,
+    UnitFacts, UnitFileSource, content_and_presence, decide_fleet_unit_state,
+    fleet_installer_platform, fleet_kernel_argument, fleet_package_rules, host_agreement,
+    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, stock_tuned_profile,
+    unknown_provenance,
 };
 use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::repo_ownership::settle_repo_ownership;
@@ -37,6 +38,7 @@ use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
+use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs};
 use crate::render::unit_plan::{etc_unit_path, export_installs};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -49,6 +51,8 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 /// winner (2), locks (3), machine state (4), content and presence
 /// exclusions (5), host agreement (6), the context rules and the
 /// fleet-only default (7), unit state rows (8) and reconciliation (9).
+/// The kernel arguments, which have no disposition, are merged beside the
+/// items (§ 6.6).
 /// Each item gets exactly one disposition: its winning row carries it, and
 /// every other decided row of the item is excluded with the same reason.
 ///
@@ -96,6 +100,7 @@ use inspectah_core::types::verified_upload::VerifiedUploads;
 /// }
 /// ```
 pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
+    let host_cmdlines = facts.host_cmdlines().to_vec();
     let (rows, contributions) = facts.into_parts();
     let mut snapshot = snapshot_of(rows);
     let locks = fleet_locks(&mut snapshot);
@@ -113,6 +118,7 @@ pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
     items.tuned_profile(&mut snapshot);
     items.fcontext_rules(&mut snapshot);
     let stages = items.stages;
+    kernel_arguments(&mut snapshot, &host_cmdlines);
     context_rules(&mut snapshot, &stages);
     unit_state_rows(&mut snapshot, &stages);
     reconciliation(&mut snapshot);
@@ -523,6 +529,74 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
         Disposition::Decided { reason, .. } => reason.clone(),
         Disposition::Locked { .. } | Disposition::Informational { .. } => None,
     }
+}
+
+/// The fleet's kernel arguments, merged one by one (spec § 6.6), from
+/// each host's command line in the merge's host order. Read only in these
+/// landings (decision 45): the arguments are not rows with a disposition.
+///
+/// Each host's operator arguments ([`operator_kargs`], after the
+/// bootloader filter) group by name as the kernel compares names
+/// ([`kernel_name_eq`]), in order of first appearance; a host's value for
+/// a name is every occurrence of it, in order. Core's rule tallies and
+/// decides each argument ([`fleet_kernel_argument`]). The fleet's
+/// `cmdline` holds the carried ones, each occurrence of the winning value
+/// spelled as the first host in host order that holds it wrote it
+/// ([`KernelArg::raw`]), so a bare flag stays bare, an empty assignment
+/// keeps its `=` and quoting is kept. A redacted argument is tallied and
+/// carried like any other; the kargs file leaves it out and the owed
+/// notice names it, as on a single host.
+fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String, String)]) {
+    let Some(kernel) = snapshot.kernel_boot.as_mut() else {
+        return;
+    };
+    let total = snapshot
+        .aggregate_meta
+        .as_ref()
+        .map_or(0, |m| u32::try_from(m.host_count).unwrap_or(u32::MAX));
+    let hosts: Vec<(&str, Vec<KernelArg<'_>>)> = host_cmdlines
+        .iter()
+        .map(|(host, cmdline)| (host.as_str(), operator_kargs(cmdline)))
+        .collect();
+    let mut names: Vec<&str> = Vec::new();
+    for arg in hosts.iter().flat_map(|(_, args)| args) {
+        if !names.iter().any(|n| kernel_name_eq(n, arg.name())) {
+            names.push(arg.name());
+        }
+    }
+    let mut carried: Vec<&str> = Vec::new();
+    let mut tallies = Vec::with_capacity(names.len());
+    for name in names {
+        let observed: Vec<(String, ArgumentValue)> = hosts
+            .iter()
+            .filter_map(|(host, args)| {
+                let value: ArgumentValue = occurrences(args, name)
+                    .map(|a| a.value().map(str::to_string))
+                    .collect();
+                (!value.is_empty()).then(|| (host.to_string(), value))
+            })
+            .collect();
+        let tally = fleet_kernel_argument(name.to_string(), observed, total);
+        if tally.carried
+            && let Some(winner) = tally.values.first()
+            && let Some((_, args)) = hosts
+                .iter()
+                .find(|(host, _)| winner.hosts.first().is_some_and(|h| h == host))
+        {
+            carried.extend(occurrences(args, name).map(KernelArg::raw));
+        }
+        tallies.push(tally);
+    }
+    kernel.cmdline = carried.join(" ");
+    kernel.argument_tallies = Some(tallies);
+}
+
+/// The occurrences of `name` among one host's arguments, in order.
+fn occurrences<'a, 'b>(
+    args: &'b [KernelArg<'a>],
+    name: &'b str,
+) -> impl Iterator<Item = &'b KernelArg<'a>> {
+    args.iter().filter(move |a| kernel_name_eq(a.name(), name))
 }
 
 /// Step 7: the context rules and the fleet-only default on the merged

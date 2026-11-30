@@ -1,8 +1,11 @@
 use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
-use super::aggregate::AggregatePrevalence;
+use super::advisory::CarryAdvisory;
+use super::aggregate::{AggregatePrevalence, ValueEntry};
 use super::sysctl::SysctlSection;
+use crate::aggregate::advisories::ItemTally;
+use crate::defaults::reasons::DefaultReason;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KernelModule {
@@ -57,10 +60,52 @@ pub struct KernelBootSection {
     /// selected one. Absent on a single host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuned_values: Option<Vec<super::aggregate::ValueEntry<String>>>,
+    /// In a fleet, every operator kernel argument any host has, one tally
+    /// per name, in the order the carried `cmdline` writes them (spec
+    /// § 6.6). Each holds facts only; its advisories are computed
+    /// ([`ArgumentTally::advisories`]). Absent on a single host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub argument_tallies: Option<Vec<ArgumentTally>>,
     pub locale: Option<String>,
     pub timezone: Option<String>,
     #[serde(default)]
     pub alternatives: Vec<AlternativeEntry>,
+}
+
+/// One kernel argument across a fleet (spec § 6.6): its name, whether the
+/// fleet carries it and why not, and each value the hosts give it with
+/// the hosts that give it. Facts only: the carry advisories are computed
+/// from them ([`Self::advisories`]) and never stored (§ 3.4 rule 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArgumentTally {
+    /// The argument's name as the first host in hostname order spells it.
+    /// Names that differ only in `-` and `_` are one argument, as the
+    /// kernel compares them.
+    pub name: String,
+    /// Whether the fleet's `cmdline` carries the argument.
+    pub carried: bool,
+    /// Why it is not carried: `not_on_every_host` or `per_host_content`.
+    /// `None` when it is carried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<DefaultReason>,
+    /// Each value with its hosts, in rank order, the winner first: the
+    /// most hosts first, a tie broken by the value's hash
+    /// ([`crate::types::hash::value_hash`]). A host's value is every
+    /// occurrence of the name on its line, in order, each `None` for a
+    /// bare flag (`nosmt`) and the text after the `=` otherwise, which may
+    /// be empty.
+    pub values: Vec<ValueEntry<Vec<Option<String>>>>,
+}
+
+impl ArgumentTally {
+    /// The carry advisories of this argument in a fleet of `total` hosts:
+    /// `tied_winner`, `minority_winner` and `payload_differs`, read from
+    /// [`Self::values`] as for any value list ([`ItemTally::of_values`]).
+    pub fn advisories(&self, total: usize) -> Vec<CarryAdvisory> {
+        let total = u32::try_from(total).unwrap_or(u32::MAX);
+        ItemTally::of_values(&self.values, total).advisories()
+    }
 }
 
 /// Returns true if the given tuned profile is a stock default that tuned's
@@ -105,6 +150,7 @@ mod tests {
             timezone: Some("America/New_York".to_string()),
             alternatives: vec![],
             tuned_values: None,
+            argument_tallies: None,
         };
 
         let json = serde_json::to_string(&section).unwrap();

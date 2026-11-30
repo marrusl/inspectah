@@ -760,7 +760,8 @@ const ODD_NAMES: [&str; 3] = ["wéb3", "web1", "Web2"];
 
 /// Every rule that takes "the first host in hostname order" takes the
 /// merge's host order: a variant's carried row, an unmanaged entry's
-/// displayed row, a payload's representative and a first-host scalar.
+/// displayed row, a payload's representative, a first-host scalar and a
+/// carried kernel argument's spelling.
 #[test]
 fn every_first_host_rule_uses_the_merge_host_order() {
     let hosts: Vec<InspectionSnapshot> = ODD_NAMES
@@ -792,6 +793,13 @@ fn every_first_host_rule_uses_the_merge_host_order() {
             );
             s.kernel_boot = Some(KernelBootSection {
                 locale: Some(format!("locale-of-{name}")),
+                // One argument, one value, spelled three ways.
+                cmdline: match *name {
+                    "Web2" => "karg-x=1",
+                    "web1" => "karg_x=1",
+                    _ => "\"karg_x=1\"",
+                }
+                .into(),
                 ..Default::default()
             });
             s
@@ -819,6 +827,8 @@ fn every_first_host_rule_uses_the_merge_host_order() {
         fleet.kernel_boot.as_ref().unwrap().locale.as_deref(),
         Some("locale-of-Web2")
     );
+    // A carried kernel argument is spelled as the first host wrote it.
+    assert_eq!(fleet.kernel_boot.as_ref().unwrap().cmdline, "karg-x=1");
 }
 
 // ---------------------------------------------------------------------------

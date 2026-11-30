@@ -2786,7 +2786,6 @@ pub fn merge_network_sections(
 
     let ip_routes = dedup_strings(collect_string_lists(&sections, |s| &s.ip_routes));
     let ip_rules = dedup_strings(collect_string_lists(&sections, |s| &s.ip_rules));
-    let hosts_additions = dedup_strings(collect_string_lists(&sections, |s| &s.hosts_additions));
 
     // Dedup proxy by source
     let proxy = {
@@ -2814,7 +2813,9 @@ pub fn merge_network_sections(
         ip_routes,
         ip_rules,
         resolv_provenance,
-        hosts_additions,
+        // `/etc/hosts` is ordinary config (spec § 6.7): its drift is a
+        // config row's, and no list of every host's added lines is kept.
+        hosts_additions: Vec::new(),
         proxy,
     })
 }
@@ -3145,8 +3146,6 @@ pub fn merge_kernelboot_sections(
         result
     };
 
-    // Most-prevalent scalars
-    let cmdline = most_prevalent_scalar(&sections, |s| &s.cmdline);
     // The active tuned profile is a payload with a value list (spec
     // § 6.8); a host with none is in no entry.
     let tuned_ranked = rank_values(sections.iter().enumerate().filter_map(|(idx, s)| {
@@ -3164,7 +3163,10 @@ pub fn merge_kernelboot_sections(
     let timezone = first_host_option(&sections, hostnames, |s| &s.timezone);
 
     Some(KernelBootSection {
-        cmdline,
+        // The fleet pass merges the arguments one by one from each host's
+        // command line, which `MergedFacts` records, and writes the
+        // carried ones here (spec § 6.6).
+        cmdline: String::new(),
         // The sysctl section explains one host's files; an aggregate has
         // no host to explain.
         sysctl: None,
@@ -3177,6 +3179,9 @@ pub fn merge_kernelboot_sections(
         timezone,
         alternatives,
         tuned_values,
+        // The fleet pass tallies the arguments from each host's command
+        // line, which `MergedFacts` records.
+        argument_tallies: None,
     })
 }
 

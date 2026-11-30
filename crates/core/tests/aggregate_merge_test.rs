@@ -2397,13 +2397,14 @@ fn test_merge_kernelboot_sections_modules_and_snippets() {
     // alternatives deduped by name
     assert_eq!(result.alternatives.len(), 1);
 
-    // Most-prevalent scalar (both hosts agree here)
-    assert_eq!(result.cmdline, "root=/dev/sda1 console=ttyS0");
+    // The fleet pass merges the arguments (spec § 6.6); the merge picks no
+    // whole command line.
+    assert_eq!(result.cmdline, "");
 }
 
 #[test]
 fn test_merge_kernelboot_most_prevalent_scalars() {
-    // 3 hosts: 2 share cmdline/tuned_active, 1 differs.
+    // 3 hosts: 2 share tuned_active, 1 differs.
     // Most-prevalent value should win even though the differing host sorts first.
     let s_minority = KernelBootSection {
         cmdline: "root=/dev/sda1 quiet".into(),
@@ -2433,36 +2434,12 @@ fn test_merge_kernelboot_most_prevalent_scalars() {
     )
     .unwrap();
 
-    // Most-prevalent wins (2 of 3)
-    assert_eq!(result.cmdline, "root=/dev/sda1 console=ttyS0");
+    // Most-prevalent wins (2 of 3); the command line is the fleet pass's
+    assert_eq!(result.cmdline, "");
     assert_eq!(result.tuned_active, "throughput-performance");
 
     // locale uses first-host (h1), NOT most-prevalent
     assert_eq!(result.locale, Some("en_US.UTF-8".into()));
-}
-
-#[test]
-fn test_merge_kernelboot_scalar_tie_break() {
-    // 2 hosts with different cmdlines — tie broken by first-seen
-    let s1 = KernelBootSection {
-        cmdline: "root=/dev/sda1 quiet".into(),
-        ..Default::default()
-    };
-    let s2 = KernelBootSection {
-        cmdline: "root=/dev/sda1 console=ttyS0".into(),
-        ..Default::default()
-    };
-    let hostnames: Vec<String> = vec!["h1".into(), "h2".into()];
-    let result = merge_kernelboot_sections(
-        vec![Some(s1), Some(s2)],
-        2,
-        &hostnames,
-        &inspectah_core::aggregate::merge::ClassPaths::default(),
-    )
-    .unwrap();
-
-    // Tie: first-seen wins (h1's value)
-    assert_eq!(result.cmdline, "root=/dev/sda1 quiet");
 }
 
 // ===========================================================================

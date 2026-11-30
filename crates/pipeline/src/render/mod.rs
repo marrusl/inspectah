@@ -638,6 +638,8 @@ mod tests {
             tuned_active: _,   // a profile name
             tuned_disposition: _,
             tuned_values: _, // profile names and host names
+            // each host's scrubbed cmdline, parsed into names and values
+            argument_tallies: _,
             locale: _,       // a locale name
             timezone: _,     // a zone name
             alternatives: _, // `alternatives`: names and paths

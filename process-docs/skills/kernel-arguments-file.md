@@ -95,6 +95,41 @@ by splitting on whitespace or matching raw text:
   word (`"rd.iscsi.password=files bravo7k"`) meant no finding, so no
   argument was redacted at all.
 
+## A fleet merges arguments one by one
+
+An aggregate has no command line of its own. The merge records each
+host's `kernel_boot.cmdline` (`MergedFacts::host_cmdlines`, in the
+merge's host order) and leaves the merged `cmdline` empty; `decide_fleet`
+(`kernel_arguments` in `crates/pipeline/src/defaults/fleet.rs`) builds it,
+because the parser and the boot loader filter live in pipeline:
+
+- Each host's line goes through `operator_kargs`, so a boot loader
+  argument never reaches a tally. Arguments group by name with
+  `kernel_name_eq` (`-` equals `_`), in order of first appearance,
+  reading the hosts in host order. The tally's `name` is the first
+  spelling seen.
+- A host's value for a name is every occurrence of it, in order, each
+  `KernelArg::value`: `None` for a bare flag, the text after the `=`
+  otherwise. So `printk.time` and `printk.time=` are two values, the
+  quotes of `foo="a b"` are spelling and not value, `opt=x=y` has the
+  value `x=y`, and `rd.md.uuid=A rd.md.uuid=B` is one value of two parts.
+  Each host votes once per name.
+- Core's `fleet_kernel_argument` (`crates/core/src/defaults/rules.rs`)
+  ranks the values (most hosts, then the lower `value_hash`) and decides
+  with `content_and_presence`: `not_on_every_host`, or `per_host_content`
+  on three or more hosts when the winner is held by one (a per-host
+  `ip=`). Keep the rule in core and the parsing in pipeline.
+- A carried argument is written with the raw text (`KernelArg::raw`) of
+  the first host in host order that holds the winning value, all its
+  occurrences in order. The rest of this file then applies to the fleet's
+  line unchanged: `kargs_toml` writes it and a redacted argument is owed.
+
+`kernel_boot.argument_tallies` stores each argument's facts only (`name`,
+`carried`, `reason`, `values` with their hosts, winner first). Its
+`tied_winner`, `minority_winner` and `payload_differs` are computed by
+`ArgumentTally::advisories(total)`, never stored. A fleet's arguments are
+read-only in this release: they are not rows and have no disposition.
+
 ## A redacted argument is owed, never written
 
 Redaction rewrites `/proc/cmdline` in the snapshot, so an argument such
