@@ -232,4 +232,53 @@ mod disposition_through_load_for_refine {
         let loaded = load_for_refine(&json).expect("rule 2 passes at load");
         assert_eq!(loaded.config.unwrap().files[0].disposition, disposition);
     }
+
+    /// inspectah's own COPR repo file, locked, as a config row and as a
+    /// repo file row, each in a snapshot of its own (repo ownership never
+    /// lets a config row at a path a repo file records be locked): refine
+    /// loads each and the lock survives. Core's loader has the same check
+    /// in `machine_state_validate_test::inspectah_own_repo_survives_validated_write_and_load`.
+    #[test]
+    fn inspectah_own_repo_survives_load_for_refine() {
+        use inspectah_core::defaults::reasons::LockReason;
+        use inspectah_core::types::rpm::{RepoFile, RpmSection};
+        let path = "/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:owner:inspectah.repo";
+        let content = "[copr:copr.fedorainfracloud.org:owner:inspectah]\nname=inspectah\n";
+        let lock = Disposition::Locked {
+            reason: LockReason::InspectahOwnRepo,
+        };
+        let config = InspectionSnapshot {
+            schema_version: SCHEMA_VERSION,
+            config: Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![ConfigFileEntry {
+                    path: path.into(),
+                    content: content.into(),
+                    disposition: lock.clone(),
+                    ..Default::default()
+                }],
+            }),
+            ..Default::default()
+        };
+        let json = config.to_validated_json().expect("the writer accepts it");
+        let loaded = load_for_refine(&json).expect("refine loads it");
+        assert_eq!(loaded.config.unwrap().files[0].disposition, lock);
+
+        let repo = InspectionSnapshot {
+            schema_version: SCHEMA_VERSION,
+            rpm: Some(RpmSection {
+                repo_files: vec![RepoFile {
+                    path: path.into(),
+                    content: content.into(),
+                    disposition: lock.clone(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let json = repo.to_validated_json().expect("the writer accepts it");
+        let loaded = load_for_refine(&json).expect("refine loads it");
+        assert_eq!(loaded.rpm.unwrap().repo_files[0].disposition, lock);
+    }
 }
