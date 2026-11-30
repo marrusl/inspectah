@@ -39,16 +39,23 @@ package files are site rows, listed without a collapsed group; a
 package the scan excluded and nobody included is not listed, so the
 preset has none.
 
-**Not recorded, and why.** `view-units-kitchen-sink.json`,
+**Not recorded yet: the kitchen-sink and planted units bodies.**
+`view-units-kitchen-sink.json`,
 `sequences/units-exclude-tmp-mount/01-after-exclude.json`,
-`kitchen-sink.units.json` and `planted.units.json` come from a refine
-session over a driftify kitchen-sink scan of a real host (the planted
-file adds hand-made records to it), not from a small snapshot; the scan
-predates schema 35 and no longer loads, so they were converted by script
-for the single-host DTO change and wait on a new real-host scan. The
-aggregate fixtures (`aggregate/`, `sequences/aggregate-toggle-undo/`,
-`sequences/repo-disagree/`) are the aggregate DTOs' work. `errors/` and
-`single-host/sections.json` are unchanged.
+`kitchen-sink.units.json` and `planted.units.json` were taken from a
+refine session over a real host's kitchen-sink scan (`planted` adds
+synthetic records to it), and were converted by script for the
+single-host DTO change. § 9.4 does not exempt them: every scenario they
+hold is a units section a small snapshot can carry (its state changes,
+drop-ins, links, undetermined installs, mount findings and default
+target, with the packages and unit files the plan reads), so each is to
+be built in `e2e_presets.rs`, recorded through the router, and its
+synthetic variants seeded from a recorded row with the varied fields
+overridden. That work is owed; until it lands, treat these four files
+as converted, not recorded. The aggregate fixtures (`aggregate/`,
+`sequences/aggregate-toggle-undo/`, `sequences/repo-disagree/`) are the
+aggregate DTOs' work. `errors/` and `single-host/sections.json` are
+unchanged.
 
 **Every single-host fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`
 deserializes each recording and each fixture `manifest.json` types as
