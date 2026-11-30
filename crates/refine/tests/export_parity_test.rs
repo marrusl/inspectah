@@ -564,30 +564,42 @@ mod manifest_parity {
             .unwrap_or_else(|| panic!("{name} is in the snapshot"))
     }
 
-    /// The line range of `package`'s block in the Containerfile's repo-less
-    /// section: from the line that opens it (`# MANUAL: <package> ` or
-    /// `# Repo-less package: <package> `) up to the next block or section
-    /// header. Exactly one such block, or the test fails.
-    fn repoless_block(lines: &[&str], package: &str) -> std::ops::Range<usize> {
-        let opens = |l: &str, name: Option<&str>| {
-            ["# MANUAL: ", "# Repo-less package: "].iter().any(|p| {
-                l.strip_prefix(p)
-                    .is_some_and(|rest| name.is_none_or(|n| rest.starts_with(&format!("{n} "))))
+    /// The only form `package`'s repo-less block may take in the scan
+    /// tarball: no repo source and no cached RPM, so a manual step that
+    /// names no file.
+    fn scan_block(name: &str) -> Vec<String> {
+        vec![
+            format!("# MANUAL: {name} (no repo source, RPM not in cache)\n"),
+            "# Provide the RPM via the refine UI upload, add a repo, or uncomment:\n".into(),
+            format!("# RUN dnf install {name}\n"),
+        ]
+    }
+
+    /// The only form the same block may take in the export once an upload
+    /// is recorded and the package is still excluded: the upload's
+    /// provenance and the step to include it, naming no file.
+    fn excluded_upload_block(name: &str, arch: &str) -> Vec<String> {
+        vec![
+            format!("# Repo-less package: {name} (uploaded RPM, no repository provenance)\n"),
+            "# WARNING: This package has no upstream repo and no GPG verification.\n".into(),
+            format!(
+                "# Not included: include {name}.{arch} in refine to install it from the upload.\n"
+            ),
+        ]
+    }
+
+    /// Where `block` occurs in `lines`, line for line. `None` unless it
+    /// occurs exactly once.
+    fn exact_block(lines: &[&str], block: &[String]) -> Option<usize> {
+        let found: Vec<usize> = (0..=lines.len().saturating_sub(block.len()))
+            .filter(|&i| {
+                lines[i..i + block.len()]
+                    .iter()
+                    .zip(block)
+                    .all(|(l, b)| *l == b.as_str())
             })
-        };
-        let starts: Vec<usize> = (0..lines.len())
-            .filter(|&i| opens(lines[i], Some(package)))
             .collect();
-        assert_eq!(
-            starts.len(),
-            1,
-            "one repo-less block for {package}: {starts:?}"
-        );
-        let start = starts[0];
-        let end = (start + 1..lines.len())
-            .find(|&i| opens(lines[i], None) || lines[i].starts_with("# === "))
-            .unwrap_or(lines.len());
-        start..end
+        (found.len() == 1).then(|| found[0])
     }
 
     /// Every way `export` differs from `scan` beyond § 5.2's exception for
@@ -595,9 +607,11 @@ mod manifest_parity {
     /// - the export's snapshot, with only the package's four upload fields
     ///   set back to the scan's (a field the scan lacks removed), equals the
     ///   scan's as a whole value;
-    /// - the Containerfile, with the package's own repo-less block (the
-    ///   lines that route it) taken out of each side at the same position,
-    ///   is byte-identical, so order and multiplicity hold everywhere else;
+    /// - the Containerfile holds the package's block exactly once in each
+    ///   permitted form (the scan's manual step, the export's not-included
+    ///   upload), at the same line, and with those lines taken out the two
+    ///   are byte-identical, so order and multiplicity hold everywhere and
+    ///   nothing else can ride inside the block;
     /// - every other member is byte-identical.
     ///
     /// Also fails when the upload left `uploaded` unchanged.
@@ -634,20 +648,36 @@ mod manifest_parity {
         let (scan_text, export_text) = (text(scan), text(export));
         let scan_lines: Vec<&str> = scan_text.split_inclusive('\n').collect();
         let export_lines: Vec<&str> = export_text.split_inclusive('\n').collect();
-        let (sb, eb) = (
-            repoless_block(&scan_lines, package),
-            repoless_block(&export_lines, package),
-        );
-        let without = |lines: &[&str], block: &std::ops::Range<usize>| {
-            let mut kept = lines[..block.start].to_vec();
-            kept.extend_from_slice(&lines[block.end..]);
-            kept.concat()
-        };
-        if sb.start != eb.start || without(&scan_lines, &sb) != without(&export_lines, &eb) {
-            out.push(format!(
-                "Containerfile: differs outside {package}'s repo-less block \
-                 (scan block {sb:?}, export block {eb:?})"
-            ));
+        // The permitted block, matched exactly on each side, at the same
+        // line; everything else byte-identical. A line added inside the
+        // block's span, or the block in any other form, is a difference.
+        let arch = scan_pkg["arch"].as_str().expect("the package's arch");
+        let (expected_scan, expected_export) =
+            (scan_block(package), excluded_upload_block(package, arch));
+        match (
+            exact_block(&scan_lines, &expected_scan),
+            exact_block(&export_lines, &expected_export),
+        ) {
+            (Some(at), Some(eat)) => {
+                let without = |lines: &[&str], len: usize| {
+                    let mut kept = lines[..at].to_vec();
+                    kept.extend_from_slice(&lines[at + len..]);
+                    kept.concat()
+                };
+                if at != eat
+                    || without(&scan_lines, expected_scan.len())
+                        != without(&export_lines, expected_export.len())
+                {
+                    out.push(format!(
+                        "Containerfile: differs outside {package}'s permitted block \
+                         (scan line {at}, export line {eat})"
+                    ));
+                }
+            }
+            (s, e) => out.push(format!(
+                "Containerfile: {package}'s block is not exactly the permitted form once \
+                 (scan {s:?}, export {e:?})"
+            )),
         }
         let mut same_containerfile = export.clone();
         same_containerfile.insert("Containerfile".into(), scan["Containerfile"].clone());
@@ -805,7 +835,9 @@ mod manifest_parity {
     }
 
     /// The upload comparison is lossless: a Containerfile with two
-    /// instructions swapped, or one repeated, and a snapshot with one
+    /// instructions swapped, one repeated, or an unrelated active
+    /// instruction added inside the uploaded package's block, and a
+    /// snapshot with one
     /// null-valued field removed outside the package's upload fields, each
     /// fail it.
     #[test]
@@ -845,7 +877,22 @@ mod manifest_parity {
         swapped.swap(at, at + 1);
         let mut repeated = lines.clone();
         repeated.insert(at, lines[at]);
-        for (case, changed) in [("swapped", with(swapped)), ("repeated", with(repeated))] {
+        // An unrelated active instruction placed inside the uploaded
+        // package's block, after its last line and before the next header.
+        let block_end = (lines
+            .iter()
+            .position(|l| l.starts_with(&format!("# Repo-less package: {UPLOADED_REPOLESS} ")))
+            .expect("the uploaded package's block")..lines.len())
+            .find(|&i| lines[i].starts_with("# Not included: "))
+            .expect("the block's last line")
+            + 1;
+        let mut smuggled = lines.clone();
+        smuggled.insert(block_end, "RUN dnf install -y unrelated-package\n");
+        for (case, changed) in [
+            ("swapped", with(swapped)),
+            ("repeated", with(repeated)),
+            ("smuggled into the block", with(smuggled)),
+        ] {
             assert!(
                 !upload_exception_differences(&scan, &changed, UPLOADED_REPOLESS).is_empty(),
                 "a {case} instruction passed"
