@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 // Rendered with a real pending guard, as its owner supplies one in the app.

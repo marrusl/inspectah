@@ -1,4 +1,4 @@
-import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDefaultNormalizer, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -430,11 +430,11 @@ describe("ServiceSection: a drop-in's notes at a path with whitespace", () => {
     render(
       <ServiceSection
         {...baseProps}
-        dropins={[makeDropin({ path, ...lockedRow("inspectah_own_repo") })]}
+        dropins={[makeDropin({ path, ...lockedRow() })]}
       />,
     );
     expect(describedBy(screen.getByTestId(`dropin-item-${path}`))).toEqual([
-      "inspectah's own repo",
+      "Incompatible service",
     ]);
   });
 });

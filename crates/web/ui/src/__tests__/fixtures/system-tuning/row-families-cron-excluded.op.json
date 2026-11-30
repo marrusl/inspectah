@@ -1,0 +1,408 @@
+{
+  "baseline_summary": null,
+  "config_files": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "category": "kernel_module",
+        "content": "options driftify debug=1\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/modprobe.d/driftify.conf",
+        "rpm_va_flags": null,
+        "variant_selection": "Only"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# === Packages (1) ===\nRUN dnf install -y \\\n    httpd \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Service Drop-ins ===\n# 1 unit drop-in(s): override snippets for systemd units\nRUN for p in /etc/systemd /etc/systemd/system; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY drop-ins/etc/systemd/system/ /etc/systemd/system/\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/modprobe.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# === Systemd Unit State ===\nRUN systemctl enable -- \\\n    httpd.service\n# dnf may or may not install the packages these units come from, so each\n# command runs only if the unit files it tests are in the image.\nRUN if [ -e /usr/lib/systemd/system/multi-user.target ]; then systemctl set-default -- multi-user.target; fi\n\n# === Language Packages ===\n# WARNING: nodejs not found in RPM package list — add it before this section\n\n# npm packages: /opt/node-app (detected via package-lock.json)\n# Not captured from the source host: package.json, package-lock.json\n# The export does not carry this project's manifests. Put package.json and\n# package-lock.json in '/opt/node-app' in the image, then uncomment:\n# RUN cd /opt/node-app && npm ci --production\n\n\n# === Unmanaged files (no package manager provenance) ===\n# These files were copied directly from the source host. They have\n# no upstream update path and must be manually maintained.\nCOPY unmanaged/opt/tool/bin/tool /opt/tool/bin/tool\n# === Container Workloads (1) ===\nRUN for p in /etc/containers /etc/containers/systemd; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY quadlet/ /etc/containers/systemd/\n\n# Carried file ownership: 4 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Tuned profile: throughput-performance\nRUN echo \"throughput-performance\" > /etc/tuned/active_profile\nRUN echo \"manual\" > /etc/tuned/profile_mode\n\n# === /var directory provisioning ===\n# /var directories provisioned via tmpfiles.d\nCOPY config/usr/lib/tmpfiles.d/inspectah-var.conf /usr/lib/tmpfiles.d/inspectah-var.conf\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "default_target": {
+    "advisories": [],
+    "declined": null,
+    "disposition": {
+      "edited": false,
+      "include": true,
+      "kind": "decided"
+    },
+    "level": "plain",
+    "target": "multi-user.target"
+  },
+  "flatpaks": [
+    {
+      "advisories": [],
+      "app_id": "org.example.App",
+      "branch": "stable",
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided"
+      },
+      "level": "plain",
+      "lifecycle": "first_boot",
+      "remote": "",
+      "triage": {
+        "primary_reason": "flatpak_incomplete_provenance",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    }
+  ],
+  "generated_timers": [
+    {
+      "advisories": [],
+      "cron_job_excluded": "etc/cron.d/backup",
+      "disposition": {
+        "edited": true,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "cron_job": "etc/cron.d/backup",
+          "kind": "cron_job_excluded"
+        }
+      },
+      "level": "plain",
+      "name": "cron-backup"
+    }
+  ],
+  "generation": 1,
+  "has_unmanaged_scan": true,
+  "language_packages": [
+    {
+      "advisories": [],
+      "confidence": "medium",
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "low_confidence"
+        }
+      },
+      "ecosystem": "npm",
+      "has_c_extensions": false,
+      "level": "plain",
+      "manifest_basis": "",
+      "method": "npm lockfile",
+      "packages": [
+        {
+          "detected_version": "4.18.2",
+          "name": "express",
+          "pinned": false
+        }
+      ],
+      "path": "/opt/node-app",
+      "system_site_packages": false
+    }
+  ],
+  "left_unchanged": [],
+  "local_user_delivery": "provisioning",
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "epoch": "",
+        "name": "httpd",
+        "release": "",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "vendor",
+        "state": "added",
+        "version": ""
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "package_provenance_unavailable",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": null,
+        "arch": "x86_64",
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided",
+          "reason": {
+            "kind": "unknown_provenance"
+          }
+        },
+        "epoch": "",
+        "name": "localtool",
+        "release": "",
+        "repo_attribution": {
+          "kind": "unrecorded"
+        },
+        "source_repo": "vendor",
+        "state": "added",
+        "version": ""
+      },
+      "level": "warn",
+      "triage": {
+        "primary_reason": "package_provenance_unavailable",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    }
+  ],
+  "preserved_hash_in_image": false,
+  "quadlets": [
+    {
+      "advisories": [],
+      "content": "[Container]\nImage=quay.io/example/myapp:latest\n",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "image": "quay.io/example/myapp:latest",
+      "level": "plain",
+      "name": "myapp.container",
+      "path": "/etc/containers/systemd/myapp.container",
+      "triage": {
+        "primary_reason": "quadlet_user_deployed",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      }
+    }
+  ],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 1,
+      "effective_member_count": 2,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [],
+      "package_count": 2,
+      "provenance": "stale",
+      "section_id": "vendor",
+      "tier": "third_party"
+    }
+  ],
+  "repo_owned": [],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 2,
+    "ops_applied": 1,
+    "sections": [
+      {
+        "advisory": 0,
+        "excluded": 1,
+        "included": 1,
+        "kind": "package",
+        "total": 2
+      },
+      {
+        "advisory": 0,
+        "excluded": 0,
+        "included": 1,
+        "kind": "config",
+        "total": 1
+      }
+    ]
+  },
+  "sysctl": {
+    "reason": "",
+    "state": "unavailable"
+  },
+  "tuned": [
+    {
+      "active_profile": "throughput-performance",
+      "advisories": [],
+      "custom_profiles": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "level": "plain",
+      "triage": {
+        "annotations": [
+          {
+            "requires_projected_package": {
+              "name": "tuned"
+            }
+          }
+        ],
+        "primary_reason": "tuned_unusual_state",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    }
+  ],
+  "undetermined_installs": [],
+  "unit_dropins": [
+    {
+      "advisories": [
+        {
+          "key": "full_shadow"
+        }
+      ],
+      "config_paths": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "kind": "service",
+      "level": "plain",
+      "path": "/etc/systemd/system/sshd.service",
+      "shadow_type": "full_shadow",
+      "triage": {
+        "primary_reason": "service_drop_in_present",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "sshd.service"
+    }
+  ],
+  "unit_states": [
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_unknown_origin",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      },
+      "unit": "httpd.service"
+    },
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "incompatible_service"
+        }
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "locked",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_unknown_origin",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      },
+      "unit": "kdump.service"
+    }
+  ],
+  "unmanaged_files": [
+    {
+      "directory": "/opt/tool/bin",
+      "items": [
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/bin/tool",
+          "provenance": {
+            "file_type": "other",
+            "gid": 0,
+            "last_modified": 0,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 12
+        }
+      ]
+    }
+  ],
+  "users_groups_decisions": [
+    {
+      "advisories": [],
+      "classification": "interactive",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "gid": 1001,
+      "home": "/home/appsvc",
+      "level": "plain",
+      "name": "appsvc",
+      "password_choice": "none",
+      "shell": "/bin/bash",
+      "uid": 1001
+    }
+  ],
+  "version_changes": []
+}

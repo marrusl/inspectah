@@ -1,4 +1,4 @@
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, afterEach } from "vitest";
 import type {
   LanguagePackageEnv,

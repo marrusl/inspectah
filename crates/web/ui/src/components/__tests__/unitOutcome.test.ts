@@ -3,7 +3,7 @@
  * (§ 6.1 to § 6.4, § 6.6 items 2, 11, 12, § 6.8, § 7). U1, U2, and U3,
  * U4, U5, U20, U21 before anything renders them.
  */
-import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import type { DeclinedView, LinkRelation, ManualLinkCause, ServiceDecisionDto } from "../../api/types";
 import {

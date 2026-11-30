@@ -14,7 +14,7 @@
     "aggregate/health.json": { "category": "body", "schema": "HealthResponse" },
     "aggregate/aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/sections.json": { "category": "body", "schema": "ContextSections" },
-    "post-responses/op/success.json": { "category": "wrapper", "schema": "ViewResponse" },
+    "post-responses/op/success.json": { "category": "wrapper", "schema": "OpResponse" },
     "post-responses/undo/success.json": { "category": "wrapper", "schema": "ViewResponse" },
     "post-responses/undo/nothing-to-undo.json": { "category": "error-envelope" },
     "post-responses/redo/success.json": { "category": "wrapper", "schema": "ViewResponse" },

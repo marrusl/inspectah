@@ -9,10 +9,10 @@
 //! whitespace do not count.
 //!
 //! The fixtures are the ones whose response type is a single-host one:
-//! the recorded `/api/view` bodies under
-//! `ui/src/__tests__/fixtures/system-tuning/`, and every e2e fixture
-//! `ui/e2e/fixtures/manifest.json` lists as a `ViewResponse` or
-//! `ContextSections` body or wrapper. After a deliberate DTO change, a
+//! the bodies recorded from the real router under
+//! `ui/src/__tests__/fixtures/system-tuning/` (views, sections and `/api/op`
+//! answers), and every e2e fixture `ui/e2e/fixtures/manifest.json` lists as
+//! a `ViewResponse`, `OpResponse` or `ContextSections` body or wrapper. After a deliberate DTO change, a
 //! hand-maintained fixture can be rewritten as the type serializes it:
 //!
 //! ```text
@@ -23,7 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
-use inspectah_web::web_types::{ReferenceSection, ViewResponse};
+use inspectah_web::web_types::{OpResponse, ReferenceSection, ViewResponse};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -71,11 +71,16 @@ fn check(file: &Path, convert: Convert) -> Result<(), String> {
             .unwrap_or_else(|e| panic!("{} is written: {e}", file.display()));
         return Ok(());
     }
-    match first_difference(&again, &body, String::new()) {
+    round_trips(&again, &body).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The comparison every fixture is held to: what its type serialized,
+/// `again`, against the fixture's own `body`.
+fn round_trips(again: &Value, body: &Value) -> Result<(), String> {
+    match first_difference(again, body, String::new()) {
         None => Ok(()),
         Some(at) => Err(format!(
-            "{}: does not round-trip through its type: first difference at {at}",
-            file.display()
+            "does not round-trip through its type: first difference at {at}"
         )),
     }
 }
@@ -107,6 +112,10 @@ fn view(body: Value) -> Result<Value, String> {
     round_trip::<ViewResponse>(body)
 }
 
+fn op(body: Value) -> Result<Value, String> {
+    round_trip::<OpResponse>(body)
+}
+
 fn sections(body: Value) -> Result<Value, String> {
     round_trip::<Vec<ReferenceSection>>(body)
 }
@@ -126,6 +135,7 @@ fn e2e_fixtures() -> Vec<(PathBuf, Convert)> {
     for (name, entry) in entries {
         let convert: Convert = match entry["schema"].as_str() {
             Some("ViewResponse") => view,
+            Some("OpResponse") => op,
             Some("ContextSections") => sections,
             _ => continue,
         };
@@ -134,28 +144,42 @@ fn e2e_fixtures() -> Vec<(PathBuf, Convert)> {
     found
 }
 
-/// The recorded `<session>.view.json` bodies.
-fn recorded_views() -> Vec<PathBuf> {
+/// The recorded single-host bodies with their conversion: every
+/// `<session>.view.json`, `<session>.op.json` (an `/api/op` answer) and
+/// `<session>.sections.json`.
+fn recorded_bodies() -> Vec<(PathBuf, Convert)> {
     let dir = crate_dir().join(RECORDED_DIR);
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)
+    let mut found: Vec<(PathBuf, Convert)> = std::fs::read_dir(&dir)
         .expect("the recorded fixtures are listed")
         .map(|entry| entry.expect("a directory entry").path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.ends_with(".view.json"))
+        .filter_map(|path| {
+            let name = path.file_name()?.to_str()?.to_owned();
+            let convert: Convert = if name.ends_with(".view.json") {
+                view
+            } else if name.ends_with(".op.json") {
+                op
+            } else if name.ends_with(".sections.json") {
+                sections
+            } else {
+                return None;
+            };
+            Some((path, convert))
         })
         .collect();
-    found.sort();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
     found
 }
 
 #[test]
 fn each_single_host_fixture_round_trips() {
-    let recorded = recorded_views();
+    let recorded = recorded_bodies();
     let e2e = e2e_fixtures();
     // Both lists are read from disk; a path typo would make this vacuous.
-    assert!(recorded.len() >= 10, "recorded views found: {recorded:?}");
+    assert!(
+        recorded.len() >= 10,
+        "recorded bodies found: {}",
+        recorded.len()
+    );
     assert!(
         e2e.len() >= 10,
         "e2e single-host fixtures found: {}",
@@ -163,7 +187,7 @@ fn each_single_host_fixture_round_trips() {
     );
     let failures: Vec<String> = recorded
         .iter()
-        .map(|file| check(file, view))
+        .map(|(file, convert)| check(file, *convert))
         .chain(e2e.iter().map(|(file, convert)| check(file, *convert)))
         .filter_map(Result::err)
         .collect();
@@ -176,39 +200,62 @@ fn each_single_host_fixture_round_trips() {
     );
 }
 
-/// A field the server never sends is refused, and so is a body that
-/// lacks one the server always sends: the check is not vacuous.
-#[test]
-fn a_fixture_with_a_retired_or_missing_field_is_refused() {
+/// The recorded `row-families` view, which holds one row of every family.
+fn row_families_view() -> Value {
     let file = crate_dir()
         .join(RECORDED_DIR)
-        .join("files-no-tuned.view.json");
-    let body: Value =
-        serde_json::from_str(&std::fs::read_to_string(&file).expect("read")).expect("JSON");
+        .join("row-families.view.json");
+    serde_json::from_str(&std::fs::read_to_string(&file).expect("the recording is read"))
+        .expect("the recording is JSON")
+}
 
-    let mut retired = body.clone();
-    retired["unit_states"] = serde_json::json!([]);
-    retired["flatpaks"] = serde_json::json!([{
-        "app_id": "org.example.App", "remote": "flathub", "branch": "stable",
-        "triage": {"bucket": "site", "reason": "flatpak_app"},
-        "include": true, "locked": false, "lifecycle": "first_boot"
-    }]);
-    let refused = serde_json::from_value::<ViewResponse>(retired.clone()).is_err()
-        || serde_json::to_value(serde_json::from_value::<ViewResponse>(retired.clone()).unwrap())
-            .unwrap()
-            != retired;
-    assert!(
-        refused,
-        "a flatpak row with `include` and `locked` is refused"
-    );
+/// A valid recorded row with a retired field added beside its current
+/// ones still deserializes, so only the comparison every fixture goes
+/// through can refuse it, and it does, at that field.
+#[test]
+fn a_fixture_with_a_retired_field_is_refused() {
+    let body = row_families_view();
+    // Control: the recording as written round-trips.
+    let again = view(body.clone()).expect("the recording deserializes");
+    assert_eq!(round_trips(&again, &body), Ok(()));
 
-    let mut missing = body;
+    for (list, retired) in [
+        ("flatpaks", "locked"),
+        ("unit_states", "attention_reason"),
+        ("unit_dropins", "shadow_rationale"),
+        ("generated_timers", "include"),
+    ] {
+        let mut fixture = body.clone();
+        let row = fixture[list][0]
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("row-families has a {list} row"));
+        assert!(row.contains_key("disposition"), "{list}: a current row");
+        row.insert(retired.to_string(), Value::Bool(false));
+        let again = view(fixture.clone())
+            .unwrap_or_else(|e| panic!("{list} with `{retired}` still deserializes: {e}"));
+        let refused = round_trips(&again, &fixture).expect_err("a retired field is refused");
+        assert!(
+            refused.contains(&format!("/{list}/0/{retired}")),
+            "{list}: refused at the retired field: {refused}"
+        );
+    }
+}
+
+/// A body that lacks a field the server always sends does not deserialize.
+#[test]
+fn a_fixture_missing_an_always_sent_field_is_refused() {
+    let body = row_families_view();
+    let mut missing = body.clone();
     missing
         .as_object_mut()
         .expect("an object")
         .remove("machine_state");
-    assert!(
-        serde_json::from_value::<ViewResponse>(missing).is_err(),
-        "a view without `machine_state` is refused"
-    );
+    assert!(view(missing).is_err(), "a view without `machine_state`");
+
+    let mut row_missing = body;
+    row_missing["flatpaks"][0]
+        .as_object_mut()
+        .expect("a flatpak row")
+        .remove("level");
+    assert!(view(row_missing).is_err(), "a flatpak row without `level`");
 }

@@ -12,7 +12,7 @@
  * Set password hashes in the browser before it sends anything, so its
  * guard has to hold from the click, not from the request.
  */
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   act,

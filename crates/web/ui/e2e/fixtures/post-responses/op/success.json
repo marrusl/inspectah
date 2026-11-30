@@ -511,5 +511,6 @@
   "has_unmanaged_scan": false,
   "not_carried_notice": null,
   "not_carried_packages": [],
-  "package_groups": []
+  "package_groups": [],
+  "left_unchanged": []
 }

@@ -28,7 +28,7 @@ expression: value
     },
     "post-responses/op/success.json": {
       "category": "wrapper",
-      "schema": "ViewResponse"
+      "schema": "OpResponse"
     },
     "post-responses/redo/success.json": {
       "category": "wrapper",

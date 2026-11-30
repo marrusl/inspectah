@@ -1,0 +1,189 @@
+[
+  {
+    "display_name": "Services",
+    "id": "units",
+    "items": [
+      {
+        "detail": null,
+        "id": "httpd.service",
+        "searchable_text": "httpd.service enabled disable enable",
+        "subtitle": "enabled (diverges from preset: disable)",
+        "title": "httpd.service"
+      },
+      {
+        "detail": null,
+        "id": "kdump.service",
+        "searchable_text": "kdump.service enabled disable enable",
+        "subtitle": "enabled (diverges from preset: disable)",
+        "title": "kdump.service"
+      },
+      {
+        "detail": "[Service]\nExecStart=/usr/sbin/sshd -D\n",
+        "id": "dropin-sshd.service",
+        "searchable_text": "sshd.service drop-in",
+        "subtitle": "drop-in override",
+        "title": "sshd.service (drop-in)"
+      }
+    ],
+    "subsections": [
+      {
+        "display_name": "Service Advisories",
+        "id": "service_advisories",
+        "items": [
+          {
+            "detail": null,
+            "id": "advisory-multi-user.target",
+            "searchable_text": "multi-user.target advisory systemd baseline unavailable",
+            "subtitle": "package 'systemd': baseline unavailable",
+            "title": "multi-user.target"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "display_name": "Containers",
+    "id": "containers",
+    "items": [
+      {
+        "detail": "[Container]\nImage=quay.io/example/myapp:latest\n",
+        "id": "myapp.container",
+        "searchable_text": "myapp.container quay.io/example/myapp:latest /etc/containers/systemd/myapp.container",
+        "subtitle": "quay.io/example/myapp:latest",
+        "title": "myapp.container"
+      },
+      {
+        "detail": null,
+        "id": "org.example.App",
+        "searchable_text": "org.example.App flathub stable",
+        "subtitle": "flathub/stable",
+        "title": "org.example.App"
+      }
+    ]
+  },
+  {
+    "display_name": "Network",
+    "empty_reason": "data_unavailable",
+    "id": "network",
+    "items": []
+  },
+  {
+    "display_name": "Storage",
+    "id": "storage",
+    "items": [
+      {
+        "detail": "/var/lib/appone  0755 root:root  nothing declares it  unbacked: provisioned by this export",
+        "id": "var_directories",
+        "searchable_text": "/var directories /var/lib/appone  0755 root:root  nothing declares it  unbacked: provisioned by this export",
+        "subtitle": "1 unbacked",
+        "title": "1 /var directories"
+      },
+      {
+        "advisory": {
+          "advisory_type": "unbacked_var_dir",
+          "rationale": "nothing on the host declares this directory: no tmpfiles.d entry, unit directive, or package owns it. This export provisions it."
+        },
+        "detail": "0755 root:root",
+        "id": "/var/lib/appone",
+        "searchable_text": "/var/lib/appone nothing on the host declares this directory: no tmpfiles.d entry, unit directive, or package owns it. This export provisions it.",
+        "subtitle": null,
+        "title": "/var/lib/appone"
+      }
+    ]
+  },
+  {
+    "display_name": "Scheduled Tasks",
+    "id": "scheduled_tasks",
+    "items": [
+      {
+        "detail": null,
+        "id": "cron:etc/cron.d/backup",
+        "searchable_text": "backup 0 2 * * * root /usr/local/bin/backup.sh cron etc/cron.d/backup",
+        "subtitle": "0 2 * * * root /usr/local/bin/backup.sh",
+        "title": "backup"
+      },
+      {
+        "detail": "etc/cron.d/backup\n/usr/local/bin/backup.sh",
+        "generated_timer": "cron-backup",
+        "id": "generated:0:cron-backup",
+        "searchable_text": "cron-backup 0 2 * * * etc/cron.d/backup\n/usr/local/bin/backup.sh generated-timer",
+        "subtitle": "0 2 * * *",
+        "title": "cron-backup"
+      }
+    ]
+  },
+  {
+    "display_name": "Non-RPM Software",
+    "id": "non_rpm_software",
+    "items": [
+      {
+        "detail": "/opt/node-app\nexpress==4.18.2",
+        "id": "node-app",
+        "searchable_text": "node-app npm lockfile (medium) /opt/node-app\nexpress==4.18.2 non-rpm",
+        "subtitle": "npm lockfile (medium)",
+        "title": "node-app"
+      }
+    ]
+  },
+  {
+    "display_name": "Kernel & Boot",
+    "id": "kernel_boot",
+    "items": [],
+    "subsections": [
+      {
+        "display_name": "Customizations",
+        "id": "customizations",
+        "items": [
+          {
+            "decision": {
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "profile": "throughput-performance"
+                },
+                "kind": "TunedSelection"
+              },
+              "level": "plain"
+            },
+            "detail": null,
+            "id": "tuned_active",
+            "searchable_text": "throughput-performance",
+            "subtitle": "throughput-performance",
+            "title": "Active tuned profile"
+          },
+          {
+            "decision": {
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/etc/modprobe.d/driftify.conf"
+                },
+                "kind": "Config"
+              },
+              "level": "plain"
+            },
+            "detail": null,
+            "id": "/etc/modprobe.d/driftify.conf",
+            "searchable_text": "/etc/modprobe.d/driftify.conf",
+            "subtitle": "decided under Configuration Files",
+            "title": "/etc/modprobe.d/driftify.conf"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "display_name": "Security & Access Control",
+    "empty_reason": "data_unavailable",
+    "id": "selinux",
+    "items": []
+  }
+]

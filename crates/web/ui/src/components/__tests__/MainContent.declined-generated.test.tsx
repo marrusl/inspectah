@@ -4,7 +4,7 @@
  * row, the flatpak provisioning service on the flatpak list. The text is
  * the server's, shown as given.
  */
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MainContent } from "../MainContent";

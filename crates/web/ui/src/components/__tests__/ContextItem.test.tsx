@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextItem } from "../ContextItem";
+import { recordedSections } from "../../__tests__/fixtures/recorded";
 import type { ContextItem as ContextItemType } from "../../api/types";
 
 describe("ContextItem", () => {
@@ -22,27 +23,18 @@ describe("ContextItem", () => {
     searchable_text: "sshd ssh server",
   };
 
-  // The server attaches a report advisory to a `/var` row nothing on the
-  // host declares (`adapter::unbacked_var_row`); the row shows its catalog
-  // label and its stored rationale.
+  // The Storage row of a /var directory nothing on the host declares, as
+  // the real router sends it (`row-families`, recorded by
+  // `system_tuning_fixtures_test.rs`): it shows its catalog label and its
+  // stored rationale.
   it("renders its advisory", () => {
-    const varRow: ContextItemType = {
-      id: "/var/lib/appone",
-      title: "/var/lib/appone",
-      subtitle: "1 unbacked",
-      detail: null,
-      searchable_text: "/var/lib/appone",
-      advisory: {
-        advisory_type: "unbacked_var_dir",
-        rationale: "nothing on the host declares this directory. This export provisions it.",
-      },
-    };
+    const storage = recordedSections("row-families").find((s) => s.id === "storage")!;
+    const varRow = storage.items.find((i) => i.id === "/var/lib/appone")!;
+    expect(varRow.advisory?.advisory_type).toBe("unbacked_var_dir");
     render(<ContextItem item={varRow} />);
     const advisory = screen.getByTestId("context-item-advisory-/var/lib/appone");
     expect(advisory).toHaveTextContent("Advisory: Unbacked /var directory");
-    expect(advisory).toHaveTextContent(
-      "nothing on the host declares this directory. This export provisions it.",
-    );
+    expect(advisory).toHaveTextContent(varRow.advisory!.rationale);
   });
 
   it("renders no advisory on a row without one", () => {

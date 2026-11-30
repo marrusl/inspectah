@@ -80,38 +80,52 @@ async fn get_json(app: &axum::Router, path: &str) -> serde_json::Value {
     serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{path} returns JSON: {e}"))
 }
 
+/// Compare (or, with [`UPDATE_VAR`] set, write) `body`, what `path`
+/// returned, as the fixture `<file_name>`.
+fn compare_or_write(file_name: &str, path: &str, body: &serde_json::Value) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_DIR);
+    let actual = serde_json::to_string_pretty(body).expect("the body serializes") + "\n";
+    let file = dir.join(file_name);
+    if std::env::var_os(UPDATE_VAR).is_some() {
+        std::fs::create_dir_all(&dir).expect("the fixture directory is created");
+        std::fs::write(&file, &actual)
+            .unwrap_or_else(|e| panic!("{} is written: {e}", file.display()));
+        return;
+    }
+    let expected = std::fs::read_to_string(&file).unwrap_or_else(|e| {
+        panic!(
+            "fixture {} is missing ({e}); record it with {UPDATE_VAR}=1",
+            file.display()
+        )
+    });
+    assert!(
+        expected == actual,
+        "{} differs from what {path} returns; re-record with {UPDATE_VAR}=1 and review the diff\n\
+         --- returned ---\n{actual}",
+        file.display()
+    );
+}
+
 /// Serve `session` and compare (or, with [`UPDATE_VAR`] set, write) the
 /// body of each endpoint as `<name>.<endpoint>.json`.
 async fn record(name: &str, session: RefineSession, endpoints: &[(&str, &str)]) {
     let app = app(Arc::new(AppState {
         session: Arc::new(Mutex::new(session)),
     }));
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(FIXTURE_DIR);
-    let update = std::env::var_os(UPDATE_VAR).is_some();
     for (endpoint, path) in endpoints {
         let body = get_json(&app, path).await;
-        let actual = serde_json::to_string_pretty(&body).expect("the body serializes") + "\n";
-        let file = dir.join(format!("{name}.{endpoint}.json"));
-        if update {
-            std::fs::create_dir_all(&dir).expect("the fixture directory is created");
-            std::fs::write(&file, &actual)
-                .unwrap_or_else(|e| panic!("{} is written: {e}", file.display()));
-            continue;
-        }
-        let expected = std::fs::read_to_string(&file).unwrap_or_else(|e| {
-            panic!(
-                "fixture {} is missing ({e}); record it with {UPDATE_VAR}=1",
-                file.display()
-            )
-        });
-        assert!(
-            expected == actual,
-            "{} differs from what {path} returns; re-record with {UPDATE_VAR}=1 and review the diff\n\
-             --- returned ---\n{actual}",
-            file.display()
-        );
+        compare_or_write(&format!("{name}.{endpoint}.json"), path, &body);
     }
 }
+
+/// The single-host endpoints, and the reference sections, which hold the
+/// `/var` advisory rows and the reference rows' decisions.
+const ROW_FAMILY_ENDPOINTS: &[(&str, &str)] = &[
+    ("health", "/api/health"),
+    ("groups", "/api/groups"),
+    ("view", "/api/view"),
+    ("sections", "/api/snapshot/sections"),
+];
 
 /// A single host's scan, served from the session its tarball opens.
 async fn record_host(name: &str, host: SysctlHost) {
@@ -527,4 +541,58 @@ async fn the_fleet_view_marks_repo_owned_configuration_rows() {
     .map(|p| (p.to_owned(), serde_json::json!("repositories")))
     .collect();
     assert_eq!(shadows, expected, "{view}");
+}
+
+/// One row of every single-host row family (convergence spec § 9.2), with
+/// a locked unit, a full-shadow drop-in, a `warn` package, a generated
+/// timer and an unbacked `/var` directory: the rows the frontend's
+/// decision controls, unit search and context rows are tested on.
+fn row_families_session() -> RefineSession {
+    RefineSession::new(crate::row_families::row_families_snapshot())
+}
+
+#[tokio::test]
+async fn row_families_host() {
+    record("row-families", row_families_session(), ROW_FAMILY_ENDPOINTS).await;
+}
+
+/// The `/api/op` answer to excluding the cron job the generated timer
+/// comes from: the timer row excluded with its `cron_job_excluded` reason.
+#[tokio::test]
+async fn row_families_after_excluding_the_cron_job() {
+    use inspectah_refine::types::{ItemId, RefinementOp, TimelineEntry};
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(row_families_session())),
+    }));
+    let op = TimelineEntry::Op(RefinementOp::SetInclude {
+        item_id: ItemId::CronJob {
+            path: crate::row_families::CRON_PATH.into(),
+        },
+        include: false,
+        acknowledged: false,
+    });
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/op")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&op).expect("the op serializes"),
+                ))
+                .expect("a request"),
+        )
+        .await
+        .expect("the router answers");
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("the op returns JSON");
+    compare_or_write("row-families-cron-excluded.op.json", "/api/op", &body);
 }

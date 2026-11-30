@@ -3,7 +3,7 @@
  * occurrence key, row movement across groups as DecisionList's keys, and
  * Space or `x` on a toggleable row. U32 (movement, roving) and U36.
  */
-import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";

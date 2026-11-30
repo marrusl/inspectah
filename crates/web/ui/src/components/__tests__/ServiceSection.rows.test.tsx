@@ -3,7 +3,7 @@
  * 6, 8 to 12, § 7 strings 15 to 18 and 23). U11, U12, U13, U14, U17,
  * U18, U19, U20 (render), U22.
  */
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { advisorySentences } from "../../api/disposition";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";

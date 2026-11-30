@@ -355,11 +355,12 @@ pub async fn apply_op(
         }
         TimelineEntry::Batch { .. } => unreachable!("refused above"),
     };
-    let mut view = serde_json::to_value(crate::adapter::build_web_view(&session)).unwrap();
     // The `warn` rows a repo cascade or a group switch left unchanged, so
     // the UI can say so (spec § 9.1). Empty for every other op.
-    view["left_unchanged"] = serde_json::to_value(left_unchanged).unwrap();
-    Ok(Json(view))
+    Ok(Json(crate::web_types::OpResponse {
+        view: crate::adapter::build_web_view(&session),
+        left_unchanged,
+    }))
 }
 
 pub async fn undo(

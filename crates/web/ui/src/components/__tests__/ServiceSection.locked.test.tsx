@@ -2,13 +2,15 @@
  * A locked units row names its lock reason in the catalog's words, never
  * by its wire key (spec § 9.3, § 6.6 item 13; convergence spec § 3.5). U28.
  */
-import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ServiceSectionWithGuard as ServiceSection } from "../../test-utils/withPendingGuard";
 import type { DropInDecisionDto, ServiceDecisionDto, TriageTag } from "../../api/types";
 import type { UnitFields } from "../unitOutcome";
 import { loadUnitFields } from "../../__tests__/fixtures/systemd-units/load";
+import { recordedView } from "../../__tests__/fixtures/recorded";
+import { catalogSentence } from "../../catalog/catalog";
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn());
@@ -93,24 +95,37 @@ describe("U28: a locked row's label (§ 9.3)", () => {
     expect(container.innerHTML).not.toContain(REASON);
   });
 
-  it("shows another lock reason's catalog label", () => {
-    renderUnits({ ...EMPTY, unit_states: [makeUnit(lockedRow("inspectah_own_repo"))] });
-    expect(screen.getByTestId("locked-badge-service-held.service")).toHaveTextContent(
-      /^inspectah's own repo$/,
+  it("renders the recorded row-families units: the lock in words and the full shadow's sentence", () => {
+    // The units fields as the real router sends them (`row-families`,
+    // recorded by `system_tuning_fixtures_test.rs`).
+    const view = recordedView("row-families");
+    const shadow = view.unit_dropins.find((d) => d.shadow_type === "full_shadow")!;
+    expect(shadow.advisories).toEqual([{ key: "full_shadow" }]);
+    renderUnits({
+      unit_states: view.unit_states,
+      unit_dropins: view.unit_dropins,
+      default_target: view.default_target ?? undefined,
+      mount_findings: view.mount_findings,
+      manual_links: view.manual_links,
+      undetermined_installs: view.undetermined_installs,
+    });
+    expect(screen.getByTestId("locked-badge-service-kdump.service")).toHaveTextContent(
+      new RegExp(`^${LABEL}$`),
     );
-    expect(within(screen.getByTestId("service-item-held.service")).getByRole("checkbox")).toHaveAccessibleName(
-      "held.service (locked: inspectah's own repo)",
+    expect(screen.queryByTestId("locked-badge-service-httpd.service")).toBeNull();
+    expect(screen.getByTestId(`shadow-rationale-dropin-${shadow.path}`)).toHaveTextContent(
+      catalogSentence({ key: "full_shadow" }),
     );
   });
 
   it("shows a locked drop-in's reason in words", () => {
-    const dropin = makeDropin(lockedRow("installer_platform"));
+    const dropin = makeDropin(lockedRow());
     renderUnits({ ...EMPTY, unit_dropins: [dropin] });
     expect(screen.getByTestId(`locked-badge-dropin-${dropin.path}`)).toHaveTextContent(
-      /^Installer platform$/,
+      new RegExp(`^${LABEL}$`),
     );
     expect(within(screen.getByTestId(`dropin-item-${dropin.path}`)).getByRole("checkbox")).toHaveAccessibleName(
-      `${dropin.path} (locked: Installer platform)`,
+      `${dropin.path} (locked: ${LABEL})`,
     );
   });
 

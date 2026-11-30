@@ -1,0 +1,25 @@
+{
+  "aggregate": null,
+  "completeness": "complete",
+  "host": {
+    "hostname": "",
+    "os_id": "",
+    "os_name": "",
+    "os_version": "",
+    "schema_version": 35,
+    "system_type": "unknown"
+  },
+  "policy": {
+    "distro_repos": [
+      "baseos",
+      "appstream",
+      "fedora",
+      "updates",
+      "updates-testing",
+      "extras",
+      "anaconda"
+    ]
+  },
+  "session_is_sensitive": false,
+  "status": "ok"
+}

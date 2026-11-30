@@ -3,7 +3,7 @@
  * it (spec § 6.5, § 6.6 items 2 to 7, 9, 10 and 12, § 6.7, § 6.9 rows 1
  * and 2, § 9.3).
  */
-import { decidedRow, lockedRow } from "../../test-utils/rowDecision";
+import { decidedRow, lockedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import { catalogSentence } from "../../catalog/catalog";
 import type {
@@ -133,9 +133,9 @@ describe("one reason per row (§ 6.6 item 4)", () => {
   });
 
   it("keeps a locked row's reason in its badge, and no advisory under the row", () => {
-    const p = unitRowPresentation(unit({ ...lockedRow("inspectah_own_repo"), advisories: [ALSO_OFF] }), ctx());
+    const p = unitRowPresentation(unit({ ...lockedRow(), advisories: [ALSO_OFF] }), ctx());
     expect(p.attentionNote).toBeNull();
-    expect(p.lockedLabel).toBe("inspectah's own repo");
+    expect(p.lockedLabel).toBe("Incompatible service");
   });
 });
 
@@ -232,12 +232,12 @@ describe("a drop-in row (§ 6.6 items 3 and 6, string 23)", () => {
   });
 
   it("is locked by its own lock or its parent's, showing its own reason in words", () => {
-    const own = dropinRowPresentation(dropin(lockedRow("inspectah_own_repo")), parent);
+    const own = dropinRowPresentation(dropin(lockedRow()), parent);
     expect(own.locked).toBe(true);
     expect(own.dimmed).toBe(true);
     expect(own.toggleable).toBe(false);
-    expect(own.lockedLabel).toBe("inspectah's own repo");
-    expect(own.toggleLabel).toBe(`${httpdDropin.path} (locked: inspectah's own repo)`);
+    expect(own.lockedLabel).toBe("Incompatible service");
+    expect(own.toggleLabel).toBe(`${httpdDropin.path} (locked: Incompatible service)`);
     const byParent = dropinRowPresentation(dropin(decidedRow(true)), unit(lockedRow()));
     expect(byParent.locked).toBe(true);
     expect(byParent.dimmed).toBe(true);

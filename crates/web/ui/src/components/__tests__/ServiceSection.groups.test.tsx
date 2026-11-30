@@ -4,7 +4,7 @@
  * filter bar unless a test selects a value. U3, U4, U5 (All), U10, U21,
  * U23 (rows), U31 (heading), U35 (a) to (c).
  */
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, within, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";

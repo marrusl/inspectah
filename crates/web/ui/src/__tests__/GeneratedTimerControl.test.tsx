@@ -7,7 +7,8 @@
  * carries the timer's enable only while the row is included.
  */
 import { isIncluded } from "../api/disposition";
-import { decidedRow } from "../test-utils/rowDecision";
+import { recordedOp } from "./fixtures/recorded";
+import { decidedRow } from "../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -189,16 +190,16 @@ describe("generated timer row control", () => {
   });
 
   it("offers no toggle while its cron job is excluded, and says why", async () => {
-    row = {
-      name: NAME,
-      ...decidedRow(false),
-      cron_job_excluded: CRON_PATH,
-    };
+    // The row as the server answers excluding its cron job
+    // (`row-families-cron-excluded`, recorded from the real router).
+    row = recordedOp("row-families-cron-excluded").generated_timers.find((t) => t.name === NAME)!;
+    expect(row.disposition).toMatchObject({ include: false, reason: { kind: "cron_job_excluded" } });
+    const cronJob = row.cron_job_excluded!;
     const rowEl = await generatedRow();
     expect(within(rowEl).queryByRole("checkbox")).toBeNull();
     expect(
       within(rowEl).getByText(
-        `Excluded with its cron job ${CRON_PATH}; include the cron job to carry this unit.`,
+        `Excluded with its cron job ${cronJob}; include the cron job to carry this unit.`,
       ),
     ).toBeInTheDocument();
     expect(ops).toEqual([]);

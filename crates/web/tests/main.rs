@@ -23,6 +23,7 @@ mod decision_surface_test;
 mod fixture_round_trip_test;
 mod fixture_structure_test;
 mod machine_state_api_test;
+mod row_families;
 mod system_tuning_fixtures_test;
 
 /// `snap` as the scan writes it: with the scan's defaults

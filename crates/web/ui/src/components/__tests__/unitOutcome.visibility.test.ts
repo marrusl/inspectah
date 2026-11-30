@@ -3,7 +3,7 @@
  * (§ 6.3 item 3, § 6.4, § 6.9, § 6.11 the reveal's tests, § 6.12, § 7
  * strings 19 to 22). U7, U24 matching, U25 search text and U35 (b).
  */
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect } from "vitest";
 import type {
   DropInDecisionDto,

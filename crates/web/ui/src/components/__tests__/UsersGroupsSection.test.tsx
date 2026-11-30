@@ -7,7 +7,7 @@
  * password choices alone. The user cards have no per-user include or strategy.
  * Rendered through MainContent, the owner of the section's guards.
  */
-import { decidedRow } from "../../test-utils/rowDecision";
+import { decidedRow } from "../../test-utils/recordedRows";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MainContent } from "../MainContent";

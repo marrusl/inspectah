@@ -846,6 +846,16 @@ pub struct ViewResponse {
     pub machine_state_notices: Vec<ExportWarning>,
 }
 
+/// The `/api/op` answer: the view after the op, and the `warn` rows a
+/// repo cascade or a group switch left unchanged (spec § 9.1), empty for
+/// every other op.
+#[derive(Serialize, Deserialize)]
+pub struct OpResponse {
+    #[serde(flatten)]
+    pub view: ViewResponse,
+    pub left_unchanged: Vec<ItemId>,
+}
+
 /// One machine-state row. The UI takes the control from `override`, the
 /// notice line from `notice`, and the metadata line from
 /// `content_captured`, `mode` and `size`; it never derives a member's
