@@ -512,16 +512,19 @@ old sidecar.
 ## The fixtures round-trip through the DTOs
 
 Every single-host response type derives `Deserialize` as well as
-`Serialize`, and `crates/web/tests/fixture_round_trip_test.rs` reads each
-recorded `system-tuning/*.view.json` and each e2e fixture
-`manifest.json` types as `ViewResponse` or `ContextSections`, deserializes
+`Serialize` (the `/api/op` answer is `OpResponse`: the view flattened,
+plus `left_unchanged`), and `crates/web/tests/fixture_round_trip_test.rs`
+reads each recorded `system-tuning/*.{view,sections,op}.json` and each
+e2e fixture `manifest.json` types as `ViewResponse`, `OpResponse` or
+`ContextSections`, deserializes
 it into the type, serializes it again and compares. A fixture that lacks
 a field the server always sends, or carries one it never sends (a retired
 `include`, say), fails. Two serde details keep the round trip exact: a
 `Vec` or map field skipped when empty takes `#[serde(default)]`, and
 `ContextItem.ownership`, absent or `null`, deserializes through
 `present_or_null`, since a plain `Option<Option<_>>` reads `null` as
-absent.
+absent. A unit row's section and global search text includes its lock's
+catalog label (`lockLabelOf`), the words its badge shows.
 
 ## Regression Test Shape
 

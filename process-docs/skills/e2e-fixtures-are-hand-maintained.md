@@ -62,15 +62,18 @@ drifted in two independent ways:
    written against that, so the round-trip conversion kept the bucket
    the UI showed, `{"baseline": null}`, not the one the value named.
 
-**Rewriting a fixture after a DTO change.** A fixture in a retired layout
-does not deserialize, so convert the changed fields by script first (the
-single-host DTO change mapped `include` and `locked` to `disposition`,
-`level` and `advisories`, and a unit row's old note text to its typed
-advisory). Then `UPDATE_ROUND_TRIP_FIXTURES=1 cargo test -p inspectah-web
---test integration fixture_round_trip_test::` writes each fixture as its
-type serializes it, with every always-sent field filled in and keys in
-sorted order; restore the hand-written key order afterwards if the diff
-should show only the change, and read it.
+**After a DTO change, record first.** A row a test needs comes from a
+recording of the real router (the section "The Recorded Alternative"
+below), not from a hand-built object: re-record the sessions, add a
+session when no recording holds the row, and have the Vitest test read
+it. The hand-maintained files above are the exception kept for the
+Playwright presets; the round trip holds only their layout. When one of
+them is in a retired layout it does not deserialize, so convert the
+changed fields by script, then `UPDATE_ROUND_TRIP_FIXTURES=1 cargo test
+-p inspectah-web --test integration fixture_round_trip_test::` writes it
+as its type serializes it (keys in sorted order; restore the
+hand-written order if the diff should show only the change), and read
+the diff.
 
 **A fixture edit changes a Rust snapshot.**
 `crates/web/tests/fixture_structure_test.rs` snapshots several of these
@@ -160,6 +163,25 @@ change, re-record and review the diff:
 ```bash
 UPDATE_SYSTEM_TUNING_FIXTURES=1 cargo test -p inspectah-web --test integration system_tuning_fixtures_test::
 ```
+
+**The `row-families` session** (`crates/web/tests/row_families.rs`)
+holds one row of every single-host family the convergence spec's § 9.2
+lists: an included and a locked unit, a full-shadow drop-in, a `warn`
+package, a quadlet, a flatpak, the tuned profile, the default target, a
+language environment, an unmanaged file, a generated timer, an account
+and an unbacked `/var` directory. It is recorded at `health`, `groups`,
+`view` and `sections` (`/api/snapshot/sections`, the reference rows with
+their `decision` and `advisory`), and once after an op:
+`row-families-cron-excluded.op.json` is the `/api/op` answer
+(`OpResponse`, the view plus `left_unchanged`) to excluding the cron job,
+which excludes the generated timer with its `cron_job_excluded` reason.
+`decision_surface_test.rs` reads the same snapshot through the router.
+Vitest reads the recordings through
+`src/__tests__/fixtures/recorded.ts` (`recordedView`,
+`recordedSections`, `recordedOp`), and `src/test-utils/recordedRows.ts`
+gives a test the decision fields of a recorded included, excluded or
+locked row (`decidedRow`, `lockedRow`) when it varies one row's state.
+`fixture_round_trip_test` round-trips every recording too.
 
 Anything run-specific in a body has to be pinned at the input, not
 scrubbed from the output: the fleet merge writes the wall clock into
