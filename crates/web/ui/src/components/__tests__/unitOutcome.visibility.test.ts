@@ -4,6 +4,7 @@
  * strings 19 to 22). U7, U24 matching, U25 search text and U35 (b).
  */
 import { decidedRow } from "../../test-utils/recordedRows";
+import { recordedView } from "../../__tests__/fixtures/recorded";
 import { describe, it, expect } from "vitest";
 import type {
   DropInDecisionDto,
@@ -211,6 +212,22 @@ describe("U24: section search matching (§ 6.12)", () => {
     const shown = showGroups(ksGroups, state({ query: "limits.conf" }));
     expect(allUnits(shown)).toEqual(["httpd.service"]);
     expect(shownGroup(shown, "services").branches[0].dropins).toHaveLength(2);
+  });
+
+  it("matches a locked unit row by the words of its lock, from the recorded row-families view", () => {
+    const view = recordedView("row-families");
+    const kdump = view.unit_states.find((u) => u.unit === "kdump.service")!;
+    // Presence first: the recorded row is locked and shows its catalog label.
+    expect(kdump.disposition).toEqual({ kind: "locked", reason: { kind: "incompatible_service" } });
+    const groups = groupUnits(
+      keyFields({ ...view, default_target: view.default_target ?? undefined }),
+    );
+    const shown = showGroups(groups, state({ query: "Incompatible SERVICE" }));
+    expect(allUnits(shown)).toEqual(["kdump.service"]);
+    expect(globalSearchText({ kind: "unit_state", data: kdump })).toContain("incompatible service");
+    // Control: the included unit row does not show those words.
+    const httpd = view.unit_states.find((u) => u.unit === "httpd.service")!;
+    expect(globalSearchText({ kind: "unit_state", data: httpd })).not.toContain("incompatible");
   });
 
   it("matches a reported row by an advisory line", () => {

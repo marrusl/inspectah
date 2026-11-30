@@ -707,6 +707,8 @@ function unitStateFields(row: ServiceDecisionDto): (string | null | undefined)[]
     row.default_state,
     row.instance_of,
     row.declined?.text,
+    // The words a locked row's badge shows (§ 6.12: the words it shows).
+    lockLabelOf(row.disposition),
     ...advisorySentences(row.advisories),
   ];
 }

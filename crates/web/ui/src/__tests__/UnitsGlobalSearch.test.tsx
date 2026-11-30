@@ -15,6 +15,7 @@ import type { ReferenceSection, ViewResponse } from "../api/types";
 import { emptyView } from "../test-utils/emptyView";
 import type { UnitFields } from "../components/unitOutcome";
 import { loadUnitFields } from "./fixtures/systemd-units/load";
+import { recordedView } from "./fixtures/recorded";
 
 const kitchenSink = loadUnitFields("kitchen-sink");
 const planted = loadUnitFields("planted");
@@ -189,6 +190,21 @@ describe("U25: every units row is a result under its row key (§ 6.12)", () => {
     const results = await globalSearch("refonly-zebra");
     expect(titles(results)).toEqual([OTHER_REFERENCE]);
     expect(results[0].label).toBe("Storage");
+  });
+
+  it("finds a locked unit by the words of its lock, from the recorded row-families view", async () => {
+    const view = recordedView("row-families");
+    await openUnits({
+      unit_states: view.unit_states,
+      unit_dropins: view.unit_dropins,
+      default_target: view.default_target ?? undefined,
+      mount_findings: view.mount_findings,
+      manual_links: view.manual_links,
+      undetermined_installs: view.undetermined_installs,
+    });
+    const results = await globalSearch("incompatible service");
+    expect(titles(results)).toEqual(["kdump.service"]);
+    await selectAndExpectFocus(only(results, "kdump.service"), unitKey("kdump.service"));
   });
 
   it("finds an omitted unit by a word of its reason", async () => {
