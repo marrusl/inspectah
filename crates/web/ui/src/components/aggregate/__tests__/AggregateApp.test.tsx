@@ -409,6 +409,20 @@ describe("AggregateApp", () => {
     );
   });
 
+  it("the toolbar summary's row count is the server's stats total", async () => {
+    // aggregate-3 sends 7 rows and stats totalling 7. Only the stats move,
+    // so a count of the rows would still read 7.
+    const view = makeAggregateView();
+    const rows = view.sections.reduce((n, s) => n + rowsOf(s).length, 0);
+    const statsTotal = Object.values(view.stats).reduce((n, s) => n + s.total, 0);
+    expect(statsTotal).toBe(rows);
+    view.stats.packages = { ...view.stats.packages, total: view.stats.packages.total + 5 };
+    mockFetchAggregateView.mockResolvedValue(view);
+    renderAggregateApp();
+    const summary = await screen.findByTestId("aggregate-stats-summary");
+    expect(summary).toHaveTextContent(`${statsTotal + 5} items`);
+  });
+
   it("shows refetch error with retry button", async () => {
     // First call succeeds, simulating a state where refetchError is set
     const aggregateView = makeAggregateView();

@@ -644,9 +644,9 @@ export function AggregateApp({
     can_redo: aggregateView.can_redo,
   };
 
-  // Compute total items across all sections
-  const totalItems = aggregateView.sections.reduce(
-    (sum, section) => sum + sectionItems(section).length,
+  // The fleet's rows, as the server counts them per section.
+  const totalItems = Object.values(aggregateView.stats).reduce(
+    (sum, counts) => sum + counts.total,
     0,
   );
 
