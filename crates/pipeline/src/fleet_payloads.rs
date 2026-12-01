@@ -58,7 +58,8 @@ pub enum PayloadWarning {
     /// The regular-file entry at a keyed row's path hashes to something
     /// other than the row's key.
     DigestMismatch { host: String, path: String },
-    /// The entry at a keyed row's path is not a regular file.
+    /// The entry at a keyed row's path is not a regular file. A GNU
+    /// sparse file is one of these: its bytes are not read.
     NotRegular {
         host: String,
         path: String,
@@ -109,6 +110,7 @@ fn kind_name(entry_type: tar::EntryType) -> &'static str {
         tar::EntryType::Char => "character device",
         tar::EntryType::Block => "block device",
         tar::EntryType::Fifo => "FIFO",
+        tar::EntryType::GNUSparse => "sparse file",
         _ => "special file",
     }
 }

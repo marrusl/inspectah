@@ -32,7 +32,13 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    /// Classify a tar entry type, refusing hardlinks and special files.
+    /// Classify a tar entry type, refusing hardlinks, special files and
+    /// GNU sparse files.
+    ///
+    /// A sparse entry is refused because the `tar` crate fills its holes
+    /// with zeros above any reader it is given, so a [`BudgetReader`] does
+    /// not bound the bytes a read of it yields. No inspectah packer writes
+    /// one.
     ///
     /// `path` only labels the refusal.
     pub fn classify(entry_type: tar::EntryType, path: &str) -> Result<Self, ArchiveViolation> {
@@ -43,13 +49,14 @@ impl EntryKind {
             })
         };
         match entry_type {
-            tar::EntryType::Regular | tar::EntryType::GNUSparse => Ok(Self::Regular),
+            tar::EntryType::Regular => Ok(Self::Regular),
             tar::EntryType::Directory => Ok(Self::Directory),
             tar::EntryType::Symlink => Ok(Self::Symlink),
             tar::EntryType::Link => Err(ArchiveViolation::Hardlink(path.to_string())),
             tar::EntryType::Char => special("char device"),
             tar::EntryType::Block => special("block device"),
             tar::EntryType::Fifo => special("FIFO"),
+            tar::EntryType::GNUSparse => special("sparse file"),
             _ => special("unknown"),
         }
     }

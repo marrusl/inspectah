@@ -759,6 +759,91 @@ fn fleet_payload_read_refuses_non_regular_and_escaping_entries() {
     }
 }
 
+/// The logical size of the sparse entry below: far past the small stream
+/// budget the read is given, from an archive a few KiB long.
+const SPARSE_REAL_SIZE: u64 = 16 * 1024 * 1024;
+
+/// The stream budget the sparse read is held to.
+const SPARSE_STREAM_BUDGET: u64 = 64 * 1024;
+
+/// One tar block: the stored data of the sparse entry below.
+const TAR_BLOCK: usize = 512;
+
+/// `value` as a GNU header's 12-byte octal field.
+fn octal12(field: &mut [u8; 12], value: u64) {
+    field[..11].copy_from_slice(format!("{value:011o}").as_bytes());
+    field[11] = 0;
+}
+
+/// A gzipped tarball holding one GNU sparse entry at `name`: `data` (one
+/// tar block) stored at the end of a `real_size`-byte file whose leading
+/// hole the `tar` crate fills with zeros as it reads.
+fn sparse_tarball(path: &Path, name: &str, data: &[u8; TAR_BLOCK], real_size: u64) {
+    let mut header = tar::Header::new_gnu();
+    let gnu = header.as_gnu_mut().expect("a GNU header");
+    gnu.name[..name.len()].copy_from_slice(name.as_bytes());
+    octal12(&mut gnu.sparse[0].offset, real_size - TAR_BLOCK as u64);
+    octal12(&mut gnu.sparse[0].numbytes, TAR_BLOCK as u64);
+    octal12(&mut gnu.realsize, real_size);
+    header.set_entry_type(tar::EntryType::GNUSparse);
+    header.set_mode(0o644);
+    header.set_size(TAR_BLOCK as u64);
+    header.set_cksum();
+    let file = std::fs::File::create(path).unwrap();
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        file,
+        flate2::Compression::fast(),
+    ));
+    builder.append(&header, &data[..]).unwrap();
+    builder.into_inner().unwrap().finish().unwrap();
+}
+
+/// A GNU sparse entry at a keyed path is not read: the `tar` crate makes
+/// its holes out of zeros above the stream budget, so reading one would
+/// let a few KiB of archive write and hash a file of any size. The
+/// scan's packer never writes one. The entry's logical bytes hash to the
+/// row's key here, so a read that followed them would hold the key.
+#[test]
+fn fleet_payload_read_refuses_sparse_entries() {
+    let data = [b'S'; TAR_BLOCK];
+    let mut logical = vec![0u8; SPARSE_REAL_SIZE as usize - TAR_BLOCK];
+    logical.extend_from_slice(&data);
+    let snap = keyed_snapshot(&logical, &binary(b'Y'));
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let tarball = sandbox.path().join("input.tar.gz");
+    sparse_tarball(
+        &tarball,
+        "host/unmanaged/opt/app/bin/tool",
+        &data,
+        SPARSE_REAL_SIZE,
+    );
+    assert!(std::fs::metadata(&tarball).unwrap().len() < SPARSE_STREAM_BUDGET);
+    let store_dir = sandbox.path().join("store");
+    std::fs::create_dir(&store_dir).unwrap();
+
+    let mut store = PayloadStore::new(store_dir.clone());
+    let warnings = store.read_input_with_budget(&tarball, &snap, "host-a", SPARSE_STREAM_BUDGET);
+
+    let stored: Vec<(String, u64)> = std::fs::read_dir(&store_dir)
+        .unwrap()
+        .map(|e| {
+            let e = e.unwrap();
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                e.metadata().unwrap().len(),
+            )
+        })
+        .collect();
+    assert!(stored.is_empty(), "the store holds {stored:?}");
+    assert!(!store.holds(&sha256_hex(&logical)));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        matches!(&warnings[0], PayloadWarning::NotRegular { kind, .. } if *kind == "sparse file"),
+        "{warnings:?}"
+    );
+}
+
 /// Staging refuses a store entry that is missing or does not hash to the
 /// selected variant's key, naming the path, and a snapshot path that
 /// escapes the export root; it writes nothing outside `unmanaged/`.

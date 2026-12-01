@@ -18,7 +18,7 @@ write another extractor's worth of checks inline.
 | `confined_rel(&str) -> Result<ConfinedRel, ArchiveViolation>` | `..`, root, prefix and leading `.` components. A component test, not a substring test: `foo..bar` is a legal name. |
 | `SeenPaths::record(ConfinedRel, EntryKind)` | Defence in depth, not the load-bearing check: it refuses a second entry at a path already written (symlink then file, file then symlink) with a clearer error, but the on-disk checks below close every such route on their own (shown by mutation). Repeated directory entries are allowed. Keys compare by component, so `a//b` equals `a/b`. |
 | `create_confined_dir(root, ConfinedRel) -> io::Result<PathBuf>` | A symlink or non-directory at any ancestor, checked on disk with `symlink_metadata`, creating missing components one at a time with `create_dir`. Also catches a link an earlier export step left under the root, which no in-memory record would see. |
-| `EntryKind::classify(tar::EntryType, &str)` | Hardlinks and special files (char, block, FIFO, unknown). |
+| `EntryKind::classify(tar::EntryType, &str)` | Hardlinks, special files (char, block, FIFO, unknown) and GNU sparse files (below). |
 | `OpenOptions::new().write(true).create_new(true)` on the leaf, inline at the call site | Any existing leaf, including a symlink, dangling or not. `O_EXCL` never follows a final link. |
 
 `ConfinedRel` is a newtype so `create_confined_dir` and `SeenPaths` cannot be
@@ -69,8 +69,8 @@ answer "held or not" must not depend on how an entry was spelled:
 - A second entry at a keyed path (`SeenPaths`) refuses the input: which
   of the two the hash came from would be ambiguous.
 - Only a regular entry (`EntryKind::Regular`) at a keyed path is hashed;
-  a link, hard link, directory or special file there is a warning naming
-  the host and the path, and is not held.
+  a link, hard link, directory, special file or sparse file there is a
+  warning naming the host and the path, and is not held.
 - The stream is bounded (`BudgetReader`, `INPUT_STREAM_BUDGET`).
 
 The writer on the other side, `stage_fleet_unmanaged`, does write
@@ -130,6 +130,25 @@ handing it to `tar::Archive`, and keeps the `BudgetProbe`:
   each for PAX, long name and long link. Before the bound, the long-name and
   long-link cases fail with an ordinary unpack error, not acceptance, so
   assert the `ArchiveSafety` variant, not just an error.
+
+### A stream budget does not bound a sparse entry
+
+A GNU sparse entry stores only its data blocks; the `tar` crate (0.4.45,
+`archive.rs` `parse_sparse_header`) fills each hole with `io::repeat(0)`
+when the entry is read. Those zeros are made above the reader `tar::Archive`
+was given, so `BudgetReader` never sees them: a few KiB of archive can yield
+a read of any size, and `entry.size()` reports that logical size. A reader
+that copies or hashes entry bytes under a stream budget alone is therefore
+unbounded for sparse entries. No inspectah packer writes one (they all use
+`append_data` with an explicit `Regular` type), so `EntryKind::classify`
+refuses `GNUSparse` as a special file rather than budgeting its logical
+bytes. The aggregate payload read reports it as not regular; refine's export
+fails on one; refine's loader (`extract_safe`) already admits only regular,
+directory and symlink entries. `TarballExtractor` still accepts sparse
+entries with its own match, and has no stream budget at all.
+`fleet_payload_read_refuses_sparse_entries` is the regression: its entry's
+logical bytes hash to the row's key, so a read that followed them holds a
+16 MiB store file under a 64 KiB budget.
 
 The bound caps memory at about the budget, not far below it: one record can
 still be most of 590 MiB. `aggregate`'s payload read uses it;
