@@ -1304,11 +1304,18 @@ fn render_services_sections(
 /// Render Identity section (users_groups).
 fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
     if let Some(ug) = &snap.users_groups {
-        let included: Vec<UserGroupDecision> = ug
+        // The uid shown is the one the creation lines write: a fleet's
+        // selected id (convergence spec § 6.10).
+        let delivery = super::users::DirectoryNames::of(snap);
+        let included: Vec<(UserGroupDecision, Option<u64>)> = ug
             .users
             .iter()
-            .filter_map(|v| serde_json::from_value::<UserGroupDecision>(v.clone()).ok())
-            .filter(|u| u.disposition.is_included())
+            .filter_map(|v| {
+                serde_json::from_value::<UserGroupDecision>(v.clone())
+                    .ok()
+                    .map(|u| (u, delivery.delivered_ids(v).0))
+            })
+            .filter(|(u, _)| u.disposition.is_included())
             .collect();
 
         if !included.is_empty() {
@@ -1316,7 +1323,7 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
             lines.push(String::new());
             lines.push("| Name | UID | Shell | Classification | Sudo | SSH Keys |".into());
             lines.push("|------|-----|-------|----------------|------|----------|".into());
-            for u in &included {
+            for (u, uid) in &included {
                 let sudo = if u.has_sudo.unwrap_or(false) {
                     "yes"
                 } else {
@@ -1329,7 +1336,12 @@ fn render_identity_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
                 };
                 lines.push(format!(
                     "| {} | {} | {} | {} | {} | {} |",
-                    u.name, u.uid, u.shell, u.classification, sudo, ssh
+                    u.name,
+                    super::users::id_text(*uid),
+                    u.shell,
+                    u.classification,
+                    sudo,
+                    ssh
                 ));
             }
             lines.push(String::new());

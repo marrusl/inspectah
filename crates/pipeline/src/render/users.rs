@@ -125,6 +125,23 @@ impl<'a> DirectoryNames<'a> {
         self.at_selected_ids(u)
     }
 
+    /// The uid and primary gid a local user `u` is delivered at, the ids
+    /// the creation lines write: a fleet's selected id, `None` where none
+    /// was left to pin, the recorded one otherwise. The reports show these,
+    /// so a user's row and its creation lines agree.
+    pub(crate) fn delivered_ids(&self, u: &serde_json::Value) -> (Option<u64>, Option<u64>) {
+        let d = self.deliverable(u);
+        let uid = match self.user_pins.get(str_field(&d, "name")) {
+            Some(None) => None,
+            _ => Some(u64::from(uid_field(&d, "uid"))),
+        };
+        let gid = match self.group_pins.get(str_field(&d, "primary_group")) {
+            Some(None) => None,
+            _ => Some(u64::from(uid_field(&d, "gid"))),
+        };
+        (uid, gid)
+    }
+
     /// `u` with each id a fleet selected for it and its groups in place
     /// of the recorded one, and `0`, no fixed id, where none was left:
     /// its `uid`, its primary `gid` and each `group_gids` entry.
@@ -191,6 +208,14 @@ impl<'a> DirectoryNames<'a> {
         }
         Cow::Owned(u)
     }
+}
+
+/// How the reports show an id a fleet left with none to pin it to.
+pub(crate) const NO_FIXED_ID: &str = "not fixed";
+
+/// An id as the reports show it.
+pub(crate) fn id_text(id: Option<u64>) -> String {
+    id.map_or_else(|| NO_FIXED_ID.to_string(), |id| id.to_string())
 }
 
 /// The primary group a local user gets in place of a directory group:
@@ -348,20 +373,18 @@ pub(crate) enum Provisioned<'a> {
 }
 
 impl Provisioned<'_> {
-    /// Where the entry is written: groups before users, and in each an
-    /// account with a fixed id before one without (a user with both its
-    /// uid and gid fixed first), so automatic allocation never takes an
-    /// id a later line fixes. The sort is stable, so the section's order
-    /// holds within each rank.
-    fn order(&self) -> (u8, u8) {
+    /// Where the entry is written: groups with a fixed gid, then groups
+    /// without, then users with a fixed uid, then users without. A user
+    /// whose gid is allocated comes after every fixed-gid group, since
+    /// each has a line of its own when anything is allocated. So neither
+    /// namespace's allocation takes an id a later line fixes. The sort is
+    /// stable, so the section's order holds within each rank.
+    fn order(&self) -> u8 {
         match self {
-            Self::Group { gid, .. } => (0, u8::from(*gid == 0)),
-            Self::RefusedGroup { .. } => (0, 0),
-            Self::User(u) => (
-                1,
-                u8::from(uid_field(u, "uid") == 0) + u8::from(uid_field(u, "gid") == 0),
-            ),
-            Self::RefusedUser { .. } => (1, 0),
+            Self::Group { gid, .. } => u8::from(*gid == 0),
+            Self::RefusedGroup { .. } => 0,
+            Self::User(u) => 2 + u8::from(uid_field(u, "uid") == 0),
+            Self::RefusedUser { .. } => 2,
         }
     }
 }
@@ -415,9 +438,39 @@ impl<'a> ProvisioningDelivery<'a> {
                 None => Provisioned::User(u),
             });
         }
-        // Groups before users, and in each the accounts with a fixed id
-        // first, so no account created without one is given an id a
-        // later line fixes (§ 6.10).
+        // Each namespace on its own (§ 6.10). A user line creates its
+        // primary group, so when any line leaves an id to allocation,
+        // each fixed-gid primary group gets a group line of its own; then
+        // every group with a fixed gid comes before every account whose
+        // gid is allocated, and every user with a fixed uid before every
+        // user without one.
+        let allocates = walk.iter().any(|p| match p {
+            Provisioned::Group { gid, .. } => *gid == 0,
+            Provisioned::User(u) => uid_field(u, "uid") == 0 || uid_field(u, "gid") == 0,
+            Provisioned::RefusedGroup { .. } | Provisioned::RefusedUser { .. } => false,
+        });
+        if allocates {
+            let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
+            let mut held: Vec<Provisioned<'a>> = Vec::new();
+            for p in &walk {
+                let Provisioned::User(u) = p else { continue };
+                let gid = uid_field(u, "gid");
+                let Ok(group) = AccountName::parse(str_field(u, "primary_group")) else {
+                    continue;
+                };
+                let listed = |q: &Provisioned<'_>| matches!(q, Provisioned::Group { name, .. } if *name == group);
+                // A group the image already has needs no line, and the
+                // blueprint's builder refuses one for a group that exists.
+                if gid > 0
+                    && !in_image.creates_group(group.as_str())
+                    && !walk.iter().any(listed)
+                    && !held.iter().any(listed)
+                {
+                    held.push(Provisioned::Group { name: group, gid });
+                }
+            }
+            walk.extend(held);
+        }
         walk.sort_by_key(Provisioned::order);
 
         let mut users = BTreeMap::new();
@@ -516,6 +569,24 @@ impl<'a> ProvisioningDelivery<'a> {
     /// other group.
     pub(crate) fn group(&self, name: &AccountName) -> Option<Delivery> {
         self.groups.get(name).copied()
+    }
+
+    /// Every uid and every gid provisioning writes an account at: the
+    /// fixed ids of the users, of the custom and own groups, and of each
+    /// user's primary group.
+    pub(crate) fn fixed_ids(&self) -> (Vec<u32>, Vec<u32>) {
+        let at = |d: &Delivery| match d {
+            Delivery::AtId(id) => Some(*id),
+            Delivery::NotDelivered(_) => None,
+        };
+        let uids = self.users.values().filter_map(at).collect();
+        let gids = self
+            .groups
+            .values()
+            .filter_map(at)
+            .chain(self.primary.values().filter_map(|(_, gid)| *gid))
+            .collect();
+        (uids, gids)
     }
 
     /// Every listed local user with what provisioning makes of it.
@@ -1022,6 +1093,22 @@ impl ContainerfileUserPlan {
             .iter()
             .find(|g| g.name.as_str() == name && g.gid > 0)
             .map(|g| g.gid)
+    }
+
+    /// Every uid and every gid the block creates an account at.
+    pub(crate) fn fixed_ids(&self) -> (Vec<u32>, Vec<u32>) {
+        (
+            self.accepted
+                .iter()
+                .filter(|u| u.uid > 0)
+                .map(|u| u.uid)
+                .collect(),
+            self.groups
+                .iter()
+                .filter(|g| g.gid > 0)
+                .map(|g| g.gid)
+                .collect(),
+        )
     }
 
     /// Whether a group line creates or keeps group `name`, with a fixed

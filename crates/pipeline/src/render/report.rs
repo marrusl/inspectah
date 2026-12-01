@@ -1088,19 +1088,26 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
     // SECURITY: Only whitelisted fields are projected into the template
     // context. password_hash and ssh_keys content are EXCLUDED.
     let has_users = snap.users_groups.is_some();
+    // The uid and gid shown are the ones the creation lines write: a
+    // fleet's selected ids (convergence spec § 6.10).
+    let delivery = super::users::DirectoryNames::of(snap);
     let users_list: Vec<Value> = snap
         .users_groups
         .as_ref()
         .map(|ug| {
             ug.users
                 .iter()
-                .filter_map(|v| serde_json::from_value::<UserGroupDecision>(v.clone()).ok())
-                .filter(|u| u.disposition.is_included())
-                .map(|u| {
+                .filter_map(|v| {
+                    serde_json::from_value::<UserGroupDecision>(v.clone())
+                        .ok()
+                        .map(|u| (u, delivery.delivered_ids(v)))
+                })
+                .filter(|(u, _)| u.disposition.is_included())
+                .map(|(u, (uid, gid))| {
                     Value::from_serialize(serde_json::json!({
                         "name": u.name,
-                        "uid": u.uid,
-                        "gid": u.gid,
+                        "uid": super::users::id_text(uid),
+                        "gid": super::users::id_text(gid),
                         "shell": u.shell,
                         "home": u.home,
                         "classification": u.classification,

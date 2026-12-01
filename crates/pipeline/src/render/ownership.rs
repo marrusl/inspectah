@@ -669,6 +669,17 @@ pub struct OwnershipPlan {
     /// Set when local user delivery is `Image` and the section lists
     /// local users: the users block puts them in the image.
     pub image_users: Option<ImageUsers>,
+    /// The ids a later account is created at, by the users block or at
+    /// provisioning, that the accounts block does not itself fix. Its
+    /// automatic allocation must not take one (convergence spec § 6.10).
+    pub reserved: ReservedIds,
+}
+
+/// Fixed ids later creation needs, by namespace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReservedIds {
+    pub uids: BTreeSet<u32>,
+    pub gids: BTreeSet<u32>,
 }
 
 /// How the notice and its counts name one detection.
@@ -813,6 +824,27 @@ impl OwnershipPlan {
             .collect();
         users.sort_by_key(|u| matches!(u, SystemAccount::User { uid: None, .. }));
         plan.create = groups.into_iter().chain(users).collect();
+        // Every fixed id the users block or provisioning creates a local
+        // account at, read from the plans that write those lines, less
+        // the ids this block fixes itself.
+        let (block_uids, block_gids) = resolver.users_block.fixed_ids();
+        let (prov_uids, prov_gids) = resolver.delivery.fixed_ids();
+        let mut reserved = ReservedIds {
+            uids: block_uids.into_iter().chain(prov_uids).collect(),
+            gids: block_gids.into_iter().chain(prov_gids).collect(),
+        };
+        for account in &plan.create {
+            match account {
+                SystemAccount::Group { gid: Some(gid), .. } => {
+                    reserved.gids.remove(gid);
+                }
+                SystemAccount::User { uid: Some(uid), .. } => {
+                    reserved.uids.remove(uid);
+                }
+                _ => {}
+            }
+        }
+        plan.reserved = reserved;
         plan.guards = resolver.guards.into_iter().collect();
         plan.overrides = resolver.overrides.into_values().collect();
         plan.rows = resolver.rows;

@@ -106,11 +106,30 @@ impl Host {
     }
 
     /// The local user and same-named group `n` at `id`.
-    fn account(mut self, n: &str, id: u32) -> Self {
+    fn account(self, n: &str, id: u32) -> Self {
+        self.account_ids(n, id, id)
+    }
+
+    /// The local group `n` at `gid`, with no user of that name.
+    fn group_only(mut self, n: &str, gid: u32) -> Self {
+        self.section().groups.insert(
+            name(n),
+            GroupLookup::Found(HostGroup {
+                gid,
+                source: AccountSource::LocalFiles,
+                declared_by: None,
+            }),
+        );
+        self
+    }
+
+    /// The local user `n` at `uid` and its same-named group at `gid`.
+    fn account_ids(mut self, n: &str, uid: u32, gid: u32) -> Self {
+        let id = gid;
         self.section().users.insert(
             name(n),
             UserLookup::Found(HostUser {
-                uid: id,
+                uid,
                 primary_group: named(n, id),
                 home: format!("/var/lib/{n}"),
                 shell: "/sbin/nologin".into(),
@@ -164,20 +183,28 @@ impl Host {
 
     /// The local user `n` at `id` in the users section, its primary group
     /// of the same name and id.
-    fn local_user(mut self, n: &str, id: u32) -> Self {
+    fn local_user(self, n: &str, id: u32) -> Self {
+        self.local_user_ids(n, id, id)
+    }
+
+    /// The local user `n` at `uid` in the users section, its primary group
+    /// of the same name at `gid`.
+    fn local_user_ids(mut self, n: &str, uid: u32, gid: u32) -> Self {
         let section = self
             .0
             .users_groups
             .get_or_insert_with(UserGroupSection::default);
         section.users.push(serde_json::json!({
             "name": n,
-            "uid": id,
-            "gid": id,
+            "uid": uid,
+            "gid": gid,
             "home": format!("/var/lib/{n}"),
             "shell": "/sbin/nologin",
             "include": true,
             "primary_group": n,
-            "group_gids": {n: id},
+            "group_gids": {n: gid},
+            "classification": "service",
+            "password_choice": "none",
         }));
         self
     }
@@ -752,12 +779,17 @@ fn directory_account_listing_says_the_image_does_not_create_it() {
 /// A host whose local account `n` (user and same-named group) is at `id`,
 /// owning a carried file, its directory and a `/var` directory.
 fn local_account_host(host: Host, n: &str, id: u32) -> Host {
+    local_account_host_ids(host, n, id, id)
+}
+
+/// [`local_account_host`] with the user at `uid` and its group at `gid`.
+fn local_account_host_ids(host: Host, n: &str, uid: u32, gid: u32) -> Host {
     let path = format!("/etc/{n}/app.conf");
     host.config(&path, "x\n")
-        .file(&path, rec((n, id), (n, id), 0o640))
-        .dir(&format!("/etc/{n}"), rec((n, id), (n, id), 0o750))
-        .account(n, id)
-        .local_user(n, id)
+        .file(&path, rec((n, uid), (n, gid), 0o640))
+        .dir(&format!("/etc/{n}"), rec((n, uid), (n, gid), 0o750))
+        .account_ids(n, uid, gid)
+        .local_user_ids(n, uid, gid)
 }
 
 /// `fleet`, its local users delivered by `delivery`.
@@ -989,5 +1021,153 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
             .lines()
             .any(|l| !l.starts_with('#') && l.contains("3001") && l.contains("/etc/svc-a")),
         "{containerfile}"
+    );
+}
+
+/// Provisioning reserves each namespace on its own (§ 6.10): every fixed
+/// gid is created before any account whose gid is allocated, and every
+/// user with a fixed uid before any user without one. `z` holds uid 1001
+/// on two hosts and is pinned, its group losing gid 2001 to `a`'s
+/// (a tie, `a` first by name); `a`'s user has no uid left. So `a` has a
+/// fixed gid and no fixed uid, `z` the other way round.
+#[test]
+fn provisioning_reserves_uids_and_gids_separately() {
+    let snap = every_config_included(fleet(vec![
+        local_account_host_ids(Host::new("web-1"), "a", 1001, 2001),
+        local_account_host_ids(Host::new("web-2"), "z", 1001, 2001),
+        local_account_host_ids(Host::new("web-3"), "z", 1001, 2001),
+        Host::new("web-4").group_only("a", 2001),
+    ]));
+    let snap = delivered(snap, LocalUserDelivery::Provisioning);
+
+    let kickstart = render_kickstart(&snap);
+    let ks: Vec<&str> = kickstart.lines().collect();
+    let group_a = line_with(&ks, &["group --name=a --gid=2001"])
+        .unwrap_or_else(|| panic!("a's group created first:\n{kickstart}"));
+    let user_z = line_with(&ks, &["user --name=z --uid=1001"])
+        .unwrap_or_else(|| panic!("z at uid 1001:\n{kickstart}"));
+    let user_a = ks
+        .iter()
+        .position(|l| l.starts_with("user --name=a "))
+        .unwrap_or_else(|| panic!("{kickstart}"));
+    let first_user = ks
+        .iter()
+        .position(|l| l.starts_with("user "))
+        .expect("a user");
+    assert!(group_a < first_user, "every fixed gid first:\n{kickstart}");
+    assert!(user_z < user_a, "the fixed uid first:\n{kickstart}");
+    assert!(!ks[user_z].contains("--gid"), "{kickstart}");
+    assert!(!ks[user_a].contains("--uid"), "{kickstart}");
+    assert!(ks[user_a].contains("--gid=2001"), "{kickstart}");
+
+    let blueprint = render_blueprint_toml(&snap);
+    let at = |needle: &str| {
+        blueprint
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} in:\n{blueprint}"))
+    };
+    let group_a = at("[[customizations.group]]\nname = \"a\"\ngid = 2001");
+    let user_z = at("[[customizations.user]]\nname = \"z\"\nuid = 1001");
+    let user_a = at("[[customizations.user]]\nname = \"a\"");
+    assert!(group_a < user_z && user_z < user_a, "{blueprint}");
+}
+
+/// § 6.10 across the two blocks: the system accounts block runs before
+/// the packages and the local users, so its automatic allocation must
+/// not take an id a later local account is pinned to. `sysx`, a system
+/// account owning a carried file, holds 990 on one host; the local
+/// `loc` holds 990 on two and is pinned, user and group. The accounts
+/// block holds uid 990 and gid 990 while it creates `sysx` with no fixed
+/// id, then frees them for `loc`, whichever way `loc` is delivered.
+#[test]
+fn system_accounts_never_take_a_later_local_id() {
+    for delivery in [LocalUserDelivery::Image, LocalUserDelivery::Provisioning] {
+        let snap = every_config_included(fleet(vec![
+            Host::new("web-1")
+                .config("/etc/sysx.conf", "x\n")
+                .file("/etc/sysx.conf", rec(("sysx", 990), ("sysx", 990), 0o640))
+                .account("sysx", 990),
+            local_account_host(Host::new("web-2"), "loc", 990),
+            local_account_host(Host::new("web-3"), "loc", 990),
+        ]));
+        let snap = delivered(snap, delivery);
+        let containerfile = render_containerfile(&snap, None, None);
+        let lines: Vec<&str> = containerfile.lines().collect();
+        let find = |parts: &[&str]| {
+            line_with(&lines, parts)
+                .unwrap_or_else(|| panic!("{delivery:?}: {parts:?} in:\n{containerfile}"))
+        };
+        let hold_gid = find(&["groupadd -r -g 990 inspectah-hold-g990"]);
+        let sysx_group = find(&["groupadd -r sysx"]);
+        let free_gid = find(&["groupdel inspectah-hold-g990"]);
+        let hold_uid = find(&["useradd -r -M -N -g root -u 990", "inspectah-hold-u990"]);
+        let sysx_user = find(&["useradd -r", " sysx"]);
+        let free_uid = find(&["userdel inspectah-hold-u990"]);
+        assert!(
+            hold_gid < sysx_group && sysx_group < free_gid,
+            "{delivery:?}: gid 990 held around sysx's group:\n{containerfile}"
+        );
+        assert!(
+            hold_uid < sysx_user && sysx_user < free_uid,
+            "{delivery:?}: uid 990 held around sysx's user:\n{containerfile}"
+        );
+        assert!(
+            !lines[sysx_group].contains("-g ") && !lines[sysx_user].contains("-u "),
+            "{delivery:?}: sysx has no fixed id:\n{containerfile}"
+        );
+        // `loc` is then created at 990: by the users block in the image,
+        // or at provisioning.
+        match delivery {
+            LocalUserDelivery::Image => {
+                let loc = find(&["RUN useradd -M -u 990 -g loc", " loc"]);
+                assert!(free_uid < loc, "{containerfile}");
+            }
+            LocalUserDelivery::Provisioning => {
+                let kickstart = render_kickstart(&snap);
+                assert!(
+                    kickstart.contains("user --name=loc --uid=990 --gid=990"),
+                    "{kickstart}"
+                );
+            }
+        }
+    }
+}
+
+/// Both reports' users tables show the ids the creation lines write: a
+/// fleet's selected id, and "not fixed" where none was left, never the
+/// first host's recorded id.
+#[test]
+fn users_tables_show_the_delivered_ids() {
+    let minority_first = delivered(
+        fleet(vec![
+            local_account_host(Host::new("db-3"), "appsvc", 2001),
+            local_account_host(Host::new("web-1"), "appsvc", 1001),
+            local_account_host(Host::new("web-2"), "appsvc", 1001),
+        ]),
+        LocalUserDelivery::Image,
+    );
+    let audit = audit_of(&minority_first);
+    assert!(audit.contains("| appsvc | 1001 |"), "{audit}");
+    let html = render_report(&minority_first, &RenderContext { target: None });
+    assert!(
+        html.contains("<td>appsvc</td>\n      <td>1001</td>\n      <td>1001</td>"),
+        "the HTML users row"
+    );
+
+    let exhausted = delivered(
+        fleet(vec![
+            local_account_host(Host::new("web-1"), "svc-a", 3001),
+            local_account_host(Host::new("web-2"), "svc-b", 3001),
+            local_account_host(Host::new("web-3"), "svc-b", 3001),
+        ]),
+        LocalUserDelivery::Image,
+    );
+    let audit = audit_of(&exhausted);
+    assert!(audit.contains("| svc-a | not fixed |"), "{audit}");
+    assert!(audit.contains("| svc-b | 3001 |"), "{audit}");
+    let html = render_report(&exhausted, &RenderContext { target: None });
+    assert!(
+        html.contains("<td>svc-a</td>\n      <td>not fixed</td>\n      <td>not fixed</td>"),
+        "the HTML users row"
     );
 }

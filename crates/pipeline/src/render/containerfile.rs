@@ -3016,8 +3016,91 @@ fn accounts_section_lines(plan: &OwnershipPlan, listed: &[AccountComment]) -> Ve
                 .map(|c| c.line.clone()),
         );
     }
-    body.extend(run_chain(plan.create.iter().map(account_command).collect()));
+    body.extend(run_chain(account_commands(plan)));
     section("System Accounts", body)
+}
+
+/// The accounts block's commands, in the plan's order. Around the
+/// accounts of a namespace the block creates with no fixed id, each id a
+/// later account is created at ([`OwnershipPlan::reserved`]) is held by
+/// a placeholder entry, so automatic allocation cannot take it, and freed
+/// again once they exist (convergence spec § 6.10). The local users come
+/// later, by the users block or at provisioning, and their explicit id
+/// would otherwise find it taken.
+fn account_commands(plan: &OwnershipPlan) -> Vec<ShellCommand> {
+    let unpinned = |a: &SystemAccount| {
+        matches!(
+            a,
+            SystemAccount::Group { gid: None, .. } | SystemAccount::User { uid: None, .. }
+        )
+    };
+    let is_group = |a: &SystemAccount| matches!(a, SystemAccount::Group { .. });
+    let mut out: Vec<ShellCommand> = Vec::new();
+    for group in [true, false] {
+        let accounts: Vec<&SystemAccount> = plan
+            .create
+            .iter()
+            .filter(|a| is_group(a) == group)
+            .collect();
+        let reserved = if group {
+            &plan.reserved.gids
+        } else {
+            &plan.reserved.uids
+        };
+        let hold = accounts.iter().any(|a| unpinned(a)) && !reserved.is_empty();
+        let mut held = false;
+        for account in accounts {
+            if hold && !held && unpinned(account) {
+                out.extend(reserved.iter().map(|id| hold_command(group, *id)));
+                held = true;
+            }
+            out.push(account_command(account));
+        }
+        if held {
+            out.extend(reserved.iter().map(|id| free_command(group, *id)));
+        }
+    }
+    out
+}
+
+/// The placeholder name that holds id `id` in a namespace.
+fn holder_name(group: bool, id: u32) -> String {
+    format!("inspectah-hold-{}{id}", if group { "g" } else { "u" })
+}
+
+/// Hold `id` with a placeholder entry, unless the image already uses it.
+fn hold_command(group: bool, id: u32) -> ShellCommand {
+    let holder = holder_name(group, id);
+    let (db, add) = if group {
+        ("group", format!("groupadd -r -g {id} {holder}"))
+    } else {
+        (
+            "passwd",
+            format!("useradd -r -M -N -g root -u {id} -s /sbin/nologin {holder}"),
+        )
+    };
+    let what = if group { "gid" } else { "uid" };
+    vec![
+        format!("if ! getent {db} {id} >/dev/null; then \\"),
+        format!("      {add} \\"),
+        format!(
+            "        || {{ echo \"inspectah: {what} {id}: could not hold it for a later account\" >&2; exit 1; }}; \\"
+        ),
+        "    fi".to_string(),
+    ]
+}
+
+/// Free the placeholder [`hold_command`] made, if it made one.
+fn free_command(group: bool, id: u32) -> ShellCommand {
+    let holder = holder_name(group, id);
+    let (db, del) = if group {
+        ("group", "groupdel")
+    } else {
+        ("passwd", "userdel")
+    };
+    vec![format!(
+        "if getent {db} {holder} >/dev/null; then {del} {holder}; fi"
+    )]
 }
 
 /// The `awk` lines both sysusers.d programs open with: the characters a
