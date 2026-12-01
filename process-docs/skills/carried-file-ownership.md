@@ -360,8 +360,9 @@ it like a single host's (convergence spec § 6.10).
   image does not create it and owns its files by the pinned number, or
   by root when it is not pinned. The same sentence is a comment beside
   the line that pins the id: ahead of the accounts block's `RUN` for an
-  account that block creates, and ahead of the users block's group line
-  or `useradd` for a local user or group delivered to the image
+  account that block creates (in the accounts phase, the `RUN` of its
+  step), and ahead of the users block's group line or `useradd` for a
+  local user or group delivered to the image
   (`LocalUserDelivery::Image`). It is also a warning line from the
   aggregate command and the export, one per account. It says what an id
   that differs means on a host that keeps its own state, from two
@@ -387,24 +388,31 @@ it like a single host's (convergence spec § 6.10).
   group in the users block is
   `getent group <name> >/dev/null || groupadd <name>`, and
   `guaranteed_gid` is `None` for it.
-- **No automatic allocation takes a pinned id.** Each namespace is
-  handled on its own, never by one combined rank:
-  - The users block writes groups with a fixed gid before groups
-    without, then users with a fixed uid before users without.
-  - Provisioning (`Provisioned::order`) writes fixed-gid groups, then
-    unpinned groups, then fixed-uid users, then the rest. When any line
-    leaves an id to allocation, each delivered user's fixed-gid primary
-    group gets a group line of its own first (not one the image already
-    has, which the blueprint's builder would refuse), so a user whose gid
-    is allocated cannot take another user's primary gid. This relies on
-    anaconda's `user --gid` using an existing group at that gid.
-  - The system accounts block runs before the packages and both. Around
-    the accounts of a namespace it creates with no fixed id, it holds
-    every id in `OwnershipPlan::reserved` (the fixed ids the users block
-    and provisioning write, less its own) with an
-    `inspectah-hold-u<id>`/`inspectah-hold-g<id>` placeholder, and
-    deletes the placeholders right after. Packages installed after the
-    block are not held off.
+- **Pinned ids are protected for image delivery only** (convergence
+  spec § 6.10, decision 58). No placeholder account ever holds an id.
+  - In a fleet with `LocalUserDelivery::Image`, the Containerfile creates
+    every account the build creates in one Accounts section before the
+    packages (`accounts_phase_lines`, `render/containerfile.rs`), in
+    `CreationStep::ORDER` (`render/users.rs`): groups with a fixed gid,
+    the other groups, users with a fixed uid, the other users. Each step
+    is the accounts block's `RUN` for its system accounts, then the users
+    block's own group or `useradd` lines (`step_lines`). Fixed ids exist
+    before any id in their namespace is allocated, by the build or by a
+    package, and every group before any user. The users block after the
+    packages keeps only passwords, homes and keys.
+    `ContainerfileUserPlan::creates_before_packages` decides the layout,
+    and the directory block names an account the phase made with no fixed
+    id rather than leaving it root (`block_account`).
+  - A single host keeps the separate layout: the system accounts block
+    before the packages and the users block after them, unchanged.
+  - Provisioning writes the fixed ids, and `Provisioned::order` writes
+    fixed ids first, but the installer decides the creation order (a
+    blueprint builder may create users in name order), so nothing is
+    promised. The account listing says so, and says an unpinned account
+    may take a pinned id at provisioning. Under this delivery the system
+    accounts block still allocates an unpinned system account before
+    the packages, which can take an id a provisioned account is pinned
+    to; the pinned account's listing says an earlier account may hold it.
 
 ## Refine reads, never writes
 
