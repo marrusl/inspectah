@@ -74,7 +74,10 @@ repo, and a compose file in two versions; `fleetPackages` converts its
 packages for the fleet `PackageList` tests, and
 `variant-kinds-aggregate-view.json`, four hosts where `var-d` differs in
 every kind of the convergence spec's § 9.2 table, which
-`VariantKinds.test.tsx` tests one case per kind from),
+`VariantKinds.test.tsx` tests one case per kind from, and
+`unit-states-aggregate-view.json`, three hosts holding `chronyd.service`
+enabled, disabled and masked, whose row names each losing state with its
+host),
 the chrony diff (`post-responses/aggregate-diff/success.json`), the
 `vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps

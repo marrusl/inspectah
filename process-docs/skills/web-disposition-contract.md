@@ -427,13 +427,17 @@ an operator sees them.
   (`language_env`, `unmanaged_file`, and `values` for the default target
   and the tuned profile, each value's display text with its hosts).
   Language packages use the single-host names `detected_version` and
-  `pinned`. A unit state row always sends `unit_state` (the kept `state`,
-  `kept_hosts`, `other_hosts`, `other_counts`), and a cron job, flatpak
-  or SELinux port label whose hosts hold more than one payload sends
-  `payloads` with the same host fields (`PayloadHosts`, read from the
-  merge's `payload_hosts` and `other_payload_counts`). The merge keeps no
-  host list per losing payload, so `other_hosts` is one list for all of
-  them; naming each losing state's hosts needs the merge to keep them.
+  `pinned`. A unit state row always sends `unit_state`: the kept
+  `state`, its `kept_hosts`, and `other_states`, each losing state with
+  its own `hosts` in rank order, read from the merged row's
+  `UnitStateChange::other_states` (the merge keeps them; the UI draws one
+  `other_state_hosts` line per state and infers nothing). A cron job,
+  flatpak or SELinux port label whose hosts hold more than one payload
+  sends `payloads` (`PayloadHosts`: `kept_hosts`, `other_hosts`,
+  `other_counts`, read from the merge's `payload_hosts` and
+  `other_payload_counts`). The merge keeps no host list per losing
+  payload of those kinds, so their `other_hosts` is one list for all of
+  them.
   An unmanaged `unshipped` entry carries `selected` (on a path where no
   entry is offered, the winner, which the UI marks as kept) and `entry`,
   what it holds by spec § 6.2's compared field: `link_to { target }`,
@@ -449,12 +453,16 @@ an operator sees them.
   key, the selected entry's, or the first where none is selected:
   configs, drop-ins, quadlets and compose files always did, and unmanaged
   files (by path), language environments (by ecosystem and path, the
-  included one) and Non-RPM items (by the merge's `identity_key`:
-  ecosystem and path, or the name of an item with no path) do too. Never
-  dedupe by display name: two binaries named `tool` at two paths are two
-  merged items. `ItemId::NonRpm` still names only the name, so two such
-  rows share an id. Sending one row per entry gave the UI duplicate
-  keys and the stats a count per entry.
+  included one) and Non-RPM items (by `NonRpmItem::identity`: ecosystem
+  and path, or the name of an item with no path; the merge's
+  `identity_key` is its text) do too. Never dedupe by display name: two
+  binaries named `tool` at two paths are two merged items.
+  `ItemId::NonRpm` holds that identity (`{"by": "path", "ecosystem",
+  "path"}` or `{"by": "name", "name"}`), on single-host ops and fleet
+  rows alike, and the projection applies `SetInclude` to every entry
+  with it, so a name shared with another path never reaches the other
+  item. Sending one row per entry gave the UI duplicate keys and the
+  stats a count per entry.
 - **An option's `hash` is the key `SelectVariant` checks**, or the picker
   sends a selection the server refuses with 422. A compose file's is the
   SHA-256 of `serde_json::to_string(&images)` (`validate_select`);
