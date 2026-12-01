@@ -134,11 +134,12 @@ describe("AggregateBanner", () => {
     });
   });
 
-  it("shows the count of items whose variants offer no picker", () => {
+  it("says how many items in this section have versions and no picker", () => {
     // The banner fleet's drop-in has two versions and the units section
-    // decides it, so it offers no picker and is not an actionable item.
+    // decides it, so it offers no picker and is not an actionable item. It
+    // is listed in Configuration Files, the section on screen.
     const summary = summaryOf(bannerView);
-    expect(summary.variant_count_without_picker).toBe(1);
+    expect(summary.variants_without_picker).toEqual({ config: 1 });
     expect(summary.actionable_variant_items.map((i) => i.item_id)).toEqual([
       { key: { path: "/etc/app/z.conf" }, kind: "Config" },
     ]);
@@ -150,8 +151,29 @@ describe("AggregateBanner", () => {
         activeSection="config"
       />,
     );
-    expect(
-      screen.getByText("1 additional items in other sections have variants (read-only)"),
-    ).toBeInTheDocument();
+    const banner = screen.getByTestId("aggregate-banner");
+    expect(banner).toHaveTextContent("1 more item in this section has versions, read-only here.");
+    expect(banner).not.toHaveTextContent(/other section|another section/);
+  });
+
+  it("says how many such items are in other sections", () => {
+    // No fleet can produce this today: a row with versions and no picker
+    // is a configuration row another section decides, and every
+    // actionable item is a configuration row, so both are in Configuration
+    // Files. The count is set in another section to test that wording.
+    const summary = summaryOf(variantKindsView);
+    expect(summary.variants_without_picker).toEqual({});
+    summary.variants_without_picker = { units: 3 };
+    render(
+      <AggregateBanner
+        summary={summary}
+        ackState={{ ...defaultAck, unackedCount: 2, totalCount: 2 }}
+        onNavigate={vi.fn()}
+        activeSection="config"
+      />,
+    );
+    const banner = screen.getByTestId("aggregate-banner");
+    expect(banner).toHaveTextContent("3 items in other sections have versions, read-only there.");
+    expect(banner).not.toHaveTextContent(/this section has|this section have/);
   });
 });

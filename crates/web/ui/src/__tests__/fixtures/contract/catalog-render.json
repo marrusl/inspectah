@@ -1100,6 +1100,34 @@
         "count": 4
       },
       "sentence": "4 informational rows, from all sections, are listed in the audit report."
+    },
+    {
+      "message": {
+        "kind": "variants_without_picker_here",
+        "count": 1
+      },
+      "sentence": "1 more item in this section has versions, read-only here."
+    },
+    {
+      "message": {
+        "kind": "variants_without_picker_elsewhere",
+        "count": 1
+      },
+      "sentence": "1 item in another section has versions, read-only there."
+    },
+    {
+      "message": {
+        "kind": "variants_without_picker_here",
+        "count": 3
+      },
+      "sentence": "3 more items in this section have versions, read-only here."
+    },
+    {
+      "message": {
+        "kind": "variants_without_picker_elsewhere",
+        "count": 3
+      },
+      "sentence": "3 items in other sections have versions, read-only there."
     }
   ],
   "lists": [

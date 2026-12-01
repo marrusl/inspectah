@@ -411,7 +411,7 @@
     "host_count": 20,
     "leaf_authority_hosts": 20,
     "leaf_total_hosts": 20,
-    "variant_count_without_picker": 0
+    "variants_without_picker": {}
   },
   "sysctl": {
     "state": "aggregate"

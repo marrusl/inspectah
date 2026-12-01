@@ -422,7 +422,7 @@ expression: value
     "host_count": 3,
     "leaf_authority_hosts": 3,
     "leaf_total_hosts": 3,
-    "variant_count_without_picker": 0
+    "variants_without_picker": {}
   },
   "sysctl": {
     "state": "aggregate"

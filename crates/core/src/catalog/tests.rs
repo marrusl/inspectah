@@ -18,7 +18,7 @@ use crate::types::account_name::AccountName;
 use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
-use crate::types::aggregate::{FleetCounts, VariantDetail, WithheldCause};
+use crate::types::aggregate::{FleetCounts, VariantDetail, VariantsWithoutPicker, WithheldCause};
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
@@ -387,6 +387,31 @@ fn informational_rows_examples() -> Vec<InformationalRows> {
         .collect()
 }
 
+fn variants_without_picker_variant(
+    v: &VariantsWithoutPicker,
+) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        v,
+        VariantsWithoutPicker {
+            VariantsWithoutPickerHere,
+            VariantsWithoutPickerElsewhere
+        }
+    )
+}
+
+/// Each place of the banner's no-picker line, at 1 and above.
+fn variants_without_picker_examples() -> Vec<VariantsWithoutPicker> {
+    [1, 3]
+        .into_iter()
+        .flat_map(|count| {
+            [
+                VariantsWithoutPicker::VariantsWithoutPickerHere { count },
+                VariantsWithoutPicker::VariantsWithoutPickerElsewhere { count },
+            ]
+        })
+        .collect()
+}
+
 fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'static str]) {
     variant_names!(
         d,
@@ -645,6 +670,7 @@ fn every_message() -> Vec<Value> {
     out.extend(fleet_counts_examples().iter().map(json));
     out.extend(variant_detail_examples().iter().map(json));
     out.extend(informational_rows_examples().iter().map(json));
+    out.extend(variants_without_picker_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -729,6 +755,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = informational_rows_variant(&r);
         seen.insert(("InformationalRows", variant, all));
         names.push(wire_name(&r));
+    }
+    for v in variants_without_picker_examples() {
+        let (variant, all) = variants_without_picker_variant(&v);
+        seen.insert(("VariantsWithoutPicker", variant, all));
+        names.push(wire_name(&v));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -969,6 +1000,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
             || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
+            || serde_json::from_value::<VariantsWithoutPicker>(message.clone()).is_ok()
             || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }

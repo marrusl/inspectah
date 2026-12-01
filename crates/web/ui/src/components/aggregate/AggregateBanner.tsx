@@ -5,6 +5,7 @@ import type {
 } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import { itemDisplayName } from "./AggregateItemRow";
+import { catalogSentence } from "../../catalog/catalog";
 
 export interface AggregateBannerProps {
   summary: AggregateSummary;
@@ -39,7 +40,7 @@ export function AggregateBanner({
   onNavigate,
   activeSection,
 }: AggregateBannerProps) {
-  const { actionable_variant_items, variant_count_without_picker } = summary;
+  const { actionable_variant_items, variants_without_picker } = summary;
 
   if (actionable_variant_items.length === 0) return null;
 
@@ -82,6 +83,19 @@ export function AggregateBanner({
     },
     {},
   );
+
+  // Rows with versions and no picker, in the section on screen and in the
+  // others (core `VariantsWithoutPicker`), each said only when there are
+  // any.
+  const noPickerHere = activeSection ? (variants_without_picker[activeSection] ?? 0) : 0;
+  const noPickerElsewhere =
+    Object.values(variants_without_picker).reduce((sum, n) => sum + n, 0) - noPickerHere;
+  const noPickerLines = [
+    { kind: "variants_without_picker_here", count: noPickerHere },
+    { kind: "variants_without_picker_elsewhere", count: noPickerElsewhere },
+  ]
+    .filter((message) => message.count > 0)
+    .map((message) => catalogSentence(message));
 
   const sectionLabel = activeSection
     ? sectionTag(activeSection).toLowerCase()
@@ -131,12 +145,11 @@ export function AggregateBanner({
         </div>
       )}
 
-      {variant_count_without_picker > 0 && (
-        <div className="aggregate-banner__info">
-          {variant_count_without_picker} additional items in other sections have
-          variants (read-only)
+      {noPickerLines.map((line) => (
+        <div key={line} className="aggregate-banner__info">
+          {line}
         </div>
-      )}
+      ))}
     </div>
   );
 }

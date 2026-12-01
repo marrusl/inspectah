@@ -84,9 +84,10 @@ pub struct AggregateViewResponse {
 pub struct AggregateSummary {
     pub host_count: usize,
     pub actionable_variant_items: Vec<ActionableVariantItem>,
-    /// How many rows have variants on a kind with no variant picker
-    /// (spec § 3.3: "informational" has one meaning, a bucket).
-    pub variant_count_without_picker: usize,
+    /// How many rows have variants and offer no variant picker, by section
+    /// id; a section with none is absent (spec § 3.3: "informational" has
+    /// one meaning, a bucket).
+    pub variants_without_picker: BTreeMap<String, usize>,
     pub leaf_authority_hosts: Option<u32>,
     pub leaf_total_hosts: Option<u32>,
 }
@@ -935,16 +936,21 @@ fn build_aggregate_summary(
         }
     }
 
-    // Count the rows that have variants and offer no picker: a kind no
-    // variant op names, or a row another section decides, whose variant
-    // ops the server refuses. This is an item count (how many items have
-    // variants), not a variant option count. The frontend displays "N
-    // additional items have variants."
-    let variant_count_without_picker = sections
+    // Count the rows that have variants and offer no picker, by section: a
+    // kind no variant op names, or a row another section decides, whose
+    // variant ops the server refuses. This is an item count (how many
+    // items have variants), not a variant option count. The banner says
+    // how many are in the section on screen and how many elsewhere.
+    let variants_without_picker: BTreeMap<String, usize> = sections
         .iter()
-        .flat_map(section_items)
-        .filter(|item| item.variants.is_some() && !offers_variant_picker(item))
-        .count();
+        .map(|section| {
+            let count = section_items(section)
+                .filter(|item| item.variants.is_some() && !offers_variant_picker(item))
+                .count();
+            (section.id.clone(), count)
+        })
+        .filter(|(_, count)| *count > 0)
+        .collect();
 
     let (leaf_authority_hosts, leaf_total_hosts) = snap
         .rpm
@@ -955,7 +961,7 @@ fn build_aggregate_summary(
     AggregateSummary {
         host_count: ctx.total_hosts,
         actionable_variant_items,
-        variant_count_without_picker,
+        variants_without_picker,
         leaf_authority_hosts,
         leaf_total_hosts,
     }

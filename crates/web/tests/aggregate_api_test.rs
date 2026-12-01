@@ -267,13 +267,13 @@ async fn aggregate_view_returns_zone_grouped_sections() {
         );
     }
 
-    // Assert: summary.variant_count_without_picker is a number
+    // Assert: summary.variants_without_picker is a map of section counts
     let informational = summary
-        .get("variant_count_without_picker")
-        .expect("variant_count_without_picker should be present");
+        .get("variants_without_picker")
+        .expect("variants_without_picker should be present");
     assert!(
-        informational.is_number(),
-        "variant_count_without_picker should be a number"
+        informational.is_object(),
+        "variants_without_picker should be a map"
     );
 }
 
@@ -702,16 +702,14 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
     assert_eq!(status, StatusCode::OK);
 
     let summary = json.get("summary").expect("summary should be present");
-    let informational = summary["variant_count_without_picker"]
-        .as_u64()
-        .expect("variant_count_without_picker should be a number");
     // Quadlets and drop-ins are kinds the variant ops name, so their
-    // variants offer a picker and do not count toward
-    // variant_count_without_picker. The test verifies the variants exist
-    // on the items themselves below.
+    // variants offer a picker and no section counts toward
+    // variants_without_picker. The test verifies the variants exist on the
+    // items themselves below.
     assert_eq!(
-        informational, 0,
-        "variant_count_without_picker should be 0: quadlets and drop-ins offer a picker"
+        summary["variants_without_picker"],
+        serde_json::json!({}),
+        "no section should count: quadlets and drop-ins offer a picker"
     );
 
     // Verify the containers section has a quadlet item with variants

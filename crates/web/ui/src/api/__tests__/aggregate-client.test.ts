@@ -30,7 +30,7 @@ const mockAggregateView: AggregateViewResponse = {
         max_host_spread: 3,
       },
     ],
-    variant_count_without_picker: 10,
+    variants_without_picker: { config: 10 },
     leaf_authority_hosts: null,
     leaf_total_hosts: null,
   },

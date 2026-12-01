@@ -41,6 +41,20 @@ pub enum FleetCounts {
     },
 }
 
+/// The fleet banner's count of rows with versions and no picker (spec
+/// § 9.3 item 1), by where they are: in the section on screen, or in the
+/// others. A catalog message, tagged `kind`, built by the UI from the
+/// aggregate summary's per-section counts, so no sentence is written in
+/// code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VariantsWithoutPicker {
+    /// Rows of the section on screen.
+    VariantsWithoutPickerHere { count: u32 },
+    /// Rows of every other section.
+    VariantsWithoutPickerElsewhere { count: u32 },
+}
+
 /// What refine says of a fleet row's versions and values where they have
 /// no picker, or beside it (spec § 9.2, "Each kind that has variants or
 /// payloads"): a catalog message, tagged `kind`, built by the server for

@@ -16,7 +16,7 @@ const MOCK_AGGREGATE_VIEW: AggregateViewResponse = {
   summary: {
     host_count: 3,
     actionable_variant_items: [],
-    variant_count_without_picker: 0,
+    variants_without_picker: {},
     leaf_authority_hosts: null,
     leaf_total_hosts: null,
   },

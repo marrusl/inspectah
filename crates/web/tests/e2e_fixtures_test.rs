@@ -727,8 +727,9 @@ fn registry_section_ids() -> Vec<&'static str> {
         .collect()
 }
 
-/// Every section id the aggregate view sends, in `sections`, in `stats`
-/// and in the banner's `actionable_variant_items`, is one the groups
+/// Every section id the aggregate view sends, in `sections`, in `stats`,
+/// in the banner's `actionable_variant_items` and in
+/// `variants_without_picker`, is one the groups
 /// endpoint names, so the fleet sidebar joins the two by id (spec § 9.3
 /// item 3). Each preset fleet, and a fleet given one row of every kind no
 /// preset holds (a quadlet, a network connection, an fstab entry, a cron
@@ -808,7 +809,18 @@ async fn every_aggregate_section_id_is_a_registry_id() {
             .iter()
             .map(|i| i["section_id"].as_str().expect("a section id"))
             .collect();
-        for id in sections.iter().chain(&stats).chain(&banner) {
+        let no_picker: Vec<&str> = view["summary"]["variants_without_picker"]
+            .as_object()
+            .expect("no-picker counts")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        for id in sections
+            .iter()
+            .chain(&stats)
+            .chain(&banner)
+            .chain(&no_picker)
+        {
             assert!(
                 registry.contains(id),
                 "aggregate section id {id:?} is not a registry id {registry:?}"
@@ -856,7 +868,7 @@ async fn aggregate_compose_rows_are_in_containers() {
 
 /// The banner preset: two hosts, flat, whose one actionable variant item
 /// (`/etc/app/z.conf`) is listed after another file, and whose drop-in has
-/// versions and no picker (`variant_count_without_picker`).
+/// versions and no picker (`variants_without_picker`).
 #[tokio::test]
 async fn aggregate_banner_preset() {
     let view = aggregate_view(&app(fleet(e2e_presets::banner_hosts()))).await;
@@ -887,7 +899,8 @@ async fn aggregate_banner_preset() {
         view["summary"]
     );
     assert_eq!(
-        view["summary"]["variant_count_without_picker"], 1,
+        view["summary"]["variants_without_picker"],
+        json!({"config": 1}),
         "{}",
         view["summary"]
     );

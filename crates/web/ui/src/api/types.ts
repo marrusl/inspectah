@@ -1833,8 +1833,9 @@ export interface ActionableVariantItem {
 export interface AggregateSummary {
   host_count: number;
   actionable_variant_items: ActionableVariantItem[];
-  /** Rows with variants on a kind with no variant picker. */
-  variant_count_without_picker: number;
+  /** Rows with variants and no variant picker, by section id; a section
+   *  with none is absent. */
+  variants_without_picker: Record<string, number>;
   leaf_authority_hosts: number | null;
   leaf_total_hosts: number | null;
 }

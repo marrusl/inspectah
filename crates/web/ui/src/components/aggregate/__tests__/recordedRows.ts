@@ -61,7 +61,7 @@ export const unitStatesView = unitStatesJson as unknown as AggregateViewResponse
  * Two hosts, flat: Configuration Files lists `/etc/app/a.conf` ahead of
  * `/etc/app/z.conf`, the one actionable variant item, and a drop-in with
  * two versions that the units section decides, the one row with versions
- * and no picker (`variant_count_without_picker` 1).
+ * and no picker (`variants_without_picker` `{ config: 1 }`).
  */
 export const bannerView = bannerJson as unknown as AggregateViewResponse;
 /** The diff of the variant-kinds fleet's two `vendor.repo` versions. */
