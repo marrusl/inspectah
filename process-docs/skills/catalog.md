@@ -29,7 +29,9 @@ A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
 percents the UI builds from the row's prevalence) or `VariantDetail`
 (the same file, what the fleet views say of a row's versions and
 values) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
-Export dialog's informational line, by the scope its stats cover), or a
+Export dialog's informational line, by the scope its stats cover),
+`VariantsWithoutPicker` (`crates/core/src/types/aggregate.rs`, the fleet
+banner's rows with versions and no picker, here or elsewhere), or a
 new value of an enum one of
 them holds, needs:
 

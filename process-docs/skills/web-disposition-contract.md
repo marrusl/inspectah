@@ -412,9 +412,10 @@ an operator sees them.
   and whether it opens its variant view or detail pane is
   `opensDetail` (`AggregateItemRow.tsx`): every row but one another
   section decides (`shadowed_by`), whose ops the server refuses. The
-  summary's `variant_count_without_picker` counts the rows with variants
+  summary's `variants_without_picker` counts the rows with variants
   that offer no picker by the same two facts (`offers_variant_picker`:
-  a kind `variant_ops::item_path` names, and no shadow).
+  a kind `variant_ops::item_path` names, and no shadow), per section id,
+  leaving out a section with none.
 
 - **Aggregate section ids are registry ids** (spec § 9.3 item 3). Every
   aggregate section takes its id and display name from
@@ -680,7 +681,12 @@ Who counts what:
   actionable items, so the banner shows there alone. A configuration row
   that is locked or that another section decides (`shadowed_by`) is not
   actionable: it offers no picker, and counts in
-  `variant_count_without_picker` instead.
+  `variants_without_picker` instead. The banner says those counts
+  through core's `VariantsWithoutPicker` catalog message: one line for
+  the section on screen (`variants_without_picker_here`) and one for the
+  rest (`variants_without_picker_elsewhere`), each only when not zero.
+  Today such rows are all in Configuration Files, so the second line has
+  no recording.
 - The in-list rollups count the rows of their own list with `bucketOf`:
   `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
   toggle text and the Export dialog's machine-state "left out" count
