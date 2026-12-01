@@ -555,3 +555,66 @@ pub fn software_hosts() -> Vec<InspectionSnapshot> {
         })
         .collect()
 }
+
+/// How many hosts the fleet-rows preset merges.
+const FLEET_ROWS_HOSTS: usize = 20;
+/// The fleet-rows hosts where `jq` is a leaf; on the rest `ansible-core`
+/// pulled it in.
+const JQ_LEAF_HOSTS: usize = 15;
+/// Of the hosts where `jq` is a leaf, how many hold it by an operator's
+/// include, as a refined tarball does.
+const JQ_EDITED_HOSTS: usize = 3;
+
+/// The fleet-rows preset's hosts: twenty fleet hosts, each with `jq`.
+/// On fifteen it is a leaf, three of those included by an edit; on the
+/// other five `ansible-core` pulled it in. Every host holds a drop-in for
+/// `httpd.service` that the units section materializes, which the scan's
+/// shadow pass marks.
+pub fn fleet_rows_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
+    const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/override.conf";
+    (1..=FLEET_ROWS_HOSTS)
+        .map(|i| {
+            let mut snap = fleet_host(&format!("fleet-{i:02}.example.com"));
+            let leaf = i <= JQ_LEAF_HOSTS;
+            let edited = leaf && i > JQ_LEAF_HOSTS - JQ_EDITED_HOSTS;
+            let mut jq = package("jq", "1.6", "17.el9", APPSTREAM);
+            if edited {
+                jq.disposition = Disposition::included().with_edit(true);
+            }
+            let mut packages = vec![jq];
+            let mut leaves = Vec::new();
+            let mut tree = json!({});
+            if leaf {
+                leaves.push("jq.x86_64".into());
+            } else {
+                packages.push(package("ansible-core", "2.14.17", "1.el9", APPSTREAM));
+                leaves.push("ansible-core.x86_64".into());
+                tree = json!({"ansible-core.x86_64": ["jq.x86_64"]});
+            }
+            snap.rpm = Some(RpmSection {
+                packages_added: packages,
+                leaf_packages: Some(leaves),
+                leaf_dep_tree: tree,
+                auto_packages: Some(Vec::new()),
+                ..Default::default()
+            });
+            snap.config = Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![ConfigFileEntry {
+                    path: DROP_IN.into(),
+                    kind: ConfigFileKind::Unowned,
+                    category: ConfigCategory::Other,
+                    content: "[Service]\nNice=5\n".into(),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+            });
+            let owners = std::collections::BTreeSet::from([
+                Destination::new(DROP_IN).expect("a destination")
+            ]);
+            shadow_matching_config_entries(snap.config.as_mut(), &owners, ConfigShadow::Units);
+            snap
+        })
+        .collect()
+}

@@ -57,7 +57,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "packages",
       display_name: "Packages",
-      is_decision_section: true,
       zones: {
         consensus: { items: [pkgItem("httpd.x86_64")], count: 1 },
         near_consensus: { items: [pkgItem("nginx.x86_64")], count: 1 },
@@ -69,7 +68,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText=""
-        isDecisionSection={true}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -84,7 +82,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "packages",
       display_name: "Packages",
-      is_decision_section: true,
       items: [pkgItem("httpd.x86_64"), pkgItem("nginx.x86_64")],
     };
 
@@ -92,7 +89,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText=""
-        isDecisionSection={true}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -107,7 +103,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "packages",
       display_name: "Packages",
-      is_decision_section: true,
       items: [
         pkgItem("httpd.x86_64"),
         pkgItem("nginx.x86_64"),
@@ -119,7 +114,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText="http"
-        isDecisionSection={true}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -134,7 +128,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "configs",
       display_name: "Config Files",
-      is_decision_section: true,
       zones: {
         consensus: { items: [cfgItem("/etc/httpd/conf/httpd.conf")], count: 1 },
         near_consensus: { items: [], count: 0 },
@@ -146,7 +139,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText=""
-        isDecisionSection={true}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -164,7 +156,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "packages",
       display_name: "Packages",
-      is_decision_section: true,
       items: [pkgItem("httpd.x86_64"), pkgItem("nginx.x86_64")],
     };
 
@@ -172,7 +163,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText=""
-        isDecisionSection={true}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -188,7 +178,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={undefined}
         filterText=""
-        isDecisionSection={false}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -201,7 +190,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "configs",
       display_name: "Config Files",
-      is_decision_section: true,
       zones: {
         consensus: {
           items: [
@@ -219,7 +207,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText="httpd"
-        isDecisionSection={true}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -260,7 +247,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "language_packages",
       display_name: "Language Packages",
-      is_decision_section: false,
       items: [langItem, otherItem],
     };
 
@@ -268,7 +254,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText="flask"
-        isDecisionSection={false}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -318,7 +303,6 @@ describe("AggregateSectionContent", () => {
     const section: AggregateSection = {
       id: "unmanaged_files",
       display_name: "Unmanaged Files",
-      is_decision_section: false,
       items: [elfItem, jarItem],
     };
 
@@ -326,7 +310,6 @@ describe("AggregateSectionContent", () => {
       <AggregateSectionContent
         section={section}
         filterText="elf"
-        isDecisionSection={false}
         onToggle={vi.fn()}
         ack={defaultAck}
       />,
@@ -361,14 +344,12 @@ describe("AggregateSectionContent", () => {
       const section: AggregateSection = {
         id: "config_files",
         display_name: "Config Files",
-        is_decision_section: true,
         items: [target],
       };
       const result = render(
         <AggregateSectionContent
           section={section}
           filterText=""
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           pendingNavTarget={{ sectionId: section.id, itemId: target.item_id }}

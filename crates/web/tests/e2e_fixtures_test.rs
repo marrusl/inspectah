@@ -467,6 +467,30 @@ async fn aggregate_software_preset() {
     );
 }
 
+/// A twenty-host fleet's rows whose host counts, level and shadow the
+/// aggregate row and the fleet package list read (spec § 9.3 "On an
+/// aggregate row"): `jq` on 20/20, included on 15, 3 by an edit, and a
+/// drop-in file the units section decides.
+#[tokio::test]
+async fn aggregate_fleet_rows_preset() {
+    let app = app(fleet(e2e_presets::fleet_rows_hosts()));
+    let view = aggregate_view(&app).await;
+    let jq = aggregate_rows(&view, "packages")
+        .into_iter()
+        .find(|r| r["item_id"]["key"]["name"] == "jq")
+        .expect("a jq row");
+    assert_eq!(jq["prevalence"]["count"], 20, "{jq}");
+    assert_eq!(jq["prevalence"]["total"], 20, "{jq}");
+    assert_eq!(jq["prevalence"]["included_on"], 15, "{jq}");
+    assert_eq!(jq["prevalence"]["edited_on"], 3, "{jq}");
+    let drop_in = aggregate_rows(&view, "configs")
+        .into_iter()
+        .find(|r| r["shadowed_by"] == "units")
+        .expect("a drop-in row the units section decides");
+    assert_eq!(drop_in["disposition"]["kind"], "informational", "{drop_in}");
+    record("aggregate/fleet-rows-aggregate-view.json", view, None);
+}
+
 /// The fleet's `vendor` repo kept while its two packages, on two of three
 /// hosts, are excluded; the repo switch includes them; undo; redo.
 #[tokio::test]

@@ -203,8 +203,12 @@ function repoRow(sectionId: string): HTMLElement | null {
 }
 
 /** Build the correct RefinementOp for a aggregate item toggle. */
-function buildToggleOp(itemId: ItemId, include: boolean): RefinementOp {
-  return { op: "SetInclude", target: { item_id: itemId, include } };
+function buildToggleOp(
+  itemId: ItemId,
+  include: boolean,
+  acknowledged: boolean,
+): RefinementOp {
+  return { op: "SetInclude", target: { item_id: itemId, include, acknowledged } };
 }
 
 export function AggregateApp({
@@ -391,8 +395,8 @@ export function AggregateApp({
   );
 
   const handleToggle = useCallback(
-    (itemId: ItemId, include: boolean) => {
-      mutate(buildToggleOp(itemId, include));
+    (itemId: ItemId, include: boolean, acknowledged: boolean) => {
+      mutate(buildToggleOp(itemId, include, acknowledged));
       confirmDivergent(itemId);
     },
     [mutate, confirmDivergent],
@@ -514,17 +518,14 @@ export function AggregateApp({
       disposition: item.disposition,
       level: item.level,
       advisories: item.advisories,
-      prevalence: {
-        count: item.prevalence.count,
-        total: item.prevalence.total,
-      },
+      prevalence: item.prevalence,
       repo_conflict: item.repo_conflict,
     }));
   }, [view]);
 
   // Package toggle for unified PackageList: "name.arch" string → aggregate ItemId toggle
   const handleAggregatePackageToggle = useCallback(
-    (nameArch: string) => {
+    (nameArch: string, include: boolean, acknowledged: boolean) => {
       if (!view) return;
       const pkgSection = view.sections.find((s) => s.id === "packages");
       if (!pkgSection) return;
@@ -532,7 +533,7 @@ export function AggregateApp({
       const item = items.find((i) => itemDisplayName(i.item_id) === nameArch);
       if (!item) return;
       // handleToggle already calls confirmDivergent
-      handleToggle(item.item_id, !isIncluded(item.disposition));
+      handleToggle(item.item_id, include, acknowledged);
     },
     [view, handleToggle],
   );
@@ -824,9 +825,6 @@ export function AggregateApp({
                     <AggregateSectionContent
                       section={activeAggregateSection}
                       filterText={filterText}
-                      isDecisionSection={
-                        activeAggregateSection?.is_decision_section ?? false
-                      }
                       onToggle={handleToggle}
                       ack={ack}
                       onExpandVariant={handleExpandVariant}

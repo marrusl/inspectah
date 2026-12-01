@@ -91,13 +91,11 @@ function makeAggregateViewWithDivergent(
       {
         id: "packages",
         display_name: "Packages",
-        is_decision_section: true,
         items: [],
       },
       {
         id: "configs",
         display_name: "Config Files",
-        is_decision_section: true,
         zones: {
           consensus: { items: [], count: 0 },
           near_consensus: { items: [], count: 0 },
@@ -107,7 +105,6 @@ function makeAggregateViewWithDivergent(
       {
         id: "units",
         display_name: "Services",
-        is_decision_section: true,
         items: extraServiceItems,
       },
     ],
@@ -180,7 +177,7 @@ describe("AggregateApp divergent review tracking", () => {
     });
 
     // Click the toggle switch for this item
-    const toggle = screen.getByRole("switch", { name: /\/etc\/foo\.conf/i });
+    const toggle = screen.getByRole("checkbox", { name: /\/etc\/foo\.conf/i });
     await userEvent.click(toggle);
 
     // After toggling, the unconfirmed count should drop by 1
@@ -224,7 +221,7 @@ describe("AggregateApp divergent review tracking", () => {
     });
 
     // Toggle the service item (non-divergent)
-    const toggle = screen.getByRole("switch", { name: /httpd\.service/i });
+    const toggle = screen.getByRole("checkbox", { name: /httpd\.service/i });
     await userEvent.click(toggle);
 
     // Divergent count should remain unchanged — non-divergent toggle doesn't affect it

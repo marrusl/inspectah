@@ -138,7 +138,6 @@ function mockAggregateSection(
   return {
     id,
     display_name: id.charAt(0).toUpperCase() + id.slice(1),
-    is_decision_section: true,
     items: [mockAggregateItem()],
     ...overrides,
   };
@@ -215,7 +214,6 @@ function mockAggregateViewResponse(
       }),
       mockAggregateSection("config_files", {
         display_name: "Config Files",
-        is_decision_section: true,
         zones: {
           consensus: {
             items: [configItem1],
@@ -230,7 +228,6 @@ function mockAggregateViewResponse(
       }),
       mockAggregateSection("units", {
         display_name: "Services",
-        is_decision_section: false,
         items: [],
       }),
     ],
@@ -358,18 +355,18 @@ describe("AggregateApp integration", () => {
       expect(screen.getByTestId("aggregate-banner")).toBeInTheDocument();
     });
 
-    it("shows include/total counts for decision sections in sidebar", async () => {
+    it("shows include/total counts for the Review sections in sidebar", async () => {
       mockFetchAggregateView.mockResolvedValue(mockAggregateViewResponse());
       renderAggregateApp();
       await waitForContent();
 
       const sidebar = screen.getByTestId("aggregate-sidebar");
-      // Packages: 2 included / 2 total (decision section)
-      // Config Files: 2 included / 2 total (decision section)
+      // Packages: 2 included / 2 total (decided rows)
+      // Config Files: 2 included / 2 total (decided rows)
       const decisionBadges = within(sidebar).getAllByText("2 / 2");
       expect(decisionBadges.length).toBe(2);
-      // Services: plain count (reference section, 0 items)
-      expect(within(sidebar).getByText("0")).toBeInTheDocument();
+      // Services: no rows, so nothing makes it reference only
+      expect(within(sidebar).getByText("0 / 0")).toBeInTheDocument();
     });
   });
 
@@ -539,7 +536,6 @@ describe("AggregateApp integration", () => {
           }),
           mockAggregateSection("config_files", {
             display_name: "Config Files",
-            is_decision_section: true,
             items: [mockConfigItem("/etc/hosts")],
           }),
         ],
@@ -845,12 +841,10 @@ describe("AggregateApp integration", () => {
           }),
           mockAggregateSection("config_files", {
             display_name: "Config Files",
-            is_decision_section: true,
             items: [],
           }),
           mockAggregateSection("units", {
             display_name: "Services",
-            is_decision_section: false,
             items: [],
           }),
         ],

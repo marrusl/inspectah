@@ -1,19 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ItemDetailPane } from "../ItemDetailPane";
-import type { AggregateItem, ItemId } from "../../../api/types";
-import { aggregate3View, recordedRow, softwareView, twoHostView } from "./recordedRows";
-
-/**
- * A row from the recorded `aggregate-3` view (`httpd`, on 2 of 3 hosts),
- * with the fields a case is about overridden. The section metadata cases
- * set metadata no recording holds yet.
- */
-function makeItem(
-  overrides: Partial<AggregateItem> & { item_id: ItemId },
-): AggregateItem {
-  return { ...recordedRow(aggregate3View, "packages", "httpd"), ...overrides };
-}
+import {
+  aggregate3View,
+  fleetRowsView,
+  recordedRow,
+  rowsOf,
+  softwareView,
+  twoHostView,
+} from "./recordedRows";
 
 describe("ItemDetailPane", () => {
   it("renders base fields for a recorded package row", () => {
@@ -25,7 +20,29 @@ describe("ItemDetailPane", () => {
     const packageTexts = screen.getAllByText("Package");
     expect(packageTexts.length).toBe(2);
     expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
-    expect(screen.getByText("2/3 hosts")).toBeInTheDocument();
+    expect(screen.getByText("on 2/3, included on 2")).toBeInTheDocument();
+  });
+
+  it("shows the server's host counts, edits included", () => {
+    // The recorded twenty-host fleet: jq on every host, a leaf on fifteen,
+    // three of those included by an edit.
+    render(<ItemDetailPane item={recordedRow(fleetRowsView, "packages", "jq")} />);
+    expect(screen.getByText("on 20/20, included on 15, 3 by an edit")).toBeInTheDocument();
+  });
+
+  it("shows each triage bucket the server sends", () => {
+    const shown = new Map<string, string>();
+    for (const item of aggregate3View.sections.flatMap(rowsOf)) {
+      const { unmount } = render(<ItemDetailPane item={item} />);
+      const triage = screen.getByText("Triage").nextElementSibling;
+      shown.set(item.triage.bucket, triage?.textContent ?? "");
+      unmount();
+    }
+    expect(Object.fromEntries(shown)).toEqual({
+      baseline: "Baseline",
+      site: "Site",
+      investigate: "Investigate",
+    });
   });
 
   it("lists the row's fleet advisories by their catalog label and sentence", () => {
@@ -52,9 +69,7 @@ describe("ItemDetailPane", () => {
   });
 
   it("names a unit item by its unit and shows its kind", () => {
-    const item = makeItem({
-      item_id: { kind: "Unit", key: { unit: "httpd.service" } },
-    });
+    const item = recordedRow(aggregate3View, "units", "httpd.service");
 
     render(<ItemDetailPane item={item} />);
 
@@ -69,7 +84,7 @@ describe("ItemDetailPane", () => {
 
     expect(screen.getByText("Path")).toBeInTheDocument();
     expect(screen.getByText("/opt/app/server")).toBeInTheDocument();
-    expect(screen.getByText("3/3 hosts")).toBeInTheDocument();
+    expect(screen.getByText("on 3/3, included on 3")).toBeInTheDocument();
   });
 
   describe("language_packages section", () => {

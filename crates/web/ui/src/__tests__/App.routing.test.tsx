@@ -85,7 +85,6 @@ describe("App router", () => {
         {
           id: "packages",
           display_name: "Packages",
-          is_decision_section: true,
           items: [],
         },
       ],

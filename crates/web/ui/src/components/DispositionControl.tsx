@@ -30,12 +30,12 @@ import {
 } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import type {
+  AggregateItemPrevalence,
   CarryAdvisory,
   Disposition,
   DispositionReason,
   ItemId,
   OverrideLevel,
-  Prevalence,
 } from "../api/types";
 import { advisoryOf, isIncluded } from "../api/disposition";
 import { catalogLabel, catalogSentence, isCatalogKey } from "../catalog/catalog";
@@ -48,6 +48,23 @@ const DEFAULT_CONFIRM_TITLE = "Include in the image?";
 
 /** The confirming button's text. */
 const CONFIRM_LABEL = "Include in image";
+
+/** A fleet row's host counts, as the server sends them (spec § 9.2). */
+export type FleetCounts = Pick<
+  AggregateItemPrevalence,
+  "count" | "total" | "included_on" | "edited_on"
+>;
+
+/**
+ * A fleet row's counts as the control shows them (spec § 9.3, "On an
+ * aggregate row"): the hosts that have the row, how many included it, and
+ * how many of those by an edit, as "on 20/20, included on 15, 3 by an
+ * edit". The edit clause is left out when no host edited the row.
+ */
+export function fleetCountText(fleet: FleetCounts): string {
+  const counts = `on ${fleet.count}/${fleet.total}, included on ${fleet.included_on}`;
+  return fleet.edited_on > 0 ? `${counts}, ${fleet.edited_on} by an edit` : counts;
+}
 
 /** A `warn` row's confirmation text, when the row words it itself. */
 export interface DispositionConfirmation {
@@ -62,7 +79,7 @@ export interface DispositionControlProps {
   /** The row's carry advisories, in the order sent. */
   advisories: readonly CarryAdvisory[];
   /** The fleet counts, on a fleet row only. */
-  fleet?: Prevalence;
+  fleet?: FleetCounts;
   /** The row's id; absent on a row no op names. */
   itemId?: ItemId;
   /** The switch's accessible name. */
@@ -248,7 +265,7 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
             )}
             {fleet !== undefined && (
               <span className="inspectah-disposition-control__fleet" data-testid="disposition-fleet">
-                {fleet.count}/{fleet.total}
+                {fleetCountText(fleet)}
               </span>
             )}
           </span>

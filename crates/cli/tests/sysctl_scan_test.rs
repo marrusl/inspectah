@@ -3306,7 +3306,7 @@ async fn case_21_aggregate() {
         .iter()
         .find(|s| s["id"] == "system_tuning")
         .unwrap_or_else(|| panic!("no system_tuning section in {ids:?}"));
-    assert_eq!(tuning["is_decision_section"], true);
+    assert!(tuning.get("is_decision_section").is_none(), "{tuning}");
     assert_eq!(
         tuning["items"],
         serde_json::json!([]),

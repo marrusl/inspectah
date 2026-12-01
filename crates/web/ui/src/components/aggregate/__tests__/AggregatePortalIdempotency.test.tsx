@@ -164,13 +164,11 @@ function makeAggregateViewWithVariants(): AggregateViewResponse {
       {
         id: "packages",
         display_name: "Packages",
-        is_decision_section: true,
         items: [],
       },
       {
         id: "config_files",
         display_name: "Config Files",
-        is_decision_section: true,
         items: [item],
       },
     ],
@@ -358,7 +356,6 @@ describe("superseded portal target", () => {
     view.sections.push({
       id: "services",
       display_name: "Services",
-      is_decision_section: true,
       items: [],
     });
     mockFetchAggregateView.mockResolvedValue(view);

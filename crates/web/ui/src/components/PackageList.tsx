@@ -8,6 +8,7 @@ import { RepoConflictPopover } from "./aggregate/RepoConflictPopover";
 import { PrevalenceBadge } from "./PrevalenceBadge";
 import { isRowToggleKey, useRowNavigation } from "../hooks/useRowNavigation";
 import type {
+  AggregateItemPrevalence,
   CarryAdvisory,
   Disposition,
   GroupInfo,
@@ -17,7 +18,6 @@ import type {
   RepoTier,
   RpmUploadRowState,
 } from "../api/types";
-import { isIncluded } from "../api/disposition";
 import {
   DispositionControl,
   type DispositionControlHandle,
@@ -41,7 +41,8 @@ export interface PackageListPackage {
   disposition: Disposition;
   level: OverrideLevel;
   advisories: CarryAdvisory[];
-  prevalence?: { count: number; total: number };
+  /** The fleet row's host counts, as the server sends them (spec § 9.2). */
+  prevalence?: AggregateItemPrevalence;
   repo_conflict?: { repo: string; host_count: number }[];
   /** Version of the uploaded RPM when it differs from installed. */
   uploaded_version?: string;
@@ -595,9 +596,7 @@ function PackageRow({
   onRemoveRpmUpload,
 }: PackageRowProps) {
   const style = repoStyles[tier] ?? repoStyles.distro;
-  const checkboxRef = useRef<HTMLInputElement>(null);
   const controlRef = useRef<DispositionControlHandle>(null);
-  const included = isIncluded(pkg.disposition);
 
   // RPM upload row state derivations
   const isBlocked = rowState === "needs_upload";
@@ -629,9 +628,7 @@ function PackageRow({
         `RPM provided for ${pkg.name}, now available for inclusion`,
       );
       // Focus the new checkbox after the upload trigger is replaced
-      requestAnimationFrame(() =>
-        mode === "single" ? controlRef.current?.focus() : checkboxRef.current?.focus(),
-      );
+      requestAnimationFrame(() => controlRef.current?.focus());
     } else if (
       (prev === "uploaded_excluded" || prev === "uploaded_included") &&
       rowState === "needs_upload"
@@ -678,8 +675,7 @@ function PackageRow({
         if (e.target !== e.currentTarget) return;
         if (isRowToggleKey(e) && !isBlocked && !isPending) {
           e.preventDefault();
-          if (mode === "single") controlRef.current?.requestChange();
-          else onToggle(pkg.name, !included, false);
+          controlRef.current?.requestChange();
         }
       }}
     >
@@ -695,28 +691,17 @@ function PackageRow({
             icon={<UploadIcon />}
             className="inspectah-package-row__upload-btn"
           />
-        ) : mode === "single" ? (
+        ) : (
           <DispositionControl
             ref={controlRef}
             disposition={pkg.disposition}
             level={pkg.level}
             advisories={pkg.advisories}
+            fleet={mode === "aggregate" ? pkg.prevalence : undefined}
             label={pkg.name}
             pending={isPending}
             onChange={(include, acknowledged) => onToggle(pkg.name, include, acknowledged)}
             confirmation={packageWarnConfirmation(pkg.name)}
-          />
-        ) : (
-          // The fleet list keeps its plain switch until the aggregate row
-          // sends its own disposition (convergence spec § 9.3 item 2).
-          <input
-            ref={checkboxRef}
-            type="checkbox"
-            role="checkbox"
-            checked={included}
-            aria-label={pkg.name}
-            disabled={isPending}
-            onChange={() => onToggle(pkg.name, !included, false)}
           />
         )}
         <div className="inspectah-package-row__name-container">
@@ -786,7 +771,7 @@ function PackageRow({
                 entries={pkg.repo_conflict}
                 isDismissed={dismissed}
                 onDismiss={onDismiss}
-                focusTargetRef={checkboxRef}
+                focusTargetRef={controlRef}
               />
             )}
           </>

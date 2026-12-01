@@ -5,7 +5,7 @@ import type {
 } from "../../api/types";
 import { itemDisplayName } from "./AggregateItemRow";
 import { catalogLabel, catalogSentence } from "../../catalog/catalog";
-import { ADVISORIES_HEADING } from "../DispositionControl";
+import { ADVISORIES_HEADING, fleetCountText } from "../DispositionControl";
 
 export interface ItemDetailPaneProps {
   item: AggregateItem;
@@ -142,7 +142,6 @@ function UnmanagedFileDetail({ item }: { item: AggregateItem }) {
 
 export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
   const name = itemDisplayName(item.item_id);
-  const { count, total } = item.prevalence;
   const kind = item.item_id.kind;
 
   const isPackage =
@@ -161,9 +160,7 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
         </div>
         <div className="item-detail-pane__field">
           <dt>Prevalence</dt>
-          <dd>
-            {count}/{total} hosts
-          </dd>
+          <dd>{fleetCountText(item.prevalence)}</dd>
         </div>
         {item.triage && (
           <div className="item-detail-pane__field">

@@ -1,4 +1,7 @@
 import { test, expect } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import * as path from "path";
+import { fileURLToPath } from "url";
 import {
   applyMockApi,
   clearMocks,
@@ -431,5 +434,64 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
     await page.getByRole("button", { name: "Redo" }).click();
     await expect(vendorSwitch).toBeChecked();
     await expect(page.getByText("2 of 2 packages included", { exact: true })).toBeVisible();
+  });
+});
+
+// The fleet row's control (convergence spec § 9.3 "On an aggregate row"):
+// the recorded twenty-host fleet (`e2e_fixtures_test`'s fleet-rows preset)
+// with `jq` on 20/20, included on 15, 3 by an edit, and the aggregate-3
+// fleet's decided configuration rows. Each control is checked with axe.
+test.describe("Fleet row controls", () => {
+  const FLEET_ROWS = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "fixtures",
+    "aggregate",
+    "fleet-rows-aggregate-view.json",
+  );
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  /** No critical or serious violation inside `selector`. */
+  async function expectClean(page: import("@playwright/test").Page, selector: string) {
+    // Every fleet row is a `role="row"` outside any grid, which predates
+    // these controls: the two structure rules fail on any fleet row.
+    const results = await new AxeBuilder({ page })
+      .include(selector)
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .disableRules(["aria-required-parent", "aria-required-children", "color-contrast"])
+      .analyze();
+    const blocking = results.violations.filter(
+      (v) => v.impact === "critical" || v.impact === "serious",
+    );
+    expect(blocking.map((v) => v.id)).toEqual([]);
+  }
+
+  test("a fleet package shows its reason and its host counts", async ({ page }) => {
+    await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_ROWS });
+    await page.goto("/");
+    const row = page.getByTestId("package-row-jq.x86_64");
+    await expect(row.getByTestId("disposition-fleet")).toHaveText(
+      "on 20/20, included on 15, 3 by an edit",
+    );
+    await expect(row.getByTestId("disposition-reason-label")).toHaveText(
+      "Installed with another package",
+    );
+    await expect(row.getByRole("checkbox", { name: "jq.x86_64" })).not.toBeChecked();
+    await expectClean(page, '[data-testid="package-row-jq.x86_64"]');
+  });
+
+  test("a decided configuration row has its switch and counts", async ({ page }) => {
+    await applyMockApi(page, "aggregate-3");
+    await page.goto("/");
+    await page.getByTestId("aggregate-sidebar").getByText("Configuration Files").click();
+    // The divergent zone, open by default: chrony's two versions.
+    const row = page
+      .getByTestId("aggregate-item-row")
+      .filter({ hasText: "/etc/chrony.conf" });
+    await expect(row.getByRole("checkbox", { name: "/etc/chrony.conf" })).toBeChecked();
+    await expect(row.getByTestId("disposition-fleet")).toHaveText("on 3/3, included on 3");
+    await expectClean(page, '[data-testid="aggregate-section"]');
   });
 });

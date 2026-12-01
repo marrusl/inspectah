@@ -8,8 +8,11 @@ export interface RepoConflictPopoverProps {
   entries: RepoSourceEntry[];
   isDismissed: boolean;
   onDismiss: (key: string) => void;
-  /** Ref to the element that should receive focus after dismiss (e.g., the row's checkbox) */
-  focusTargetRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * Ref to what should receive focus after dismiss (e.g., the row's
+   * disposition control, which focuses its switch).
+   */
+  focusTargetRef?: React.RefObject<{ focus(): void } | null>;
 }
 
 export function RepoConflictPopover({

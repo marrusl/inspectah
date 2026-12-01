@@ -1,8 +1,9 @@
 import { Nav, NavGroup, NavItem, Badge } from "@patternfly/react-core";
 import { sectionHref } from "../sectionHref";
-import type { AggregateSection, AggregateItem } from "../../api/types";
+import type { AggregateSection } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import { isIncluded } from "../../api/disposition";
+import { sectionRows } from "./AggregateSection";
 
 export interface AggregateSidebarProps {
   sections: AggregateSection[];
@@ -10,18 +11,6 @@ export interface AggregateSidebarProps {
   onSelect: (sectionId: string) => void;
   ackState: UseVariantAckResult;
   searchSlot?: React.ReactNode;
-}
-
-/** Collect all items from a section (flat or zoned). */
-function allItems(section: AggregateSection): AggregateItem[] {
-  if (section.zones) {
-    return [
-      ...section.zones.consensus.items,
-      ...section.zones.near_consensus.items,
-      ...section.zones.divergent.items,
-    ];
-  }
-  return section.items ?? [];
 }
 
 function sectionItemCount(section: AggregateSection): number {
@@ -35,11 +24,22 @@ function sectionItemCount(section: AggregateSection): number {
   return section.items?.length ?? 0;
 }
 
-/** Format badge text: "N included / M" for decision sections, "N" for reference. */
+/**
+ * Whether the section is reference only: it has rows and none of them
+ * offers a decision. The rows' dispositions say so, not the section
+ * (spec § 9.3 item 2). Until the sidebar is fed from the groups endpoint
+ * (§ 9.3 item 3), this sorts the sections into Review and Reference.
+ */
+function isReferenceOnly(section: AggregateSection): boolean {
+  const rows = sectionRows(section);
+  return rows.length > 0 && rows.every((item) => item.disposition.kind !== "decided");
+}
+
+/** Format badge text: "N included / M" for a Review section, "N" for a Reference one. */
 function badgeText(section: AggregateSection): string {
   const total = sectionItemCount(section);
-  if (!section.is_decision_section) return String(total);
-  const included = allItems(section).filter((item) => isIncluded(item.disposition)).length;
+  if (isReferenceOnly(section)) return String(total);
+  const included = sectionRows(section).filter((item) => isIncluded(item.disposition)).length;
   return `${included} / ${total}`;
 }
 
@@ -50,8 +50,8 @@ export function AggregateSidebar({
   ackState: _ackState,
   searchSlot,
 }: AggregateSidebarProps) {
-  const reviewSections = sections.filter((s) => s.is_decision_section);
-  const referenceSections = sections.filter((s) => !s.is_decision_section);
+  const reviewSections = sections.filter((s) => !isReferenceOnly(s));
+  const referenceSections = sections.filter(isReferenceOnly);
 
   const renderItem = (section: AggregateSection) => {
     return (

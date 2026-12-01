@@ -1,0 +1,234 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Not carried: not user-installed on the source host, and nothing this image installs needs it (1)\n#   jq\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [],
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "repo_conflict_count": 0,
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 0,
+      "effective_member_count": 2,
+      "effective_unlisted": 0,
+      "is_distro": true,
+      "kept": true,
+      "owns": [],
+      "package_count": 2,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-appstream-rpms",
+      "tier": "distro"
+    }
+  ],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "zones": {
+        "consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "installed_with",
+                  "parents": [
+                    "ansible-core.x86_64"
+                  ]
+                }
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "jq"
+                },
+                "kind": "Package"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 20,
+                "edited_on": 3,
+                "explicit_on": 15,
+                "included_on": 15,
+                "no_decision": 0,
+                "reasons": [
+                  {
+                    "hosts": [
+                      "fleet-16.example.com",
+                      "fleet-17.example.com",
+                      "fleet-18.example.com",
+                      "fleet-19.example.com",
+                      "fleet-20.example.com"
+                    ],
+                    "reason": {
+                      "kind": "installed_with",
+                      "parents": [
+                        "ansible-core.x86_64"
+                      ]
+                    }
+                  }
+                ],
+                "total": 20
+              },
+              "source_repo": "rhel-9-for-x86_64-appstream-rpms",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "package_provenance_unavailable",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "not_on_every_host"
+                }
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "ansible-core"
+                },
+                "kind": "Package"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 5,
+                "edited_on": 0,
+                "explicit_on": 5,
+                "included_on": 5,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 20
+              },
+              "source_repo": "rhel-9-for-x86_64-appstream-rpms",
+              "triage": {
+                "bucket": "investigate",
+                "reason": "package_provenance_unavailable",
+                "zone": "Divergent"
+              }
+            }
+          ]
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Configuration Files",
+      "id": "configs",
+      "zones": {
+        "consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "kind": "informational"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/etc/systemd/system/httpd.service.d/override.conf"
+                },
+                "kind": "Config"
+              },
+              "level": "locked",
+              "prevalence": {
+                "count": 20,
+                "edited_on": 0,
+                "included_on": 0,
+                "no_decision": 20,
+                "reasons": [],
+                "total": 20
+              },
+              "shadowed_by": "units",
+              "source_repo": "",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "config_unowned",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "configs": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 1,
+      "total": 1
+    },
+    "packages": {
+      "excluded": 2,
+      "included": 0,
+      "informational": 0,
+      "total": 2
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 20,
+    "leaf_authority_hosts": 20,
+    "leaf_total_hosts": 20,
+    "variant_count_without_picker": 0
+  },
+  "sysctl": {
+    "state": "aggregate"
+  }
+}

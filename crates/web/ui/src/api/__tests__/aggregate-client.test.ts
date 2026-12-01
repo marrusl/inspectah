@@ -37,7 +37,6 @@ const mockAggregateView: AggregateViewResponse = {
     {
       id: "packages",
       display_name: "Packages",
-      is_decision_section: true,
       zones: {
         consensus: {
           items: [

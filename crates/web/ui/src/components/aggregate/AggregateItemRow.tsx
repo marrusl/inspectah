@@ -1,4 +1,4 @@
-import { Button, Label, Switch } from "@patternfly/react-core";
+import { Button, Label } from "@patternfly/react-core";
 import type {
   AggregateItem,
   ConfigShadow,
@@ -7,8 +7,8 @@ import type {
   UnmanagedFileMetadata,
 } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
-import { isIncluded, isLocked, lockLabelOf } from "../../api/disposition";
-import { PrevalenceBadge } from "../PrevalenceBadge";
+import { isLocked } from "../../api/disposition";
+import { DispositionControl } from "../DispositionControl";
 import {
   CONTROLLED_IN_SYSTEMD_UNITS,
   DECIDED_UNDER_REPOSITORIES,
@@ -16,8 +16,11 @@ import {
 
 export interface AggregateItemRowProps {
   item: AggregateItem;
-  isDecisionSection: boolean;
-  onToggle: (itemId: ItemId, include: boolean) => void;
+  /**
+   * The operator's change. `acknowledged` is true only from the `warn`
+   * confirmation.
+   */
+  onToggle: (itemId: ItemId, include: boolean, acknowledged: boolean) => void;
   ack: UseVariantAckResult;
   onExpandVariant?: (itemId: ItemId) => void;
   /** Whether this row's inline variant view is expanded. */
@@ -39,15 +42,14 @@ const SHADOW_LABELS: Record<ConfigShadow, string> = {
 };
 
 /**
- * Whether this row decides its own item. A row another section decides
- * (`shadowed_by`) is inventory: the server refuses its include, variant
- * and edit ops, so it offers none of them.
+ * Whether the row opens its variant view or detail pane. A row another
+ * section decides (`shadowed_by`) is inventory: the server refuses its
+ * include, variant and edit ops, so it offers none of them. Whether the
+ * row has a switch is its disposition's to say (`DispositionControl`),
+ * never the section it is listed in (spec § 9.3 item 2).
  */
-export function decidesHere(
-  item: AggregateItem,
-  isDecisionSection: boolean,
-): boolean {
-  return isDecisionSection && item.shadowed_by === undefined;
+export function opensDetail(item: AggregateItem): boolean {
+  return item.shadowed_by === undefined;
 }
 
 /* ---- Section metadata helpers ---- */
@@ -152,7 +154,6 @@ export function itemDisplayName(itemId: ItemId): string {
 
 export function AggregateItemRow({
   item,
-  isDecisionSection,
   onToggle,
   ack: _ack,
   onExpandVariant,
@@ -162,35 +163,31 @@ export function AggregateItemRow({
   onNavigateToRepo,
 }: AggregateItemRowProps) {
   const name = itemDisplayName(item.item_id);
-  const { count, total } = item.prevalence;
   const hasVariants = item.variants != null && item.variants.count > 1;
   const locked = isLocked(item.disposition);
-  const included = isIncluded(item.disposition);
-  const decides = decidesHere(item, isDecisionSection);
+  const opens = opensDetail(item);
   const shadow = item.shadowed_by;
   const owningRepo =
     shadow === "repositories" && item.item_id.kind === "Config"
       ? (repoOwners?.get(item.item_id.key.path) ?? null)
       : null;
 
-  const handleToggle = () => {
-    if (locked) return;
-    onToggle(item.item_id, !included);
-  };
-
   const handleVariantClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (decides) onExpandVariant?.(item.item_id);
+    if (opens) onExpandVariant?.(item.item_id);
   };
 
   const handleRowClick = () => {
-    if (decides) onExpandVariant?.(item.item_id);
+    if (opens) onExpandVariant?.(item.item_id);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // A key on a control inside the row (the switch, a link) is that
+    // control's: Space on the switch toggles it, not the row.
+    if (e.target !== e.currentTarget) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      if (decides) onExpandVariant?.(item.item_id);
+      if (opens) onExpandVariant?.(item.item_id);
     } else if (e.key === "Escape" && isExpanded) {
       e.preventDefault();
       onExpandVariant?.(item.item_id); // toggle close
@@ -284,35 +281,24 @@ export function AggregateItemRow({
       role="row"
       tabIndex={0}
     >
-      {decides && (
-        <div
-          className="aggregate-item-row__toggle"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <Switch
-            id={`aggregate-switch-${name}`}
-            isChecked={included}
-            onChange={handleToggle}
-            isDisabled={locked}
-            aria-label={locked ? `${name} (locked)` : `Toggle ${name}`}
-          />
-        </div>
-      )}
-
+      <DispositionControl
+        disposition={item.disposition}
+        level={item.level}
+        advisories={item.advisories}
+        fleet={item.prevalence}
+        // No `itemId`: the row carries `data-item-id`, which navigation
+        // and reveal look up, and a second would make it ambiguous.
+        label={name}
+        // The aggregate mutation queue runs ops in order, so a row is
+        // never refused for a request in flight.
+        pending={false}
+        onChange={(include, acknowledged) =>
+          onToggle(item.item_id, include, acknowledged)
+        }
+      />
       <div className="aggregate-item-row__name">{name}</div>
 
       {sectionMeta}
-
-      {locked && (
-        <Label
-          color="grey"
-          isCompact
-          data-testid={`locked-badge-aggregate-${name}`}
-          className="aggregate-item-row__locked-badge"
-        >
-          {lockLabelOf(item.disposition) ?? "LOCKED"}
-        </Label>
-      )}
 
       {shadow && (
         <Label
@@ -342,9 +328,7 @@ export function AggregateItemRow({
         </Button>
       )}
 
-      <PrevalenceBadge count={count} total={total} suffix="hosts" />
-
-      {hasVariants && decides && (
+      {hasVariants && opens && (
         <button
           className="aggregate-item-row__variants"
           onClick={handleVariantClick}
@@ -360,7 +344,7 @@ export function AggregateItemRow({
           </span>
         </button>
       )}
-      {hasVariants && !decides && (
+      {hasVariants && !opens && (
         <span className="aggregate-item-row__variants aggregate-item-row__variants--readonly">
           {item.variants!.count} variants
         </span>

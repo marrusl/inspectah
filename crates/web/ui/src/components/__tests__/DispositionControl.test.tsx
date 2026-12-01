@@ -4,9 +4,15 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   DispositionControl,
+  fleetCountText,
   hasDispositionNotes,
   type DispositionControlHandle,
 } from "../DispositionControl";
+import {
+  aggregate3View,
+  fleetRowsView,
+  recordedRow,
+} from "../aggregate/__tests__/recordedRows";
 import {
   decidedRow,
   lockedRow,
@@ -187,8 +193,19 @@ describe("DispositionControl", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("shows the fleet count when there is one", () => {
-    renderControl(decidedRow(true), { fleet: { count: 15, total: 20 } });
-    expect(screen.getByTestId("disposition-fleet")).toHaveTextContent("15/20");
+  it("shows a fleet row's hosts, its includes and its edits, as the server counts them", () => {
+    // The recorded twenty-host fleet: jq on every host, a leaf on fifteen,
+    // three of those included by an edit.
+    const jq = recordedRow(fleetRowsView, "packages", "jq");
+    renderControl(jq, { fleet: jq.prevalence });
+    expect(screen.getByTestId("disposition-fleet")).toHaveTextContent(
+      "on 20/20, included on 15, 3 by an edit",
+    );
+  });
+
+  it("leaves the edit clause out when no host edited the row", () => {
+    // The recorded aggregate-3 fleet: httpd on two hosts of three, untouched.
+    const httpd = recordedRow(aggregate3View, "packages", "httpd");
+    expect(fleetCountText(httpd.prevalence)).toBe("on 2/3, included on 2");
   });
 });

@@ -2,12 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateSidebar } from "../AggregateSidebar";
-import type { AggregateSection } from "../../../api/types";
+import { aggregate3View, softwareView } from "./recordedRows";
 
-const SECTIONS: AggregateSection[] = [
-  { id: "packages", display_name: "Packages", is_decision_section: true, items: [] },
-  { id: "system_tuning", display_name: "System Tuning", is_decision_section: true, items: [] },
-  { id: "network", display_name: "Network", is_decision_section: false, items: [] },
+// The recorded fleets' sections: Review sections with decided rows, and
+// an empty System Tuning section under Reference.
+const SECTIONS = [
+  ...aggregate3View.sections,
+  ...softwareView.sections.filter((s) => s.id !== "system_tuning"),
 ];
 
 describe("AggregateSidebar", () => {

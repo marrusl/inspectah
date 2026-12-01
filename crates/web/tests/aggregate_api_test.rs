@@ -705,13 +705,13 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
     let informational = summary["variant_count_without_picker"]
         .as_u64()
         .expect("variant_count_without_picker should be a number");
-    // Containers and services are decision sections, so their variants
-    // do NOT count toward variant_count_without_picker (which only tracks
-    // non-decision sections). The test verifies the variants exist on
-    // the items themselves below.
+    // Quadlets and drop-ins are kinds the variant ops name, so their
+    // variants offer a picker and do not count toward
+    // variant_count_without_picker. The test verifies the variants exist
+    // on the items themselves below.
     assert_eq!(
         informational, 0,
-        "variant_count_without_picker should be 0 — quadlets and drop-ins are in decision sections"
+        "variant_count_without_picker should be 0: quadlets and drop-ins offer a picker"
     );
 
     // Verify the containers section has a quadlet item with variants
@@ -1175,7 +1175,7 @@ async fn aggregate_without_tuned_selection_has_an_empty_system_tuning_section() 
 
     let section = system_tuning(&json);
     assert_eq!(section["display_name"], "System Tuning");
-    assert_eq!(section["is_decision_section"], true);
+    assert!(section.get("is_decision_section").is_none(), "{section}");
     assert!(section_items(section).is_empty(), "{section}");
 
     let ids = section_ids(&json);

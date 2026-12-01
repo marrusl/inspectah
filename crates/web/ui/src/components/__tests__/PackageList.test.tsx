@@ -3,14 +3,15 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList } from "../PackageList";
-import type { RepoGroupInfo, GroupInfo } from "../../api/types";
+import type { AggregateItemPrevalence, RepoGroupInfo, GroupInfo } from "../../api/types";
+import { aggregate3View, recordedRow } from "../aggregate/__tests__/recordedRows";
 
 // --- Test data factories ---
 
 interface TestPackage extends RowDecisionFields {
   name: string;
   source_repo: string;
-  prevalence?: { count: number; total: number };
+  prevalence?: AggregateItemPrevalence;
   repo_conflict?: { repo: string; host_count: number }[];
 }
 
@@ -35,7 +36,12 @@ function makeAggregatePkg(
     name,
     source_repo,
     ...decidedRow(include),
-    prevalence: { count, total },
+    // The recorded fleet row's counts, with the hosts a case sorts by.
+    prevalence: {
+      ...recordedRow(aggregate3View, "packages", "httpd").prevalence,
+      count,
+      total,
+    },
     ...extras,
   };
 }

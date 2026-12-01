@@ -32,7 +32,6 @@
     {
       "display_name": "Packages",
       "id": "packages",
-      "is_decision_section": true,
       "zones": {
         "consensus": {
           "count": 0,
@@ -120,7 +119,6 @@
     {
       "display_name": "System Tuning",
       "id": "system_tuning",
-      "is_decision_section": true,
       "zones": {
         "consensus": {
           "count": 0,

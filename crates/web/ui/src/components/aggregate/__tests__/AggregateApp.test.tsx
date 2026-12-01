@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import { AggregateSidebar } from "../AggregateSidebar";
-import { aggregate3View, softwareView } from "./recordedRows";
+import { aggregate3View, fleetRowsView, reposView, rowsOf, softwareView } from "./recordedRows";
+import { applyOp } from "../../../api/client";
 import { sectionHref } from "../../sectionHref";
 import type {
   AggregateViewResponse,
@@ -109,6 +110,36 @@ describe("AggregateApp", () => {
     expect(screen.getByTestId("repo-bar")).toBeInTheDocument();
     expect(screen.getByTestId("package-list")).toBeInTheDocument();
     expect(mockFetchAggregateView).toHaveBeenCalledOnce();
+  });
+
+  it("shows each fleet package's disposition and host counts as the server sends them", async () => {
+    // The recorded twenty-host fleet: jq on every host, a leaf on fifteen,
+    // three of those included by an edit, excluded as installed with
+    // ansible-core.
+    mockFetchAggregateView.mockResolvedValue(structuredClone(fleetRowsView));
+    renderAggregateApp();
+    const row = await screen.findByTestId("package-row-jq.x86_64");
+    expect(within(row).getByTestId("disposition-fleet")).toHaveTextContent(
+      "on 20/20, included on 15, 3 by an edit",
+    );
+    expect(within(row).getByTestId("disposition-reason-label")).toHaveTextContent(
+      "Installed with",
+    );
+    const toggle = within(row).getByRole("checkbox", { name: "jq.x86_64" });
+    expect(toggle).not.toBeChecked();
+
+    await userEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(applyOp).toHaveBeenCalledWith({
+        op: "SetInclude",
+        target: {
+          item_id: { kind: "Package", key: { name: "jq", arch: "x86_64" } },
+          include: true,
+          acknowledged: false,
+        },
+      }),
+    );
   });
 
   it("renders AggregateSidebar with sections", async () => {
@@ -257,7 +288,7 @@ describe("AggregateSidebar", () => {
     expect(onSelect).toHaveBeenCalledWith("units");
   });
 
-  it("shows each decision section's included and total rows, as the server counts them", () => {
+  it("shows each section's included and total rows, as the server counts them", () => {
     const all = [...sections, ...softwareSections];
     render(
       <AggregateSidebar
@@ -271,9 +302,11 @@ describe("AggregateSidebar", () => {
     for (const section of all) {
       const counts = stats[section.id];
       expect(counts, section.id).toBeDefined();
-      const expected = section.is_decision_section
-        ? `${counts.included} / ${counts.total}`
-        : String(counts.total);
+      // A section shows its includes unless it has rows and none is
+      // decided; the rows' dispositions say so, not the section.
+      const rows = rowsOf(section);
+      const referenceOnly = rows.length > 0 && rows.every((r) => r.disposition.kind !== "decided");
+      const expected = referenceOnly ? String(counts.total) : `${counts.included} / ${counts.total}`;
       expect(badgeOf(section.id), section.id).toBe(expected);
     }
     // The recordings hold a package excluded as not on every host and
@@ -283,7 +316,7 @@ describe("AggregateSidebar", () => {
     expect(badgeOf("unmanaged_files")).toBe("2 / 2");
   });
 
-  it("puts the recorded language and unmanaged sections in the Review group", () => {
+  it("puts every section with a decided row in the Review group, Non-RPM Software included", () => {
     render(
       <AggregateSidebar
         sections={[...sections, ...softwareSections]}
@@ -293,10 +326,27 @@ describe("AggregateSidebar", () => {
       />,
     );
     const sidebar = screen.getByTestId("aggregate-sidebar");
-    expect(within(sidebar).getByText("Review")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Reference")).toBeInTheDocument();
-    for (const name of ["Language Packages", "Unmanaged Files"]) {
-      expect(within(sidebar).getByText(name, { exact: false })).toBeInTheDocument();
+    const review = within(sidebar).getByText("Review").closest("section")!;
+    for (const name of ["Language Packages", "Unmanaged Files", "Non-RPM Software"]) {
+      expect(within(review).getByText(name, { exact: false })).toBeInTheDocument();
     }
+    expect(within(sidebar).queryByText("Reference")).toBeNull();
+  });
+
+  it("puts a section whose rows are all read-only in the Reference group", () => {
+    // The recorded two-host repo fleet: its Configuration rows are the repo
+    // file and key, which the repo toggle decides.
+    render(
+      <AggregateSidebar
+        sections={reposView.sections}
+        activeSection="packages"
+        onSelect={vi.fn()}
+        ackState={defaultAck}
+      />,
+    );
+    const sidebar = screen.getByTestId("aggregate-sidebar");
+    const reference = within(sidebar).getByText("Reference").closest("section")!;
+    expect(within(reference).getByText("Configuration Files", { exact: false })).toBeInTheDocument();
+    expect(badgeOf("configs")).toBe("2");
   });
 });

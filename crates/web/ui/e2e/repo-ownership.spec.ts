@@ -294,7 +294,7 @@ test.describe("A fleet Configuration row a repo owns", () => {
   test("is read-only and reveals its repo's switch", async ({ page }) => {
     const custom = row(page, CUSTOM_REPO);
     await expect(custom).toBeVisible();
-    await expect(custom.getByRole("switch")).toHaveCount(0);
+    await expect(custom.getByRole("checkbox")).toHaveCount(0);
     await expect(custom.getByTestId("shadow-owner-badge")).toHaveText(
       "Decided under Repositories",
     );
@@ -311,10 +311,9 @@ test.describe("A fleet Configuration row a repo owns", () => {
   test("has no axe violations at a narrow desktop width", async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 900 });
     await expect(row(page, CUSTOM_REPO)).toBeVisible();
-    // Every fleet row is a `role="row"` outside any grid, holding the
-    // prevalence badge's button, which predates these rows: the two
-    // structure rules fail on any fleet row. Left out here, reported, not
-    // fixed here.
+    // Every fleet row is a `role="row"` outside any grid, which predates
+    // these rows: the two structure rules fail on any fleet row. Left out
+    // here, reported, not fixed here.
     const results = await new AxeBuilder({ page })
       .include('[data-testid="aggregate-section"]')
       .disableRules(["aria-required-parent", "aria-required-children"])

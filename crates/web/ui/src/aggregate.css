@@ -30,6 +30,8 @@
 
 .aggregate-item-row {
   display: flex;
+  /* The disposition control's notes take a line of their own. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--pf-t--global--spacer--sm);
   padding: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm);
@@ -51,15 +53,6 @@
   outline: 2px solid var(--pf-t--global--color--brand--default);
   outline-offset: -2px;
   border-radius: var(--pf-t--global--border--radius--small);
-}
-
-.aggregate-item-row__toggle {
-  flex-shrink: 0;
-}
-
-.aggregate-item-row__toggle .pf-v6-c-switch {
-  /* Prevent toggle from expanding beyond its natural size */
-  --pf-v6-c-switch--Width: auto;
 }
 
 .aggregate-item-row__name {

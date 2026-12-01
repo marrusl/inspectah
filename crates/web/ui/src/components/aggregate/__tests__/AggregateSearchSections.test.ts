@@ -19,7 +19,6 @@ function makeSection(
   return {
     id,
     display_name: displayName,
-    is_decision_section: false,
     items: items.map((i) => ({
       item_id: i.item_id as unknown as ItemId,
       include: true,

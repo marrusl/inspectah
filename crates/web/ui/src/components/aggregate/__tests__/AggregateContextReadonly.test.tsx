@@ -1,11 +1,11 @@
 /**
- * Context read-only proof test (#4).
- *
- * Proves that clicking a context-section item (is_decision_section === false)
- * does NOT open the editable VariantView.
+ * Which rows of the fleet view are read-only: the rows' own fields decide,
+ * not the section they are listed in (convergence spec § 9.3 item 2). A
+ * row another section decides opens nothing and has no switch; a decided
+ * row has its switch wherever it is listed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type {
@@ -13,6 +13,7 @@ import type {
   AggregateHealthInfo,
   HealthResponse,
 } from "../../../api/types";
+import { reposView, softwareView } from "./recordedRows";
 
 // ---------------------------------------------------------------------------
 // Module mocks
@@ -91,74 +92,6 @@ const MOCK_HEALTH: HealthResponse = {
   session_is_sensitive: false,
 };
 
-function makeViewWithReferenceSection(): AggregateViewResponse {
-  return {
-    generation: 1,
-    can_undo: false,
-    can_redo: false,
-    containerfile_preview: "FROM ubi9",
-    session_is_sensitive: false,
-    stats: {},
-    fcontext_rules: [],
-    kernel_arguments: [],
-    summary: {
-      host_count: 3,
-      actionable_variant_items: [],
-      variant_count_without_picker: 0,
-      leaf_authority_hosts: null,
-      leaf_total_hosts: null,
-    },
-    sections: [
-      {
-        id: "packages",
-        display_name: "Packages",
-        is_decision_section: true,
-        items: [],
-      },
-      {
-        id: "units",
-        display_name: "Services",
-        is_decision_section: false,
-        items: [
-          {
-            item_id: { kind: "Unit", key: { unit: "httpd.service" } },
-            disposition: { kind: "decided" as const, include: true, edited: false },
-            level: "plain" as const,
-            advisories: [],
-            triage: { bucket: "baseline" as const, reason: "context_item" },
-            prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-            source_repo: "",
-            variants: {
-              count: 2,
-              selected: "aaa",
-              options: [
-                {
-                  hash: "aaa",
-                  hosts: ["host1", "host2"],
-                  host_count: 2,
-                  selected: true,
-                },
-                {
-                  hash: "bbb",
-                  hosts: ["host3"],
-                  host_count: 1,
-                  selected: false,
-                },
-              ],
-            },
-          },
-        ],
-      },
-    ],
-    repo_groups: [],
-    repo_conflict_count: 0,
-    machine_state: [],
-    machine_state_steps: [],
-    machine_state_notices: [],
-    sysctl: { state: "aggregate" },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -169,40 +102,43 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe("context section read-only behavior", () => {
-  it("clicking a context-section item does not open VariantView", async () => {
-    mockFetchAggregateView.mockResolvedValue(makeViewWithReferenceSection());
-    const user = userEvent.setup();
+async function openSection(view: AggregateViewResponse, name: string) {
+  mockFetchAggregateView.mockResolvedValue(structuredClone(view));
+  const user = userEvent.setup();
+  render(<AggregateApp aggregate={MOCK_AGGREGATE} health={MOCK_HEALTH} />);
+  await waitFor(() => {
+    expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+  });
+  await user.click(screen.getByText(name, { exact: false }));
+  return user;
+}
 
-    render(<AggregateApp aggregate={MOCK_AGGREGATE} health={MOCK_HEALTH} />);
+describe("read-only rows in the fleet view", () => {
+  it("a row the repo toggle decides opens nothing and has no switch", async () => {
+    const user = await openSection(reposView, "Configuration Files");
+    const row = screen
+      .getAllByTestId("aggregate-item-row")
+      .find((r) => r.textContent?.includes("/etc/yum.repos.d/custom.repo"));
+    expect(row).toBeDefined();
+    expect(row).toHaveAttribute("data-shadowed-by", "repositories");
 
-    await waitFor(() => {
-      expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
-    });
+    await user.click(row!);
 
-    // Default active section is packages (empty). Navigate to Services.
-    await user.click(screen.getByText("Services"));
-
-    // Verify the item row renders
-    const itemRow = screen.getByTestId("aggregate-item-row");
-    expect(itemRow).toBeInTheDocument();
-    expect(screen.getByText("httpd.service")).toBeInTheDocument();
-
-    // The item has variants but is_decision_section is false,
-    // so the variants button should show as readonly (span, not button)
-    const variantButton = itemRow.querySelector(
-      "button.aggregate-item-row__variants",
-    );
-    expect(variantButton).toBeNull(); // No clickable variant button
-
-    // Click the row itself
-    await user.click(itemRow);
-
-    // VariantView must NOT appear
     expect(screen.queryByTestId("variant-view")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("item-detail-pane")).not.toBeInTheDocument();
+    expect(within(row!).queryByRole("checkbox")).toBeNull();
+  });
 
-    // No toggle switch should be present for context sections
-    const toggleSwitch = itemRow.querySelector(".aggregate-item-row__toggle");
-    expect(toggleSwitch).toBeNull();
+  it("a decided row in a section the old flag called non-decision has its switch and opens", async () => {
+    const user = await openSection(softwareView, "Non-RPM Software");
+    const row = screen
+      .getAllByTestId("aggregate-item-row")
+      .find((r) => r.textContent?.includes("venv"));
+    expect(row).toBeDefined();
+    expect(within(row!).getByRole("checkbox", { name: "venv" })).toBeChecked();
+
+    await user.click(row!);
+
+    expect(screen.getByTestId("item-detail-pane")).toBeInTheDocument();
   });
 });

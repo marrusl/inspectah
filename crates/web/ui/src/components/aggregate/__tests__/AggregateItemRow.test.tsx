@@ -1,10 +1,17 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateItemRow, formatFileType, formatSize } from "../AggregateItemRow";
-import type { AggregateItem, ItemId } from "../../../api/types";
+import type { AggregateItem } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
-import { aggregate3View, recordedRow, softwareView } from "./recordedRows";
+import {
+  aggregate3View,
+  fleetRowsView,
+  recordedRow,
+  reposView,
+  rowsOf,
+  softwareView,
+} from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
   isAcked: () => false,
@@ -16,268 +23,131 @@ const defaultAck: UseVariantAckResult = {
   totalCount: 0,
 };
 
-/**
- * The recorded `aggregate-3` row for `/etc/sysconfig/network` (included,
- * on every host), with the fields a case is about overridden.
- */
-function makeItem(
-  overrides: Partial<AggregateItem> & { item_id: ItemId },
-): AggregateItem {
-  return { ...recordedRow(aggregate3View, "configs", "/etc/sysconfig/network"), ...overrides };
+/** The recorded `aggregate-3` row for `/etc/sysconfig/network`: included, on every host. */
+const network = () => recordedRow(aggregate3View, "configs", "/etc/sysconfig/network");
+/** The recorded `aggregate-3` row for `/etc/chrony.conf`: two versions. */
+const chrony = () => recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+/** The recorded `aggregate-3` row for `httpd`: on two hosts of three, excluded. */
+const httpd = () => recordedRow(aggregate3View, "packages", "httpd");
+
+function renderRow(item: AggregateItem, extra: Partial<Parameters<typeof AggregateItemRow>[0]> = {}) {
+  const onToggle = vi.fn();
+  const onExpandVariant = vi.fn();
+  render(
+    <AggregateItemRow
+      item={item}
+      onToggle={onToggle}
+      ack={defaultAck}
+      onExpandVariant={onExpandVariant}
+      {...extra}
+    />,
+  );
+  return { onToggle, onExpandVariant };
 }
 
 describe("AggregateItemRow", () => {
-  it("renders item name from Package item_id", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
+  it("names a recorded package row by name and arch", () => {
+    renderRow(httpd());
     expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
   });
 
-  it("renders item name from Config item_id", () => {
-    const item = makeItem({
-      item_id: { kind: "Config", key: { path: "/etc/httpd/conf/httpd.conf" } },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    expect(screen.getByText("/etc/httpd/conf/httpd.conf")).toBeInTheDocument();
+  it("names a recorded Configuration row by its path", () => {
+    renderRow(network());
+    expect(screen.getByText("/etc/sysconfig/network")).toBeInTheDocument();
   });
 
-  it("renders prevalence chip", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      prevalence: { count: 8, total: 12, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
+  it("shows the server's host counts: on 20/20, included on 15, 3 by an edit", () => {
+    // The recorded twenty-host fleet: jq on every host, a leaf on fifteen,
+    // three of those included by an edit.
+    renderRow(recordedRow(fleetRowsView, "packages", "jq"));
+    expect(screen.getByTestId("disposition-fleet")).toHaveTextContent(
+      "on 20/20, included on 15, 3 by an edit",
     );
-
-    expect(screen.getByText("8/12 hosts")).toBeInTheDocument();
   });
 
-  it("renders variant count when variants exist", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      variants: {
-        count: 3,
-        selected: "abc123",
-        options: [
-          { hash: "abc123", hosts: ["h1"], host_count: 1, selected: true },
-          { hash: "def456", hosts: ["h2"], host_count: 1, selected: false },
-          { hash: "ghi789", hosts: ["h3"], host_count: 1, selected: false },
-        ],
-      },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
+  it("shows the excluded row's reason from the catalog beside its switch", () => {
+    renderRow(httpd());
+    const row = screen.getByTestId("aggregate-item-row");
+    expect(within(row).getByTestId("disposition-reason-label")).toHaveTextContent(
+      "Not on every host",
     );
-
-    expect(screen.getByText("3 variants")).toBeInTheDocument();
+    expect(within(row).getByRole("checkbox", { name: "httpd.x86_64" })).not.toBeChecked();
   });
 
-  it("does not render variant indicator when no variants", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    });
+  it("renders the variant count of a recorded row with two versions", () => {
+    renderRow(chrony());
+    expect(screen.getByText("2 variants")).toBeInTheDocument();
+  });
 
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
+  it("does not render a variant indicator on a row with one version", () => {
+    renderRow(network());
     expect(screen.queryByText(/variants/)).not.toBeInTheDocument();
   });
 
-  it("renders toggle for decision sections", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    expect(screen.getByRole("switch")).toBeInTheDocument();
+  it("renders a switch by the disposition alone, in a section the old flag called non-decision", () => {
+    // Non-RPM Software was a reference section; its recorded rows are decided.
+    const venv = recordedRow(softwareView, "nonrpm", "venv");
+    expect(venv.disposition.kind).toBe("decided");
+    renderRow(venv, { sectionId: "nonrpm" });
+    expect(screen.getByRole("checkbox", { name: "venv" })).toBeChecked();
   });
 
-  it("does not render toggle for context sections", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={false}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
+  it("renders no switch on an informational row", () => {
+    // The recorded drop-in file the units section decides.
+    const dropIn = recordedRow(
+      fleetRowsView,
+      "configs",
+      "/etc/systemd/system/httpd.service.d/override.conf",
     );
-
-    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+    expect(dropIn.disposition.kind).toBe("informational");
+    renderRow(dropIn);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByTestId("disposition-fleet")).toHaveTextContent("on 20/20, included on 0");
   });
 
   it("sets data-item-id attribute", () => {
-    const itemId: ItemId = {
-      kind: "Package",
-      key: { name: "httpd", arch: "x86_64" },
-    };
-    const item = makeItem({ item_id: itemId });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
+    const item = httpd();
+    renderRow(item);
     const row = screen.getByTestId("aggregate-item-row");
-    expect(row).toHaveAttribute("data-item-id", JSON.stringify(itemId));
+    expect(row).toHaveAttribute("data-item-id", JSON.stringify(item.item_id));
   });
 
-  it("calls onToggle when toggle is switched", async () => {
-    const user = userEvent.setup();
-    const onToggle = vi.fn();
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      disposition: { kind: "decided", include: true, edited: false },
-    });
+  it("sends the include the switch asks for, with no acknowledgement on a plain row", async () => {
+    const item = httpd();
+    const { onToggle, onExpandVariant } = renderRow(item);
+    await userEvent.click(screen.getByRole("checkbox", { name: "httpd.x86_64" }));
+    expect(onToggle).toHaveBeenCalledWith(item.item_id, true, false);
+    expect(onExpandVariant).not.toHaveBeenCalled();
+  });
 
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={onToggle}
-        ack={defaultAck}
-      />,
-    );
-
-    const toggle = screen.getByRole("switch", { name: /toggle httpd/i });
-    await user.click(toggle);
-
-    expect(onToggle).toHaveBeenCalledWith(
-      { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      false,
-    );
+  it("toggles on Space at the switch without opening the row", async () => {
+    const item = network();
+    const { onToggle, onExpandVariant } = renderRow(item);
+    screen.getByRole("checkbox", { name: "/etc/sysconfig/network" }).focus();
+    await userEvent.keyboard(" ");
+    expect(onToggle).toHaveBeenCalledWith(item.item_id, false, false);
+    expect(onExpandVariant).not.toHaveBeenCalled();
   });
 
   it("calls onExpandVariant when variant indicator clicked", async () => {
-    const user = userEvent.setup();
-    const onExpand = vi.fn();
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      variants: {
-        count: 3,
-        selected: "abc123",
-        options: [
-          { hash: "abc123", hosts: ["h1"], host_count: 1, selected: true },
-          { hash: "def456", hosts: ["h2"], host_count: 1, selected: false },
-          { hash: "ghi789", hosts: ["h3"], host_count: 1, selected: false },
-        ],
-      },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-        onExpandVariant={onExpand}
-      />,
-    );
-
-    const variantBtn = screen.getByText("3 variants");
-    await user.click(variantBtn);
-
-    expect(onExpand).toHaveBeenCalledWith({
-      kind: "Package",
-      key: { name: "httpd", arch: "x86_64" },
-    });
+    const item = chrony();
+    const { onExpandVariant } = renderRow(item);
+    await userEvent.click(screen.getByText("2 variants"));
+    expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
   });
 
-  it("does not render attention badges in aggregate item rows", () => {
-    const levels = ["needs_review", "informational", "routine"];
-    for (const level of levels) {
-      const item = makeItem({
-        item_id: {
-          kind: "Package",
-          key: { name: `test-${level}`, arch: "x86_64" },
-        },
-        triage: { bucket: "baseline" as const, reason: "context_item" },
-      });
-
+  it("renders no attention badge on a recorded row of any bucket", () => {
+    const rows = aggregate3View.sections.flatMap(rowsOf);
+    expect(new Set(rows.map((r) => r.triage.bucket))).toEqual(
+      new Set(["baseline", "site", "investigate"]),
+    );
+    for (const item of rows) {
       const { unmount } = render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-        />,
+        <AggregateItemRow item={item} onToggle={vi.fn()} ack={defaultAck} />,
       );
-
       expect(screen.queryByTestId("attention-badge")).not.toBeInTheDocument();
       unmount();
     }
-  });
-
-  it("does not render attention badge for none level", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      triage: { bucket: "baseline" as const, reason: "context_item" },
-    });
-
-    render(
-      <AggregateItemRow
-        item={item}
-        isDecisionSection={true}
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    expect(screen.queryByTestId("attention-badge")).not.toBeInTheDocument();
   });
 
   // --- Section-aware metadata rendering ---
@@ -290,7 +160,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={langItem}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="language_packages"
@@ -306,7 +175,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={langItem}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="language_packages"
@@ -325,7 +193,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={medItem}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="language_packages"
@@ -341,7 +208,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={langItem}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="language_packages"
@@ -357,7 +223,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={langItem}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="language_packages"
@@ -376,7 +241,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={noManifest}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="language_packages"
@@ -392,7 +256,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={langItem}
-          isDecisionSection={true}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="packages"
@@ -415,7 +278,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={fileItem}
-          isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="unmanaged_files"
@@ -431,7 +293,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={fileItem}
-          isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="unmanaged_files"
@@ -447,7 +308,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={varItem}
-          isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="unmanaged_files"
@@ -463,7 +323,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={fileItem}
-          isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="unmanaged_files"
@@ -479,7 +338,6 @@ describe("AggregateItemRow", () => {
       render(
         <AggregateItemRow
           item={fileItem}
-          isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}
           sectionId="packages"
@@ -509,73 +367,27 @@ describe("AggregateItemRow", () => {
   });
 
   describe("keyboard interaction", () => {
-    it("Enter expands details in decision section", async () => {
-      const user = userEvent.setup();
-      const onExpandVariant = vi.fn();
-      const item = makeItem({
-        item_id: { kind: "Config", key: { path: "/etc/httpd.conf" } },
-      });
-
-      render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-          onExpandVariant={onExpandVariant}
-        />,
-      );
-
-      const row = screen.getByTestId("aggregate-item-row");
-      row.focus();
-      await user.keyboard("{Enter}");
+    it("Enter expands details", async () => {
+      const item = network();
+      const { onExpandVariant } = renderRow(item);
+      screen.getByTestId("aggregate-item-row").focus();
+      await userEvent.keyboard("{Enter}");
       expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
     });
 
-    it("Space expands details in decision section", async () => {
-      const user = userEvent.setup();
-      const onExpandVariant = vi.fn();
-      const item = makeItem({
-        item_id: { kind: "Config", key: { path: "/etc/httpd.conf" } },
-      });
-
-      render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-          onExpandVariant={onExpandVariant}
-        />,
-      );
-
-      const row = screen.getByTestId("aggregate-item-row");
-      row.focus();
-      await user.keyboard(" ");
+    it("Space expands details", async () => {
+      const item = network();
+      const { onExpandVariant } = renderRow(item);
+      screen.getByTestId("aggregate-item-row").focus();
+      await userEvent.keyboard(" ");
       expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
     });
 
-    it("Escape closes expanded details and returns focus", async () => {
-      const user = userEvent.setup();
-      const onExpandVariant = vi.fn();
-      const item = makeItem({
-        item_id: { kind: "Config", key: { path: "/etc/httpd.conf" } },
-      });
-
-      render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-          onExpandVariant={onExpandVariant}
-          isExpanded={true}
-        />,
-      );
-
-      const row = screen.getByTestId("aggregate-item-row");
-      row.focus();
-      await user.keyboard("{Escape}");
+    it("Escape closes expanded details", async () => {
+      const item = network();
+      const { onExpandVariant } = renderRow(item, { isExpanded: true });
+      screen.getByTestId("aggregate-item-row").focus();
+      await userEvent.keyboard("{Escape}");
       expect(onExpandVariant).toHaveBeenCalledWith(item.item_id);
     });
   });
@@ -599,86 +411,48 @@ describe("AggregateItemRow", () => {
   });
 
   describe("a row another section decides", () => {
-    const variants = {
-      count: 2,
-      selected: "abc123",
-      options: [
-        { hash: "abc123", hosts: ["h1"], host_count: 1, selected: true },
-        { hash: "def456", hosts: ["h2"], host_count: 1, selected: false },
-      ],
-    };
+    // The recorded two-host fleet's repo file, which the repo toggle decides.
+    const repoFile = () => recordedRow(reposView, "configs", "/etc/yum.repos.d/custom.repo");
 
-    it("offers no switch or variant control, only the count", async () => {
-      const onExpandVariant = vi.fn();
-      const item = makeItem({
-        item_id: { kind: "Config", key: { path: "/etc/yum.repos.d/a.repo" } },
-        shadowed_by: "repositories",
-        variants,
+    it("offers no switch and does not open", async () => {
+      const item = repoFile();
+      expect(item.shadowed_by).toBe("repositories");
+      const { onExpandVariant } = renderRow(item, {
+        repoOwners: new Map([["/etc/yum.repos.d/custom.repo", "custom"]]),
+        onNavigateToRepo: vi.fn(),
       });
-      render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-          onExpandVariant={onExpandVariant}
-          repoOwners={new Map([["/etc/yum.repos.d/a.repo", "a"]])}
-          onNavigateToRepo={vi.fn()}
-        />,
-      );
-      expect(screen.queryByRole("switch")).toBeNull();
-      expect(screen.queryByRole("button", { name: /variants/ })).toBeNull();
-      expect(screen.getByText("2 variants")).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).toBeNull();
       await userEvent.click(screen.getByTestId("aggregate-item-row"));
+      screen.getByTestId("aggregate-item-row").focus();
+      await userEvent.keyboard("{Enter}");
       expect(onExpandVariant).not.toHaveBeenCalled();
     });
 
     it("follows its repo link without opening the row, by mouse or Enter", async () => {
-      const onExpandVariant = vi.fn();
       const onNavigateToRepo = vi.fn();
-      const item = makeItem({
-        item_id: { kind: "Config", key: { path: "/etc/yum.repos.d/a.repo" } },
-        shadowed_by: "repositories",
+      const { onExpandVariant } = renderRow(repoFile(), {
+        repoOwners: new Map([["/etc/yum.repos.d/custom.repo", "custom"]]),
+        onNavigateToRepo,
       });
-      render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-          onExpandVariant={onExpandVariant}
-          repoOwners={new Map([["/etc/yum.repos.d/a.repo", "a"]])}
-          onNavigateToRepo={onNavigateToRepo}
-        />,
-      );
-      const link = screen.getByRole("button", { name: "Go to repo a" });
+      const link = screen.getByRole("button", { name: "Go to repo custom" });
       await userEvent.click(link);
       link.focus();
       await userEvent.keyboard("{Enter}");
       expect(onNavigateToRepo).toHaveBeenCalledTimes(2);
-      expect(onNavigateToRepo).toHaveBeenCalledWith("a");
+      expect(onNavigateToRepo).toHaveBeenCalledWith("custom");
       expect(onExpandVariant).not.toHaveBeenCalled();
     });
 
     it("names the units section for a drop-in's file, with no repo link", () => {
-      const item = makeItem({
-        item_id: {
-          kind: "Config",
-          key: { path: "/etc/systemd/system/x.service.d/override.conf" },
-        },
-        shadowed_by: "units",
-      });
-      render(
-        <AggregateItemRow
-          item={item}
-          isDecisionSection={true}
-          onToggle={vi.fn()}
-          ack={defaultAck}
-          repoOwners={new Map()}
-          onNavigateToRepo={vi.fn()}
-        />,
+      // The recorded twenty-host fleet's drop-in for httpd.service.
+      const item = recordedRow(
+        fleetRowsView,
+        "configs",
+        "/etc/systemd/system/httpd.service.d/override.conf",
       );
-      expect(screen.queryByRole("switch")).toBeNull();
+      expect(item.shadowed_by).toBe("units");
+      renderRow(item, { repoOwners: new Map(), onNavigateToRepo: vi.fn() });
+      expect(screen.queryByRole("checkbox")).toBeNull();
       expect(screen.getByTestId("shadow-owner-badge")).toHaveTextContent(
         "Controlled in Systemd units",
       );

@@ -1855,7 +1855,6 @@ export interface AggregateZones {
 export interface AggregateSection {
   id: string;
   display_name: string;
-  is_decision_section: boolean;
   zones?: AggregateZones;
   items?: AggregateItem[];
 }

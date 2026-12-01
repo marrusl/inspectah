@@ -11,8 +11,8 @@ import type { UseAggregateDiffResult } from "../../hooks/useAggregateDiff";
 import { ZoneGroup } from "./ZoneGroup";
 import {
   AggregateItemRow,
-  decidesHere,
   itemDisplayName,
+  opensDetail,
 } from "./AggregateItemRow";
 import { VariantView } from "./VariantView";
 import { ItemDetailPane } from "./ItemDetailPane";
@@ -25,8 +25,8 @@ export interface NavTarget {
 export interface AggregateSectionContentProps {
   section: AggregateSection | undefined;
   filterText: string;
-  isDecisionSection: boolean;
-  onToggle: (itemId: ItemId, include: boolean) => void;
+  /** `acknowledged` is true only from the `warn` confirmation. */
+  onToggle: (itemId: ItemId, include: boolean, acknowledged: boolean) => void;
   ack: UseVariantAckResult;
   onExpandVariant?: (itemId: ItemId) => void;
   /** Force-open variant view (idempotent, used by portal navigation). */
@@ -82,6 +82,16 @@ function itemIdKey(id: ItemId): string {
   return JSON.stringify(id);
 }
 
+/** Every row of `section`, flat or by zone. */
+export function sectionRows(section: AggregateSection): AggregateItem[] {
+  if (!section.zones) return section.items ?? [];
+  return [
+    ...section.zones.consensus.items,
+    ...section.zones.near_consensus.items,
+    ...section.zones.divergent.items,
+  ];
+}
+
 function findItemZone(
   section: AggregateSection,
   targetId: string,
@@ -102,7 +112,6 @@ function findItemZone(
 export function AggregateSectionContent({
   section,
   filterText,
-  isDecisionSection,
   onToggle,
   ack,
   onExpandVariant,
@@ -141,10 +150,14 @@ export function AggregateSectionContent({
       setForceExpandZone(zone);
     }
 
-    // Auto-expand the detail/variant view for the target item (force-open, not toggle).
-    // Only for decision section items — context items don't get editable variants.
+    // Auto-expand the detail/variant view for the target item (force-open,
+    // not toggle), when the row opens one: a row another section decides
+    // offers no variant view.
     const expandFn = onForceExpandVariant ?? onExpandVariant;
-    if (expandFn && section.is_decision_section) {
+    const target = sectionRows(section).find(
+      (item) => itemIdKey(item.item_id) === targetKey,
+    );
+    if (expandFn && target !== undefined && opensDetail(target)) {
       expandFn(pendingNavTarget.itemId);
     }
 
@@ -186,7 +199,6 @@ export function AggregateSectionContent({
   if (!section) return null;
 
   const rowProps = {
-    isDecisionSection,
     onToggle,
     ack,
     onExpandVariant,
@@ -217,7 +229,7 @@ export function AggregateSectionContent({
               />
               {expanded &&
                 hasVariants &&
-                decidesHere(item, isDecisionSection) &&
+                opensDetail(item) &&
                 onSelectVariant &&
                 diffHook && (
                   <VariantView
@@ -230,7 +242,7 @@ export function AggregateSectionContent({
                 )}
               {expanded &&
                 !hasVariants &&
-                decidesHere(item, isDecisionSection) && (
+                opensDetail(item) && (
                 <ItemDetailPane item={item} sectionId={section.id} />
               )}
             </div>
@@ -269,7 +281,7 @@ export function AggregateSectionContent({
           <AggregateItemRow item={item} {...rowProps} isExpanded={expanded} />
           {expanded &&
             hasVariants &&
-            decidesHere(item, isDecisionSection) &&
+            opensDetail(item) &&
             onSelectVariant &&
             diffHook && (
               <VariantView
@@ -280,7 +292,7 @@ export function AggregateSectionContent({
                 sectionId={section.id}
               />
             )}
-          {expanded && !hasVariants && decidesHere(item, isDecisionSection) && (
+          {expanded && !hasVariants && opensDetail(item) && (
             <ItemDetailPane item={item} sectionId={section.id} />
           )}
         </div>

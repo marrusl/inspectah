@@ -126,7 +126,6 @@ impl AggregateSectionStats {
 pub struct AggregateSection {
     pub id: String,
     pub display_name: String,
-    pub is_decision_section: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zones: Option<AggregateZones>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -799,14 +798,15 @@ fn build_aggregate_summary(
         }
     }
 
-    // Count non-config items that have variants on a kind with no picker.
-    // This is an item count (how many items have variants), not a variant
-    // option count. The frontend displays "N additional items have variants."
+    // Count the rows that have variants and offer no picker: a kind no
+    // variant op names, or a row another section decides, whose variant
+    // ops the server refuses. This is an item count (how many items have
+    // variants), not a variant option count. The frontend displays "N
+    // additional items have variants."
     let variant_count_without_picker = sections
         .iter()
-        .filter(|s| !s.is_decision_section)
         .flat_map(section_items)
-        .filter(|item| item.variants.is_some())
+        .filter(|item| item.variants.is_some() && !offers_variant_picker(item))
         .count();
 
     let (leaf_authority_hosts, leaf_total_hosts) = snap
@@ -822,6 +822,14 @@ fn build_aggregate_summary(
         leaf_authority_hosts,
         leaf_total_hosts,
     }
+}
+
+/// Whether a row with variants offers the variant picker: its kind is one
+/// the variant ops name, and no other section decides it. The section a
+/// row is listed in does not decide it (spec § 9.3 item 2).
+fn offers_variant_picker(item: &AggregateItem) -> bool {
+    item.shadowed_by.is_none()
+        && inspectah_refine::aggregate::variant_ops::item_path(&item.item_id).is_some()
 }
 
 /// Iterate over all items in a section regardless of zone/flat layout.
@@ -959,7 +967,7 @@ fn build_aggregate_sections(
             })
             .collect();
 
-        sections.push(build_section("packages", "Packages", true, &items, ctx));
+        sections.push(build_section("packages", "Packages", &items, ctx));
     }
 
     // Configs
@@ -1063,13 +1071,7 @@ fn build_aggregate_sections(
             })
             .collect();
 
-        sections.push(build_section(
-            "configs",
-            "Configuration Files",
-            true,
-            &items,
-            ctx,
-        ));
+        sections.push(build_section("configs", "Configuration Files", &items, ctx));
     }
 
     // Services — classified as decision items with triage tags
@@ -1176,7 +1178,7 @@ fn build_aggregate_sections(
         }
 
         if !items.is_empty() {
-            sections.push(build_section("units", "Services", true, &items, ctx));
+            sections.push(build_section("units", "Services", &items, ctx));
         }
     }
 
@@ -1249,7 +1251,7 @@ fn build_aggregate_sections(
         }
 
         if !items.is_empty() {
-            sections.push(build_section("containers", "Containers", true, &items, ctx));
+            sections.push(build_section("containers", "Containers", &items, ctx));
         }
     }
 
@@ -1281,13 +1283,7 @@ fn build_aggregate_sections(
 
         // Always present, so the System Tuning section and its sysctl
         // panel are reachable on a fleet with no tuned selection.
-        sections.push(build_section(
-            "system_tuning",
-            "System Tuning",
-            true,
-            &items,
-            ctx,
-        ));
+        sections.push(build_section("system_tuning", "System Tuning", &items, ctx));
     }
 
     // --- Reference sections ---
@@ -1301,7 +1297,6 @@ fn build_aggregate_sections(
 fn build_section(
     id: &str,
     display_name: &str,
-    is_decision_section: bool,
     items: &[AggregateItem],
     ctx: &AggregateContext,
 ) -> AggregateSection {
@@ -1323,7 +1318,6 @@ fn build_section(
         AggregateSection {
             id: id.to_string(),
             display_name: display_name.to_string(),
-            is_decision_section,
             zones: Some(AggregateZones {
                 consensus: AggregateZoneGroup {
                     count: consensus.len(),
@@ -1345,7 +1339,6 @@ fn build_section(
         AggregateSection {
             id: id.to_string(),
             display_name: display_name.to_string(),
-            is_decision_section,
             zones: None,
             items: Some(items.to_vec()),
         }
@@ -1483,13 +1476,7 @@ fn build_reference_sections(
         }
 
         if !items.is_empty() {
-            sections.push(build_section(
-                "compose",
-                "Compose Files",
-                false,
-                &items,
-                ctx,
-            ));
+            sections.push(build_section("compose", "Compose Files", &items, ctx));
         }
     }
 
@@ -1521,7 +1508,7 @@ fn build_reference_sections(
             ));
         }
         if !items.is_empty() {
-            sections.push(build_section("network", "Network", false, &items, ctx));
+            sections.push(build_section("network", "Network", &items, ctx));
         }
     }
 
@@ -1544,7 +1531,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section("storage", "Storage", false, &items, ctx));
+            sections.push(build_section("storage", "Storage", &items, ctx));
         }
     }
 
@@ -1567,13 +1554,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section(
-                "scheduled",
-                "Scheduled Tasks",
-                false,
-                &items,
-                ctx,
-            ));
+            sections.push(build_section("scheduled", "Scheduled Tasks", &items, ctx));
         }
     }
 
@@ -1597,7 +1578,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section("selinux", "SELinux", false, &items, ctx));
+            sections.push(build_section("selinux", "SELinux", &items, ctx));
         }
     }
 
@@ -1625,13 +1606,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section(
-                "nonrpm",
-                "Non-RPM Software",
-                false,
-                &items,
-                ctx,
-            ));
+            sections.push(build_section("nonrpm", "Non-RPM Software", &items, ctx));
         }
     }
 
@@ -1683,7 +1658,6 @@ fn build_reference_sections(
                 sections.push(build_section(
                     "language_packages",
                     "Language Packages",
-                    true,
                     &items,
                     ctx,
                 ));
@@ -1740,7 +1714,6 @@ fn build_reference_sections(
             sections.push(build_section(
                 "unmanaged_files",
                 "Unmanaged Files",
-                true,
                 &items,
                 ctx,
             ));
@@ -2236,6 +2209,46 @@ mod tests {
     use inspectah_core::types::Disposition;
     use std::collections::{BTreeMap, HashMap};
 
+    /// A row offers the variant picker by its own kind and shadow, never by
+    /// the section it is listed in: a compose file, listed in its own
+    /// section, offers one; a cron job, which no variant op names, and a
+    /// Configuration row the repo toggle decides do not.
+    #[test]
+    fn variant_picker_follows_the_row_not_its_section() {
+        let row = |item_id: ItemId| {
+            AggregateItem::new(
+                item_id,
+                &Disposition::included(),
+                Vec::new(),
+                AggregateTriageDto {
+                    bucket: "site".into(),
+                    reason: "context_item".into(),
+                    zone: None,
+                },
+                AggregatePrevalenceDto {
+                    count: 2,
+                    total: 2,
+                    included_on: 2,
+                    edited_on: 0,
+                    no_decision: 0,
+                    explicit_on: None,
+                    reasons: Vec::new(),
+                },
+            )
+        };
+        assert!(offers_variant_picker(&row(ItemId::Compose {
+            path: "/srv/app/compose.yaml".into()
+        })));
+        assert!(!offers_variant_picker(&row(ItemId::CronJob {
+            path: "/etc/cron.d/backup".into()
+        })));
+        let mut repo_file = row(ItemId::Config {
+            path: "/etc/yum.repos.d/custom.repo".into(),
+        });
+        repo_file.shadowed_by = Some(inspectah_core::types::config::ConfigShadow::Repositories);
+        assert!(!offers_variant_picker(&repo_file));
+    }
+
     /// Aggregate handlers must read the stored `include` value from snapshot entries,
     /// NOT recompute it from prevalence.  This test builds an NMConnection with
     /// `include: true` but non-universal prevalence (2 of 5 hosts).  The deleted
@@ -2466,8 +2479,6 @@ mod tests {
             lang_section.is_some(),
             "language_packages section should be present"
         );
-        let section = lang_section.unwrap();
-        assert!(section.is_decision_section);
     }
 
     #[test]
@@ -2701,7 +2712,6 @@ mod tests {
             .iter()
             .find(|s| s.id == "unmanaged_files")
             .expect("unmanaged_files section should be present");
-        assert!(section.is_decision_section);
         assert_eq!(
             section_items(section).count(),
             1,

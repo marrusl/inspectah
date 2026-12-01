@@ -8,6 +8,10 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "aggregate/fleet-rows-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "aggregate/health.json": {
       "category": "body",
       "schema": "HealthResponse"

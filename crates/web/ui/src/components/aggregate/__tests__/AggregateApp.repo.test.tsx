@@ -112,7 +112,6 @@ function makeView(repo: RepoGroupInfo): AggregateViewResponse {
   const packagesSection: AggregateSection = {
     id: "packages",
     display_name: "Packages",
-    is_decision_section: true,
     items: [makeMemberItem("a", true), makeMemberItem("b", true)],
   };
   return {

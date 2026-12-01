@@ -42,13 +42,11 @@
     {
       "display_name": "Packages",
       "id": "packages",
-      "is_decision_section": true,
       "items": []
     },
     {
       "display_name": "Configuration Files",
       "id": "configs",
-      "is_decision_section": true,
       "items": [
         {
           "advisories": [
@@ -116,7 +114,6 @@
     {
       "display_name": "System Tuning",
       "id": "system_tuning",
-      "is_decision_section": true,
       "items": []
     }
   ],
