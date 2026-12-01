@@ -1560,7 +1560,7 @@ impl<'a> Resolver<'a> {
         if self.image {
             let created = match namespace {
                 Namespace::User => self.users_block.creates_user(name.as_str()),
-                Namespace::Group => self.users_block.guaranteed_gid(name.as_str()).is_some(),
+                Namespace::Group => self.users_block.creates_group(name.as_str()),
             };
             if created {
                 return Subject::ByName(name.clone());

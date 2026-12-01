@@ -3,6 +3,7 @@
 
 use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::ownership::AccountTally;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use std::borrow::Cow;
@@ -52,15 +53,26 @@ fn ssh_keys(v: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The names the snapshot's ownership resolves as directory accounts
-/// (convergence spec § 6.10, decision 16). Neither provisioning nor the
-/// users block creates one, whatever the users section lists. A local
-/// user that names a directory group is still delivered, without it
+/// What every path that creates a local account reads about it from the
+/// snapshot's ownership (convergence spec § 6.10): the names it resolves
+/// as directory accounts (decision 16), which neither provisioning nor
+/// the users block creates, whatever the users section lists, and the id
+/// a fleet's merge selected for each account its hosts disagree on.
+/// A local user that names a directory group is still delivered, without
+/// it, and every user is delivered at the selected ids
 /// ([`DirectoryNames::deliverable`]).
 #[derive(Default)]
 pub(crate) struct DirectoryNames<'a> {
     pub(crate) users: BTreeSet<&'a str>,
     pub(crate) groups: BTreeSet<&'a str>,
+    /// Each fleet account tally's selected id: `Some` the pinned id,
+    /// `None` when no id was left to pin it to (§ 6.10 rule 4), and the
+    /// account then gets no fixed id. An account with no tally keeps the
+    /// id the users section records. The single authority for a created
+    /// account's id: the users section keeps each user's first-seen id
+    /// (§ 6.12), which a fleet may not have selected.
+    user_pins: BTreeMap<&'a str, Option<u32>>,
+    group_pins: BTreeMap<&'a str, Option<u32>>,
 }
 
 impl<'a> DirectoryNames<'a> {
@@ -68,12 +80,29 @@ impl<'a> DirectoryNames<'a> {
         let Some(section) = &snap.ownership else {
             return Self::default();
         };
+        let pins = |tallies: &'a BTreeMap<AccountName, AccountTally>| {
+            tallies
+                .iter()
+                .map(|(name, tally)| (name.as_str(), tally.pinned))
+                .collect()
+        };
         Self {
             users: section.directory_users().map(AccountName::as_str).collect(),
             groups: section
                 .directory_groups()
                 .map(AccountName::as_str)
                 .collect(),
+            user_pins: pins(&section.fleet.users),
+            group_pins: pins(&section.fleet.groups),
+        }
+    }
+
+    /// The gid a custom group `g` is created with: the selected id, `0`
+    /// (no fixed gid) when none was left, the recorded one otherwise.
+    fn group_gid(&self, g: &serde_json::Value) -> u32 {
+        match self.group_pins.get(str_field(g, "name")) {
+            Some(pin) => pin.unwrap_or(0),
+            None => uid_field(g, "gid"),
         }
     }
 
@@ -92,6 +121,47 @@ impl<'a> DirectoryNames<'a> {
     /// primary one is replaced by [`FALLBACK_PRIMARY_GROUP`]. The plan's
     /// notice row names each dropped group.
     fn deliverable<'v>(&self, u: &'v serde_json::Value) -> Cow<'v, serde_json::Value> {
+        let u = self.without_directory_groups(u);
+        self.at_selected_ids(u)
+    }
+
+    /// `u` with each id a fleet selected for it and its groups in place
+    /// of the recorded one, and `0`, no fixed id, where none was left:
+    /// its `uid`, its primary `gid` and each `group_gids` entry.
+    fn at_selected_ids<'v>(&self, u: Cow<'v, serde_json::Value>) -> Cow<'v, serde_json::Value> {
+        let user_pin = self.user_pins.get(str_field(&u, "name")).copied();
+        let primary_pin = self.group_pins.get(str_field(&u, "primary_group")).copied();
+        let gid_pins: Vec<(String, u32)> = u
+            .get("group_gids")
+            .and_then(|v| v.as_object())
+            .into_iter()
+            .flatten()
+            .filter_map(|(g, _)| {
+                self.group_pins
+                    .get(g.as_str())
+                    .map(|pin| (g.clone(), pin.unwrap_or(0)))
+            })
+            .collect();
+        if user_pin.is_none() && primary_pin.is_none() && gid_pins.is_empty() {
+            return u;
+        }
+        let mut u = u.into_owned();
+        if let Some(pin) = user_pin {
+            u["uid"] = serde_json::json!(pin.unwrap_or(0));
+        }
+        if let Some(pin) = primary_pin {
+            u["gid"] = serde_json::json!(pin.unwrap_or(0));
+        }
+        if let Some(gids) = u.get_mut("group_gids").and_then(|v| v.as_object_mut()) {
+            for (g, gid) in gid_pins {
+                gids.insert(g, serde_json::json!(gid));
+            }
+        }
+        Cow::Owned(u)
+    }
+
+    /// `u` with no directory group on its lines.
+    fn without_directory_groups<'v>(&self, u: &'v serde_json::Value) -> Cow<'v, serde_json::Value> {
         let primary = self.groups.contains(str_field(u, "primary_group"));
         let supplementary = supp_groups(u)
             .iter()
@@ -277,6 +347,25 @@ pub(crate) enum Provisioned<'a> {
     RefusedUser { name: &'a str, reason: &'static str },
 }
 
+impl Provisioned<'_> {
+    /// Where the entry is written: groups before users, and in each an
+    /// account with a fixed id before one without (a user with both its
+    /// uid and gid fixed first), so automatic allocation never takes an
+    /// id a later line fixes. The sort is stable, so the section's order
+    /// holds within each rank.
+    fn order(&self) -> (u8, u8) {
+        match self {
+            Self::Group { gid, .. } => (0, u8::from(*gid == 0)),
+            Self::RefusedGroup { .. } => (0, 0),
+            Self::User(u) => (
+                1,
+                u8::from(uid_field(u, "uid") == 0) + u8::from(uid_field(u, "gid") == 0),
+            ),
+            Self::RefusedUser { .. } => (1, 0),
+        }
+    }
+}
+
 /// The local accounts the kickstart and blueprint write, and why any
 /// listed account is not written. `render_kickstart` and
 /// `render_blueprint_toml` render from this, so what they write and
@@ -309,7 +398,7 @@ impl<'a> ProvisioningDelivery<'a> {
             walk.push(match AccountName::parse(name) {
                 Ok(name) => Provisioned::Group {
                     name,
-                    gid: uid_field(g, "gid"),
+                    gid: directory.group_gid(g),
                 },
                 Err(_) => Provisioned::RefusedGroup { name },
             });
@@ -326,6 +415,10 @@ impl<'a> ProvisioningDelivery<'a> {
                 None => Provisioned::User(u),
             });
         }
+        // Groups before users, and in each the accounts with a fixed id
+        // first, so no account created without one is given an id a
+        // later line fixes (§ 6.10).
+        walk.sort_by_key(Provisioned::order);
 
         let mut users = BTreeMap::new();
         let mut groups = BTreeMap::new();
@@ -339,7 +432,7 @@ impl<'a> ProvisioningDelivery<'a> {
                     continue;
                 };
                 let include = g.get("include").and_then(|v| v.as_bool()).unwrap_or(true);
-                let delivery = match (include, uid_field(g, "gid")) {
+                let delivery = match (include, directory.group_gid(g)) {
                     (false, _) => Delivery::NotDelivered(DeliveryGap::Excluded),
                     (true, 0) => Delivery::NotDelivered(DeliveryGap::NoFixedId),
                     (true, gid) => Delivery::AtId(gid),
@@ -761,9 +854,11 @@ pub(crate) struct ContainerfileUserPlan {
     groups: Vec<PlannedGroup>,
 }
 
-/// A group an accepted user names, with the host's gid.
+/// A group an accepted user names, with its selected gid.
 struct PlannedGroup {
     name: AccountName,
+    /// `0` when a fleet left no gid to pin it to: the line creates it
+    /// with no fixed gid.
     gid: u32,
     /// Named in some accepted user's `-G`: the line also copies the
     /// entry into `/etc/group`.
@@ -840,8 +935,15 @@ impl ContainerfileUserPlan {
             LocalUserDelivery::Image => included_users(snap, &directory),
             LocalUserDelivery::Provisioning => Vec::new(),
         };
-        for u in users {
-            let u = directory.deliverable(u);
+        // At the selected ids, a user with a fixed uid first, so no
+        // `useradd` without `-u` is given a uid a later line fixes
+        // (§ 6.10). The sort is stable: snapshot order otherwise.
+        let mut users: Vec<Cow<'_, serde_json::Value>> = users
+            .into_iter()
+            .map(|u| directory.deliverable(u))
+            .collect();
+        users.sort_by_key(|u| uid_field(u, "uid") == 0);
+        for u in &users {
             let u = u.as_ref();
             let name = str_field(u, "name");
             if name.is_empty() {
@@ -886,6 +988,8 @@ impl ContainerfileUserPlan {
                 });
             }
         }
+        // A group with a fixed gid first, for the same reason.
+        groups.sort_by_key(|g| g.gid == 0);
 
         Self {
             accepted,
@@ -916,8 +1020,14 @@ impl ContainerfileUserPlan {
     pub(crate) fn guaranteed_gid(&self, name: &str) -> Option<u32> {
         self.groups
             .iter()
-            .find(|g| g.name.as_str() == name)
+            .find(|g| g.name.as_str() == name && g.gid > 0)
             .map(|g| g.gid)
+    }
+
+    /// Whether a group line creates or keeps group `name`, with a fixed
+    /// gid or without one.
+    pub(crate) fn creates_group(&self, name: &str) -> bool {
+        self.groups.iter().any(|g| g.name.as_str() == name)
     }
 
     /// Whether the Containerfile writes a hash the password choice
@@ -1227,13 +1337,24 @@ fn var_fragment_paths(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> H
         .collect()
 }
 
-/// One group's line: kept when the image has the name with the host's gid,
-/// copied into `/etc/group` when a `-G` needs it there, created otherwise,
-/// and a stopped build with a message when the image uses the name or the
-/// gid differently.
-fn group_lines(group: &PlannedGroup) -> [String; 2] {
+/// One group's line: kept when the image has the name with the selected
+/// gid, copied into `/etc/group` when a `-G` needs it there, created
+/// otherwise, and a stopped build with a message when the image uses the
+/// name or the gid differently. A group with no fixed gid is kept under
+/// any gid the image gives the name, and created without `-g` otherwise.
+fn group_lines(group: &PlannedGroup) -> Vec<String> {
     let name = group.name.as_str();
     let gid = group.gid;
+    if gid == 0 {
+        let pattern = format!("'^{}:'", name.replace('.', "\\."));
+        return vec![if group.in_supplementary {
+            format!(
+                "RUN grep -q {pattern} /etc/group || getent group {name} >> /etc/group || groupadd {name}"
+            )
+        } else {
+            format!("RUN getent group {name} >/dev/null || groupadd {name}")
+        }];
+    }
     // `.` is the only regular-expression character `AccountName` admits.
     let pattern = format!("'^{}:[^:]*:{gid}:'", name.replace('.', "\\."));
     let first = if group.in_supplementary {
@@ -1243,7 +1364,7 @@ fn group_lines(group: &PlannedGroup) -> [String; 2] {
     } else {
         format!("RUN getent group {name} | grep -q {pattern} || groupadd -g {gid} {name} || \\")
     };
-    [
+    vec![
         first,
         format!(
             "    {{ echo 'group {name} (gid {gid}): the image already uses the name or the gid differently; see the comment above' >&2; exit 1; }}"
@@ -1586,6 +1707,30 @@ mod tests {
 
     /// Rows: (host home, whether the `/var` fragment has a rule for it,
     /// expected rule).
+    /// A group a fleet left with no gid to pin it to: kept under any gid
+    /// the image gives the name, created with no `-g` otherwise, and
+    /// copied into `/etc/group` first when a `-G` names it.
+    #[test]
+    fn group_lines_without_a_fixed_gid() {
+        let group = |in_supplementary| PlannedGroup {
+            name: AccountName::parse("app.svc").expect("a name"),
+            gid: 0,
+            in_supplementary,
+        };
+        assert_eq!(
+            group_lines(&group(false)),
+            vec!["RUN getent group app.svc >/dev/null || groupadd app.svc".to_string()]
+        );
+        assert_eq!(
+            group_lines(&group(true)),
+            vec![
+                "RUN grep -q '^app\\.svc:' /etc/group || getent group app.svc >> /etc/group \
+                 || groupadd app.svc"
+                    .to_string()
+            ]
+        );
+    }
+
     #[test]
     fn home_rules_by_path() {
         let tmpfiles = |p: &str| HomeRule::Tmpfiles(ExportPath::parse(p).unwrap());

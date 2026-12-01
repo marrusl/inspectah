@@ -158,7 +158,8 @@ fn aggregate_command_and_export_print_the_fleet_notices() {
         .collect();
     assert_eq!(user.len(), 1, "one line for the user:\n{stderr}");
     for part in [
-        "The image creates it with id 1001; hosts also hold it at 2001 (db-3).",
+        "Where the image or provisioning creates it, it gets id 1001; hosts also hold it at \
+         2001 (db-3).",
         "Directories recorded as its: /var/lib/appsvc.",
         "so pinning the id repairs nothing already on disk.",
     ] {

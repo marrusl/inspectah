@@ -27,6 +27,7 @@ use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::render_containerfile;
 use inspectah_pipeline::render::fleet_notices::export_warnings;
 use inspectah_pipeline::render::report::render_report;
+use inspectah_pipeline::render::users::{render_blueprint_toml, render_kickstart};
 
 const APP: &str = "/etc/appsvc/app.conf";
 const DATA: &str = "/var/lib/appsvc";
@@ -124,6 +125,15 @@ impl Host {
                 source: AccountSource::LocalFiles,
                 declared_by: None,
             }),
+        );
+        self
+    }
+
+    /// A carried directory's recorded ownership.
+    fn dir(mut self, path: &str, host: Ownership) -> Self {
+        self.section().paths.insert(
+            Destination::new(path).expect("a destination"),
+            PathRecord::Directory { host, clamp: None },
         );
         self
     }
@@ -334,7 +344,8 @@ fn account_listing_on_every_surface() {
         .find(|l| l.starts_with("- The user `appsvc` has different ids"))
         .unwrap_or_else(|| panic!("the user's line:\n{audit}"));
     for part in [
-        "The image creates it with id 1001; hosts also hold it at 2001 (`db-3`).",
+        "Where the image or provisioning creates it, it gets id 1001; hosts also hold it at \
+         2001 (`db-3`).",
         "Directories recorded as its: `/var/lib/appsvc`.",
     ]
     .into_iter()
@@ -368,7 +379,8 @@ fn account_listing_on_every_surface() {
         .find(|l| l.starts_with("# The user appsvc has different ids"))
         .unwrap_or_else(|| panic!("the comment beside the pinning line:\n{containerfile}"));
     for part in [
-        "The image creates it with id 1001; hosts also hold it at 2001 (db-3).",
+        "Where the image or provisioning creates it, it gets id 1001; hosts also hold it at \
+         2001 (db-3).",
         "Directories recorded as its: /var/lib/appsvc.",
     ]
     .into_iter()
@@ -629,8 +641,7 @@ fn ownership_and_account_advisories_in_both_reports() {
     let advisories = audit_fleet_advisories(&audit);
     for line in [
         "- ℹ **Account id varies:** user `appsvc`. `appsvc` has different ids on different \
-         hosts: 1001 (`web-1` and `web-2`) and 2001 (`db-3`). The image's files for it use \
-         id 1001.",
+         hosts: 1001 (`web-1` and `web-2`) and 2001 (`db-3`). It is pinned to id 1001.",
         "- ℹ **Account id varies:** group `appsvc`.",
         "- ℹ **Account not pinned:** user `svc-b`. No id was left to pin `svc-b` to. Its ids on \
          the hosts: 3001 (`web-2`).",
@@ -738,64 +749,245 @@ fn directory_account_listing_says_the_image_does_not_create_it() {
     }
 }
 
-/// A local user the image delivers (`LocalUserDelivery::Image`) is pinned
-/// by the users block, not the accounts block, so its listing comment is
-/// printed beside the users block's `useradd`, and its group's beside the
-/// group line, once each.
-#[test]
-fn image_delivered_user_gets_its_account_comment() {
-    let host = |label: &str, id: u32| {
-        Host::new(label)
-            .config(APP, "x\n")
-            .file(APP, rec(("appsvc", id), ("appsvc", id), 0o640))
-            .account("appsvc", id)
-            .local_user("appsvc", id)
-    };
-    // The users section keeps each user's first-seen uid, by host name
-    // (`merge_usersgroups_sections`), and the useradd line writes it; the
-    // hosts are named so that it is the pinned id.
-    let mut snap = fleet(vec![
-        host("db-3", 1001),
-        host("db-4", 1001),
-        host("web-1", 2001),
-    ]);
+/// A host whose local account `n` (user and same-named group) is at `id`,
+/// owning a carried file, its directory and a `/var` directory.
+fn local_account_host(host: Host, n: &str, id: u32) -> Host {
+    let path = format!("/etc/{n}/app.conf");
+    host.config(&path, "x\n")
+        .file(&path, rec((n, id), (n, id), 0o640))
+        .dir(&format!("/etc/{n}"), rec((n, id), (n, id), 0o750))
+        .account(n, id)
+        .local_user(n, id)
+}
+
+/// `fleet`, its local users delivered by `delivery`.
+fn delivered(mut snap: InspectionSnapshot, delivery: LocalUserDelivery) -> InspectionSnapshot {
     snap.users_groups
         .as_mut()
         .expect("the users section")
-        .local_user_delivery = LocalUserDelivery::Image;
-    let containerfile = render_containerfile(&snap, None, None);
-    let lines: Vec<&str> = containerfile.lines().collect();
-    let comment_before = |command: usize, lead: &str| {
-        lines[..command]
-            .iter()
-            .rev()
-            .take_while(|l| l.starts_with('#'))
-            .any(|l| l.starts_with(lead))
+        .local_user_delivery = delivery;
+    snap
+}
+
+/// `snap` with every config file included, as an operator includes a
+/// file not every host has, so its ownership is planned.
+fn every_config_included(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    for file in &mut snap.config.as_mut().expect("config").files {
+        file.disposition = Disposition::Decided {
+            include: true,
+            reason: None,
+            edited: true,
+        };
+    }
+    snap
+}
+
+/// The index of the first line holding every one of `parts`.
+fn line_with(lines: &[&str], parts: &[&str]) -> Option<usize> {
+    lines
+        .iter()
+        .position(|l| parts.iter().all(|p| l.contains(p)))
+}
+
+/// Whether a comment starting `lead` sits in the comment lines right
+/// above line `at`.
+fn comment_above(lines: &[&str], at: usize, lead: &str) -> bool {
+    lines[..at]
+        .iter()
+        .rev()
+        .take_while(|l| l.starts_with('#'))
+        .any(|l| l.starts_with(lead))
+}
+
+/// § 6.10: every path that creates an account honors the pinned id, also
+/// when the first host by name (whose entry the users section keeps)
+/// holds a minority id. `db-3` sorts first and holds 2001; `web-1` and
+/// `web-2` hold 1001, the pinned id. The listing, the users block, the
+/// kickstart, the blueprint and the numeric ownership all say 1001.
+#[test]
+fn account_creation_honors_the_pinned_id_with_a_minority_first_host() {
+    let fleet_of = || {
+        fleet(vec![
+            local_account_host(Host::new("db-3"), "appsvc", 2001),
+            local_account_host(Host::new("web-1"), "appsvc", 1001),
+            local_account_host(Host::new("web-2"), "appsvc", 1001),
+        ])
     };
-    let useradd = lines
-        .iter()
-        .position(|l| l.starts_with("RUN useradd -M") && l.ends_with(" appsvc"))
-        .unwrap_or_else(|| panic!("the users block's useradd:\n{containerfile}"));
+
+    // The listing names the pinned id.
+    let image = delivered(fleet_of(), LocalUserDelivery::Image);
+    let listing = export_warnings(&image)
+        .into_iter()
+        .map(|w| w.text().to_string())
+        .find(|t| t.starts_with("The user appsvc has different ids"))
+        .expect("the user's line");
+    assert!(listing.contains("it gets id 1001"), "{listing}");
     assert!(
-        comment_before(useradd, "# The user appsvc has different ids"),
-        "the user's comment beside its useradd:\n{containerfile}"
+        listing.contains("hosts also hold it at 2001 (db-3)"),
+        "{listing}"
     );
-    let group = lines
-        .iter()
-        .position(|l| l.starts_with("RUN ") && l.contains("groupadd -g") && l.contains(" appsvc "))
-        .unwrap_or_else(|| panic!("the users block's group line:\n{containerfile}"));
+
+    // Image delivery: the users block creates both at 1001, with the
+    // comment above each; the early directory block owns the carried
+    // directory by the same number.
+    let containerfile = render_containerfile(&image, None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
+    let useradd = line_with(&lines, &["RUN useradd -M -u 1001 -g appsvc", " appsvc"])
+        .unwrap_or_else(|| panic!("useradd at 1001:\n{containerfile}"));
+    assert!(comment_above(
+        &lines,
+        useradd,
+        "# The user appsvc has different ids"
+    ));
+    let group = line_with(&lines, &["groupadd -g 1001 appsvc"])
+        .unwrap_or_else(|| panic!("groupadd at 1001:\n{containerfile}"));
+    assert!(comment_above(
+        &lines,
+        group,
+        "# The group appsvc has different ids"
+    ));
     assert!(
-        comment_before(group, "# The group appsvc has different ids"),
-        "the group's comment beside its group line:\n{containerfile}"
+        line_with(&lines, &["1001:1001", "/etc/appsvc"]).is_some(),
+        "the directory owned by 1001:\n{containerfile}"
     );
-    for lead in [
-        "# The user appsvc has different ids",
-        "# The group appsvc has different ids",
-    ] {
-        assert_eq!(
-            lines.iter().filter(|l| l.starts_with(lead)).count(),
-            1,
-            "{lead} once:\n{containerfile}"
+    for wrong in ["-u 2001", "-g 2001", "2001:"] {
+        assert!(
+            !lines
+                .iter()
+                .any(|l| !l.starts_with('#') && l.contains(wrong)),
+            "{wrong:?} in:\n{containerfile}"
         );
     }
+
+    // Provisioning: the kickstart and the blueprint create it at 1001, and
+    // the carried files are owned by that number.
+    let provisioning = delivered(fleet_of(), LocalUserDelivery::Provisioning);
+    let kickstart = render_kickstart(&provisioning);
+    assert!(
+        kickstart.contains("user --name=appsvc --uid=1001 --gid=1001"),
+        "{kickstart}"
+    );
+    let blueprint = render_blueprint_toml(&provisioning);
+    assert!(blueprint.contains("uid = 1001"), "{blueprint}");
+    assert!(blueprint.contains("gid = 1001"), "{blueprint}");
+    assert!(!blueprint.contains("2001"), "{blueprint}");
+    let containerfile = render_containerfile(&provisioning, None, None);
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l.contains("1001:1001") && l.contains("/etc/appsvc/app.conf")),
+        "the file owned by 1001:1001:\n{containerfile}"
+    );
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| !l.starts_with('#') && l.contains("2001")),
+        "{containerfile}"
+    );
+}
+
+/// § 6.10 rule 4: an account with no id left is created with no fixed id
+/// on every path, after the accounts with one, so automatic allocation
+/// cannot take a pinned id first. `svc-b` holds 3001 on two hosts and is
+/// pinned; `svc-a` holds it on one and has no id left, and sorts first.
+/// Each file is on only some hosts, so the operator includes them.
+#[test]
+fn an_account_with_no_id_left_gets_no_fixed_id() {
+    let fleet_of = || {
+        every_config_included(fleet(vec![
+            local_account_host(Host::new("web-1"), "svc-a", 3001),
+            local_account_host(Host::new("web-2"), "svc-b", 3001),
+            local_account_host(Host::new("web-3"), "svc-b", 3001),
+        ]))
+    };
+
+    let image = delivered(fleet_of(), LocalUserDelivery::Image);
+    let listing = export_warnings(&image)
+        .into_iter()
+        .map(|w| w.text().to_string())
+        .find(|t| t.starts_with("No id was left to pin the user svc-a"))
+        .expect("svc-a's line");
+    assert!(!listing.contains("3001;"), "{listing}");
+
+    let containerfile = render_containerfile(&image, None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
+    let pinned = line_with(&lines, &["RUN useradd -M -u 3001 -g svc-b", " svc-b"])
+        .unwrap_or_else(|| panic!("svc-b at 3001:\n{containerfile}"));
+    let unpinned = line_with(&lines, &["RUN useradd -M -g svc-a", " svc-a"])
+        .unwrap_or_else(|| panic!("svc-a with no -u:\n{containerfile}"));
+    assert!(pinned < unpinned, "the fixed id first:\n{containerfile}");
+    assert!(comment_above(
+        &lines,
+        unpinned,
+        "# No id was left to pin the user svc-a"
+    ));
+    let pinned_group = line_with(&lines, &["groupadd -g 3001 svc-b"])
+        .unwrap_or_else(|| panic!("svc-b's group at 3001:\n{containerfile}"));
+    let unpinned_group = line_with(&lines, &["groupadd svc-a"])
+        .unwrap_or_else(|| panic!("svc-a's group with no -g:\n{containerfile}"));
+    assert!(pinned_group < unpinned_group, "{containerfile}");
+    assert!(
+        !lines.iter().any(|l| !l.starts_with('#')
+            && l.contains("svc-a")
+            && (l.contains("3001") || l.contains("-g 0") || l.contains("-u 0"))),
+        "svc-a at no fixed id:\n{containerfile}"
+    );
+    // The ownership block names it, once the users block made it.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("chown -h svc-a:svc-a /etc/svc-a /etc/svc-a/app.conf")),
+        "{containerfile}"
+    );
+    // Its directory is created before the users block, so it cannot
+    // name svc-a by number; it is root there.
+    assert!(
+        !lines
+            .iter()
+            .any(|l| !l.starts_with('#') && l.contains("/etc/svc-a") && l.contains("3001")),
+        "{containerfile}"
+    );
+
+    let provisioning = delivered(fleet_of(), LocalUserDelivery::Provisioning);
+    let kickstart = render_kickstart(&provisioning);
+    let ks: Vec<&str> = kickstart.lines().collect();
+    let pinned = line_with(&ks, &["user --name=svc-b --uid=3001 --gid=3001"])
+        .unwrap_or_else(|| panic!("{kickstart}"));
+    let unpinned = ks
+        .iter()
+        .position(|l| l.starts_with("user --name=svc-a"))
+        .unwrap_or_else(|| panic!("{kickstart}"));
+    assert!(pinned < unpinned, "{kickstart}");
+    assert!(
+        !ks[unpinned].contains("--uid") && !ks[unpinned].contains("--gid"),
+        "{kickstart}"
+    );
+    let blueprint = render_blueprint_toml(&provisioning);
+    let svc_a = blueprint
+        .split("[[customizations.user]]")
+        .find(|b| b.contains("name = \"svc-a\""))
+        .unwrap_or_else(|| panic!("{blueprint}"));
+    assert!(
+        !svc_a.contains("uid =") && !svc_a.contains("gid ="),
+        "{blueprint}"
+    );
+    // svc-b's files are owned by its number; svc-a's, with no id to own
+    // them by, fall back to root and never take 3001.
+    let containerfile = render_containerfile(&provisioning, None, None);
+    assert!(
+        containerfile
+            .lines()
+            .any(|l| l.contains("3001:3001") && l.contains("/etc/svc-b/app.conf")),
+        "{containerfile}"
+    );
+    assert!(
+        containerfile.contains("chown -h root:root /etc/svc-a \\"),
+        "{containerfile}"
+    );
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| !l.starts_with('#') && l.contains("3001") && l.contains("/etc/svc-a")),
+        "{containerfile}"
+    );
 }

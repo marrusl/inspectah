@@ -625,7 +625,7 @@
         "name": "postgres",
         "pinned": 26
       },
-      "sentence": "postgres has different ids on different hosts: 26 (db1 and db2) and 995 (db3). The image's files for it use id 26."
+      "sentence": "postgres has different ids on different hosts: 26 (db1 and db2) and 995 (db3). It is pinned to id 26."
     },
     {
       "message": {
@@ -743,7 +743,7 @@
           "/var/lib/appsvc"
         ]
       },
-      "sentence": "The user appsvc has different ids on different hosts. The image creates it with id 1001; hosts also hold it at 2001 (db-3). Directories recorded as its: /var/lib/appsvc. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk."
+      "sentence": "The user appsvc has different ids on different hosts. Where the image or provisioning creates it, it gets id 1001; hosts also hold it at 2001 (db-3). Directories recorded as its: /var/lib/appsvc. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk."
     },
     {
       "message": {
@@ -760,7 +760,7 @@
           }
         ]
       },
-      "sentence": "The group appsvc has different ids on different hosts. The image creates it with id 1001; hosts also hold it at 2001 (db-3). No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk."
+      "sentence": "The group appsvc has different ids on different hosts. Where the image or provisioning creates it, it gets id 1001; hosts also hold it at 2001 (db-3). No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk."
     },
     {
       "message": {
@@ -779,7 +779,7 @@
           "/var/lib/appsvc"
         ]
       },
-      "sentence": "No id was left to pin the user appsvc to, so the image creates it at an id the build picks. The hosts hold it at 2001 (db-3). Directories recorded as its: /var/lib/appsvc. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so the build repairs nothing already on disk."
+      "sentence": "No id was left to pin the user appsvc to, so where the image or provisioning creates it, it gets an id that is free there. The hosts hold it at 2001 (db-3). Directories recorded as its: /var/lib/appsvc. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so creating the account repairs nothing already on disk."
     },
     {
       "message": {
@@ -795,7 +795,7 @@
           }
         ]
       },
-      "sentence": "No id was left to pin the group appsvc to, so the image creates it at an id the build picks. The hosts hold it at 2001 (db-3). No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so the build repairs nothing already on disk."
+      "sentence": "No id was left to pin the group appsvc to, so where the image or provisioning creates it, it gets an id that is free there. The hosts hold it at 2001 (db-3). No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so creating the account repairs nothing already on disk."
     },
     {
       "message": {
