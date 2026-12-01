@@ -19,9 +19,13 @@ The value is a JSON array of objects, never a bare string:
   export. A notice is worth knowing about an export that is otherwise as
   asked. A client styles by `kind` and never infers severity from `text`.
 - `text` is display text, printable ASCII.
-- At most 20 entries (`MAX_HEADER_WARNINGS`), then one more,
-  `"...and N more"`, whose kind is `failure` when any entry it replaces
-  is a failure, else `notice`. So the array is never longer than 21.
+- At most 20 entries (`MAX_HEADER_WARNINGS`) and 7 KB
+  (`MAX_HEADER_BYTES`, the tail included): the leading run of whole
+  entries that fits both, then one more, `"...and N more"`, counting
+  every entry left out, whose kind is `failure` when any entry it
+  replaces is a failure, else `notice`. So the array is never longer
+  than 21. `warnings_header_value` (`crates/web/src/handlers.rs`) is the
+  only place the list is bounded: producers return complete lists.
 - `[]` when there is nothing to say. Every successful export sends the
   header.
 
@@ -64,28 +68,32 @@ back). `render_refine_export` in `crates/refine/src/session.rs` returns:
   the counts entry alone on stderr.
   A hand-made fixture whose carried files have no `ownership.paths`
   record falls back on every one and so gets this notice; record the
-  paths when a test means to assert `[]`. An aggregate records no
-  ownership yet, so its export carries the notice for every carried file.
+  paths when a test means to assert `[]`.
   A mock host with no `getfacl` or `getcap` records a detection gap, so
   its export carries both entries too; a test about other entries drops
   the ones `ownership_notice::export_warnings` gives for the same plan.
-- `fleet_notices::export_warnings`
-  (`crates/pipeline/src/render/fleet_notices.rs`): a fleet's notices of
-  convergence spec § 10, right after the ownership entries. First, at most
-  one `host_changes_not_carried` notice: the rows where some host's own
+- `fleet_notices::host_changes_warning`
+  (`crates/pipeline/src/render/fleet_notices.rs`): a fleet's
+  `host_changes_not_carried` notice of convergence spec § 10, right after
+  the ownership entries, at most one: the rows where some host's own
   content is not in the image, counted by reason, with the first three
-  paths. Then one `account_ids_differ` notice per account whose ids differ
-  across the hosts, or that no id was left to pin, with its pinned id, the
-  other ids and their hosts, its recorded directories and what that means
-  on a host that keeps its own state; at most `ACCOUNT_WARNINGS_MAX` (3),
-  then one notice counting the rest. Each line repeats the consequence, so
-  the cap keeps the header small; the audit report lists every account.
-  The text is the catalog sentence, each host value through
-  `header_value`. `inspectah aggregate` prints the same lines on stderr.
-  A single host has none.
+  paths.
 - `not_verified_warning` (`session.rs`): one failure per included package that claimed
   a staged upload the export could not prove. Its `name.arch` is
   sanitized and cut to `NOT_VERIFIED_ID_MAX` (128) bytes.
+- `fleet_notices::account_warnings`, last: one `account_ids_differ` or
+  `directory_account_ids_differ` notice per account whose ids differ
+  across the hosts, or that no id was left to pin, every one, with its
+  pinned id, the other ids and their hosts, its recorded directories and
+  what that means on a host that keeps its own state. Each line repeats
+  the consequence (about 900 bytes), so a large fleet's run of them is
+  what the header's byte limit drops first; they go last so it never
+  drops an entry ahead of them. The audit report lists every account.
+
+`fleet_notices::export_warnings` is the host changes line then every
+account line, which `inspectah aggregate` prints on stderr, uncapped.
+Both fleet producers word each line from the catalog, each host value
+through `header_value`. A single host has none.
 
 The notice goes first because there is at most one, so the cap can only
 ever drop failures behind it. The same rule places any other entry the
@@ -189,10 +197,20 @@ measures about 4.2 KB. A new producer that puts a snapshot string in
 for a path or a host name, whose `/` and spaces `sanitize_bounded` would
 mangle, `header_value` (same file: control and non-ASCII characters to
 `?`, cut to a bound). The fleet notices pass every value through
-`header_value` at 64 bytes and cap their account lines at three;
+`header_value` at 64 bytes;
 `fleet_warning_values_are_header_safe` in
 `crates/pipeline/tests/fleet_notices_test.rs` holds a hostile path to
 printable ASCII and a bounded line.
+
+Long entries are the other half. The count cap bounds how many entries
+there are, not how long each is, and a fleet's account lines are about
+900 bytes each, so twenty of them would pass 8 KB. `warnings_header_value`
+also stops at `MAX_HEADER_BYTES` (7 KB), keeping room for its tail, and
+the tail counts everything it left out.
+`warnings_header_value_bounds_long_entries_by_size` in
+`crates/web/src/handlers.rs` pins a valid header under the limit, a
+leading run of whole entries, an exact tail count, and one entry too long
+to fit on its own.
 
 The notice-first order is pinned end to end by
 `the_notice_leads_a_failure_from_the_same_export` in

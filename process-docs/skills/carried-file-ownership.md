@@ -342,22 +342,41 @@ it like a single host's (convergence spec § 6.10).
   `user_advisories` and `group_advisories` compute the § 6.13
   advisories from it; nothing stores one.
 - **Where they show** (convergence spec § 10,
-  `render/fleet_notices.rs`): the audit report's Fleet Ownership and
-  Accounts section lists each path's and `/var` directory's ownership
-  advisories and each `account_source_differs` under Advisories, and
-  every account whose ids differ, or that no id was left to pin, under
-  Accounts Whose Ids Differ (`aggregate::notices::account_ids_differ`:
-  the pinned id, the other ids with their hosts, and the directories
-  recorded as the account's, from `ownership.paths` directory records
-  and `/var` directories whose merged owner or group names it). The same
-  sentence is a comment ahead of the accounts block's `RUN`, one per
-  account the block creates, and a warning line from the aggregate
-  command and the export. It says what an id that differs means on a
-  host that keeps its own state, from two real-host facts (spec § 12.5,
-  RHEL 9.8 and 10.2): `systemd-sysusers` leaves an existing account's id
-  alone, and a `tmpfiles.d` `d` line re-owns the directory it names but
-  not the files inside. No unit and no shell snippet is generated
+  `render/fleet_notices.rs`): both reports list every fleet advisory
+  under Advisories with its catalog label (`fleet_advisories`): each
+  item's `tied_winner`, `minority_winner`, `payload_differs` and
+  `content_not_read` (`aggregate::advisories::fleet_item_advisories`),
+  each path's and `/var` directory's ownership advisories, and each
+  account's `account_id_varies` or `account_not_pinned` and
+  `account_source_differs`. The audit report's section is Fleet
+  Advisories and Accounts; the HTML report's list is in the Aggregate
+  Overview. The audit section also lists every account whose ids differ,
+  or that no id was left to pin, under Accounts Whose Ids Differ
+  (`aggregate::notices::account_ids_differ`: the pinned id, the other ids
+  with their hosts, and the directories recorded as the account's, from
+  `ownership.paths` directory records and `/var` directories whose merged
+  owner or group names it). A directory account (the merged section's
+  `source`) is `directory_account_ids_differ`, whose sentence says the
+  image does not create it and owns its files by the pinned number, or
+  by root when it is not pinned. The same sentence is a comment beside
+  the line that pins the id: ahead of the accounts block's `RUN` for an
+  account that block creates, and ahead of the users block's group line
+  or `useradd` for a local user or group delivered to the image
+  (`LocalUserDelivery::Image`). It is also a warning line from the
+  aggregate command and the export, one per account. It says what an id
+  that differs means on a host that keeps its own state, from two
+  real-host facts (spec § 12.5, RHEL 9.8 and 10.2): `systemd-sysusers`
+  leaves an existing account's id alone, and a `tmpfiles.d` `d` line
+  re-owns the directory it names but not the files inside. The catalog
+  says "a tmpfiles.d line of type d", the measured type: a recursive type
+  is not covered by the fact. No unit and no shell snippet is generated
   (decision 19).
+- **The users block's uid is not the pinned id.** The users section
+  keeps each user's first-seen uid by host name
+  (`merge_usersgroups_sections`), and the users block's `useradd -u`
+  writes that, so under `Image` delivery a fleet whose first host holds a
+  minority id creates the user at that id while the listing names the
+  pinned one.
 
 ## Refine reads, never writes
 
