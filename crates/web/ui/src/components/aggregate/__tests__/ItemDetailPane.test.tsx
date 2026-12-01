@@ -2,26 +2,22 @@ import { describe, it, expect } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ItemDetailPane } from "../ItemDetailPane";
 import type { AggregateItem, ItemId } from "../../../api/types";
+import { aggregate3View, recordedRow, twoHostView } from "./recordedRows";
 
+/**
+ * A row from the recorded `aggregate-3` view (`httpd`, on 2 of 3 hosts),
+ * with the fields a case is about overridden. The section metadata cases
+ * set metadata no recording holds yet.
+ */
 function makeItem(
   overrides: Partial<AggregateItem> & { item_id: ItemId },
 ): AggregateItem {
-  return {
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "baseline" as const, reason: "context_item" },
-    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "",
-    ...overrides,
-  };
+  return { ...recordedRow(aggregate3View, "packages", "httpd"), ...overrides };
 }
 
 describe("ItemDetailPane", () => {
-  it("renders base fields for a package item", () => {
-    const item = makeItem({
-      item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    });
+  it("renders base fields for a recorded package row", () => {
+    const item = recordedRow(aggregate3View, "packages", "httpd");
 
     render(<ItemDetailPane item={item} />);
 
@@ -33,12 +29,12 @@ describe("ItemDetailPane", () => {
   });
 
   it("lists the row's fleet advisories by their catalog label and sentence", () => {
-    const item = makeItem({
-      item_id: { kind: "Config", key: { path: "/etc/sysctl.d/99-driftify.conf" } },
-      advisories: [
-        { key: "tied_winner", winner_hosts_list: ["web1"], winner_hosts: 1, total: 2, tied_count: 1 },
-      ],
-    });
+    // The recorded two-host fleet: each host has its own version of the
+    // file, so the selected one ties 1/1.
+    const item = recordedRow(twoHostView, "configs", "/etc/sysctl.d/90-x.conf");
+    const [tied] = item.advisories;
+    expect(tied.key).toBe("tied_winner");
+    const winner = (tied.winner_hosts_list as string[])[0];
 
     render(<ItemDetailPane item={item} />);
 
@@ -46,16 +42,12 @@ describe("ItemDetailPane", () => {
     expect(within(list).getByText("Advisories")).toBeInTheDocument();
     expect(within(list).getByText("Tied winner")).toBeInTheDocument();
     expect(list).toHaveTextContent(
-      "The variant on web1 is selected by rule, tied 1/2 with 1 other variant.",
+      `The variant on ${winner} is selected by rule, tied 1/2 with 1 other variant.`,
     );
   });
 
-  it("lists no advisories on a row that has none", () => {
-    render(
-      <ItemDetailPane
-        item={makeItem({ item_id: { kind: "Config", key: { path: "/etc/a.conf" } } })}
-      />,
-    );
+  it("lists no advisories on a recorded row that has none", () => {
+    render(<ItemDetailPane item={recordedRow(aggregate3View, "configs", "/etc/sysconfig/network")} />);
     expect(screen.queryByTestId("item-detail-advisories")).not.toBeInTheDocument();
   });
 

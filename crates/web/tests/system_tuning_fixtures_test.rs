@@ -232,6 +232,42 @@ async fn aggregate_of_two_hosts() {
     record("aggregate", session(&merged), AGGREGATE_ENDPOINTS).await;
 }
 
+/// The case-21 fleet with no selected version of its sysctl file: every
+/// row at the path an alternative, excluded. A fleet item can hold no selected
+/// variant (every copy unread, for one), and the aggregate view then
+/// sends the path's row with an empty `variants.selected`.
+#[tokio::test]
+async fn aggregate_with_no_selected_variant() {
+    let hosts = vec![
+        fleet_host("host-a", "vm.swappiness = 10\n"),
+        fleet_host("host-b", "vm.swappiness = 20\n"),
+    ];
+    let (merged, _warnings) = merge_snapshots(hosts, None, None).expect("the two hosts merge");
+    let mut merged = inspectah_pipeline::defaults::decide_fleet(merged);
+    merged
+        .aggregate_meta
+        .as_mut()
+        .expect("a merge records aggregate meta")
+        .merged_at = FIXED_MERGED_AT.into();
+    for entry in merged
+        .config
+        .as_mut()
+        .expect("a config section")
+        .files
+        .iter_mut()
+        .filter(|e| e.path == "/etc/sysctl.d/90-x.conf")
+    {
+        entry.variant_selection = inspectah_core::types::aggregate::VariantSelection::Alternative;
+        entry.disposition = inspectah_core::types::Disposition::excluded();
+    }
+    record(
+        "no-selected-variant",
+        RefineSession::new(reload(&merged)),
+        &[("aggregate-view", "/api/aggregate/view")],
+    )
+    .await;
+}
+
 /// A host with one machine-state file per override level and per notice
 /// kind, for the refine UI's machine-state block: the hostname (`plain`,
 /// set at provisioning), the iSCSI IQN (`warn`, first boot), a keytab and

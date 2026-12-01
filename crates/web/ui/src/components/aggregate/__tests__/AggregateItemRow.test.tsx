@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { AggregateItemRow, formatFileType, formatSize } from "../AggregateItemRow";
 import type { AggregateItem, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import { aggregate3View, recordedRow } from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
   isAcked: () => false,
@@ -15,18 +16,14 @@ const defaultAck: UseVariantAckResult = {
   totalCount: 0,
 };
 
+/**
+ * The recorded `aggregate-3` row for `/etc/sysconfig/network` (included,
+ * on every host), with the fields a case is about overridden.
+ */
 function makeItem(
   overrides: Partial<AggregateItem> & { item_id: ItemId },
 ): AggregateItem {
-  return {
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "baseline" as const, reason: "context_item" },
-    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "",
-    ...overrides,
-  };
+  return { ...recordedRow(aggregate3View, "configs", "/etc/sysconfig/network"), ...overrides };
 }
 
 describe("AggregateItemRow", () => {

@@ -3,43 +3,60 @@ source: crates/web/tests/fixture_structure_test.rs
 expression: value
 ---
 {
-  "base_hash": "abc123",
+  "base_hash": "4d7d87e8df5c952a6b475e4aba91fb5854447b53ae7d27c187c549900832e2ca",
   "base_hosts": [
-    "host-01.example.com"
+    "host-01.example.com",
+    "host-02.example.com"
   ],
   "hunks": [
     {
       "base_range": {
-        "count": 3,
-        "start": 1
+        "count": 6,
+        "start": 0
       },
       "changes": [
         {
-          "content": "FROM registry.example.com/rhel9:latest",
-          "kind": "equal"
-        },
-        {
-          "content": "RUN dnf install -y httpd",
+          "content": "# Use internal NTP servers\n",
           "kind": "delete"
         },
         {
-          "content": "RUN dnf install -y nginx",
+          "content": "server ntp1.example.com iburst\n",
+          "kind": "delete"
+        },
+        {
+          "content": "server ntp2.example.com iburst\n",
+          "kind": "delete"
+        },
+        {
+          "content": "pool 2.rhel.pool.ntp.org iburst\n",
           "kind": "insert"
+        },
+        {
+          "content": "driftfile /var/lib/chrony/drift\n",
+          "kind": "equal"
+        },
+        {
+          "content": "makestep 1.0 3\n",
+          "kind": "equal"
+        },
+        {
+          "content": "rtcsync\n",
+          "kind": "equal"
         }
       ],
       "target_range": {
-        "count": 3,
-        "start": 1
+        "count": 4,
+        "start": 0
       }
     }
   ],
   "stats": {
-    "deletions": 1,
+    "deletions": 3,
     "insertions": 1,
-    "total_changes": 2
+    "total_changes": 4
   },
-  "target_hash": "def456",
+  "target_hash": "f2d2f909585a7c819963b9afe5e4774cf16dec2c0ca5a171c494c56b3bb553c2",
   "target_hosts": [
-    "host-02.example.com"
+    "host-03.example.com"
   ]
 }

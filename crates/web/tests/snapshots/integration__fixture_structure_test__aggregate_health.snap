@@ -10,24 +10,29 @@ expression: value
       "host-02.example.com",
       "host-03.example.com"
     ],
-    "label": "web-tier",
-    "merged_at": "2025-01-15T10:30:00Z",
-    "variant_count": 2,
+    "label": "aggregate",
+    "merged_at": "2026-11-11T00:00:00+00:00",
+    "variant_count": 1,
     "zones_active": true
   },
-  "completeness": "full",
+  "completeness": "complete",
   "host": {
-    "hostname": "aggregate-merged",
+    "hostname": "",
     "os_id": "rhel",
-    "os_name": "Red Hat Enterprise Linux",
-    "os_version": "9.4",
-    "schema_version": 3,
-    "system_type": "package"
+    "os_name": "Red Hat Enterprise Linux 9.4 (Plow)",
+    "os_version": "",
+    "schema_version": 36,
+    "system_type": "unknown"
   },
   "policy": {
     "distro_repos": [
-      "rhel-9-for-x86_64-baseos-rpms",
-      "rhel-9-for-x86_64-appstream-rpms"
+      "baseos",
+      "appstream",
+      "fedora",
+      "updates",
+      "updates-testing",
+      "extras",
+      "anaconda"
     ]
   },
   "session_is_sensitive": false,

@@ -4,8 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import { AggregateSidebar } from "../AggregateSidebar";
+import { aggregate3View } from "./recordedRows";
 import type {
-  AggregateItem,
   AggregateViewResponse,
   AggregateHealthInfo,
   HealthResponse,
@@ -216,40 +216,16 @@ describe("AggregateApp", () => {
   });
 
   it("gives the fleet package list each row's own disposition", async () => {
-    const view = makeAggregateView();
-    const row = (name: string, include: boolean): AggregateItem => ({
-      item_id: { kind: "Package", key: { name, arch: "x86_64" } },
-      disposition: {
-        kind: "decided",
-        include,
-        reason: include
-          ? undefined
-          : { kind: "installed_with", parents: ["ansible-core.x86_64"] },
-        edited: include,
-      },
-      level: "plain",
-      advisories: [],
-      triage: { bucket: "site", reason: "package_user_added" },
-      prevalence: {
-        count: 20,
-        total: 20,
-        included_on: 5,
-        edited_on: include ? 1 : 0,
-        no_decision: 0,
-        explicit_on: 5,
-        reasons: [],
-      },
-      source_repo: "appstream",
-    });
-    view.sections[0].items = [row("jq", false), row("yq", true)];
-    mockFetchAggregateView.mockResolvedValue(view);
+    // The recorded `aggregate-3` view: bash on every host, included;
+    // httpd on two of three, excluded as not on every host.
+    mockFetchAggregateView.mockResolvedValue(structuredClone(aggregate3View));
     renderAggregateApp();
 
     await waitFor(() => {
-      expect(screen.getByText("jq.x86_64")).toBeInTheDocument();
+      expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
     });
-    expect(screen.getByRole("checkbox", { name: "jq.x86_64" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "yq.x86_64" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "httpd.x86_64" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "bash.x86_64" })).toBeChecked();
   });
 
   it("wires undo/redo to mutation hook", async () => {

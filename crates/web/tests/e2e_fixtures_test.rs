@@ -1,4 +1,4 @@
-//! The single-host Playwright presets, recorded from the real router
+//! The single-host and aggregate Playwright presets, recorded from the real router
 //! (convergence spec § 9.4: "Where a fixture can be recorded from the real
 //! handler on a small snapshot, it is").
 //!
@@ -345,6 +345,180 @@ async fn vendor_repo_restores_a_mixed_selection() {
     record(&format!("{DIR}/02-after-undo.json"), view(&app).await, None);
     step(&app, "/api/redo").await;
     record(&format!("{DIR}/03-after-redo.json"), view(&app).await, None);
+}
+
+/// The fleet merge stamps the wall clock into `merged_at`, which the
+/// health body reports; the aggregate presets pin it so the recordings are
+/// the same on every run.
+const FIXED_MERGED_AT: &str = "2026-11-11T00:00:00+00:00";
+
+/// A snapshot written and read back, as a tarball carries it.
+fn written_and_read(snap: &InspectionSnapshot) -> InspectionSnapshot {
+    let json = snap.to_validated_json().expect("the snapshot writes");
+    InspectionSnapshot::load(&json).expect("the snapshot reads back")
+}
+
+/// `hosts` merged and decided as `inspectah aggregate` writes them.
+fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
+    let hosts = hosts.iter().map(written_and_read).collect();
+    let (facts, _) =
+        inspectah_core::aggregate::merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let mut merged = inspectah_pipeline::defaults::decide_fleet(facts);
+    merged
+        .aggregate_meta
+        .as_mut()
+        .expect("a merge records aggregate meta")
+        .merged_at = FIXED_MERGED_AT.into();
+    written_and_read(&merged)
+}
+
+async fn aggregate_view(app: &axum::Router) -> Value {
+    send(app, "GET", "/api/aggregate/view", None).await
+}
+
+/// Every row of `section` in the aggregate view, flat or by zone.
+fn aggregate_rows<'a>(view: &'a Value, section: &str) -> Vec<&'a Value> {
+    let s = view["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .find(|s| s["id"] == section)
+        .unwrap_or_else(|| panic!("no {section} section"));
+    let zoned = ["consensus", "near_consensus", "divergent"]
+        .into_iter()
+        .flat_map(|z| s["zones"][z]["items"].as_array().into_iter().flatten());
+    s["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(zoned)
+        .collect()
+}
+
+/// The `aggregate-3` preset (health, sections and aggregate view of a
+/// three-host fleet), the diff of its two chrony versions, and the
+/// include, undo of `vim-enhanced`, which one host has.
+#[tokio::test]
+async fn aggregate_preset_and_its_package_include() {
+    let app = app(fleet(e2e_presets::aggregate_hosts()));
+    record(
+        "aggregate/health.json",
+        send(&app, "GET", "/api/health", None).await,
+        None,
+    );
+    record(
+        "aggregate/sections.json",
+        send(&app, "GET", "/api/snapshot/sections", None).await,
+        None,
+    );
+    let initial = aggregate_view(&app).await;
+    record("aggregate/aggregate-view.json", initial.clone(), None);
+
+    let chrony = aggregate_rows(&initial, "configs")
+        .into_iter()
+        .find(|r| r["item_id"]["key"]["path"] == "/etc/chrony.conf")
+        .expect("a chrony row");
+    let selected = chrony["variants"]["selected"].clone();
+    let other = chrony["variants"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|o| o["hash"] != selected)
+        .expect("a second version")["hash"]
+        .clone();
+    let diff = send(
+        &app,
+        "POST",
+        "/api/aggregate/diff",
+        Some(json!({"item_id": chrony["item_id"], "base": selected, "target": other})),
+    )
+    .await;
+    record(
+        "post-responses/aggregate-diff/success.json",
+        diff,
+        Some(200),
+    );
+
+    const DIR: &str = "sequences/aggregate-toggle-undo";
+    op(&app, set_include(package("vim-enhanced"), true)).await;
+    record(
+        &format!("{DIR}/01-after-toggle.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    step(&app, "/api/undo").await;
+    record(
+        &format!("{DIR}/02-after-undo.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+}
+
+/// The fleet's `vendor` repo kept while its two packages, on two of three
+/// hosts, are excluded; the repo switch includes them; undo; redo.
+#[tokio::test]
+async fn aggregate_vendor_repo_kept_with_members_excluded() {
+    const DIR: &str = "sequences/repo-disagree";
+    let app = app(fleet(e2e_presets::vendor_repo_hosts(false)));
+    record(
+        &format!("{DIR}/00-enabled-all-excluded.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    op(&app, set_include(repo("vendor"), true)).await;
+    record(
+        &format!("{DIR}/01-after-include-all.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    step(&app, "/api/undo").await;
+    record(
+        &format!("{DIR}/02-after-undo.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    step(&app, "/api/redo").await;
+    record(
+        &format!("{DIR}/03-after-redo.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+}
+
+/// The fleet's `vendor` repo excluded in refine while its two packages,
+/// on every host, are included by hand; the repo switch keeps it again;
+/// undo; redo.
+#[tokio::test]
+async fn aggregate_vendor_repo_excluded_with_members_included() {
+    const DIR: &str = "sequences/repo-disagree";
+    let app = app(fleet(e2e_presets::vendor_repo_hosts(true)));
+    op(&app, set_include(repo("vendor"), false)).await;
+    for name in ["vendor-agent", "vendor-tools"] {
+        op(&app, set_include(package(name), true)).await;
+    }
+    record(
+        &format!("{DIR}/10-disabled-all-included.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    op(&app, set_include(repo("vendor"), true)).await;
+    record(
+        &format!("{DIR}/11-after-include.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    step(&app, "/api/undo").await;
+    record(
+        &format!("{DIR}/12-after-undo.json"),
+        aggregate_view(&app).await,
+        None,
+    );
+    step(&app, "/api/redo").await;
+    record(
+        &format!("{DIR}/13-after-redo.json"),
+        aggregate_view(&app).await,
+        None,
+    );
 }
 
 /// The six fields of a view the units section reads, as the Vitest units

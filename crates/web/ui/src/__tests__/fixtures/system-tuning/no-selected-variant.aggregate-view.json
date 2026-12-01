@@ -1,0 +1,156 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [],
+  "machine_state": [
+    {
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "item_id": {
+        "key": {
+          "path": "/etc/hostname"
+        },
+        "kind": "Config"
+      },
+      "member": "hostname",
+      "mode": null,
+      "notice": {
+        "by": "provisioning",
+        "kind": "automatic"
+      },
+      "override": "locked",
+      "path": "/etc/hostname",
+      "reason": "host_identity",
+      "size": null
+    }
+  ],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "repo_conflict_count": 0,
+  "repo_groups": [],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "is_decision_section": true,
+      "items": []
+    },
+    {
+      "display_name": "Configuration Files",
+      "id": "configs",
+      "is_decision_section": true,
+      "items": [
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "path": "/etc/sysctl.d/90-x.conf"
+            },
+            "kind": "Config"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "config_unowned",
+            "zone": "NearConsensus"
+          },
+          "variants": {
+            "count": 2,
+            "options": [
+              {
+                "hash": "9f58dc7dcb634c68befcffb11247bf8e2b8e1bd202acab2f3f1e95f19bea1d73",
+                "host_count": 1,
+                "hosts": [
+                  "host-b"
+                ],
+                "selected": false
+              },
+              {
+                "hash": "a7b7a3e68e1e38ef859c444a466276ae8859ec1aeba6c3f50faf2bbd37ca0e76",
+                "host_count": 1,
+                "hosts": [
+                  "host-a"
+                ],
+                "selected": false
+              }
+            ],
+            "selected": ""
+          }
+        }
+      ]
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "is_decision_section": true,
+      "items": []
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "configs": {
+      "excluded": 1,
+      "included": 0,
+      "informational": 0,
+      "total": 1
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/sysctl.d/90-x.conf"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 1,
+        "section_id": "configs",
+        "variant_count": 2
+      }
+    ],
+    "host_count": 2,
+    "leaf_authority_hosts": 0,
+    "leaf_total_hosts": 2,
+    "variant_count_without_picker": 0
+  },
+  "sysctl": {
+    "state": "aggregate"
+  }
+}

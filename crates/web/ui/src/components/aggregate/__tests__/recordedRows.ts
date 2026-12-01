@@ -1,0 +1,51 @@
+/**
+ * Aggregate rows as the real handler sends them (convergence spec § 9.4):
+ * every body here is recorded through a real merge, the fleet pass and
+ * the router, by `e2e_fixtures_test` (the `aggregate-3` preset) and
+ * `system_tuning_fixtures_test` (the case-21 fleet). Tests start from these
+ * rows and override only the field a case is about.
+ */
+import type { AggregateItem, AggregateSection, AggregateViewResponse } from "../../../api/types";
+import aggregate3Json from "../../../../e2e/fixtures/aggregate/aggregate-view.json";
+import twoHostJson from "../../../__tests__/fixtures/system-tuning/aggregate.aggregate-view.json";
+import noSelectionJson from "../../../__tests__/fixtures/system-tuning/no-selected-variant.aggregate-view.json";
+
+/** The `aggregate-3` preset's view: three hosts, packages, configs, a unit. */
+export const aggregate3View = aggregate3Json as unknown as AggregateViewResponse;
+/** Two hosts with different content at one sysctl path: a tied winner. */
+export const twoHostView = twoHostJson as unknown as AggregateViewResponse;
+/** The two-host fleet with no selected version of its sysctl file. */
+export const noSelectionView = noSelectionJson as unknown as AggregateViewResponse;
+
+/** Every row of `section`, flat or by zone. */
+export function rowsOf(section: AggregateSection): AggregateItem[] {
+  const zoned = section.zones
+    ? [
+        ...section.zones.consensus.items,
+        ...section.zones.near_consensus.items,
+        ...section.zones.divergent.items,
+      ]
+    : [];
+  return [...(section.items ?? []), ...zoned];
+}
+
+/**
+ * The one row of `view`'s `sectionId` whose display key matches `key`
+ * (a package's `name`, a path or a unit), deep-copied so a test can
+ * change it.
+ */
+export function recordedRow(
+  view: AggregateViewResponse,
+  sectionId: string,
+  key: string,
+): AggregateItem {
+  const section = view.sections.find((s) => s.id === sectionId);
+  if (!section) throw new Error(`no ${sectionId} section in the recording`);
+  const found = rowsOf(section).filter((row) =>
+    ("key" in row.item_id ? Object.values(row.item_id.key) : []).includes(key),
+  );
+  if (found.length !== 1) {
+    throw new Error(`${found.length} ${sectionId} rows for ${key} in the recording`);
+  }
+  return structuredClone(found[0]);
+}

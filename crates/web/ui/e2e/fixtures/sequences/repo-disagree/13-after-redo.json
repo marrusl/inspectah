@@ -1,189 +1,159 @@
 {
+  "can_redo": false,
+  "can_undo": true,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Custom Repositories (1) ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n\n# === Packages (2) ===\nRUN dnf install -y \\\n    vendor-agent \\\n    vendor-tools \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Configuration Files ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 6,
+  "kernel_arguments": [],
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],
-  "sysctl": {
-    "as_written": [],
-    "explanation": {
-      "drift": [
-        {
-          "file_value": "10",
-          "from": {
-            "line": 1,
-            "link_target": null,
-            "path": "/etc/sysctl.d/90-tuning.conf"
-          },
-          "key": "vm.swappiness",
-          "runtime": "60"
-        }
-      ],
-      "settings": [
-        {
-          "key": "net.ipv4.ip_forward",
-          "outcome": {
-            "from": {
-              "line": 2,
-              "link_target": null,
-              "path": "/etc/sysctl.d/90-tuning.conf"
-            },
-            "kind": "writes",
-            "runtime": {
-              "kind": "matches"
-            },
-            "value": "1"
-          },
-          "overwritten": []
-        },
-        {
-          "key": "vm.swappiness",
-          "outcome": {
-            "from": {
-              "line": 1,
-              "link_target": null,
-              "path": "/etc/sysctl.d/90-tuning.conf"
-            },
-            "kind": "writes",
-            "runtime": {
-              "kind": "differs",
-              "runtime": "60"
-            },
-            "value": "10"
-          },
-          "overwritten": []
-        }
-      ],
-      "state": "resolved"
-    },
-    "files": [
-      {
-        "body": {
-          "kind": "read",
-          "link_target": null
-        },
-        "config_path": null,
-        "dir": "etc",
-        "path": "/etc/sysctl.d/90-tuning.conf"
-      }
-    ],
-    "not_carried": [
-      {
-        "path": "/etc/sysctl.d/90-tuning.conf",
-        "reason": {
-          "kind": "no_config_entry"
-        }
-      }
-    ],
-    "state": "host",
-    "tuned_active": null,
-    "vendor_replacements": []
-  },
-  "can_undo": true,
-  "can_redo": false,
-  "summary": {
-    "host_count": 3,
-    "actionable_variant_items": [],
-    "variant_count_without_picker": 0,
-    "leaf_authority_hosts": null,
-    "leaf_total_hosts": null
-  },
-  "sections": [
-    {
-      "id": "packages",
-      "display_name": "Packages",
-      "is_decision_section": true,
-      "items": [
-        {
-          "item_id": {
-            "kind": "Package",
-            "key": {
-              "name": "a",
-              "arch": "x86_64"
-            }
-          },
-          "disposition": {
-            "kind": "decided",
-            "include": true,
-            "edited": false
-          },
-          "level": "plain",
-          "advisories": [],
-          "triage": {
-            "bucket": "site",
-            "reason": "package_user_added"
-          },
-          "prevalence": {
-            "count": 3,
-            "total": 3,
-            "included_on": 3,
-            "edited_on": 0,
-            "no_decision": 0,
-            "reasons": [],
-            "explicit_on": 3
-          },
-          "source_repo": "vendor"
-        },
-        {
-          "item_id": {
-            "kind": "Package",
-            "key": {
-              "name": "b",
-              "arch": "x86_64"
-            }
-          },
-          "disposition": {
-            "kind": "decided",
-            "include": true,
-            "edited": false
-          },
-          "level": "plain",
-          "advisories": [],
-          "triage": {
-            "bucket": "site",
-            "reason": "package_user_added"
-          },
-          "prevalence": {
-            "count": 3,
-            "total": 3,
-            "included_on": 3,
-            "edited_on": 0,
-            "no_decision": 0,
-            "reasons": [],
-            "explicit_on": 3
-          },
-          "source_repo": "vendor"
-        }
-      ]
-    }
-  ],
-  "stats": {
-    "packages": {
-      "total": 2,
-      "included": 2,
-      "excluded": 0,
-      "informational": 0
-    }
-  },
-  "fcontext_rules": [],
-  "kernel_arguments": [],
   "repo_conflict_count": 0,
-  "generation": 4,
-  "containerfile_preview": "",
-  "session_is_sensitive": false,
   "repo_groups": [
     {
-      "section_id": "vendor",
-      "provenance": "verified",
-      "is_distro": false,
-      "tier": "third_party",
-      "package_count": 2,
-      "effective_member_count": 2,
-      "effective_included": 2,
-      "effective_unlisted": 0,
+      "carriage_count": 1,
+      "carriage_included": 1,
       "control": "full",
+      "effective_included": 2,
+      "effective_member_count": 2,
+      "effective_unlisted": 0,
+      "is_distro": false,
       "kept": true,
-      "carriage_count": 0,
-      "carriage_included": 0,
-      "owns": []
+      "owns": [
+        "/etc/yum.repos.d/vendor.repo"
+      ],
+      "package_count": 2,
+      "provenance": "verified",
+      "section_id": "vendor",
+      "tier": "third_party"
     }
-  ]
+  ],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "is_decision_section": true,
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": true,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "vendor-agent"
+                },
+                "kind": "Package"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "explicit_on": 3,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "vendor",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "package_user_added",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": true,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "vendor-tools"
+                },
+                "kind": "Package"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "explicit_on": 3,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "vendor",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "package_user_added",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "is_decision_section": true,
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "packages": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 3,
+    "leaf_authority_hosts": 3,
+    "leaf_total_hosts": 3,
+    "variant_count_without_picker": 0
+  },
+  "sysctl": {
+    "state": "aggregate"
+  }
 }

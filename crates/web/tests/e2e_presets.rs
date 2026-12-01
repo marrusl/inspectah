@@ -321,3 +321,138 @@ pub fn stock_units(rhel9: bool) -> InspectionSnapshot {
     });
     snap
 }
+
+/// The `aggregate-3` fleet's hosts, by name: each one's packages and its
+/// `/etc/chrony.conf`. `bash` and `openssl` are on every host, `httpd`
+/// and its unit on two, `vim-enhanced` on one; two hosts share one
+/// chrony configuration and the third has its own.
+const FLEET_HOSTS: [(&str, &[&str], &str); 3] = [
+    (
+        "host-01.example.com",
+        &["bash", "openssl", "httpd", "vim-enhanced"],
+        CHRONY_INTERNAL,
+    ),
+    (
+        "host-02.example.com",
+        &["bash", "openssl", "httpd"],
+        CHRONY_INTERNAL,
+    ),
+    ("host-03.example.com", &["bash", "openssl"], CHRONY_POOL),
+];
+
+/// The chrony configuration two of the fleet's hosts share.
+const CHRONY_INTERNAL: &str = "# Use internal NTP servers\nserver ntp1.example.com iburst\n\
+                               server ntp2.example.com iburst\ndriftfile /var/lib/chrony/drift\n\
+                               makestep 1.0 3\nrtcsync\n";
+/// The chrony configuration of the fleet's third host.
+const CHRONY_POOL: &str = "pool 2.rhel.pool.ntp.org iburst\ndriftfile /var/lib/chrony/drift\n\
+                           makestep 1.0 3\nrtcsync\n";
+
+/// A RHEL 9.4 fleet host named `name`, its hostname recorded as a scan
+/// records it.
+fn fleet_host(name: &str) -> InspectionSnapshot {
+    let mut snap = InspectionSnapshot::new();
+    snap.meta.insert("hostname".into(), json!(name));
+    snap.os_release = Some(OsRelease {
+        name: "Red Hat Enterprise Linux".into(),
+        version: "9.4 (Plow)".into(),
+        version_id: "9.4".into(),
+        id: "rhel".into(),
+        pretty_name: "Red Hat Enterprise Linux 9.4 (Plow)".into(),
+        ..Default::default()
+    });
+    snap.target_image = Some(TargetImageIdentity {
+        image_ref: "registry.redhat.io/rhel9/rhel-bootc:9.4".into(),
+        strategy: ResolutionStrategy::OsRelease,
+    });
+    snap
+}
+
+/// The `aggregate-3` preset's hosts (`FLEET_HOSTS`), each package a leaf
+/// on the hosts that have it, `httpd.service` enabled where `httpd` is.
+pub fn aggregate_hosts() -> Vec<InspectionSnapshot> {
+    FLEET_HOSTS
+        .iter()
+        .map(|(name, packages, chrony)| {
+            let mut snap = fleet_host(name);
+            let repo = |p: &str| {
+                if p == "bash" || p == "openssl" {
+                    BASEOS
+                } else {
+                    APPSTREAM
+                }
+            };
+            snap.rpm = Some(RpmSection {
+                packages_added: packages
+                    .iter()
+                    .map(|p| package(p, "1.0", "1.el9", repo(p)))
+                    .collect(),
+                leaf_packages: Some(packages.iter().map(|p| format!("{p}.x86_64")).collect()),
+                auto_packages: Some(Vec::new()),
+                ..Default::default()
+            });
+            let config = |path: &str, content: &str, owner: &str| ConfigFileEntry {
+                path: path.into(),
+                kind: ConfigFileKind::RpmOwnedModified,
+                category: ConfigCategory::Other,
+                content: content.into(),
+                rpm_va_flags: Some("S.5....T.".into()),
+                package: Some(owner.into()),
+                disposition: Disposition::included(),
+                ..Default::default()
+            };
+            snap.config = Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![
+                    config("/etc/sysconfig/network", "NETWORKING=yes\n", "initscripts"),
+                    config("/etc/chrony.conf", chrony, "chrony"),
+                ],
+            });
+            if packages.contains(&"httpd") {
+                snap.units = Some(UnitSection {
+                    state_changes: vec![unit(
+                        "httpd.service",
+                        UnitFragment::Vendor {
+                            file: named("httpd.service"),
+                            owning_package: Some("httpd".into()),
+                        },
+                        Disposition::included(),
+                    )],
+                    ..Default::default()
+                });
+            }
+            snap
+        })
+        .collect()
+}
+
+/// The aggregate repo-disagreement presets: three hosts with the verified
+/// third-party `vendor` repo. With `on_every_host` both of its packages
+/// are leaves on every host, so the fleet carries them; without, the
+/// third host lacks them, so the fleet excludes them as not on every
+/// host.
+pub fn vendor_repo_hosts(on_every_host: bool) -> Vec<InspectionSnapshot> {
+    FLEET_HOSTS
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _, _))| {
+            let mut snap = vendor_repo(true);
+            let host = fleet_host(name);
+            snap.meta = host.meta;
+            snap.os_release = host.os_release;
+            snap.target_image = host.target_image;
+            let rpm = snap.rpm.as_mut().expect("rpm");
+            if !on_every_host && i == FLEET_HOSTS.len() - 1 {
+                rpm.packages_added.clear();
+            }
+            rpm.leaf_packages = Some(
+                rpm.packages_added
+                    .iter()
+                    .map(|p| format!("{}.x86_64", p.name))
+                    .collect(),
+            );
+            rpm.auto_packages = Some(Vec::new());
+            snap
+        })
+        .collect()
+}

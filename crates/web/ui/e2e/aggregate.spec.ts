@@ -40,13 +40,13 @@ test.describe("Aggregate mode", () => {
   });
 
   // -----------------------------------------------------------------------
-  // 2. Zone groups render (Config Files section uses AggregateSectionContent)
+  // 2. Zone groups render (Configuration Files section uses AggregateSectionContent)
   // -----------------------------------------------------------------------
   test("zone groups render on config files section", async ({ page }) => {
     // Packages section uses unified PackageList (flat, no zone groups).
-    // Navigate to Config Files which renders via AggregateSectionContent with zones.
+    // Navigate to Configuration Files which renders via AggregateSectionContent with zones.
     const sidebar = page.locator(".inspectah-layout__sidebar");
-    await sidebar.getByText("Config Files").click();
+    await sidebar.getByText("Configuration Files").click();
 
     // The configs fixture has consensus (1 item) and divergent (1 item) zones.
     // Divergent is expanded by default.
@@ -164,7 +164,7 @@ test.describe("Aggregate mode", () => {
   });
 
   // -----------------------------------------------------------------------
-  // 6. Diff drawer (Config Files section has variant items)
+  // 6. Diff drawer (Configuration Files section has variant items)
   // -----------------------------------------------------------------------
   test("diff drawer opens for variant comparison", async ({ page }) => {
     // Wire the aggregate diff POST endpoint
@@ -174,9 +174,9 @@ test.describe("Aggregate mode", () => {
       "post-responses/aggregate-diff/success.json",
     );
 
-    // Navigate to Config Files section via sidebar
+    // Navigate to Configuration Files section via sidebar
     const sidebar = page.locator(".inspectah-layout__sidebar");
-    await sidebar.getByText("Config Files").click();
+    await sidebar.getByText("Configuration Files").click();
 
     // The divergent zone should be visible and expanded by default
     const divergentZone = page.getByTestId("zone-divergent");
@@ -275,15 +275,15 @@ test.describe("Aggregate mode", () => {
   });
 
   // -----------------------------------------------------------------------
-  // 10. Aggregate item rows focusable (Config Files section uses AggregateItemRow)
+  // 10. Aggregate item rows focusable (Configuration Files section uses AggregateItemRow)
   // -----------------------------------------------------------------------
   test("aggregate item rows have tabindex for keyboard navigation", async ({
     page,
   }) => {
-    // Navigate to Config Files section which uses AggregateSectionContent
+    // Navigate to Configuration Files section which uses AggregateSectionContent
     // and renders AggregateItemRow components (Packages uses PackageList instead).
     const sidebar = page.locator(".inspectah-layout__sidebar");
-    await sidebar.getByText("Config Files").click();
+    await sidebar.getByText("Configuration Files").click();
 
     // Aggregate item rows have role="row" and tabIndex={0}
     const itemRows = page.locator('[data-testid="aggregate-item-row"]');
@@ -310,9 +310,10 @@ test.describe("Aggregate mode", () => {
 // Position 29 (§ 3.2, § 6.3) in the aggregate mount, as § 5.5 of the repo
 // ownership spec amends it: the repo Switch reads the decision (`kept`) and
 // the effective counts, and activation posts the direction the server
-// accepts through `handleAggregateRepoToggle`. Same
-// `repo-disagree` sequence fixtures as e2e/repos.spec.ts (built to double as
-// both a ViewResponse and an AggregateViewResponse).
+// accepts through `handleAggregateRepoToggle`. The `repo-disagree`
+// fixtures are recorded from a three-host fleet's aggregate view
+// (`e2e_fixtures_test`), the same steps as e2e/repos.spec.ts takes on one
+// host.
 test.describe("Repo disagreement in aggregate mode (position 29)", () => {
   test.beforeEach(async ({ page }) => {
     await applyMockApi(page, "aggregate-3");
@@ -404,7 +405,9 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
     await expect(vendorSwitch).toBeVisible();
     await expect(vendorSwitch).not.toBeChecked();
     await expect(
-      page.getByText("2 of 2 packages included, excluded in refine"),
+      page.getByText(
+        "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine",
+      ),
     ).toBeVisible();
 
     await vendorSwitch.click({ force: true });
@@ -420,7 +423,9 @@ test.describe("Repo disagreement in aggregate mode (position 29)", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(vendorSwitch).not.toBeChecked();
     await expect(
-      page.getByText("2 of 2 packages included, excluded in refine"),
+      page.getByText(
+        "2 of 2 packages included, repo files 0 of 1 carried, excluded in refine",
+      ),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Redo" }).click();
