@@ -51,8 +51,10 @@ const STORE_FILE_MODE: u32 = 0o644;
 /// The prefix of a store file still being written.
 const INCOMING_PREFIX: &str = ".incoming-";
 
-/// Why an input's payload was not held. Each names the host; the
-/// aggregate command prints it as a warning, and `--strict` refuses it.
+/// Why an input's payload was not held. Each names the input (the
+/// aggregate command passes the host and the tarball's path, since host
+/// labels need not be unique); the command prints it as a warning, and
+/// `--strict` refuses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PayloadWarning {
     /// The regular-file entry at a keyed row's path hashes to something
@@ -76,18 +78,18 @@ impl std::fmt::Display for PayloadWarning {
         match self {
             Self::DigestMismatch { host, path } => write!(
                 f,
-                "the unmanaged payload {path} in {host}'s tarball does not match the digest its \
-                 snapshot records; it is not carried"
+                "the unmanaged payload {path} in the tarball of {host} does not match the digest \
+                 its snapshot records; it is not carried"
             ),
             Self::NotRegular { host, path, kind } => write!(
                 f,
-                "the unmanaged payload {path} in {host}'s tarball is a {kind}, not a regular \
+                "the unmanaged payload {path} in the tarball of {host} is a {kind}, not a regular \
                  file; it is not carried"
             ),
             Self::InputRefused { host, reason } => write!(
                 f,
-                "the unmanaged payloads in {host}'s tarball were not read ({reason}); none of \
-                 them is carried"
+                "the unmanaged payloads in the tarball of {host} were not read ({reason}); none \
+                 of them is carried"
             ),
         }
     }
@@ -170,7 +172,8 @@ impl PayloadStore {
 
     /// Read `tarball`'s `unmanaged/` entries at the paths of `snap`'s
     /// keyed rows, holding each whose bytes hash to its row's key. `host`
-    /// names the input in the warnings returned.
+    /// names the input in the warnings returned; it should find the
+    /// tarball, not only the host.
     pub fn read_input(
         &mut self,
         tarball: &Path,

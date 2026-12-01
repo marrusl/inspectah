@@ -70,7 +70,9 @@ answer "held or not" must not depend on how an entry was spelled:
   of the two the hash came from would be ambiguous.
 - Only a regular entry (`EntryKind::Regular`) at a keyed path is hashed;
   a link, hard link, directory, special file or sparse file there is a
-  warning naming the host and the path, and is not held.
+  warning naming the host, its tarball's path and the entry's path, and is
+  not held. The tarball's path is in the warning because a host label is
+  not unique (two unnamed hosts, or one host scanned twice).
 - The stream is bounded (`BudgetReader`, `INPUT_STREAM_BUDGET`).
 
 The writer on the other side, `stage_fleet_unmanaged`, does write

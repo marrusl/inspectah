@@ -214,7 +214,7 @@ fn input_payload_hash_mismatch_warned_not_held() {
     std::fs::write(shipped(a.scan_tree.path(), TOOL), &tampered).expect("the copy is replaced");
     let a_tarball = pack(a.scan_tree.path(), dir.path(), "host-a");
 
-    let (stderr, root) = aggregate(dir.path(), &[a_tarball, scan_tarball(&b)]);
+    let (stderr, root) = aggregate(dir.path(), &[a_tarball.clone(), scan_tarball(&b)]);
 
     let warned: Vec<&str> = stderr
         .lines()
@@ -223,6 +223,12 @@ fn input_payload_hash_mismatch_warned_not_held() {
     assert_eq!(warned.len(), 1, "{stderr}");
     assert!(warned[0].contains("host-a"), "{stderr}");
     assert!(!warned[0].contains("host-b"), "{stderr}");
+    // Hostnames need not be unique, and an unnamed host's label is not:
+    // the input's own path finds the tarball.
+    assert!(
+        warned[0].contains(&a_tarball.display().to_string()),
+        "{stderr}"
+    );
 
     let snap = snapshot_of(&root);
     let x_row = row_keyed(&snap, TOOL, &sha256_hex(&x));

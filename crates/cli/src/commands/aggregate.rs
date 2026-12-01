@@ -159,7 +159,13 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     let mut store = PayloadStore::new(store_dir.path().to_path_buf());
     let mut payload_warnings = Vec::new();
     for host in &hosts {
-        let name = HostIdentity::of(&host.snapshot).to_string();
+        // A host label is not unique (two unnamed hosts, or one host
+        // scanned twice); the input's path is.
+        let name = format!(
+            "{} ({})",
+            HostIdentity::of(&host.snapshot),
+            host.path.display()
+        );
         payload_warnings.extend(store.read_input(&host.path, &host.snapshot, &name));
     }
     let snapshots: Vec<InspectionSnapshot> = hosts
