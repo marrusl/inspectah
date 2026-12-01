@@ -53,7 +53,7 @@ The spec's task numbers are kept. Execution order differs from the numbering in 
 | Unit | Order | Each depends on |
 |---|---|---|
 | Landing 1, schema 35 | 1a, 1b, 1c, 2, 4, 3, 5, 6, Gate A, 7, 8, 9, 10, 11, 12, 13, 14 | 1b on 1a; 1c on 1b; 2, 4, 6 on 1c; 3 on 1c and 4; 5 on 4; 7 on 6 and Gate A; 8 on 7; 9 on 8; 10 on 3, 4 and 9; 11 on 10; 12 on 10; 13 on 7 to 12; 14 on 13 |
-| Landing 2, schema 36 | 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, Check R-accounts, 29, 30, 31, 32 | 15 on landing 1; 16 on 15; 17 on 16; 18 on 17; 19, 20, 21 on 18; 22 on 17; 23 on 22; 24 on 18 and 2; 25 on 15; 26 on 18 to 25; 27 on 26; 28 on 27; 29 on 22, 23 and Check R-accounts; 30 on 26; 31 on 30 and 11; 32 on 30 and 12 |
+| Landing 2, schema 36 | 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, Check R-accounts, 29, 29b, 30, 31, 32 | 15 on landing 1; 16 on 15; 17 on 16; 18 on 17; 19, 20, 21 on 18; 22 on 17; 23 on 22; 24 on 18 and 2; 25 on 15; 26 on 18 to 25; 27 on 26; 28 on 27; 29 on 22, 23 and Check R-accounts; 29b on 22 and 29; 30 on 26 and 29b; 31 on 30 and 11; 32 on 30 and 12 |
 | Landing 3 | 33, 34, 35, 36, 37 | 33 on 30; 34 on 30; 35 on 24 and 30; 36 on 17 and 33; 37 on 33 to 36 |
 | Gate B | the release check | everything |
 
@@ -562,6 +562,18 @@ As the real-host table says. Task 29 starts after it.
 - [ ] **Step 1: failing tests:** `ownership_advisories_in_audit_report`; `account_listing_on_every_surface` (audit report, Containerfile comment beside the pinning line, one CLI warning line from the aggregate command and from the export, with the consequence text Check R-accounts confirmed; no unit and no shell snippet); `host_changes_not_carried_warning` (the count by reason with the first few paths, in `x-export-warnings` too; the audit report lists all with hosts); `member_content_never_printed` extended to these surfaces.
 - [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. **Step 5:** Added entries (not breaking): the host-changes warning and the account listing (§ 11's "Four entries are not breaking"). Update `refine-export-warnings-header.md`. **Step 6:** commit.
 
+### Task 29b: ownership and mode follow the selected variant (`conv/29b-variant-ownership`; Rust lane; M)
+
+**Spec:** § 6.10 (the `ownership.paths` and "Which record ships" rows), § 12.5, decision 59.
+
+**Files:** `crates/core/src/aggregate/merge.rs` (`merge_ownership_sections` settles each path once per variant, over that variant's holders, using the settling rule it applies today to the winning variant) and `crates/core/src/aggregate/ownership.rs` (`winner_hosts`, which today names only the winning variant's hosts, gives every variant's hosts); `crates/refine/src/projection/reference.rs` (`row_ownership` reads the selected variant's record); `crates/refine/src/aggregate/variant_ops.rs` (`apply_edit` gives an edited variant its source variant's ownership and mode); `crates/pipeline/src/render/ownership.rs` and the export path that writes the Containerfile and tarball, which read the selected variant's record.
+
+**Interfaces (produces):** each `ownership.paths` record is keyed by its path and its variant, so a path with one variant has one record as today. Whether that needs a new field on the record, and so an entry in § 7 and the schema 36 notes, is decided in Step 1 from the code and recorded there; nothing in this task assumes it. The optional advisory for a selected variant whose ownership or mode differs from the default winner's is the implementer's call (decision 59); if it is built it has a catalog entry.
+
+**Steps:**
+- [ ] **Step 1: failing tests:** `ownership_settled_per_variant` (two variants of one path, held by different hosts with different owners and modes: each variant's record is settled over its own holders only, by the most prevalent pair and the AND of the clamped modes); `selected_nonwinning_variant_export_carries_its_owner_and_mode` (refine selects the variant that did not win; the exported Containerfile and tarball carry that variant's owner, group and mode, not the winner's); `edit_variant_inherits_source_ownership` (an `EditVariant` on the selected variant carries the source variant's owner, group and mode, including after selecting the non-winning one); `single_host_ownership_unchanged` (a single host's export and a one-variant fleet path are byte-identical to before); the existing `ownership_differs` and `narrower_mode_elsewhere` tests move to the selected variant's hosts.
+- [ ] **Step 2:** fail. **Step 3:** implement. **Step 4:** pass. **Step 5:** add the changelog line if the fleet export's owner or mode changes for a selected variant (not breaking); update `process-docs/skills/carried-file-ownership.md`. **Step 6:** commit.
+
 ### Task 30: aggregate DTOs (`conv/30-aggregate-dtos`; web lane; L)
 
 **Spec:** § 9.2 from "An aggregate row" to the kernel-argument list, § 7's last paragraph, § 9.4, § 3.3 (aggregate `stats`).
@@ -660,6 +672,7 @@ One VM session before the tag, not a per-commit gate (Mark Russell, 2026-11-28),
 2. It must show every item of § 12.4's list, both parity statements of § 12.2 on the real scans among them.
 3. It times each scan, the aggregate, refine startup, one refine operation and the export download, with this release and with beta.8 on the same VMs, and adds both to `process-docs/real-host-timings.md`. A large difference is raised before the tag; no limit is set.
 4. It records the nsswitch check where a directory-joined host exists, or lists it as owed in the report (decision 55).
+5. It checks, on the ostree and image-mode host of each release, that an `/etc` file whose only change is its owner, group or mode, with the same content, counts as modified (decision 59, § 12.5), so the metadata Task 29b carries is not silently lost. If it does not count, the report says so and the case goes to the spec owner before the tag.
 
 The report lists each § 12.4 item with its evidence. A failure stops the tag and goes to the spec owner.
 
