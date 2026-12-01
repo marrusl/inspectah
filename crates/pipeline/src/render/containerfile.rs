@@ -6693,6 +6693,7 @@ RUN dnf install -y \
             merged_at: String::new(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.containers = Some(ContainerSection {
             quadlet_units: vec![QuadletUnit {
@@ -6777,6 +6778,7 @@ RUN dnf install -y \
             merged_at: String::new(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.containers = Some(ContainerSection {
             flatpak_apps: vec![FlatpakApp {
@@ -6953,6 +6955,7 @@ RUN dnf install -y \
             merged_at: String::new(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.kernel_boot = Some(KernelBootSection {
             tuned_active: "virtual-guest".into(),
@@ -7193,6 +7196,7 @@ RUN dnf install -y \
             merged_at: "2026-06-09T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.rpm.as_mut().unwrap().leaf_authority_hosts = Some(2);
         snap.rpm.as_mut().unwrap().leaf_total_hosts = Some(3);
@@ -7214,6 +7218,7 @@ RUN dnf install -y \
             merged_at: "2026-06-09T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.rpm.as_mut().unwrap().leaf_authority_hosts = Some(2);
         snap.rpm.as_mut().unwrap().leaf_total_hosts = Some(2);
@@ -7262,6 +7267,7 @@ RUN dnf install -y \
             merged_at: "2026-06-09T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.rpm = Some(RpmSection {
             // Only leaf package — merge already filtered out perl-libs

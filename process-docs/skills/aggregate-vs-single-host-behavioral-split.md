@@ -33,6 +33,21 @@ dropped). But boolean flags propagate with `any()` semantics:
 `preserved_subscription`. Check these booleans, not `redaction_state`,
 on aggregate snapshots. See `crates/core/src/aggregate/mod.rs` line ~125.
 
+### 2b. A fleet's `meta` names no host
+
+A fleet keeps each host's metadata as its own record,
+`aggregate_meta.hosts`, in host order beside `aggregate_meta.hostnames`:
+the host's label, `name_source` (`detected`, `override` when the
+host's `hostname_source` is `INSPECTAH_HOSTNAME`, or `unnamed` for a label the merge gave a host
+with no name) and the rest of its `meta`. The fleet's own `meta` holds
+only `aggregate_source`, so `meta["hostname"]`, `timestamp` and the scan
+scope keys are absent on an aggregate. A renderer that wants "the
+snapshot's name" branches on `aggregate_meta` and uses the fleet's
+`label` (the HTML report, the refined export's file name); one that would
+present a host's name as the fleet's says something per host instead
+(the kickstart) or nothing (the README). Never read one host's record
+as the fleet's.
+
 ### 3. Containerfile rendering diverges
 
 Single-host: `RUN dnf install -y` names the leaves in `leaf_packages`,

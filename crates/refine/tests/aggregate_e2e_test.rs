@@ -36,6 +36,7 @@ fn make_e2e_snapshot() -> InspectionSnapshot {
             merged_at: "2026-05-21T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: BTreeMap::new(),
+            hosts: Vec::new(),
         }),
         ..Default::default()
     };

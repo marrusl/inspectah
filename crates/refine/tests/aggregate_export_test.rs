@@ -66,6 +66,7 @@ fn aggregate_snapshot_with_variants() -> InspectionSnapshot {
         merged_at: "2026-05-20T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
 
     // Replace config with Selected + Alternative variants
@@ -350,6 +351,7 @@ fn aggregate_snapshot_with_dropin_variants() -> InspectionSnapshot {
         merged_at: "2026-05-21T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     snap.units = Some(UnitSection {
         drop_ins: vec![
@@ -397,6 +399,7 @@ fn aggregate_snapshot_with_quadlet_variants() -> InspectionSnapshot {
         merged_at: "2026-05-21T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     snap.containers = Some(ContainerSection {
         quadlet_units: vec![

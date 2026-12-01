@@ -41,7 +41,7 @@ see [Loading and schema version](#loading-and-schema-version).
 | Field | Type | Description |
 |:------|:-----|:------------|
 | `schema_version` | `u32` | Schema version number, currently **36**. Checked on load: any other value is rejected. |
-| `meta` | `Map<String, Value>` | Free-form metadata written by `scan`: `hostname`, `hostname_source`, `timestamp` (RFC 3339), and `inspectah_version`. `hostname` is the static name from `/etc/hostname`, or when that is empty the transient name from `/proc/sys/kernel/hostname`, and is omitted when neither names the host. `hostname_source` is the file that supplied it, or `none` when no name was found. |
+| `meta` | `Map<String, Value>` | Free-form metadata written by `scan`: `hostname`, `hostname_source`, `timestamp` (RFC 3339), and `inspectah_version`. `hostname` is the static name from `/etc/hostname`, or when that is empty the transient name from `/proc/sys/kernel/hostname`, and is omitted when neither names the host. `hostname_source` is the file that supplied it, or `none` when no name was found. On an aggregate it holds only `aggregate_source`; each host's keys are in `aggregate_meta.hosts`. |
 | `os_release` | `OsRelease?` | Parsed `/etc/os-release` fields (name, version, version ID, ID, ID-like, pretty name, variant ID). |
 | `system_type` | `SystemType` | Detected system kind, serialized as `package-mode`, `rpm-ostree`, or `bootc`. Default: `unknown`. |
 
@@ -110,7 +110,7 @@ Present only in aggregate (multi-host) snapshots produced by `inspectah aggregat
 
 | Field | Type | Description |
 |:------|:-----|:------------|
-| `aggregate_meta` | `AggregateSnapshotMeta?` | Aggregate-level metadata (hostnames, host count, label). `None` for single-host snapshots. |
+| `aggregate_meta` | `AggregateSnapshotMeta?` | Aggregate-level metadata (hostnames, host count, label). `hosts` holds one record per host, in the order of `hostnames`: `name`, `name_source` (`detected`, `override` when the host's `hostname_source` is `INSPECTAH_HOSTNAME`, or `unnamed` when the scan found none and `name` is the label the aggregate gave the host) and `meta`, the rest of that host's `meta` map. `None` for single-host snapshots. |
 | `rpm_repo_conflicts` | `Map<String, Vec<RepoSourceEntry>>` | Repo-source conflicts detected during aggregate merge. Maps `name.arch` identity keys to distinct repos with host counts. Empty for single-host snapshots. |
 
 ## Serialization

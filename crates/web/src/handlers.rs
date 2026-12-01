@@ -444,13 +444,18 @@ pub async fn export_tarball(
         // also performs the stale-generation check this block used to
         // repeat inline.
         let plan = session.export_plan(req.generation).map_err(AppError)?;
-        // Derive download filename from hostname in the snapshot.
-        let hostname = session
-            .snapshot()
-            .meta
-            .get("hostname")
-            .and_then(|v| v.as_str())
-            .unwrap_or("inspectah");
+        // Derive download filename from hostname in the snapshot, or a
+        // fleet's label: a fleet's host names are each host's own record
+        // (spec § 6.11), and no one of them names the fleet.
+        let snapshot = session.snapshot();
+        let hostname = match &snapshot.aggregate_meta {
+            Some(fleet) => fleet.label.as_str(),
+            None => snapshot
+                .meta
+                .get("hostname")
+                .and_then(|v| v.as_str())
+                .unwrap_or("inspectah"),
+        };
         let sanitized = inspectah_pipeline::render::tarball::sanitize_hostname(hostname);
         let filename = format!("inspectah-{sanitized}-refined.tar.gz");
         (plan, session.is_sensitive(), filename)

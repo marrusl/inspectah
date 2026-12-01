@@ -7459,6 +7459,7 @@ mod tests {
             merged_at: "2026-06-09T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         // Baseline so packages land in Site bucket (leaf filtering applies)
         snap.baseline = Some(inspectah_core::baseline::BaselineData {
@@ -7505,6 +7506,7 @@ mod tests {
             merged_at: "2026-06-09T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         let rpm = snap.rpm.as_mut().unwrap();
         rpm.leaf_authority_hosts = Some(2);

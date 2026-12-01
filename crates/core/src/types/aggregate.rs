@@ -118,6 +118,40 @@ pub struct AggregateSnapshotMeta {
     pub baseline_provisional: bool,
     #[serde(default)]
     pub section_host_counts: BTreeMap<String, usize>,
+    /// One metadata record per host, in the merge's host order, so
+    /// `hosts[i].name == hostnames[i]` (spec § 6.11). Empty on a snapshot
+    /// built without a merge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<HostRecord>,
+}
+
+/// How a fleet host's name was obtained.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostNameSource {
+    /// The scan read the name from the host. A snapshot that predates the
+    /// recorded `hostname_source` reads as detected too.
+    Detected,
+    /// The `INSPECTAH_HOSTNAME` override set the name.
+    Override,
+    /// The scan found no name; the record's name is the label the
+    /// aggregate gave the host (`<unnamed N, ...>`).
+    Unnamed,
+}
+
+/// One host's metadata in a fleet, kept as its own record in place of
+/// one `meta` map merged across hosts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostRecord {
+    /// The host's label in the fleet: its name, or the aggregate's label
+    /// for a host with none.
+    pub name: String,
+    /// How `name` was obtained.
+    pub name_source: HostNameSource,
+    /// The rest of the host's `meta` as the scan wrote it: every key but
+    /// `hostname`, which is `name`.
+    #[serde(default)]
+    pub meta: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -188,6 +222,7 @@ mod tests {
             merged_at: "2026-05-20T12:00:00Z".into(),
             baseline_provisional: true,
             section_host_counts: BTreeMap::from([("config".into(), 48usize), ("rpm".into(), 50)]),
+            hosts: Vec::new(),
         };
         let json = serde_json::to_string(&meta).unwrap();
         let parsed: AggregateSnapshotMeta = serde_json::from_str(&json).unwrap();

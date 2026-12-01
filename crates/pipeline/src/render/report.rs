@@ -162,11 +162,16 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         })
         .unwrap_or_else(|| "Unknown System".into());
 
-    let hostname = snap
-        .meta
-        .get("hostname")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
+    // A fleet is named by its label: its hosts' names are each host's
+    // own record (spec § 6.11) and the aggregate summary lists them.
+    let hostname = match &snap.aggregate_meta {
+        Some(fleet) => fleet.label.as_str(),
+        None => snap
+            .meta
+            .get("hostname")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown"),
+    };
 
     let filter_data = build_filter_data(snap);
     let filter_json = serde_json::to_string(&filter_data).unwrap_or_default();
@@ -2224,6 +2229,7 @@ mod tests {
             merged_at: "2026-06-09T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.rpm.as_mut().unwrap().leaf_authority_hosts = Some(2);
         snap.rpm.as_mut().unwrap().leaf_total_hosts = Some(3);
@@ -3440,6 +3446,7 @@ mod tests {
             merged_at: "2026-06-01T12:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: BTreeMap::from([("config".into(), 5usize), ("rpm".into(), 5)]),
+            hosts: Vec::new(),
         });
         let html = render_report(&snap, &RenderContext { target: None });
         assert!(
@@ -3471,6 +3478,7 @@ mod tests {
             merged_at: "2026-06-01T12:00:00Z".into(),
             baseline_provisional: true,
             section_host_counts: BTreeMap::new(),
+            hosts: Vec::new(),
         });
         let html = render_report(&snap, &RenderContext { target: None });
         assert!(
@@ -3502,6 +3510,7 @@ mod tests {
             merged_at: "2026-06-01T12:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: BTreeMap::new(),
+            hosts: Vec::new(),
         });
         snap.rpm_repo_conflicts.insert(
             "nginx.x86_64".into(),

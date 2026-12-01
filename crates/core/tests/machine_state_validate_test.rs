@@ -722,6 +722,7 @@ fn as_fleet(mut snap: InspectionSnapshot) -> InspectionSnapshot {
         merged_at: String::new(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     snap
 }

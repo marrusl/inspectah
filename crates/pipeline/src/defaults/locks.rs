@@ -347,6 +347,7 @@ mod tests {
                 merged_at: String::new(),
                 baseline_provisional: false,
                 section_host_counts: Default::default(),
+                hosts: Vec::new(),
             }),
             ..Default::default()
         }

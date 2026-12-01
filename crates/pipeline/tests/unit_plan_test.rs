@@ -438,6 +438,7 @@ fn test_aggregate_snapshot_skips_service_omission_and_advisories() {
         merged_at: "2026-06-09T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     snap.rpm = Some(RpmSection {
         packages_added: vec![PackageEntry {
@@ -767,6 +768,7 @@ fn test_service_presence_tiers_table() {
                     merged_at: "2026-11-08T00:00:00Z".into(),
                     baseline_provisional: false,
                     section_host_counts: Default::default(),
+                    hosts: Vec::new(),
                 });
             }
             let (expected, mode) = if aggregate {
@@ -4651,6 +4653,7 @@ fn rule_6_declines_a_fleet_configuration_with_two_variants() {
             merged_at: "2026-11-15T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         for content in &variants[1..] {
             snap.config
@@ -4706,6 +4709,7 @@ fn rule_5_declines_a_recorded_install_drop_in_with_two_variants() {
             merged_at: "2026-11-15T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
     };
 

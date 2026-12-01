@@ -12,7 +12,7 @@
   },
   "completeness": "complete",
   "host": {
-    "hostname": "host-a",
+    "hostname": "",
     "os_id": "rhel",
     "os_name": "Red Hat Enterprise Linux",
     "os_version": "9.4",

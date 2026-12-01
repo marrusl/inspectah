@@ -77,13 +77,19 @@ pub fn render_kickstart(snap: &InspectionSnapshot) -> String {
             lines.push(String::new());
         }
 
-        // Hostname — source hostname noted for reference, not hardcoded
+        // Hostname — source hostname noted for reference, not hardcoded.
+        // A fleet has no one source name: each host's is its own record
+        // (spec § 6.11), and no host's name stands for the others.
         let hostname = snap
             .meta
             .get("hostname")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        if !hostname.is_empty() {
+        if snap.aggregate_meta.is_some() {
+            lines.push("# FIXME: set each host's hostname at deploy time".into());
+            lines.push("# network --hostname=FIXME".into());
+            lines.push(String::new());
+        } else if !hostname.is_empty() {
             lines.push(format!(
                 "# FIXME: source hostname was '{hostname}' — set target hostname at deploy time"
             ));

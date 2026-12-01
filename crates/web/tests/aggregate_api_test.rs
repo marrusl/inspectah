@@ -83,6 +83,7 @@ fn aggregate_state() -> Arc<AppState> {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
     Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
@@ -287,6 +288,7 @@ async fn aggregate_view_returns_flat_for_aggregate_of_2() {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
     let state = Arc::new(AppState {
         session: Arc::new(Mutex::new(RefineSession::new(snap))),
@@ -362,6 +364,7 @@ fn aggregate_state_with_variants() -> Arc<AppState> {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
@@ -542,6 +545,7 @@ async fn aggregate_diff_422_binary() {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
     snap.config = Some(ConfigSection {
         withheld: Vec::new(),
@@ -616,6 +620,7 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
         merged_at: "2026-05-22T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
 
     // Quadlet with 2 variants (same path, different content)
@@ -1096,6 +1101,7 @@ async fn aggregate_view_contains_leaf_authority_metadata() {
         merged_at: "2026-06-09T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
     snap.rpm = Some(inspectah_core::types::rpm::RpmSection {
         leaf_authority_hosts: Some(2),
@@ -1191,6 +1197,7 @@ async fn aggregate_tuned_selection_is_under_system_tuning() {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::from([("kernel_boot".into(), 2)]),
+        hosts: Vec::new(),
     });
     snap.kernel_boot = Some(KernelBootSection {
         tuned_active: "site-throughput".into(),
@@ -1231,6 +1238,7 @@ async fn aggregate_scheduled_section_offers_no_timer_include() {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::from([("scheduled_tasks".into(), 2), ("units".into(), 2)]),
+        hosts: Vec::new(),
     });
     let name = UnitName::try_from("backup.timer".to_owned()).expect("a timer unit name");
     let fragment = UnitFragment::Vendor {
@@ -1318,6 +1326,7 @@ async fn aggregate_diff_accepts_a_repo_file() {
         merged_at: "2026-05-21T12:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
     });
     snap.rpm = Some(RpmSection {
         repo_files: vec![

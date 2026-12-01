@@ -2161,6 +2161,7 @@ fn aggregate_repoless_leaf_with_a_dependency() -> InspectionSnapshot {
         merged_at: "2026-11-28T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     let rpm = snap.rpm.as_mut().unwrap();
     rpm.dep_closures = Some(

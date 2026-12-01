@@ -21,6 +21,7 @@ fn make_aggregate_snapshot(host_count: usize) -> InspectionSnapshot {
             merged_at: "2026-05-20T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: BTreeMap::new(),
+            hosts: Vec::new(),
         }),
         ..Default::default()
     }

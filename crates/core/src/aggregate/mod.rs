@@ -11,8 +11,10 @@ pub use facts::{
 use std::collections::BTreeMap;
 
 use crate::baseline::{ResolutionStrategy, TargetImageIdentity};
-use crate::snapshot::{InspectionSnapshot, SCHEMA_VERSION};
-use crate::types::aggregate::{AggregatePrevalence, AggregateSnapshotMeta, PrevalenceZone};
+use crate::snapshot::{HOSTNAME_OVERRIDE_SOURCE, InspectionSnapshot, SCHEMA_VERSION};
+use crate::types::aggregate::{
+    AggregatePrevalence, AggregateSnapshotMeta, HostNameSource, HostRecord, PrevalenceZone,
+};
 use crate::types::completeness::{Completeness, InspectorId};
 use crate::types::redaction::RedactionState;
 
@@ -40,6 +42,42 @@ pub fn classify_zone(prevalence: &AggregatePrevalence) -> PrevalenceZone {
     } else {
         PrevalenceZone::Divergent
     }
+}
+
+/// One metadata record per host, in canonical host order (spec § 6.11):
+/// the host's label, how its name was obtained and the rest of its `meta`.
+fn host_records(
+    identities: &[HostIdentity],
+    labels: &[String],
+    snapshots: &[InspectionSnapshot],
+) -> Vec<HostRecord> {
+    identities
+        .iter()
+        .zip(labels)
+        .zip(snapshots)
+        .map(|((identity, label), snap)| {
+            let name_source = match identity {
+                HostIdentity::Unnamed { .. } => HostNameSource::Unnamed,
+                HostIdentity::Named(_)
+                    if snap.meta.get("hostname_source").and_then(|v| v.as_str())
+                        == Some(HOSTNAME_OVERRIDE_SOURCE) =>
+                {
+                    HostNameSource::Override
+                }
+                HostIdentity::Named(_) => HostNameSource::Detected,
+            };
+            HostRecord {
+                name: label.clone(),
+                name_source,
+                meta: snap
+                    .meta
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "hostname")
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 /// Merge multiple host snapshots into the facts of one fleet.
@@ -96,6 +134,7 @@ pub fn merge_snapshots(
         merged_at: crate::util::now_rfc3339_utc(),
         baseline_provisional,
         section_host_counts,
+        hosts: host_records(&identities, &hostnames, &sorted_snapshots),
     };
 
     // The machine-state class wins over every section: the paths that
@@ -206,18 +245,12 @@ pub fn merge_snapshots(
         .map(|s| s.system_type.clone())
         .unwrap_or_default();
 
-    // meta: union all host meta keys (first-writer-wins), then stamp aggregate provenance
-    let mut merged_meta = std::collections::HashMap::new();
-    for snap in &sorted_snapshots {
-        for (k, v) in &snap.meta {
-            merged_meta.entry(k.clone()).or_insert_with(|| v.clone());
-        }
-    }
-    merged_meta.insert(
+    // meta: each host's keys live in its own record
+    // (`aggregate_meta.hosts`); the fleet's map holds only its stamp.
+    merged.meta = std::collections::HashMap::from([(
         "aggregate_source".into(),
         serde_json::Value::String("aggregate".into()),
-    );
-    merged.meta = merged_meta;
+    )]);
 
     // warnings: union all, dedup by (inspector, message)
     let mut merged_warnings: Vec<crate::types::warnings::Warning> = Vec::new();
@@ -1048,26 +1081,127 @@ mod tests {
         );
     }
 
+    /// Each host keeps its own metadata record, in host order: its name,
+    /// how the name was obtained and the rest of its `meta` as the scan
+    /// wrote it. No host's keys reach the fleet's own `meta` (spec § 6.11).
     #[test]
-    fn test_merge_preserves_input_meta_keys() {
-        let mut s1 = valid_snap("host-a");
-        s1.meta
-            .insert("scan_tool".into(), serde_json::json!("inspectah"));
-        let mut s2 = valid_snap("host-b");
-        s2.meta.insert("env".into(), serde_json::json!("staging"));
+    fn one_metadata_record_per_host() {
+        use crate::types::aggregate::{HostNameSource, HostRecord};
 
-        let (merged, _) = merge_snapshots(vec![s1, s2], None, None).expect("merge should succeed");
+        let host = |name: &str, ts: &str, extra: (&str, &str)| {
+            let mut s = valid_snap(name);
+            s.meta
+                .insert("hostname_source".into(), serde_json::json!("/etc/hostname"));
+            s.meta.insert("timestamp".into(), serde_json::json!(ts));
+            s.meta.insert(extra.0.into(), serde_json::json!(extra.1));
+            s
+        };
+        let mut unnamed = valid_snap("");
+        unnamed.meta.remove("hostname");
+        unnamed
+            .meta
+            .insert("hostname_source".into(), serde_json::json!("none"));
+        unnamed.meta.insert(
+            "timestamp".into(),
+            serde_json::json!("2026-11-19T10:00:00+00:00"),
+        );
+        let snapshots = vec![
+            host("web-02", "2026-11-19T09:02:00+00:00", ("env", "staging")),
+            unnamed,
+            host(
+                "web-01",
+                "2026-11-19T09:01:00+00:00",
+                ("scan_tool", "inspectah"),
+            ),
+        ];
+
+        let (merged, _) = merge_snapshots(snapshots, None, None).expect("merge should succeed");
         let merged = merged.rows().clone();
-        // First-writer-wins for hostname: host-a sorts before host-b
+        let meta = merged.aggregate_meta.expect("aggregate meta");
+
+        let record = |name: &str, source: HostNameSource, keys: &[(&str, &str)]| HostRecord {
+            name: name.into(),
+            name_source: source,
+            meta: keys
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), serde_json::json!(v)))
+                .collect(),
+        };
         assert_eq!(
-            merged.meta.get("hostname"),
-            Some(&serde_json::json!("host-a")),
+            meta.hosts,
+            vec![
+                record(
+                    "web-01",
+                    HostNameSource::Detected,
+                    &[
+                        ("hostname_source", "/etc/hostname"),
+                        ("timestamp", "2026-11-19T09:01:00+00:00"),
+                        ("scan_tool", "inspectah"),
+                    ],
+                ),
+                record(
+                    "web-02",
+                    HostNameSource::Detected,
+                    &[
+                        ("hostname_source", "/etc/hostname"),
+                        ("timestamp", "2026-11-19T09:02:00+00:00"),
+                        ("env", "staging"),
+                    ],
+                ),
+                record(
+                    "<unnamed 1, scanned 2026-11-19T10:00:00+00:00>",
+                    HostNameSource::Unnamed,
+                    &[
+                        ("hostname_source", "none"),
+                        ("timestamp", "2026-11-19T10:00:00+00:00"),
+                    ],
+                ),
+            ],
+        );
+        let names: Vec<_> = meta.hosts.iter().map(|h| h.name.clone()).collect();
+        assert_eq!(names, meta.hostnames, "one record per host, in host order");
+        // The union is gone: the fleet's own `meta` holds only its stamp.
+        assert_eq!(
+            merged.meta.keys().collect::<Vec<_>>(),
+            vec!["aggregate_source"],
+        );
+    }
+
+    /// A host whose name came from the override is marked as such, and
+    /// only that host: the others still read as detected.
+    #[test]
+    fn overridden_name_marked_on_its_host_only() {
+        use crate::types::aggregate::HostNameSource;
+
+        let mut declared = valid_snap("web-02");
+        declared.meta.insert(
+            "hostname_source".into(),
+            serde_json::json!(crate::snapshot::HOSTNAME_OVERRIDE_SOURCE),
+        );
+        let snapshots = vec![valid_snap("web-03"), declared, valid_snap("web-01")];
+
+        let (merged, _) = merge_snapshots(snapshots, None, None).expect("merge should succeed");
+        let merged = merged.rows().clone();
+        let meta = merged.aggregate_meta.expect("aggregate meta");
+        let sources: Vec<_> = meta
+            .hosts
+            .iter()
+            .map(|h| (h.name.as_str(), h.name_source))
+            .collect();
+        assert_eq!(
+            sources,
+            vec![
+                ("web-01", HostNameSource::Detected),
+                ("web-02", HostNameSource::Override),
+                ("web-03", HostNameSource::Detected),
+            ],
         );
         assert_eq!(
-            merged.meta.get("scan_tool"),
-            Some(&serde_json::json!("inspectah")),
+            meta.hosts[1].meta.get("hostname_source"),
+            Some(&serde_json::json!("INSPECTAH_HOSTNAME")),
+            "the host's own source is kept as the scan wrote it",
         );
-        assert_eq!(merged.meta.get("env"), Some(&serde_json::json!("staging")),);
+        assert!(!merged.meta.contains_key("hostname_source"));
     }
 
     #[test]

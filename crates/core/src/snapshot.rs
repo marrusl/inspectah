@@ -21,6 +21,13 @@ use std::collections::HashMap;
 
 pub const SCHEMA_VERSION: u32 = 36;
 
+/// `meta["hostname_source"]` on a snapshot whose name was set by the
+/// `INSPECTAH_HOSTNAME` override rather than read from the host. The
+/// override spec (`process-docs/specs/proposed/2026-11-05-inspectah-hostname-override.md`)
+/// fixes the value; a fleet's host records read it (spec § 6.11 of the
+/// aggregate contract convergence).
+pub const HOSTNAME_OVERRIDE_SOURCE: &str = "INSPECTAH_HOSTNAME";
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct InspectionSnapshot {
     pub schema_version: u32,
@@ -436,6 +443,7 @@ mod tests {
             merged_at: "2026-05-20T15:30:00Z".into(),
             baseline_provisional: true,
             section_host_counts: BTreeMap::from([("rpm".into(), 25usize), ("config".into(), 23)]),
+            hosts: Vec::new(),
         });
         let json = serde_json::to_string(&snap).unwrap();
         let parsed: InspectionSnapshot = serde_json::from_str(&json).unwrap();

@@ -2387,6 +2387,7 @@ mod tests {
             merged_at: String::new(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.containers = Some(ContainerSection {
             quadlet_units: vec![QuadletUnit {
@@ -2441,6 +2442,7 @@ mod tests {
             merged_at: String::new(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         });
         snap.containers = Some(ContainerSection {
             flatpak_apps: vec![FlatpakApp {

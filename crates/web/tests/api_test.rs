@@ -6838,6 +6838,7 @@ fn language_variant_snapshot() -> InspectionSnapshot {
         merged_at: "2026-11-28T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     snap.non_rpm_software = Some(NonRpmSoftwareSection {
         items: vec![
@@ -6952,6 +6953,21 @@ async fn live_and_restored_webapp(
         session: Arc::new(Mutex::new(restored)),
     }));
     (live, restored)
+}
+
+/// A fleet's export is named after the fleet's label: no host's name
+/// stands for the fleet (spec § 6.11), and the fleet's `meta` holds none.
+#[tokio::test]
+async fn fleet_export_is_named_after_the_fleet() {
+    let fleet = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(language_variant_snapshot()))),
+    }));
+    let (status, headers, _) = post_tarball(&fleet).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers["content-disposition"].to_str().unwrap(),
+        "attachment; filename=\"inspectah-web-tier-refined.tar.gz\"",
+    );
 }
 
 /// Including an environment whose hosts disagree includes one variant,
@@ -7471,6 +7487,7 @@ async fn acknowledgement_request_table_variant_ops() {
             merged_at: "2026-11-30T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         }),
         config: Some(ConfigSection {
             withheld: Vec::new(),

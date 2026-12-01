@@ -1611,6 +1611,7 @@ mod tests {
                 merged_at: "2026-11-21T00:00:00Z".into(),
                 baseline_provisional: false,
                 section_host_counts: Default::default(),
+                hosts: Vec::new(),
             }),
             rpm: Some(RpmSection {
                 packages_added: vec![

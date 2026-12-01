@@ -739,6 +739,7 @@ fn test_aggregate_snapshot_skips_leaf_only_filter() {
         merged_at: "2026-01-01T00:00:00Z".into(),
         baseline_provisional: false,
         section_host_counts: Default::default(),
+        hosts: Vec::new(),
     });
     snap.rpm = Some(RpmSection {
         packages_added: vec![
@@ -3884,6 +3885,7 @@ mod operator_writes {
             merged_at: "2026-11-30T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         }
     }
 
@@ -4549,6 +4551,7 @@ fn varies_snapshot(include: bool) -> InspectionSnapshot {
             merged_at: "2026-11-30T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         }),
         config: Some(ConfigSection {
             withheld: Vec::new(),
@@ -4751,6 +4754,7 @@ fn shared_hostname_snapshot() -> InspectionSnapshot {
             merged_at: "2026-12-01T00:00:00Z".into(),
             baseline_provisional: false,
             section_host_counts: Default::default(),
+            hosts: Vec::new(),
         }),
         config: Some(ConfigSection {
             withheld: Vec::new(),

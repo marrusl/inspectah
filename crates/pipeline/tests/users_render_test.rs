@@ -1173,6 +1173,7 @@ fn t36_local_user_delivery() {
                 merged_at: "2026-11-25T00:00:00Z".into(),
                 baseline_provisional: false,
                 section_host_counts: Default::default(),
+                hosts: Vec::new(),
             });
         }
 
