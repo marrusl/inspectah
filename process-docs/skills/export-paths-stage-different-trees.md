@@ -90,13 +90,18 @@ For a fleet, `unmanaged/` is not taken from a scan tarball. The aggregate
 command reads each input's payloads into a store
 (`fleet_payloads::PayloadStore`), writes the offered keys to
 `aggregate/unmanaged/<digest>`, and stages `unmanaged/` from there with
-`render::unmanaged::stage_fleet_unmanaged`, the function refine's export
-of a fleet is to call in place of re-extracting `unmanaged/` (convergence
-plan Task 28). Until it does, refine re-extracts the aggregate tarball's
-own `unmanaged/` and does not carry `aggregate/unmanaged/`, so the fleet
-parity case keeps a fixture with no unmanaged payload. A keyed row whose
-bytes no input held is withheld (`PayloadNotInInputs`): no `COPY`, no
-staged copy, on both paths.
+`render::unmanaged::stage_fleet_unmanaged`. Refine's export of a fleet
+(a snapshot with `aggregate_meta`) extracts no `unmanaged/` entry from
+the aggregate tarball: `extract_payload_dirs_with_budget` carries every
+store file instead, each a regular file named by a digest or the export
+fails, and `render_refine_export` then calls `stage_fleet_unmanaged` over
+the projected snapshot. So a refined fleet ships the bytes of whichever
+offered variant the operator selected, and a missing or mismatched store
+file refuses the export naming the path. The fleet parity case
+(`untouched_fleet_parity_with_offered_payload`) holds an included
+offered payload. A keyed row whose bytes no input held is withheld
+(`PayloadNotInInputs`): no `COPY`, no staged copy, on both paths, and
+refine refuses a `SelectVariant` naming it.
 
 Two writers follow from it. `render::write_schema_placeholder` writes
 `schema/` for `render_all` (so the scan, `run_pipeline` and the
@@ -133,9 +138,9 @@ it. Extend that list when you add a staged directory.
 
 Two things the guard does **not** cover, deliberately:
 
-- `unmanaged/` is re-extracted from the **source tarball**, not
-  rendered from the snapshot, so a fixture without one cannot exercise
-  it. `repoless-packages/` is covered since 2026-11-08: the fixture
+- `unmanaged/` is re-extracted from the **source tarball** on a single
+  host (and staged from the carried store on a fleet), not rendered from
+  the snapshot, so a fixture without one cannot exercise it. `repoless-packages/` is covered since 2026-11-08: the fixture
   carries two cached repo-less RPMs, one `@commandline` and one from a
   disabled repo, the CLI half stages them through `write_cached_rpms`,
   and the refine half exports from a source tarball packed from that

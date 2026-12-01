@@ -365,13 +365,15 @@ pub fn validate_select(
                 .unwrap_or(false)
         }
         ItemId::UnmanagedFile { .. } => {
-            // UnmanagedFile variant key is the content_hash field.
+            // UnmanagedFile variant key is the content_hash field, and only
+            // an offered entry is a variant (spec § 6.2): a key whose bytes
+            // no input held is refused like any key that is not an option.
             snap.unmanaged_files
                 .as_ref()
                 .map(|ufs| {
                     ufs.items.iter().any(|e| {
                         e.path == path
-                            && !e.content_hash.is_empty()
+                            && e.is_offered()
                             && ContentHash::new(e.content_hash.clone())
                                 .map(|h| h == *target)
                                 .unwrap_or(false)
@@ -1000,8 +1002,11 @@ fn move_path_disposition(
 
 /// Materialize variant state for the unmanaged-file section (select-only).
 ///
-/// UnmanagedFile items use `content_hash` as the variant key. Only applies
-/// selection flags based on `state.selected`.
+/// UnmanagedFile items use `content_hash` as the variant key, and only an
+/// offered entry is a variant (spec § 6.2). Only applies selection flags
+/// based on `state.selected`. A sole offered entry beside observations is
+/// `Selected`, as the merge leaves it, so the path's include stays on it
+/// (`carry_path_include`) and no observation is included.
 fn materialize_unmanaged_file_variants(
     snap: &mut InspectionSnapshot,
     state: &VariantProjectionState,
@@ -1016,7 +1021,7 @@ fn materialize_unmanaged_file_variants(
             .items
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.path == *path && !e.content_hash.is_empty())
+            .filter(|(_, e)| e.path == *path && e.is_offered())
             .map(|(i, _)| i)
             .collect();
 
@@ -1025,7 +1030,12 @@ fn materialize_unmanaged_file_variants(
         }
 
         if variants.len() == 1 {
-            ufs.items[variants[0]].variant_selection = VariantSelection::Only;
+            let observed = ufs.items.iter().filter(|e| e.path == *path).count() > 1;
+            ufs.items[variants[0]].variant_selection = if observed {
+                VariantSelection::Selected
+            } else {
+                VariantSelection::Only
+            };
             continue;
         }
 

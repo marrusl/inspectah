@@ -927,7 +927,7 @@ pub enum StageError {
 
 /// Whether `key` names a store file: a SHA-256 digest in lowercase hex,
 /// the form the store writes.
-fn is_store_key(key: &str) -> bool {
+pub fn is_store_key(key: &str) -> bool {
     key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

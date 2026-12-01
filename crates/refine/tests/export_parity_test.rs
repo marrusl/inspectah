@@ -29,7 +29,10 @@ mod manifest_parity {
     use inspectah_core::machine_state::ScreenedExecutor;
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::traits::renderer::RenderContext;
-    use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
+    use inspectah_core::types::Disposition;
+    use inspectah_core::types::nonrpm::{
+        FileType, NonRpmItem, NonRpmSoftwareSection, UnmanagedFile,
+    };
     use inspectah_pipeline::redaction::{RedactOptions, redact};
     use inspectah_pipeline::render;
     use inspectah_refine::session::RefineSession;
@@ -477,14 +480,16 @@ mod manifest_parity {
     }
 
     /// The defaults host scanned as `hostname`, its tarball written as the
-    /// scan writes it with no unmanaged payload, and its snapshot read
-    /// back from that tarball, as the aggregate command reads an input.
-    /// `extra` adds to the host what the fleet's hosts disagree on.
+    /// scan writes it, and its snapshot read back from that tarball, as the
+    /// aggregate command reads an input. `extra` adds to the host what the
+    /// fleet's hosts disagree on; `payloads` are unmanaged binaries the
+    /// host holds, bundled into the tarball as the scan bundles them.
     fn fleet_input(
         hostname: &str,
         dir: &Path,
+        payloads: &[(&str, &[u8])],
         extra: impl Fn(UnitHost) -> UnitHost,
-    ) -> InspectionSnapshot {
+    ) -> (InspectionSnapshot, PathBuf) {
         let cache = tempfile::tempdir().expect("the dnf cache");
         let rpm = cache.path().join(CACHED_RPM);
         std::fs::write(&rpm, b"cached RPM bytes\n").expect("the cached RPM");
@@ -492,47 +497,90 @@ mod manifest_parity {
         let mut snap = unit_hosts::scan_unredacted(host());
         snap.meta.insert("hostname".into(), hostname.into());
         snap.non_rpm_software = Some(language_environments());
+        let root = tempfile::tempdir().expect("host root");
+        let mut exec = inspectah_collect::executor::mock::MockExecutor::new();
+        for (path, bytes) in payloads {
+            let on_disk = root.path().join(path.trim_start_matches('/'));
+            std::fs::create_dir_all(on_disk.parent().expect("a parent")).expect("the payload dir");
+            std::fs::write(&on_disk, bytes).expect("the payload");
+            exec = exec.with_file_bytes(path, bytes);
+            snap.unmanaged_files
+                .get_or_insert_with(Default::default)
+                .items
+                .push(UnmanagedFile {
+                    path: (*path).into(),
+                    size: bytes.len() as u64,
+                    file_type: FileType::ElfBinary,
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                });
+        }
         redact(&mut snap, &RedactOptions::default());
         inspectah_pipeline::orchestrate::finish_scan(&mut snap, &host().build());
         let case = dir.join(hostname);
         std::fs::create_dir_all(&case).expect("case dir");
-        let empty_root = tempfile::tempdir().expect("host root");
-        let exec = inspectah_collect::executor::mock::MockExecutor::new();
-        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, &case);
+        let scan = scan_tarball(&mut snap, root.path(), &exec, &case);
         let Some(Member::File { bytes, .. }) = members(&scan).remove(SNAPSHOT) else {
             panic!("{SNAPSHOT} is in the scan tarball")
         };
-        InspectionSnapshot::load(std::str::from_utf8(&bytes).expect("UTF-8"))
-            .expect("the scan's snapshot loads")
+        let snap = InspectionSnapshot::load(std::str::from_utf8(&bytes).expect("UTF-8"))
+            .expect("the scan's snapshot loads");
+        (snap, scan)
     }
 
-    /// The aggregate tarball of `hosts`, written as `inspectah aggregate`
-    /// writes it: merged, decided by the fleet pass, rendered, packed.
-    fn aggregate_tarball(hosts: Vec<InspectionSnapshot>, dir: &Path) -> PathBuf {
-        let (facts, _) = inspectah_core::aggregate::merge_snapshots(hosts, Some("fleet"), None)
+    /// The aggregate tarball of `hosts`, each a snapshot and the tarball it
+    /// came from, written as `inspectah aggregate` writes it: each input's
+    /// unmanaged payloads read into the store, merged, decided by the
+    /// fleet pass, rendered, the store and the fleet's `unmanaged/` staged,
+    /// packed.
+    fn aggregate_tarball(hosts: Vec<(InspectionSnapshot, PathBuf)>, dir: &Path) -> PathBuf {
+        use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore};
+        let store_dir = tempfile::tempdir().expect("the store");
+        let mut store = PayloadStore::new(store_dir.path().to_path_buf());
+        for (snap, tarball) in &hosts {
+            let warnings = store.read_input(tarball, snap, &tarball.display().to_string());
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
+        let snapshots = hosts
+            .into_iter()
+            .map(|(mut snap, _)| {
+                store.record_held(&mut snap);
+                snap
+            })
+            .collect();
+        let (facts, _) = inspectah_core::aggregate::merge_snapshots(snapshots, Some("fleet"), None)
             .expect("the hosts merge");
         let merged = inspectah_pipeline::defaults::decide_fleet(facts);
         let tree = dir.join("aggregate-tree");
         std::fs::create_dir_all(&tree).expect("the aggregate tree");
         render::render_all(&merged, &RenderContext { target: None }, &tree).expect("render");
+        store
+            .write_fleet_store(&merged, &tree)
+            .expect("the store writes");
+        render::unmanaged::stage_fleet_unmanaged(
+            &merged,
+            &tree.join(FLEET_PAYLOAD_STORE_DIR),
+            &tree,
+        )
+        .expect("the fleet stages");
         pack(&tree, dir, "aggregate-fleet")
     }
 
     /// § 12.2, fleet: the aggregate tarball equals an untouched refine
     /// export of it. The fleet holds every default of § 5.1 a scan
     /// writes, a package on one host, a config with two variants and a
-    /// machine-identity path; no unmanaged payload, which Tasks 27 and 28
-    /// stage.
+    /// machine-identity path; no unmanaged payload, which
+    /// `untouched_fleet_parity_with_offered_payload` adds.
     #[test]
     fn aggregate_tarball_equals_untouched_export() {
         let dir = tempfile::tempdir().expect("tempdir");
         let hosts = vec![
-            fleet_input("web01", dir.path(), |h| {
+            fleet_input("web01", dir.path(), &[], |h| {
                 h.dir("/etc/app")
                     .file("/etc/app/app.conf", "workers=4\n")
                     .package("nginx")
             }),
-            fleet_input("web02", dir.path(), |h| {
+            fleet_input("web02", dir.path(), &[], |h| {
                 h.dir("/etc/app").file("/etc/app/app.conf", "workers=8\n")
             }),
         ];
@@ -553,6 +601,45 @@ mod manifest_parity {
         );
     }
 
+    /// § 12.2, fleet, with an included offered payload: the hosts hold two
+    /// contents at one unmanaged path, so the aggregate tarball stages the
+    /// selected one from its store under `aggregate/unmanaged/`. An
+    /// untouched refine export stages the same `unmanaged/` from the store
+    /// it carries, and equals the aggregate tarball over the manifest.
+    #[test]
+    fn untouched_fleet_parity_with_offered_payload() {
+        const TOOL: &str = "/opt/app/bin/tool";
+        const ELF_A: &[u8] = b"\x7fELF\x02\x01\x01\x00 tool build a \xff";
+        const ELF_B: &[u8] = b"\x7fELF\x02\x01\x01\x00 tool build b \xff";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let hosts = vec![
+            fleet_input("web01", dir.path(), &[(TOOL, ELF_A)], |h| h),
+            fleet_input("web02", dir.path(), &[(TOOL, ELF_A)], |h| h),
+            fleet_input("web03", dir.path(), &[(TOOL, ELF_B)], |h| h),
+        ];
+        let aggregate = aggregate_tarball(hosts, dir.path());
+        let export = export_untouched(&open(&aggregate), dir.path());
+        let aggregate_members = members(&aggregate);
+        assert!(
+            matches!(
+                aggregate_members.get(&format!("unmanaged{TOOL}")),
+                Some(Member::File { bytes, .. }) if bytes == ELF_A
+            ),
+            "the selected offered payload is the case under test"
+        );
+        let stored = aggregate_members
+            .keys()
+            .filter(|p| p.starts_with("aggregate/unmanaged/"))
+            .count();
+        assert_eq!(stored, 2, "the store holds both offered keys");
+        let differences = manifest_differences(&aggregate_members, &members(&export));
+        assert!(
+            differences.is_empty(),
+            "the aggregate tarball and its untouched export differ:\n{}",
+            differences.join("\n")
+        );
+    }
+
     /// Opening a fleet changes no disposition: every row of the session's
     /// snapshot reads as the fleet pass wrote it, over a fleet whose
     /// defaults include every rule refine's fleet passes used to rewrite
@@ -563,12 +650,12 @@ mod manifest_parity {
     fn fleet_load_changes_no_disposition() {
         let dir = tempfile::tempdir().expect("tempdir");
         let hosts = vec![
-            fleet_input("web01", dir.path(), |h| {
+            fleet_input("web01", dir.path(), &[], |h| {
                 h.dir("/etc/app")
                     .file("/etc/app/app.conf", "workers=4\n")
                     .package("nginx")
             }),
-            fleet_input("web02", dir.path(), |h| h),
+            fleet_input("web02", dir.path(), &[], |h| h),
         ];
         let aggregate = aggregate_tarball(hosts, dir.path());
         let Some(Member::File { bytes, .. }) = members(&aggregate).remove(SNAPSHOT) else {

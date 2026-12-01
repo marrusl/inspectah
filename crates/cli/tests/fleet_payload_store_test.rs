@@ -4,7 +4,8 @@
 //! when they hash to the row's key, keeps each held key's bytes once in a
 //! store under `aggregate/unmanaged/`, and stages the fleet's `unmanaged/`
 //! from that store. A key whose bytes no input held is withheld as
-//! `payload_not_in_inputs`.
+//! `payload_not_in_inputs`. Refine's export of the aggregate carries the
+//! store and stages `unmanaged/` from it with the same function.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore, 
 use inspectah_pipeline::render::configtree::{WithheldWhy, unmanaged_file_withheld};
 use inspectah_pipeline::render::unmanaged::{StageError, stage_fleet_unmanaged};
 use inspectah_refine::session::RefineSession;
-use inspectah_refine::types::{ItemId, RefinementOp};
+use inspectah_refine::types::{ContentHash, ItemId, RefineError, RefinementOp};
 
 /// The binary payload every case ships: binary, so it ships byte for byte.
 const TOOL: &str = "/opt/app/bin/tool";
@@ -993,4 +994,132 @@ fn refine_exclude_of_a_fleet_unmanaged_file_changes_the_export() {
     let restored = export_of(&session, dir.path(), "restored");
     assert_eq!(carries(&restored, TOOL), (true, true));
     assert_eq!(std::fs::read(shipped(&restored, TOOL)).unwrap(), x);
+}
+
+// ── Refine's export of a fleet (convergence plan Task 28) ────────────
+
+/// Refine opened on the aggregate tarball `aggregate` writes at
+/// `dir/aggregate.tar.gz`.
+fn open_aggregate(dir: &Path) -> RefineSession {
+    let tarball = dir.join("aggregate.tar.gz");
+    let mut session =
+        inspectah_refine::tarball::from_tarball(&tarball).expect("refine opens the aggregate");
+    session.set_tarball_path(tarball);
+    session
+}
+
+/// `SelectVariant` of the unmanaged entry at `path` keyed `key`.
+fn select(session: &mut RefineSession, path: &str, key: &str) -> Result<(), RefineError> {
+    session.apply(RefinementOp::SelectVariant {
+        item_id: ItemId::UnmanagedFile { path: path.into() },
+        target: ContentHash::new(key.to_owned()).expect("a digest"),
+        acknowledged: false,
+    })
+}
+
+/// Spec § 12.1, the § 6.2 row's export half: refined host tarballs A and
+/// B excluded X, beside C's scan holding Y. In refine, `SelectVariant` of
+/// X is refused, since no input held its bytes; after selecting and
+/// including Y the export's `unmanaged/<path>` holds Y's bytes, X's row
+/// stays excluded, and no file in the aggregate tarball or the export
+/// holds X's bytes.
+#[test]
+fn refined_fleet_export_ships_the_selected_offered_payload() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (x, y) = (binary(b'X'), binary(b'Y'));
+    let mut tarballs: Vec<PathBuf> = ["host-a", "host-b"]
+        .into_iter()
+        .map(|h| refined_excluding(scanned(h, &[(TOOL, x.clone())]), TOOL, dir.path(), h))
+        .collect();
+    let c = scanned("host-c", &[(TOOL, y.clone())]);
+    tarballs.push(scan_tarball(&c));
+    let (_stderr, root) = aggregate(dir.path(), &tarballs);
+    let mut session = open_aggregate(dir.path());
+
+    let refused = select(&mut session, TOOL, &sha256_hex(&x)).unwrap_err();
+    assert!(
+        matches!(refused, RefineError::UnknownTarget(_)),
+        "a SelectVariant of an entry not offered is 422: {refused:?}"
+    );
+    select(&mut session, TOOL, &sha256_hex(&y)).expect("Y is offered");
+    set_unmanaged_include(&mut session, TOOL, true);
+
+    let projected = session.snapshot_projected();
+    assert!(
+        !row_keyed(&projected, TOOL, &sha256_hex(&x))
+            .disposition
+            .is_included()
+    );
+    assert!(
+        row_keyed(&projected, TOOL, &sha256_hex(&y))
+            .disposition
+            .is_included()
+    );
+    let export = export_of(&session, dir.path(), "refined-fleet");
+    assert_eq!(std::fs::read(shipped(&export, TOOL)).unwrap(), y);
+    assert_eq!(carries(&export, TOOL), (true, true));
+    assert_eq!(store_files(&export), vec![(sha256_hex(&y), y)]);
+    for tree in [&root, &export] {
+        for (path, bytes) in all_files(tree) {
+            assert!(!holds(&bytes, &x), "{} holds X's bytes", path.display());
+        }
+    }
+    crate::copy_source_exists_test::assert_every_copy_source_exists("refined fleet", &export);
+}
+
+/// The aggregate tarball of `hosts` with its store edited by `edit`,
+/// repacked at `dir/aggregate.tar.gz`.
+fn aggregate_with_store(dir: &Path, tarballs: &[PathBuf], edit: impl Fn(&Path)) {
+    let built = dir.join("built");
+    std::fs::create_dir(&built).unwrap();
+    let (_stderr, root) = aggregate(&built, tarballs);
+    edit(&root.join(FLEET_PAYLOAD_STORE_DIR));
+    pack(&root, dir, "aggregate");
+}
+
+/// Refine's export of a fleet stages `unmanaged/` from the store the
+/// aggregate tarball carries, so a store entry that is missing or does not
+/// hash to the selected variant's key refuses the export and names the
+/// path, as the aggregate command's own staging does.
+#[test]
+fn export_refuses_missing_or_mismatched_store_entry() {
+    let (x, y) = (binary(b'X'), binary(b'Y'));
+    let hosts = [
+        scanned("host-a", &[(TOOL, x.clone())]),
+        scanned("host-b", &[(TOOL, y.clone())]),
+        scanned("host-c", &[(TOOL, x.clone())]),
+    ];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+    let key = sha256_hex(&x);
+    for case in ["missing", "mismatched"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        aggregate_with_store(dir.path(), &tarballs, |store| match case {
+            "missing" => std::fs::remove_file(store.join(&key)).unwrap(),
+            _ => std::fs::write(store.join(&key), binary(b'Z')).unwrap(),
+        });
+        let session = open_aggregate(dir.path());
+        let err = session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&dir.path().join("export.tar.gz"))
+            .expect_err(case);
+        assert!(err.to_string().contains(TOOL), "{case}: {err}");
+        assert!(!dir.path().join("export.tar.gz").exists(), "{case}");
+    }
+}
+
+/// An included link that wins its path is recreated in refine's export of
+/// the fleet as the aggregate tarball recreates it.
+#[test]
+fn included_link_recreated_in_export() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hosts = [link_host("host-a"), link_host("host-b")];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+    aggregate(dir.path(), &tarballs);
+    let session = open_aggregate(dir.path());
+    let export = export_of(&session, dir.path(), "refined-fleet");
+    assert_eq!(
+        std::fs::read_link(shipped(&export, LINK)).expect("the link ships as a link"),
+        Path::new(LINK_TARGET)
+    );
 }

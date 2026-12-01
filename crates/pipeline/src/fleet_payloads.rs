@@ -45,8 +45,9 @@ pub const FLEET_PAYLOAD_STORE_DIR: &str = "aggregate/unmanaged";
 /// a host export.
 pub const INPUT_STREAM_BUDGET: u64 = 512 * 1024 * 1024 + 10_000 * 8 * 1024;
 
-/// The mode store files are written with.
-const STORE_FILE_MODE: u32 = 0o644;
+/// The mode store files are written with, by the aggregate command and
+/// by refine's export of a fleet, which carries the store.
+pub const STORE_FILE_MODE: u32 = 0o644;
 
 /// The prefix of a store file still being written.
 const INCOMING_PREFIX: &str = ".incoming-";

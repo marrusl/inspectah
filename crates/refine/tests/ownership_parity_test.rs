@@ -10,6 +10,7 @@
 //! the export returns carry the ownership notice and § 5.8's
 //! after-deployment text once (T19's refine half). An aggregate
 //! has no host to bundle from, so its CLI side renders the snapshot and
+//! stages its payloads from a store as the aggregate command does, and
 //! its refine side imports the same tarball.
 
 use std::collections::BTreeMap;
@@ -21,9 +22,10 @@ use inspectah_pipeline::render::ownership_notice::after_deployment_notice;
 
 use inspectah_core::machine_state::ScreenedExecutor;
 use inspectah_core::traits::renderer::RenderContext;
+use inspectah_pipeline::fleet_payloads::FLEET_PAYLOAD_STORE_DIR;
 use inspectah_pipeline::render::render_all;
 use inspectah_pipeline::render::tarball::create_tarball;
-use inspectah_pipeline::render::unmanaged::bundle_unmanaged_files;
+use inspectah_pipeline::render::unmanaged::{bundle_unmanaged_files, stage_fleet_unmanaged};
 
 #[path = "../../pipeline/tests/ownership_support/mod.rs"]
 pub(crate) mod ownership_support;
@@ -40,10 +42,50 @@ fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
         bundle_unmanaged_files(&mut snap, &out, root.path(), &ScreenedExecutor::new(&exec))
             .expect("bundle");
     }
+    if built.host.is_none() && snap.aggregate_meta.is_some() {
+        fleet_payload_store(&mut snap, &out);
+    }
     render_all(&snap, &RenderContext { target: None }, &out).expect("render");
+    if built.host.is_none() && snap.aggregate_meta.is_some() {
+        stage_fleet_unmanaged(&snap, &out.join(FLEET_PAYLOAD_STORE_DIR), &out)
+            .expect("the fleet stages");
+    }
     let tarball = dir.join("scan.tar.gz");
     create_tarball(&out, &tarball, "host").expect("pack");
     tarball
+}
+
+/// The matrix fleet's payload store, as the aggregate command writes it
+/// into `out`: each included payload keyed by its bytes, which come from
+/// the main host the fleet's files were scanned on, and held once under
+/// `aggregate/unmanaged/`. Refine's export of a fleet stages `unmanaged/`
+/// from this store, so the fleet's CLI side needs it as the aggregate
+/// tarball has it.
+fn fleet_payload_store(snap: &mut inspectah_core::snapshot::InspectionSnapshot, out: &Path) {
+    let host = ownership_support::main_host();
+    let root = host.payload_root();
+    let exec = host.executor();
+    let bundled = tempfile::tempdir().expect("the bundle dir");
+    bundle_unmanaged_files(
+        snap,
+        bundled.path(),
+        root.path(),
+        &ScreenedExecutor::new(&exec),
+    )
+    .expect("bundle");
+    let store = out.join(FLEET_PAYLOAD_STORE_DIR);
+    std::fs::create_dir_all(&store).expect("the store");
+    for row in snap.unmanaged_files.iter_mut().flat_map(|s| &mut s.items) {
+        if row.content_hash.is_empty() {
+            continue;
+        }
+        row.bytes_held = Some(true);
+        let copy = bundled
+            .path()
+            .join("unmanaged")
+            .join(row.path.trim_start_matches('/'));
+        std::fs::copy(copy, store.join(&row.content_hash)).expect("the store file");
+    }
 }
 
 /// `tarball` imported into a refine session and exported untouched, with

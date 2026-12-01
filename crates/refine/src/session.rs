@@ -14,6 +14,7 @@ use inspectah_pipeline::build::extract::{
     is_single_normal_component,
 };
 use inspectah_pipeline::export_warning::{ExportWarning, sanitize_bounded};
+use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, STORE_FILE_MODE};
 use inspectah_pipeline::render::configtree::{unmanaged_file_withheld, unmanaged_withheld};
 use inspectah_pipeline::render::containerfile::{
     render_containerfile, render_containerfile_with_originals,
@@ -4731,10 +4732,18 @@ const UNMANAGED_DIR: &str = "unmanaged";
 /// The source tarball prefix that routes an entry into [`UNMANAGED_DIR`].
 const UNMANAGED_PREFIX: &str = "unmanaged/";
 
+/// The source tarball prefix of a fleet's payload store, which a fleet's
+/// export carries unchanged.
+const STORE_PREFIX: &str = "aggregate/unmanaged/";
+
 /// Extract `unmanaged/` and `repoless-packages/` from the source scan
 /// tarball into the export directory, filtering by include flags from the
 /// projected snapshot. Only files whose corresponding snapshot entry has
 /// `include == true` are extracted.
+///
+/// For a fleet (a snapshot with `aggregate_meta`) `unmanaged/` is not
+/// extracted; the payload store under `aggregate/unmanaged/` is carried
+/// instead, every entry, for `stage_fleet_unmanaged` to stage from.
 fn extract_payload_dirs_from_tarball(
     source_tarball: &Path,
     snap: &InspectionSnapshot,
@@ -4771,6 +4780,7 @@ fn extract_payload_dirs_with_budget(
 
     // The mode each extracted payload is staged with.
     let modes = PayloadModes::of(snap);
+    let fleet = snap.aggregate_meta.is_some();
 
     // Build set of included unmanaged paths for filtering.
     // Tarball stores paths relative to the root (no leading slash).
@@ -4863,6 +4873,10 @@ fn extract_payload_dirs_with_budget(
                     sanitize_path_for_log(&path_str)
                 ))
             })?;
+            // A fleet stages `unmanaged/` from its store, not from here.
+            if fleet {
+                continue;
+            }
             // The render's decision, asked of the entry's own path too, so
             // no spelling of a withheld path is extracted.
             if !included_unmanaged.contains(file_rel) || unmanaged_withheld(file_rel).is_some() {
@@ -4912,6 +4926,31 @@ fn extract_payload_dirs_with_budget(
                 )));
             }
             (confined_rel(rel).map_err(|_| escapes())?, kind)
+        } else if let Some(key) = rel.strip_prefix(STORE_PREFIX)
+            && fleet
+        {
+            if key.is_empty() {
+                continue;
+            }
+            // Every store file the aggregate command writes is a regular
+            // file named by a digest. Anything else fails the export: a
+            // source tarball holding one is not a tarball it wrote.
+            let not_ours = |what: &str| {
+                RefineError::TarballError(format!(
+                    "source tarball entry in {FLEET_PAYLOAD_STORE_DIR} {what}: {}",
+                    sanitize_path_for_log(&path_str)
+                ))
+            };
+            if !inspectah_pipeline::render::unmanaged::is_store_key(key) {
+                return Err(not_ours("is not named by a digest"));
+            }
+            let kind =
+                EntryKind::classify(entry_type, &path_str).map_err(|v| archive_violation(&v))?;
+            if kind != EntryKind::Regular {
+                return Err(not_ours("is not a regular file"));
+            }
+            let dest_rel = confined_rel(rel).map_err(|_| not_ours("escapes the store"))?;
+            (dest_rel, kind)
         } else {
             continue;
         };
@@ -4942,11 +4981,16 @@ fn extract_payload_dirs_with_budget(
             EntryKind::Regular => {
                 // `create_new` refuses an existing leaf, including a
                 // symlink, dangling or not, rather than following it.
-                let mut outfile = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&dest)
-                    .map_err(confined_io)?;
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                // A carried store file is created as the aggregate command
+                // creates it; staging reads its mode where the ownership
+                // plan has none for the path.
+                if dest_rel.as_path().starts_with(FLEET_PAYLOAD_STORE_DIR) {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(STORE_FILE_MODE);
+                }
+                let mut outfile = options.open(&dest).map_err(confined_io)?;
                 std::io::copy(&mut entry, &mut outfile).map_err(|e| {
                     if probe.exhausted() {
                         tar_error(e)
@@ -5457,8 +5501,24 @@ pub fn render_refine_export(
     // 2e. Extract payload files from source tarball for unmanaged files
     //     and repo-less RPMs. These were bundled at scan time and must be
     //     re-extracted into the export tempdir, filtered by include flags.
+    //     A fleet's `unmanaged/` is not re-extracted: the export carries
+    //     the payload store under `aggregate/unmanaged/` and stages
+    //     `unmanaged/` from it, with the function the aggregate command
+    //     calls, so a refined fleet can select another offered variant and
+    //     an untouched export equals the aggregate tarball (convergence
+    //     spec § 6.2, § 12.2).
     if let Some(source) = source_tarball {
         extract_payload_dirs_from_tarball(source, snap, &verified, out)?;
+        if snap.aggregate_meta.is_some() {
+            inspectah_pipeline::render::unmanaged::stage_fleet_unmanaged(
+                snap,
+                &out.join(FLEET_PAYLOAD_STORE_DIR),
+                out,
+            )
+            .map_err(|e| {
+                RefineError::TarballError(format!("stage the fleet's unmanaged payloads: {e}"))
+            })?;
+        }
     }
 
     // 2f. Copy staged uploads (from the refine UI upload endpoint)
@@ -10130,6 +10190,106 @@ mod tests {
             // Containment first: when it fails, the damage is the finding.
             sandbox.assert_contained(&before, what);
             assert!(result.is_err(), "{what}: extraction succeeded");
+        }
+
+        /// A digest-named store file, as the aggregate command names one.
+        const STORE_KEY: &str = "4ba5a2c0d529ff3d0181ef41e5995308a6aee401478a16941410d7de46d062cb";
+
+        /// [`Sandbox::extract`] for a fleet: the same snapshot with
+        /// `aggregate_meta` set.
+        fn extract_fleet(
+            sandbox: &Sandbox,
+            unmanaged: &[&str],
+            entries: &[(&str, tar::EntryType, &str)],
+        ) -> Result<(), RefineError> {
+            let mut snap = unmanaged_snapshot(unmanaged);
+            snap.aggregate_meta = Some(inspectah_core::types::aggregate::AggregateSnapshotMeta {
+                label: "fleet".into(),
+                host_count: 2,
+                hostnames: vec!["a".into(), "b".into()],
+                merged_at: "2026-12-01T00:00:00Z".into(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+                hosts: Vec::new(),
+            });
+            let source = sandbox.tarball(entries);
+            extract_payload_dirs_from_tarball(
+                &source,
+                &snap,
+                &VerifiedUploads::new(),
+                &sandbox.out(),
+            )
+        }
+
+        /// A fleet carries its payload store and extracts no `unmanaged/`
+        /// entry, which it stages from the store instead; a single host
+        /// ignores a store entry and extracts `unmanaged/` as before.
+        #[test]
+        fn a_fleet_carries_its_store_and_extracts_no_unmanaged_entry() {
+            let store_entry = format!("aggregate/unmanaged/{STORE_KEY}");
+            let entries = [
+                ("unmanaged/opt/x", tar::EntryType::Regular, "payload"),
+                ("aggregate/unmanaged/", tar::EntryType::Directory, ""),
+                (store_entry.as_str(), tar::EntryType::Regular, "stored"),
+            ];
+            let fleet = Sandbox::new();
+            extract_fleet(&fleet, &["/opt/x"], &entries).expect("a fleet extracts");
+            assert_eq!(
+                std::fs::read(fleet.out().join(&store_entry)).unwrap(),
+                b"stored"
+            );
+            assert!(!fleet.out().join("unmanaged").exists());
+
+            let host = Sandbox::new();
+            host.extract(&["/opt/x"], &entries)
+                .expect("a host extracts");
+            assert_eq!(
+                std::fs::read(host.out().join("unmanaged/opt/x")).unwrap(),
+                b"payload"
+            );
+            assert!(!host.out().join("aggregate").exists());
+        }
+
+        /// A store entry that is not a regular file named by a digest, or
+        /// that names a path out of the store, fails a fleet's export and
+        /// writes nothing outside the root.
+        #[test]
+        fn a_fleet_store_entry_the_aggregate_did_not_write_is_refused() {
+            let link_at_key = format!("aggregate/unmanaged/{STORE_KEY}");
+            let cases: [(&str, tar::EntryType, &str, &str); 4] = [
+                (
+                    "aggregate/unmanaged/../../victim/authorized_keys",
+                    tar::EntryType::Regular,
+                    PWNED,
+                    "traversal",
+                ),
+                (
+                    "aggregate/unmanaged/not-a-digest",
+                    tar::EntryType::Regular,
+                    PWNED,
+                    "a name that is not a digest",
+                ),
+                (
+                    "aggregate/unmanaged/sub/x",
+                    tar::EntryType::Regular,
+                    PWNED,
+                    "a nested name",
+                ),
+                (link_at_key.as_str(), tar::EntryType::Symlink, "", "a link"),
+            ];
+            for (name, entry_type, payload, what) in cases {
+                let s = Sandbox::new();
+                let target = s.victim_dir().join("authorized_keys");
+                let payload = if entry_type == tar::EntryType::Symlink {
+                    target.to_str().unwrap().to_owned()
+                } else {
+                    payload.to_owned()
+                };
+                let before = s.outside();
+                let result = extract_fleet(&s, &[], &[(name, entry_type, payload.as_str())]);
+                s.assert_contained(&before, what);
+                assert!(result.is_err(), "{what}: extraction succeeded");
+            }
         }
 
         #[test]

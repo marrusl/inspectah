@@ -2,9 +2,12 @@
 
 Any code that writes a path taken from a tarball, or from a snapshot that came
 out of one, under a root directory must keep the write inside that root. The
-refine export does this twice: step 2e copies `unmanaged/` and
-`repoless-packages/` entries out of the source scan tarball, and step 2c writes
-aggregate variant files named by snapshot paths. Both inputs come from the same
+refine export does this three times: step 2e copies `unmanaged/` and
+`repoless-packages/` entries out of the source scan tarball (for a fleet, the
+payload store under `aggregate/unmanaged/` in place of `unmanaged/`, each entry
+a regular file named by a digest or the export fails), step 2e then stages a
+fleet's `unmanaged/` from that store with `stage_fleet_unmanaged`, and step 2c
+writes aggregate variant files named by snapshot paths. Both inputs come from the same
 supplied tarball, so an allowlist built from the snapshot is not a check: the
 attacker writes both halves of it.
 
@@ -80,7 +83,8 @@ snapshot paths, and uses the primitives in full: `confined_rel` on
 `unmanaged/<path>`, `create_confined_dir` for the parent, `create_new`
 on the leaf (or `symlink`, which never follows a final link), and the
 store file checked with `symlink_metadata` and re-hashed before its bytes
-are copied. Its root is the aggregate's fresh render directory.
+are copied. Its root is the aggregate's fresh render directory, or
+refine's export directory when refine exports a fleet.
 `fleet_payload_read_refuses_non_regular_and_escaping_entries` and
 `stage_fleet_unmanaged_refuses_a_missing_or_mismatched_store_entry`
 (`crates/cli/tests/fleet_payload_store_test.rs`) are its cases, with a
@@ -181,7 +185,8 @@ created outside). Check containment before the error, so a failure reports the
 damage. Build traversal headers by writing the name field directly, since
 `Header::set_path` refuses `..`. Include positive cases (an absolute-target
 symlink survives intact, a `foo..bar` name extracts) to catch over-refusal. The
-cases live in `session.rs` under `export_write_confinement`.
+cases live in `session.rs` under `export_write_confinement`, the fleet store's
+among them (`a_fleet_store_entry_the_aggregate_did_not_write_is_refused`).
 
 Test each protection on its own: an ancestor-check test must aim at a leaf that
 does not exist, or `create_new` refuses the existing victim and masks a missing

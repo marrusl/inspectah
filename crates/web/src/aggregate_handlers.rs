@@ -1641,13 +1641,6 @@ fn build_language_package_variant_payload(
     serde_json::to_value(LanguagePackageVariantPayload { variant_packages }).ok()
 }
 
-/// Whether an unmanaged row is a variant a selection can name: one whose
-/// export ships bytes, so it has their digest. Refine's `validate_select`
-/// refuses any other.
-fn is_selectable_unmanaged_variant(f: &inspectah_core::types::nonrpm::UnmanagedFile) -> bool {
-    !f.content_hash.is_empty()
-}
-
 /// Wire form of an unmanaged file's detected type (`elf_binary`, not
 /// `ElfBinary`).
 fn unmanaged_file_type_wire(f: &inspectah_core::types::nonrpm::UnmanagedFile) -> String {
@@ -1658,8 +1651,9 @@ fn unmanaged_file_type_wire(f: &inspectah_core::types::nonrpm::UnmanagedFile) ->
 }
 
 /// Build `AggregateVariants` for unmanaged files that share a path but have
-/// different content hashes: one option per row that ships bytes. Rows
-/// that ship none are listed in the variant payload instead
+/// different content hashes: one option per offered row
+/// (`UnmanagedFile::is_offered`, spec § 6.2). Every other row is listed in
+/// the variant payload instead
 /// ([`UnmanagedFileVariantPayload::unshipped`]). `None` when fewer than two
 /// options remain, since then there is no choice to offer.
 fn build_unmanaged_file_variants(
@@ -1669,7 +1663,7 @@ fn build_unmanaged_file_variants(
 ) -> Option<AggregateVariants> {
     let options: Vec<AggregateVariantOption> = sibling_indices
         .iter()
-        .filter(|&&idx| is_selectable_unmanaged_variant(&items[idx]))
+        .filter(|&&idx| items[idx].is_offered())
         .map(|&idx| {
             let f = &items[idx];
             let fp = f.aggregate.as_ref();
@@ -1710,7 +1704,7 @@ fn build_unmanaged_file_variant_payload(
 ) -> Option<serde_json::Value> {
     let (selectable, unshipped): (Vec<usize>, Vec<usize>) = sibling_indices
         .iter()
-        .partition(|&&idx| is_selectable_unmanaged_variant(&items[idx]));
+        .partition(|&&idx| items[idx].is_offered());
     let variant_metadata: Vec<VariantFileMetadata> = selectable
         .iter()
         .map(|&idx| {
@@ -3279,11 +3273,12 @@ mod tests {
         assert_eq!(payload.variant_metadata[1].host_count, 1);
     }
 
-    /// A row whose export ships no bytes (here a withheld Latin-1 file) has
-    /// no digest, and refine refuses a selection without one. The view
-    /// offers only the variants a `SelectVariant` can name, and lists the
-    /// withheld row's hosts apart from them; with one shipped variant
-    /// left, it offers no choice at all.
+    /// A row that is not offered, a withheld Latin-1 file with no digest or
+    /// a keyed file whose bytes no input held (spec § 6.2), is not a
+    /// variant, and refine refuses a selection naming it. The view offers
+    /// only the variants a `SelectVariant` can name, and lists the other
+    /// row's hosts apart from them; with one offered variant left, it
+    /// offers no choice at all.
     #[test]
     fn unmanaged_variants_offer_only_selections_refine_accepts() {
         use inspectah_core::aggregate::merge::{ClassPaths, merge_unmanaged_file_sections};
@@ -3291,7 +3286,7 @@ mod tests {
         use inspectah_core::types::nonrpm::{
             FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile, UnmanagedFileSection,
         };
-        use inspectah_refine::types::{ContentHash, RefinementOp};
+        use inspectah_refine::types::{ContentHash, RefineError, RefinementOp};
 
         const PATH: &str = "/opt/app/service.conf";
         let shipped = |content: &str| UnmanagedFile {
@@ -3311,15 +3306,19 @@ mod tests {
             ..Default::default()
         };
 
+        let not_held = UnmanagedFile {
+            bytes_held: Some(false),
+            ..shipped("a=9\n")
+        };
+
         // (rows by host, how many selectable variants the view offers)
-        let cases = [
-            (vec![shipped("a=1\n"), withheld.clone()], 0),
-            (
-                vec![shipped("a=1\n"), withheld.clone(), shipped("a=2\n")],
-                2,
-            ),
-        ];
+        let mut cases = Vec::new();
+        for other in [withheld, not_held] {
+            cases.push((vec![shipped("a=1\n"), other.clone()], 0));
+            cases.push((vec![shipped("a=1\n"), other, shipped("a=2\n")], 2));
+        }
         for (rows, offered) in cases {
+            let unoffered = rows[1].content_hash.clone();
             let hostnames: Vec<String> = ["host-a", "host-b", "host-c"][..rows.len()]
                 .iter()
                 .map(|h| h.to_string())
@@ -3404,6 +3403,17 @@ mod tests {
                 assert_eq!(unshipped.hosts, ["host-b"]);
                 assert_eq!(unshipped.host_count, 1);
                 assert_eq!(unshipped.file_type, "config");
+            }
+            if !unoffered.is_empty() {
+                let refused = RefineSession::new(snap.clone()).apply(RefinementOp::SelectVariant {
+                    item_id: items[0].item_id.clone(),
+                    target: ContentHash::new(unoffered).unwrap(),
+                    acknowledged: false,
+                });
+                assert!(
+                    matches!(refused, Err(RefineError::UnknownTarget(_))),
+                    "a key no input held is not an option: {refused:?}"
+                );
             }
         }
     }
