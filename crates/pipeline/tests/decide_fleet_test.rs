@@ -4340,6 +4340,36 @@ fn check_locks_path_wide_and_identity() {
         ],
     );
     assert_eq!(check_locks(&same), Ok(()));
+
+    // An operator's edit adds a row the merge did not write: it is not a
+    // host variant, so shared hosts stay one identity, and hosts that
+    // differ are still refused unlocked.
+    let with_edit = |snap: &InspectionSnapshot, disposition: Disposition| {
+        let mut snap = snap.clone();
+        let files = &mut snap.config.as_mut().unwrap().files;
+        let mut edit = files[0].clone();
+        edit.content = "nqn.edited\n".into();
+        edit.aggregate = None;
+        edit.disposition = disposition;
+        files.push(edit);
+        snap
+    };
+    let mut included_same = same.clone();
+    included_same.config.as_mut().unwrap().files[0].disposition = Disposition::included();
+    assert_eq!(
+        check_locks(&with_edit(&included_same, Disposition::included())),
+        Ok(())
+    );
+    assert_eq!(
+        check_locks(&with_edit(
+            &with_rows(&[varies.clone(), varies.clone()]),
+            varies.clone()
+        )),
+        Err(LockViolation::IdentityVariantsUnlocked {
+            path: HOSTNQN.into()
+        })
+    );
+
     let mut locked_same = same.clone();
     locked_same.config.as_mut().unwrap().files[0].disposition = lock.clone();
     let refused = Err(LockViolation::LockedWithoutRule {

@@ -515,7 +515,11 @@ one disposition kind, reason and member, and at most one included, the
 selected variant. `check_locks` refuses a path locked at some variants
 (`MixedLockAtPath`), unlocked differing identity variants
 (`IdentityVariantsUnlocked`), and an identity lock the rule does not give
-(one variant, a configuration member, a single host). `class_rows` gives
+(one variant, a configuration member, a single host). It counts host
+variants only, the rows the merge wrote (`aggregate` is `Some`): an
+`EditVariant` adds a row with `aggregate: None` and keeps the host's, so
+counting every captured row would read an edit of a shared hostname as
+hosts that differ and refuse resume and export. `class_rows` gives
 one row per path, so counts and notices name a path once whatever its
 variants. Reports, notices and warnings hold no member content; a refined
 fleet export's `aggregate/variants/` store does, as the snapshot does.

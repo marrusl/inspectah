@@ -93,11 +93,13 @@ pub enum LockViolation {
 /// each repo file path is checked whole, each list on its own: a path where some rows offering a decision
 /// are locked and others are not is [`LockViolation::MixedLockAtPath`],
 /// and a carriable path whose member names the machine, with more than
-/// one captured variant, whose rows are not locked is
+/// one captured host variant, whose rows are not locked is
 /// [`LockViolation::IdentityVariantsUnlocked`]. The identity rule then
 /// covers each config row like any other: a `machine_identity` lock where
 /// the path has one variant, or names a configuration member, is
-/// `LockedWithoutRule`.
+/// `LockedWithoutRule`. A host variant is a row the merge wrote: a variant
+/// an operator's edit added carries no `aggregate`, and is not evidence
+/// that the hosts differ.
 ///
 /// Writes nothing.
 pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
@@ -150,8 +152,14 @@ pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
 
     let config_files: &[inspectah_core::types::config::ConfigFileEntry] =
         snapshot.config.as_ref().map_or(&[], |c| &c.files);
+    // Host variants only: a row the merge did not write (`aggregate` is
+    // `None`) is an operator's edit, not a host's identity, so it never
+    // makes hosts that share one identity differ.
     let mut variants: BTreeMap<&str, usize> = BTreeMap::new();
-    for entry in config_files.iter().filter(|e| e.content_captured()) {
+    for entry in config_files
+        .iter()
+        .filter(|e| e.content_captured() && e.aggregate.is_some())
+    {
         *variants.entry(entry.path.as_str()).or_default() += 1;
     }
     if fleet {

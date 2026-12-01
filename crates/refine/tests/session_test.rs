@@ -4736,3 +4736,90 @@ fn edit_and_discard_on_included_warn_row_need_acknowledgement() {
         assert_eq!(minion_shipped(&resumed).as_deref(), Some(ships), "{name}");
     }
 }
+
+/// A two-host fleet whose hosts share one `/etc/hostname`: a
+/// `machine_state` row at `warn`, excluded. One variant, so no lock.
+fn shared_hostname_snapshot() -> InspectionSnapshot {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::machine_state::CarriableMember;
+    InspectionSnapshot {
+        schema_version: inspectah_core::snapshot::SCHEMA_VERSION,
+        aggregate_meta: Some(AggregateSnapshotMeta {
+            label: "fleet".into(),
+            host_count: 2,
+            hostnames: vec!["h1".into(), "h2".into()],
+            merged_at: "2026-12-01T00:00:00Z".into(),
+            baseline_provisional: false,
+            section_host_counts: Default::default(),
+        }),
+        config: Some(ConfigSection {
+            withheld: Vec::new(),
+            files: vec![ConfigFileEntry {
+                path: "/etc/hostname".into(),
+                content: "web\n".into(),
+                kind: ConfigFileKind::Unowned,
+                disposition: Disposition::decided(
+                    false,
+                    Some(DefaultReason::MachineState {
+                        member: CarriableMember::Hostname,
+                    }),
+                ),
+                aggregate: Some(aggregate(2, 2, &["h1", "h2"])),
+                ..Default::default()
+            }],
+        }),
+        ..Default::default()
+    }
+}
+
+/// An operator's edit adds a variant row, but the hosts still share one
+/// identity: the lock check counts host variants only, so an
+/// acknowledged include and edit of a shared fleet hostname resume and
+/// export.
+#[test]
+fn edit_of_shared_fleet_identity_resumes_and_exports() {
+    use inspectah_refine::types::TimelineEntry;
+    let id = ItemId::Config {
+        path: "/etc/hostname".into(),
+    };
+    let ops = vec![
+        RefinementOp::SetInclude {
+            item_id: id.clone(),
+            include: true,
+            acknowledged: true,
+        },
+        RefinementOp::EditVariant {
+            item_id: id,
+            content: "edited\n".into(),
+            based_on: Some(hash("web\n")),
+            acknowledged: true,
+        },
+    ];
+
+    let mut session = RefineSession::new(shared_hostname_snapshot());
+    for op in &ops {
+        session.apply(op.clone()).unwrap();
+    }
+    let generation = session.generation();
+    session
+        .export_plan(generation)
+        .expect("an edit of a shared identity exports");
+
+    let dir = tempfile::tempdir().unwrap();
+    let tarball = dir.path().join("fleet.tar.gz");
+    write_tarball(&tarball, &shared_hostname_snapshot());
+    write_session(&tarball, ops.into_iter().map(TimelineEntry::Op).collect());
+    let resumed = RefineSession::resume_from(&tarball)
+        .expect("an edit of a shared identity resumes")
+        .expect("a session file");
+    let shipped: Vec<String> = resumed
+        .snapshot_projected()
+        .config
+        .unwrap()
+        .files
+        .into_iter()
+        .filter(|e| e.path == "/etc/hostname" && e.disposition.is_included())
+        .map(|e| e.content)
+        .collect();
+    assert_eq!(shipped, ["edited\n"]);
+}
