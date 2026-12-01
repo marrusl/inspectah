@@ -21,7 +21,7 @@ use inspectah_core::traits::renderer::RenderError;
 use inspectah_core::types::config::AUTHSELECT_CONF_PATH;
 use inspectah_core::types::containers::QuadletUnit;
 use inspectah_core::types::machine_state::MachineStateMember;
-use inspectah_core::types::nonrpm::{PayloadRedaction, UncheckedPayload, UnmanagedFile};
+use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload, UnmanagedFile};
 use inspectah_core::types::units::{UNIT_TYPE_SUFFIXES, UnitName};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use regex::Regex;
@@ -286,10 +286,13 @@ pub fn unmanaged_withheld(path: &str) -> Option<WithheldWhy> {
 
 /// [`unmanaged_withheld`] for an unmanaged item: its path, then what
 /// redaction recorded for its payload or its link target, then, in a
-/// fleet, a key whose bytes no input held. The one decision every
-/// consumer of an item asks, so a payload the bundle left out, or that no
-/// fleet input carried, has no `COPY`, no extraction and no shipped-copy
-/// advice.
+/// fleet, a file whose bytes no input held: a key no input tarball
+/// matched, or a regular file with no key at all, which no input's
+/// bundler wrote (convergence spec § 6.2: such an observation ships
+/// nothing). The one decision every consumer of an item asks, the render
+/// and `stage_fleet_unmanaged` among them, so a payload the bundle left
+/// out, or that no fleet input carried, has no `COPY`, no extraction, no
+/// staged copy and no shipped-copy advice.
 pub fn unmanaged_file_withheld(file: &UnmanagedFile) -> Option<WithheldWhy> {
     unmanaged_withheld(&file.path)
         .or(match file.payload_redaction {
@@ -298,9 +301,17 @@ pub fn unmanaged_file_withheld(file: &UnmanagedFile) -> Option<WithheldWhy> {
             PayloadRedaction::Unchanged | PayloadRedaction::Redacted => None,
         })
         .or_else(|| {
-            file.payload_not_in_inputs()
+            (file.payload_not_in_inputs() || fleet_file_without_key(file))
                 .then_some(WithheldWhy::PayloadNotInInputs)
         })
+}
+
+/// Whether `file` is a fleet's regular file with no key. A merged fleet
+/// row always carries its prevalence (`aggregate`), and a single host's
+/// never does: there a keyless included row is one the bundler has yet to
+/// write and key. A link has no key and is recreated, not copied.
+fn fleet_file_without_key(file: &UnmanagedFile) -> bool {
+    file.aggregate.is_some() && file.file_type != FileType::Symlink && file.content_hash.is_empty()
 }
 
 /// One file the export writes: what offered it, and its content, borrowed

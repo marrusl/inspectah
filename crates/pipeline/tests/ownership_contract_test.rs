@@ -1819,8 +1819,12 @@ fn directory_account_never_created() {
         .directory_group("jdoe:*:5000:")
         .directory_group("projects:*:6000:jdoe")
         .unmanaged(SHARED, 0o640, 5000, 6000);
-    let (merged, _) = merge_snapshots(vec![scan(&local), scan(&joined)], None, None)
-        .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let (merged, _) = merge_snapshots(
+        vec![scan_bundled(&local), scan_bundled(&joined)],
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
     let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
     for item in &mut fleet
         .unmanaged_files
@@ -1965,8 +1969,12 @@ fn local_user_in_directory_group_is_kept() {
         .directory_group("staff:*:7000:")
         .unmanaged(ALICE_FILE, 0o640, ROOT, 6000)
         .unmanaged(BOB_FILE, 0o640, ROOT, 7000);
-    let (merged, _) = merge_snapshots(vec![scan(&local), scan(&joined)], None, None)
-        .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
+    let (merged, _) = merge_snapshots(
+        vec![scan_bundled(&local), scan_bundled(&joined)],
+        None,
+        None,
+    )
+    .unwrap_or_else(|e| panic!("the hosts merge: {e:?}"));
     let mut fleet = inspectah_pipeline::defaults::decide_fleet(merged);
     for item in &mut fleet
         .unmanaged_files

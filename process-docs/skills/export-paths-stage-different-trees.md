@@ -99,9 +99,15 @@ the projected snapshot. So a refined fleet ships the bytes of whichever
 offered variant the operator selected, and a missing or mismatched store
 file refuses the export naming the path. The fleet parity case
 (`untouched_fleet_parity_with_offered_payload`) holds an included
-offered payload. A keyed row whose bytes no input held is withheld
-(`PayloadNotInInputs`): no `COPY`, no staged copy, on both paths, and
-refine refuses a `SelectVariant` naming it.
+offered payload. A keyed row whose bytes no input held, and a fleet's
+regular-file row with no key at all (no input's bundler wrote it), are
+withheld (`PayloadNotInInputs`, from `unmanaged_file_withheld`, which the
+render and `stage_fleet_unmanaged` both ask): no `COPY`, no staged copy,
+on both paths, and the rest of the export proceeds. Refine refuses a
+`SelectVariant` naming such a row. Only an offered payload whose store
+file is missing or mismatched refuses the export. A test fleet merged
+from unbundled scans therefore ships no unmanaged file; merge bundled
+inputs (`ownership_support::scan_bundled`) when the case needs one.
 
 Two writers follow from it. `render::write_schema_placeholder` writes
 `schema/` for `render_all` (so the scan, `run_pipeline` and the

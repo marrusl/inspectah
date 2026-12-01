@@ -43,7 +43,7 @@ fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
             .expect("bundle");
     }
     if built.host.is_none() && snap.aggregate_meta.is_some() {
-        fleet_payload_store(&mut snap, &out);
+        fleet_payload_store(&snap, &out);
     }
     render_all(&snap, &RenderContext { target: None }, &out).expect("render");
     if built.host.is_none() && snap.aggregate_meta.is_some() {
@@ -56,35 +56,52 @@ fn cli_tarball(built: &Built, dir: &Path) -> PathBuf {
 }
 
 /// The matrix fleet's payload store, as the aggregate command writes it
-/// into `out`: each included payload keyed by its bytes, which come from
-/// the main host the fleet's files were scanned on, and held once under
-/// `aggregate/unmanaged/`. Refine's export of a fleet stages `unmanaged/`
-/// from this store, so the fleet's CLI side needs it as the aggregate
-/// tarball has it.
-fn fleet_payload_store(snap: &mut inspectah_core::snapshot::InspectionSnapshot, out: &Path) {
-    let host = ownership_support::main_host();
-    let root = host.payload_root();
-    let exec = host.executor();
-    let bundled = tempfile::tempdir().expect("the bundle dir");
-    bundle_unmanaged_files(
-        snap,
-        bundled.path(),
-        root.path(),
-        &ScreenedExecutor::new(&exec),
-    )
-    .expect("bundle");
+/// into `out`: the bytes of every key the fleet offers, read from the
+/// fleet's two hosts bundled as their scans bundle them, held once under
+/// `aggregate/unmanaged/`. The matrix merges bundled inputs, so its rows
+/// carry these keys; refine's export of a fleet stages `unmanaged/` from
+/// this store, so the fleet's CLI side needs it as the aggregate tarball
+/// has it.
+fn fleet_payload_store(snap: &inspectah_core::snapshot::InspectionSnapshot, out: &Path) {
+    use inspectah_pipeline::render::configtree::unmanaged_file_withheld;
+    let offered: std::collections::BTreeSet<&str> = snap
+        .unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|f| f.is_offered() && unmanaged_file_withheld(f).is_none())
+        .map(|f| f.content_hash.as_str())
+        .collect();
     let store = out.join(FLEET_PAYLOAD_STORE_DIR);
     std::fs::create_dir_all(&store).expect("the store");
-    for row in snap.unmanaged_files.iter_mut().flat_map(|s| &mut s.items) {
-        if row.content_hash.is_empty() {
-            continue;
+    for host in [
+        ownership_support::acl_host(),
+        ownership_support::main_host(),
+    ] {
+        let mut input = ownership_support::scan(&host);
+        let root = host.payload_root();
+        let exec = host.executor();
+        let bundled = tempfile::tempdir().expect("the bundle dir");
+        bundle_unmanaged_files(
+            &mut input,
+            bundled.path(),
+            root.path(),
+            &ScreenedExecutor::new(&exec),
+        )
+        .expect("bundle");
+        for row in input.unmanaged_files.iter().flat_map(|s| &s.items) {
+            let key = row.content_hash.as_str();
+            if !offered.contains(key) || store.join(key).exists() {
+                continue;
+            }
+            let copy = bundled
+                .path()
+                .join("unmanaged")
+                .join(row.path.trim_start_matches('/'));
+            std::fs::copy(copy, store.join(key)).expect("the store file");
         }
-        row.bytes_held = Some(true);
-        let copy = bundled
-            .path()
-            .join("unmanaged")
-            .join(row.path.trim_start_matches('/'));
-        std::fs::copy(copy, store.join(&row.content_hash)).expect("the store file");
+    }
+    for key in offered {
+        assert!(store.join(key).exists(), "no input holds {key}");
     }
 }
 

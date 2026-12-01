@@ -1123,3 +1123,57 @@ fn included_link_recreated_in_export() {
         Path::new(LINK_TARGET)
     );
 }
+
+/// Spec § 6.2: an included regular-file fleet entry with no key is an
+/// observation whose bytes no input held, so it ships nothing. It is
+/// withheld, never refused: a fleet holding one beside an included offered
+/// payload exports, ships the offered payload, and has no `COPY` and no
+/// staged copy for the keyless one, which reads as withheld in the render.
+#[test]
+fn keyless_fleet_observation_is_withheld_beside_an_offered_payload() {
+    const KEYLESS: &str = "/opt/app/bin/unbundled";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let x = binary(b'X');
+    let hosts = [
+        scanned("host-a", &[(TOOL, x.clone())]),
+        scanned("host-b", &[(TOOL, x.clone())]),
+    ];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+    let built = dir.path().join("built");
+    std::fs::create_dir(&built).unwrap();
+    let (_stderr, root) = aggregate(&built, &tarballs);
+
+    // The offered row's twin at another path, as a fleet holds a row the
+    // bundler wrote no bytes for: included, regular, no key.
+    let mut snap = snapshot_of(&root);
+    let section = snap.unmanaged_files.as_mut().expect("a section");
+    let mut keyless = section
+        .items
+        .iter()
+        .find(|f| f.path == TOOL)
+        .expect("the offered row")
+        .clone();
+    keyless.path = KEYLESS.into();
+    keyless.content_hash.clear();
+    keyless.bytes_held = None;
+    keyless.variant_selection = VariantSelection::Only;
+    assert!(keyless.disposition.is_included());
+    section.items.push(keyless.clone());
+    assert_eq!(
+        unmanaged_file_withheld(&keyless),
+        Some(WithheldWhy::PayloadNotInInputs)
+    );
+    std::fs::write(
+        root.join("inspection-snapshot.json"),
+        serde_json::to_string(&snap).expect("the snapshot serializes"),
+    )
+    .unwrap();
+    pack(&root, dir.path(), "aggregate");
+
+    let session = open_aggregate(dir.path());
+    let export = export_of(&session, dir.path(), "refined-fleet");
+    assert_eq!(std::fs::read(shipped(&export, TOOL)).unwrap(), x);
+    assert_eq!(carries(&export, TOOL), (true, true));
+    assert_eq!(carries(&export, KEYLESS), (false, false));
+    crate::copy_source_exists_test::assert_every_copy_source_exists("refined fleet", &export);
+}

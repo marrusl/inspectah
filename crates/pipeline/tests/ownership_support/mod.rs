@@ -559,6 +559,30 @@ fn baseline() -> BaselineData {
 /// the shared collector, validation, redaction, the unmanaged walk into
 /// the same recorder, then the ownership section finished once and the
 /// scan's last changes.
+/// `host` scanned as an `inspectah aggregate` input: its unmanaged
+/// payloads bundled from the host as the scan bundles them, so each
+/// regular file carries the key of the copy its tarball would hold, and
+/// each key recorded as held, as the aggregate's payload store records it.
+/// A fleet merged from plain [`scan`]s holds keyless files, which ship
+/// nothing (convergence spec § 6.2).
+pub fn scan_bundled(host: &Host) -> InspectionSnapshot {
+    let mut snap = scan(host);
+    let root = host.payload_root();
+    let exec = host.executor();
+    let bundled = tempfile::tempdir().expect("the bundle dir");
+    inspectah_pipeline::render::unmanaged::bundle_unmanaged_files(
+        &mut snap,
+        bundled.path(),
+        root.path(),
+        &ScreenedExecutor::new(&exec),
+    )
+    .expect("bundle");
+    for row in snap.unmanaged_files.iter_mut().flat_map(|s| &mut s.items) {
+        row.bytes_held = (!row.content_hash.is_empty()).then_some(true);
+    }
+    snap
+}
+
 pub fn scan(host: &Host) -> InspectionSnapshot {
     let exec = host.executor();
     let screened = ScreenedExecutor::new(&exec);
@@ -1031,7 +1055,7 @@ pub fn matrix_snapshots() -> Vec<Built> {
 
     let acl = acl_host();
     let acl_snapshot = scan(&acl);
-    let (aggregate, _) = merge_snapshots(vec![acl_snapshot.clone(), main.clone()], None, None)
+    let (aggregate, _) = merge_snapshots(vec![scan_bundled(&acl), scan_bundled(&host)], None, None)
         .unwrap_or_else(|e| panic!("the matrix hosts merge: {e:?}"));
     let mut aggregate = inspectah_pipeline::defaults::decide_fleet(aggregate);
     set_user(
