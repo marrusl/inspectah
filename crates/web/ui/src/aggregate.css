@@ -708,12 +708,17 @@
   white-space: pre;
 }
 
+/* The non-status colour pairs: a light background with the text colour
+   PatternFly sets on it, in both themes. The status --100 tokens are the
+   strong status colours, on which body text fails contrast. */
 .diff-drawer__line--insert {
-  background-color: var(--pf-t--global--color--status--success--100, #f3faf2);
+  background-color: var(--pf-t--global--color--nonstatus--green--default);
+  color: var(--pf-t--global--text--color--nonstatus--on-green--default);
 }
 
 .diff-drawer__line--delete {
-  background-color: var(--pf-t--global--color--status--danger--100, #fce8e6);
+  background-color: var(--pf-t--global--color--nonstatus--red--default);
+  color: var(--pf-t--global--text--color--nonstatus--on-red--default);
 }
 
 .diff-drawer__line-prefix {
