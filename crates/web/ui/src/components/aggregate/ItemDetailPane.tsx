@@ -5,6 +5,12 @@ import type {
 } from "../../api/types";
 import { itemDisplayName } from "./AggregateItemRow";
 import { fleetCountText } from "../DispositionControl";
+import {
+  PayloadsDetail,
+  UnitStateDetail,
+  UnshippedList,
+  ValuesDetail,
+} from "./PayloadDetail";
 
 /**
  * The detail beneath an expanded fleet row. The row's own control shows
@@ -149,6 +155,8 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
 
   const isPackage =
     kind === "Package" || kind === "VersionLock" || kind === "NonRpm";
+  // What the row's hosts hold where it has no picker (spec § 9.2).
+  const payload = item.variant_payload;
 
   return (
     <div className="item-detail-pane" data-testid="item-detail-pane">
@@ -188,7 +196,15 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
         {sectionId === "unmanaged_files" && item.section_metadata && (
           <UnmanagedFileDetail item={item} />
         )}
+        {payload?.kind === "unit_state" && (
+          <UnitStateDetail state={payload.state} payload={payload} />
+        )}
+        {payload?.kind === "payloads" && <PayloadsDetail payload={payload} />}
       </dl>
+      {payload?.kind === "values" && <ValuesDetail values={payload.values} />}
+      {payload?.kind === "unmanaged_file" && (
+        <UnshippedList entries={payload.unshipped ?? []} />
+      )}
     </div>
   );
 }

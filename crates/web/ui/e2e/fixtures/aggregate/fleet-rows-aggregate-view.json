@@ -9,6 +9,7 @@
   "machine_state_notices": [],
   "machine_state_steps": [],
   "repo_conflict_count": 1,
+  "repo_files": [],
   "repo_groups": [
     {
       "carriage_count": 0,
@@ -336,7 +337,7 @@
                 "count": 2,
                 "options": [
                   {
-                    "hash": "da119dc364242d490ddad235f5334ec8dec66bfecded4d9947937639ca85b418",
+                    "hash": "737972cc73802d03c0eccede33611327e9da52eee4c2f8a5b9abd8ec59a48f46",
                     "host_count": 12,
                     "hosts": [
                       "fleet-01.example.com",
@@ -355,7 +356,7 @@
                     "selected": true
                   },
                   {
-                    "hash": "e379274ec934cf67afaab2e6d200fdba364ad674bb3ba3fbff686b6be94a5632",
+                    "hash": "dd5e9a8901cd88897617ccdf3a673c15fb8c7e9a1f1e60e6973e49428eecbe71",
                     "host_count": 8,
                     "hosts": [
                       "fleet-13.example.com",
@@ -370,7 +371,7 @@
                     "selected": false
                   }
                 ],
-                "selected": "da119dc364242d490ddad235f5334ec8dec66bfecded4d9947937639ca85b418"
+                "selected": "737972cc73802d03c0eccede33611327e9da52eee4c2f8a5b9abd8ec59a48f46"
               }
             }
           ]

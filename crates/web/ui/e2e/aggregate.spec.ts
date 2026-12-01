@@ -532,3 +532,96 @@ test.describe("Fleet row controls", () => {
     await expectClean(page, '[data-testid="aggregate-section"]');
   });
 });
+
+// Each kind with variants or a payload (convergence spec § 9.2), on the
+// recorded variant-kinds fleet (`e2e_fixtures_test`): four hosts, `var-d`
+// differing from the other three in every kind. New interactive elements
+// (the repo-file disclosure and its picker) are checked with axe.
+test.describe("Fleet variant kinds", () => {
+  const VARIANT_KINDS = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "fixtures",
+    "aggregate",
+    "variant-kinds-aggregate-view.json",
+  );
+  const ODD = "var-d.example.com";
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  async function open(page: import("@playwright/test").Page) {
+    await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": VARIANT_KINDS });
+    await page.goto("/");
+    await expect(
+      page.getByTestId("aggregate-app").locator(".inspectah-statsbar"),
+    ).toBeVisible({ timeout: 10_000 });
+  }
+
+  /** No critical or serious violation inside `selector`. */
+  async function expectClean(page: import("@playwright/test").Page, selector: string) {
+    // A fleet row is a `role="row"` outside any grid, which predates
+    // these views: the two structure rules fail on any fleet row.
+    const results = await new AxeBuilder({ page })
+      .include(selector)
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .disableRules(["aria-required-parent", "aria-required-children", "color-contrast"])
+      .analyze();
+    const blocking = results.violations.filter(
+      (v) => v.impact === "critical" || v.impact === "serious",
+    );
+    expect(blocking.map((v) => v.id)).toEqual([]);
+  }
+
+  test("a repo file's versions open in its repo's detail and diff against the selected", async ({ page }) => {
+    await open(page);
+    await mockPostResponse(page, "/api/aggregate/diff", "post-responses/aggregate-diff/repo-file.json");
+    const repo = page.getByTestId("repo-bar-row-vendor");
+    const disclosure = repo.getByRole("button", { name: "2 versions of vendor.repo" });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expectClean(page, '[data-testid="repo-bar-row-vendor"]');
+
+    await disclosure.click();
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    const options = repo.getByTestId("variant-option");
+    await expect(options).toHaveCount(2);
+    await expect(options.nth(1)).toContainText(`1 host: ${ODD}`);
+    await expectClean(page, '[data-testid="repo-bar-row-vendor"]');
+
+    await repo.getByRole("button", { name: /diff vs selected/i }).click();
+    const drawer = repo.getByTestId("diff-drawer");
+    await expect(drawer.getByTestId("diff-drawer-title")).toContainText("[selected]");
+    await expect(drawer.locator(".diff-drawer__line--insert")).toContainText("mirror2");
+    await expect(drawer.locator(".diff-drawer__line--delete")).toContainText("mirror1");
+  });
+
+  test("an unmanaged path lists its link apart from the builds it offers", async ({ page }) => {
+    await open(page);
+    await page.getByTestId("aggregate-sidebar").getByText("Unmanaged Files").click();
+    const row = page.getByTestId("aggregate-item-row").filter({ hasText: "/opt/tool/bin" });
+    await expect(row).toHaveCount(1);
+    await row.getByRole("button", { name: /2 variants/ }).click();
+    const view = page.getByTestId("variant-view");
+    await expect(view.getByRole("radio")).toHaveCount(2);
+    await expect(view.getByTestId("variant-unshipped-entry")).toContainText(`Symlink on 1 host: ${ODD}`);
+    await expectClean(page, '[data-testid="aggregate-section"]');
+  });
+
+  test("the tuned profile's values, the kernel arguments and the file-context rules are listed with their hosts", async ({ page }) => {
+    await open(page);
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    await sidebar.getByText("System Tuning").click();
+    await page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" }).click();
+    const values = page.getByTestId("detail-values");
+    await expect(values).toContainText("virtual-guest");
+    await expect(values).toContainText(`1 host: ${ODD}`);
+    await expect(page.getByTestId("kernel-argument-hugepages")).toContainText("hugepages=2048");
+    await expectClean(page, '[data-testid="fleet-kernel-arguments"]');
+
+    await sidebar.getByText("SELinux").click();
+    const rule = page.getByTestId("fcontext-rule");
+    await expect(rule).toContainText("httpd_sys_rw_content_t");
+    await expect(rule.getByRole("checkbox")).toHaveCount(0);
+    await expectClean(page, '[data-testid="fleet-fcontext-rules"]');
+  });
+});

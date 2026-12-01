@@ -1,0 +1,48 @@
+{
+  "_status": 200,
+  "base_hash": "d5aeb7a99a7d5b4b129e26055460e7a42c18270dfbd88d4b35e17aa45c3ab140",
+  "base_hosts": [
+    "var-a.example.com",
+    "var-b.example.com",
+    "var-c.example.com"
+  ],
+  "hunks": [
+    {
+      "base_range": {
+        "count": 3,
+        "start": 0
+      },
+      "changes": [
+        {
+          "content": "[vendor]\n",
+          "kind": "equal"
+        },
+        {
+          "content": "name=Vendor\n",
+          "kind": "equal"
+        },
+        {
+          "content": "baseurl=http://mirror1.example.invalid/vendor\n",
+          "kind": "delete"
+        },
+        {
+          "content": "baseurl=http://mirror2.example.invalid/vendor\n",
+          "kind": "insert"
+        }
+      ],
+      "target_range": {
+        "count": 3,
+        "start": 0
+      }
+    }
+  ],
+  "stats": {
+    "deletions": 1,
+    "insertions": 1,
+    "total_changes": 2
+  },
+  "target_hash": "5a1731ebe2a4c07a01bb051bccb18f996c512d979830850e66426ed7eff26984",
+  "target_hosts": [
+    "var-d.example.com"
+  ]
+}

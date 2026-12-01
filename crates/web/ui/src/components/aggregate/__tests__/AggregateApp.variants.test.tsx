@@ -1,0 +1,134 @@
+/**
+ * The variant view inside the fleet app (convergence spec § 9.2, § 9.3),
+ * on recorded views: a selection is held until the view after it
+ * arrives, the repo-file picker sits in its repo's detail, and the
+ * read-only kernel-argument and file-context lists show with their
+ * sections.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { AggregateApp } from "../../AggregateApp";
+import { applyOp } from "../../../api/client";
+import type {
+  AggregateHealthInfo,
+  AggregateViewResponse,
+  HealthResponse,
+} from "../../../api/types";
+import { aggregate3View, recordedRow, variantKindsView } from "./recordedRows";
+
+const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
+vi.mock("../../../api/aggregate-client", () => ({
+  fetchAggregateView: (...args: unknown[]) => mockFetchAggregateView(...(args as [])),
+  fetchAggregateDiff: vi.fn(),
+}));
+
+vi.mock("../../../api/client", () => ({
+  applyOp: vi.fn().mockResolvedValue({}),
+  undo: vi.fn().mockResolvedValue({}),
+  redo: vi.fn().mockResolvedValue({}),
+}));
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn());
+  mockFetchAggregateView.mockReset();
+  vi.mocked(applyOp).mockClear();
+});
+
+const AGGREGATE: AggregateHealthInfo = {
+  host_count: 4,
+  hostnames: [],
+  zones_active: false,
+  variant_count: 0,
+  label: "fleet",
+  merged_at: "2026-11-11T00:00:00+00:00",
+};
+
+const HEALTH: HealthResponse = {
+  status: "ok",
+  host: {
+    hostname: "var-a.example.com",
+    os_name: "RHEL",
+    os_version: "9.4",
+    os_id: "rhel",
+    system_type: "physical",
+    schema_version: 1,
+  },
+  completeness: "full",
+  policy: { distro_repos: [] },
+  aggregate: AGGREGATE,
+  session_is_sensitive: false,
+};
+
+function renderApp(view: AggregateViewResponse) {
+  mockFetchAggregateView.mockResolvedValue(structuredClone(view));
+  return render(<AggregateApp aggregate={AGGREGATE} health={HEALTH} />);
+}
+
+describe("the fleet variant view", () => {
+  it("holds a selection until the view after it arrives: a second choice sends nothing", async () => {
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(applyOp).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    renderApp(aggregate3View);
+    const sidebar = await screen.findByTestId("aggregate-sidebar");
+    await userEvent.click(within(sidebar).getByText("Configuration Files", { exact: false }));
+    const chrony = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+    const other = chrony.variants!.options.find((o) => !o.selected)!;
+
+    await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
+    const view = screen.getByTestId("variant-view");
+    await userEvent.click(within(view).getByDisplayValue(other.hash));
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    expect(applyOp).toHaveBeenCalledWith({
+      op: "SelectVariant",
+      target: { item_id: chrony.item_id, target: other.hash },
+    });
+    await waitFor(() =>
+      expect(within(view).getByDisplayValue(other.hash)).toBeDisabled(),
+    );
+    // The stale selection still draws the old version checked; choosing
+    // the other one again would send a second op.
+    await userEvent.click(within(view).getByDisplayValue(other.hash));
+    expect(applyOp).toHaveBeenCalledTimes(1);
+
+    act(() => answer({}));
+    await waitFor(() =>
+      expect(within(screen.getByTestId("variant-view")).getByDisplayValue(other.hash)).not.toBeDisabled(),
+    );
+    expect(applyOp).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a repo file's versions in its repo's detail and selects one by its RepoFile id", async () => {
+    renderApp(variantKindsView);
+    const repo = await screen.findByTestId("repo-bar-row-vendor");
+    const [file] = variantKindsView.repo_files;
+    const other = file.variants.options.find((o) => !o.selected)!;
+
+    await userEvent.click(within(repo).getByRole("button", { name: "2 versions of vendor.repo" }));
+    await userEvent.click(within(repo).getByDisplayValue(other.hash));
+
+    await waitFor(() =>
+      expect(applyOp).toHaveBeenCalledWith({
+        op: "SelectVariant",
+        target: {
+          item_id: { kind: "RepoFile", key: { path: "/etc/yum.repos.d/vendor.repo" } },
+          target: other.hash,
+        },
+      }),
+    );
+  });
+
+  it("lists the kernel arguments with System Tuning and the file-context rules with SELinux", async () => {
+    renderApp(variantKindsView);
+    const sidebar = await screen.findByTestId("aggregate-sidebar");
+    await userEvent.click(within(sidebar).getByText("System Tuning", { exact: false }));
+    expect(screen.getByTestId("kernel-argument-hugepages")).toHaveTextContent("hugepages=2048");
+    expect(screen.queryByTestId("fleet-fcontext-rules")).toBeNull();
+
+    await userEvent.click(within(sidebar).getByText("SELinux", { exact: false }));
+    expect(screen.getByTestId("fcontext-rule")).toHaveTextContent("/srv/www(/.*)?");
+    expect(screen.queryByTestId("fleet-kernel-arguments")).toBeNull();
+  });
+});

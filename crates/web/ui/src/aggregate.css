@@ -738,3 +738,83 @@
   border: 1px solid var(--pf-t--global--color--status--danger--default, #c9190b);
   border-radius: var(--pf-t--global--border--radius--small);
 }
+
+/* --- Per-value hosts (convergence spec § 9.2) --- */
+
+.variant-view__selection-status {
+  margin: var(--pf-t--global--spacer--sm) 0;
+  font-size: var(--pf-t--global--font--size--body--sm);
+  color: var(--pf-t--global--text--color--subtle);
+}
+
+.variant-view__unshipped {
+  margin: var(--pf-t--global--spacer--md) 0;
+  font-size: var(--pf-t--global--font--size--body--sm);
+}
+
+.variant-view__unshipped ul,
+.aggregate-fleet-list__values,
+.aggregate-fleet-list__advisories ul {
+  margin: 0;
+  padding-left: var(--pf-t--global--spacer--lg);
+}
+
+.item-detail-pane__values {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: var(--pf-t--global--spacer--sm);
+  font-size: var(--pf-t--global--font--size--body--sm);
+}
+
+.item-detail-pane__caption {
+  text-align: left;
+  font-weight: var(--pf-t--global--font--weight--body--bold);
+  padding-bottom: var(--pf-t--global--spacer--xs);
+}
+
+.item-detail-pane__values th,
+.item-detail-pane__values td {
+  text-align: left;
+  padding: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm);
+  border-bottom: 1px solid var(--pf-t--global--border--color--default);
+  overflow-wrap: anywhere;
+}
+
+/* --- Read-only fleet lists: kernel arguments, file-context rules --- */
+
+.aggregate-fleet-list {
+  margin-top: var(--pf-t--global--spacer--lg);
+}
+
+.aggregate-fleet-list__heading {
+  margin: 0 0 var(--pf-t--global--spacer--sm);
+  font-size: var(--pf-t--global--font--size--heading--sm);
+}
+
+.aggregate-fleet-list__items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aggregate-fleet-list__item {
+  padding: var(--pf-t--global--spacer--sm) 0;
+  border-bottom: 1px solid var(--pf-t--global--border--color--default);
+  font-size: var(--pf-t--global--font--size--body--sm);
+  overflow-wrap: anywhere;
+}
+
+.aggregate-fleet-list__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm);
+}
+
+.aggregate-fleet-list__advisories-heading {
+  font-weight: var(--pf-t--global--font--weight--body--bold);
+}
+
+.inspectah-repo-file-versions {
+  margin: 0 0 var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--md);
+}

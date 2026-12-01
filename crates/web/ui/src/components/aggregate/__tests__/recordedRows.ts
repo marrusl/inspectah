@@ -6,13 +6,20 @@
  * fleet and the two-host repo fleet). Tests start from these
  * rows and override only the field a case is about.
  */
-import type { AggregateItem, AggregateSection, AggregateViewResponse } from "../../../api/types";
+import type {
+  AggregateDiffResponse,
+  AggregateItem,
+  AggregateSection,
+  AggregateViewResponse,
+} from "../../../api/types";
 import aggregate3Json from "../../../../e2e/fixtures/aggregate/aggregate-view.json";
 import softwareJson from "../../../../e2e/fixtures/aggregate/software-aggregate-view.json";
 import fleetRowsJson from "../../../../e2e/fixtures/aggregate/fleet-rows-aggregate-view.json";
 import twoHostJson from "../../../__tests__/fixtures/system-tuning/aggregate.aggregate-view.json";
 import noSelectionJson from "../../../__tests__/fixtures/system-tuning/no-selected-variant.aggregate-view.json";
 import reposJson from "../../../__tests__/fixtures/system-tuning/repos-aggregate.aggregate-view.json";
+import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-aggregate-view.json";
+import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
 
 /** The `aggregate-3` preset's view: three hosts, packages, configs, a unit. */
 export const aggregate3View = aggregate3Json as unknown as AggregateViewResponse;
@@ -32,6 +39,17 @@ export const reposView = reposJson as unknown as AggregateViewResponse;
 export const twoHostView = twoHostJson as unknown as AggregateViewResponse;
 /** The two-host fleet with no selected version of its sysctl file. */
 export const noSelectionView = noSelectionJson as unknown as AggregateViewResponse;
+
+/**
+ * Four hosts, `var-d` differing from the other three in every kind of
+ * spec § 9.2's table: a repo file, two unmanaged paths (one with two
+ * builds and a link, one with a build and a link), a language
+ * environment, a unit's state, the tuned profile, the default target, a
+ * file-context rule, an SELinux port label and a kernel argument.
+ */
+export const variantKindsView = variantKindsJson as unknown as AggregateViewResponse;
+/** The diff of the variant-kinds fleet's two `vendor.repo` versions. */
+export const repoFileDiff = repoFileDiffJson as unknown as AggregateDiffResponse;
 
 /** Every row of `section`, flat or by zone. */
 export function rowsOf(section: AggregateSection): AggregateItem[] {

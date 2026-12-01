@@ -10,14 +10,35 @@ import type {
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../hooks/useAggregateDiff";
 import { DiffDrawer } from "./DiffDrawer";
+import { UnshippedList, hostCountText } from "./PayloadDetail";
+
+/** How many characters of a version's hash the view shows. */
+const HASH_PREFIX = 8;
+
+/**
+ * The kinds `/api/aggregate/diff` accepts (`aggregate_diff`); every other
+ * kind's versions are compared by their payload, or not at all, so they
+ * offer no diff the server would refuse.
+ */
+const DIFFABLE_KINDS: ReadonlySet<ItemId["kind"]> = new Set(["Config", "RepoFile"]);
 
 export interface VariantViewProps {
-  item: AggregateItem;
+  /**
+   * The row whose versions are offered: an aggregate row, or a repo file,
+   * which has no row of its own and is chosen in its repo group's detail.
+   */
+  item: Pick<AggregateItem, "item_id" | "variants" | "variant_payload">;
   ack: UseVariantAckResult;
   onSelectVariant: (itemId: ItemId, hash: string) => void;
   diffHook: UseAggregateDiffResult;
-  /** Section ID from the parent AggregateSection — drives section-specific variant content. */
+  /** Section ID from the parent AggregateSection. */
   sectionId?: string;
+  /**
+   * A request for this row is in flight: every option is disabled until
+   * the view after it arrives, so a second choice is not sent against the
+   * stale selection.
+   */
+  pending?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -202,12 +223,25 @@ function UnmanagedFileComparison({
   );
 }
 
+/**
+ * What the view says when no option is drawn selected: a fleet path can
+ * hold no selected version, and then nothing ships at it; a selection the
+ * options do not list is named, so the operator sees what ships.
+ */
+function selectionStatus(selected: string, listed: boolean): string | null {
+  if (selected === "") return "No version is selected, so nothing at this path ships.";
+  if (!listed) {
+    return `The selected version ${selected.substring(0, HASH_PREFIX)} is not among the versions listed.`;
+  }
+  return null;
+}
+
 export function VariantView({
   item,
   ack,
   onSelectVariant,
   diffHook,
-  sectionId,
+  pending = false,
 }: VariantViewProps) {
   const [showDiff, setShowDiff] = useState(false);
   const [diffTargetHash, setDiffTargetHash] = useState<string | null>(null);
@@ -225,10 +259,13 @@ export function VariantView({
   const selectedOption = variants.options.find((o) => o.hash === selectedHash);
 
   const handleSelect = (hash: string) => {
-    if (hash !== selectedHash) {
+    if (!pending && hash !== selectedHash) {
       onSelectVariant(item.item_id, hash);
     }
   };
+  const status = selectionStatus(selectedHash, selectedOption !== undefined);
+  const diffable = DIFFABLE_KINDS.has(item.item_id.kind);
+  const payload = item.variant_payload;
 
   const isReviewed = ack.isAcked(item.item_id);
 
@@ -290,24 +327,28 @@ export function VariantView({
         aria-label="Variant options"
       >
         {variants.options.map((option) => {
-          const hostLabel =
-            option.host_count === 1 ? "1 host" : `${option.host_count} hosts`;
+          const hostLabel = hostCountText(option.host_count);
           const isSelected = option.hash === selectedHash;
 
           return (
-            <label key={option.hash} className="variant-view__option">
+            <label
+              key={option.hash}
+              className="variant-view__option"
+              data-testid="variant-option"
+            >
               <input
                 type="radio"
                 name={`variant-${JSON.stringify(item.item_id)}`}
                 value={option.hash}
                 checked={isSelected}
+                disabled={pending}
                 onChange={() => handleSelect(option.hash)}
               />
               <span className="variant-view__option-info">
                 <span className="variant-view__option-hash">
-                  {option.hash.substring(0, 8)}
-                </span>
-                <span className="variant-view__option-hosts">{hostLabel}:</span>
+                  {option.hash.substring(0, HASH_PREFIX)}
+                </span>{" "}
+                <span className="variant-view__option-hosts">{hostLabel}:</span>{" "}
                 <span className="variant-view__option-hostnames">
                   {option.hosts.join(", ")}
                 </span>
@@ -320,7 +361,7 @@ export function VariantView({
                   Selected
                 </span>
               )}
-              {!isSelected && selectedOption && variants.options.length >= 2 && (
+              {!isSelected && selectedOption && diffable && variants.options.length >= 2 && (
                 <Button
                   variant="link"
                   isInline
@@ -338,21 +379,20 @@ export function VariantView({
         })}
       </div>
 
-      {sectionId === "language_packages" &&
-        item.variant_payload &&
-        "variant_packages" in item.variant_payload && (
-          <LanguagePackageComparison
-            payload={item.variant_payload as unknown as LanguagePackageVariantPayload}
-          />
-        )}
+      {status !== null && (
+        <p className="variant-view__selection-status" data-testid="variant-selection-status">
+          {status}
+        </p>
+      )}
 
-      {sectionId === "unmanaged_files" &&
-        item.variant_payload &&
-        "variant_metadata" in item.variant_payload && (
-          <UnmanagedFileComparison
-            payload={item.variant_payload as unknown as UnmanagedFileVariantPayload}
-          />
-        )}
+      {payload?.kind === "language_env" && <LanguagePackageComparison payload={payload} />}
+
+      {payload?.kind === "unmanaged_file" && (
+        <>
+          <UnmanagedFileComparison payload={payload} />
+          <UnshippedList entries={payload.unshipped ?? []} />
+        </>
+      )}
 
       <div className="variant-view__actions">
         {isReviewed ? (
@@ -381,12 +421,12 @@ export function VariantView({
           onClose={handleCloseDiff}
           targetLabel={
             targetOption
-              ? `${targetOption.hash.substring(0, 8)} (${targetOption.hosts.join(", ")})`
+              ? `${targetOption.hash.substring(0, HASH_PREFIX)} (${targetOption.hosts.join(", ")})`
               : undefined
           }
           baseLabel={
             selectedOption
-              ? `${selectedOption.hash.substring(0, 8)} (${selectedOption.hosts.join(", ")}) [selected]`
+              ? `${selectedOption.hash.substring(0, HASH_PREFIX)} (${selectedOption.hosts.join(", ")}) [selected]`
               : undefined
           }
         />

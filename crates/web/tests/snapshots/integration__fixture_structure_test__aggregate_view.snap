@@ -13,6 +13,7 @@ expression: value
   "machine_state_notices": [],
   "machine_state_steps": [],
   "repo_conflict_count": 0,
+  "repo_files": [],
   "repo_groups": [
     {
       "carriage_count": 0,
@@ -343,6 +344,16 @@ expression: value
                 "bucket": "site",
                 "reason": "servicenondefaultstate",
                 "zone": "NearConsensus"
+              },
+              "variant_payload": {
+                "kept_hosts": [
+                  "host-01.example.com",
+                  "host-02.example.com"
+                ],
+                "kind": "unit_state",
+                "other_counts": [],
+                "other_hosts": [],
+                "state": "enabled"
               }
             }
           ]

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   AlertActionCloseButton,
@@ -40,6 +40,11 @@ export interface RepoBarProps {
   failures?: ReadonlyMap<string, RepoFailure>;
   /** Clears a repo's failure, when the operator dismisses it. */
   onDismissFailure?: (sectionId: string) => void;
+  /**
+   * More of a repo's detail, under its files and keys: on a fleet, the
+   * versions of each repo file the repo owns whose hosts disagree.
+   */
+  renderRepoDetail?: (repo: RepoGroupInfo) => ReactNode;
 }
 
 const tierColors: Record<string, string> = {
@@ -127,6 +132,7 @@ export function RepoBar({
   repoOwned,
   failures = NO_FAILURES,
   onDismissFailure,
+  renderRepoDetail,
 }: RepoBarProps) {
   const distroRepos = repos.filter((r) => r.is_distro);
   // Non-distro repos with no switch: nothing the op could move.
@@ -244,6 +250,7 @@ export function RepoBar({
               )}
             </div>
             <OwnsLine repo={repo} owned={owned} />
+            {renderRepoDetail?.(repo)}
             <div aria-live="polite" className="inspectah-repo-bar__failure">
               {failure && (
                 <Alert

@@ -242,6 +242,7 @@ export function AggregateSectionContent({
                     onSelectVariant={onSelectVariant}
                     diffHook={diffHook}
                     sectionId={section.id}
+                    pending={pendingKeys?.has(key) ?? false}
                   />
                 )}
               {expanded &&
@@ -299,6 +300,7 @@ export function AggregateSectionContent({
                 onSelectVariant={onSelectVariant}
                 diffHook={diffHook}
                 sectionId={section.id}
+                pending={pendingKeys?.has(key) ?? false}
               />
             )}
           {expanded && !hasVariants && opensDetail(item) && (

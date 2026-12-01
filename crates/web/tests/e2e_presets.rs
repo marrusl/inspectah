@@ -658,3 +658,249 @@ pub fn fleet_rows_hosts() -> Vec<InspectionSnapshot> {
         })
         .collect()
 }
+
+/// The variant-kinds preset's hosts, by name.
+const VARIANT_HOSTS: [&str; 4] = [
+    "var-a.example.com",
+    "var-b.example.com",
+    "var-c.example.com",
+    "var-d.example.com",
+];
+/// The variant-kinds host that differs from the other three.
+const ODD_HOST: usize = 3;
+/// The digests of the variant-kinds preset's unmanaged files: the tool the
+/// first two hosts ship, the one the third ships, and the helper three
+/// hosts ship.
+const TOOL_DIGEST_AB: &str = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809";
+const TOOL_DIGEST_C: &str = "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0";
+const HELPER_DIGEST: &str = "0c1d2e3f405162738495a6b7c8d9e0f10c1d2e3f405162738495a6b7c8d9e0f1";
+
+/// A vendor target unit named `name`.
+fn target_unit(name: &str) -> TargetUnit {
+    TargetUnit::try_from(
+        UnitSubject::new(
+            named(name),
+            UnitFragment::Vendor {
+                file: named(name),
+                owning_package: Some("systemd".into()),
+            },
+        )
+        .expect("a subject"),
+    )
+    .expect("a target")
+}
+
+/// The variant-kinds preset's hosts (convergence spec § 9.2's kind table):
+/// four hosts that agree on three and differ on the fourth, `var-d`, in
+/// each kind that has variants or a payload. `vendor.repo` points at
+/// another mirror there; `/opt/tool/bin` ships one build on `var-a` and
+/// `var-b`, another on `var-c`, and is a symlink on `var-d`;
+/// `/opt/tool/helper` is a symlink on `var-a` and one build elsewhere;
+/// `/opt/tool/current` is a symlink everywhere, to another release on
+/// `var-d`;
+/// the `/opt/app/venv` environment pins another `flask` on `var-d`;
+/// `chronyd.service` is disabled on `var-d`; the tuned profile, the
+/// default target, the `/srv/www` file context, the SELinux label of
+/// `tcp/8080`, `hugepages` and `syspurpose.json` each hold another value
+/// there.
+pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::kernelboot::KernelBootSection;
+    use inspectah_core::types::machine_state::CarriableMember;
+    use inspectah_core::types::nonrpm::{
+        FileType, LanguagePackage, NonRpmItem, NonRpmSoftwareSection, ProvenanceSignals,
+        UnmanagedFile, UnmanagedFileSection,
+    };
+    use inspectah_core::types::selinux::{
+        FcontextFileType, FcontextRule, SelinuxContext, SelinuxPortLabel, SelinuxSection,
+    };
+    let pip = |name: &str, version: &str| LanguagePackage {
+        name: name.into(),
+        version: version.into(),
+        pinned: true,
+    };
+    let unmanaged = |path: &str, digest: Option<&str>, target: &str| {
+        let file_type = if digest.is_some() {
+            FileType::ElfBinary
+        } else {
+            FileType::Symlink
+        };
+        UnmanagedFile {
+            path: path.into(),
+            size: 4096,
+            file_type: file_type.clone(),
+            provenance: ProvenanceSignals {
+                file_type,
+                last_modified: 1_700_000_000,
+                ..Default::default()
+            },
+            disposition: Disposition::included(),
+            content_hash: digest.unwrap_or_default().into(),
+            link_target: if digest.is_some() {
+                String::new()
+            } else {
+                target.into()
+            },
+            ..Default::default()
+        }
+    };
+    VARIANT_HOSTS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let odd = i == ODD_HOST;
+            let mut snap = fleet_host(name);
+            snap.rpm = Some(RpmSection {
+                repo_files: vec![RepoFile {
+                    path: "/etc/yum.repos.d/vendor.repo".into(),
+                    content: format!(
+                        "[vendor]\nname=Vendor\nbaseurl=http://{}.example.invalid/vendor\n",
+                        if odd { "mirror2" } else { "mirror1" }
+                    ),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let tool = match i {
+                0 | 1 => Some(TOOL_DIGEST_AB),
+                2 => Some(TOOL_DIGEST_C),
+                _ => None,
+            };
+            let helper = (i != 0).then_some(HELPER_DIGEST);
+            let flask = if odd { "3.0.0" } else { "2.3.3" };
+            snap.non_rpm_software = Some(NonRpmSoftwareSection {
+                items: vec![NonRpmItem {
+                    path: "/opt/app/venv".into(),
+                    name: "venv".into(),
+                    method: "venv".into(),
+                    confidence: "high".into(),
+                    disposition: Disposition::included(),
+                    packages: vec![pip("flask", flask), pip("requests", "2.31.0")],
+                    manifest_files: HashMap::from([(
+                        "requirements.txt".into(),
+                        format!("flask=={flask}\nrequests==2.31.0\n"),
+                    )]),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            snap.unmanaged_files = Some(UnmanagedFileSection {
+                items: vec![
+                    unmanaged("/opt/tool/bin", tool, "/usr/local/bin/tool"),
+                    unmanaged("/opt/tool/helper", helper, "/usr/local/bin/tool"),
+                    unmanaged(
+                        "/opt/tool/current",
+                        None,
+                        if odd {
+                            "/opt/tool/releases/2"
+                        } else {
+                            "/opt/tool/releases/1"
+                        },
+                    ),
+                ],
+                total_count: 3,
+                ..Default::default()
+            });
+            let mut chronyd = unit(
+                "chronyd.service",
+                UnitFragment::Vendor {
+                    file: named("chronyd.service"),
+                    owning_package: Some("chrony".into()),
+                },
+                Disposition::included(),
+            );
+            if odd {
+                chronyd = UnitStateChange::new(
+                    chronyd.unit().clone(),
+                    UnitState::Disabled,
+                    Some(PresetDefault::Enable),
+                )
+                .expect("a state change");
+            }
+            snap.units = Some(UnitSection {
+                state_changes: vec![chronyd],
+                default_target: Some(DefaultTarget {
+                    target: target_unit(if odd {
+                        "graphical.target"
+                    } else {
+                        "multi-user.target"
+                    }),
+                    disposition: Disposition::included(),
+                    aggregate: None,
+                    values: None,
+                }),
+                ..Default::default()
+            });
+            snap.kernel_boot = Some(KernelBootSection {
+                cmdline: format!("ro quiet hugepages={}", if odd { "2048" } else { "1024" }),
+                tuned_active: if odd {
+                    "virtual-guest"
+                } else {
+                    "throughput-performance"
+                }
+                .into(),
+                tuned_disposition: Disposition::included(),
+                ..Default::default()
+            });
+            snap.selinux = Some(SelinuxSection {
+                fcontext_rules: vec![FcontextRule::Label {
+                    spec: "/srv/www(/.*)?".into(),
+                    file_type: FcontextFileType::All,
+                    context: SelinuxContext {
+                        user: "system_u".into(),
+                        role: "object_r".into(),
+                        type_: if odd {
+                            "httpd_sys_rw_content_t"
+                        } else {
+                            "httpd_sys_content_t"
+                        }
+                        .into(),
+                        level: Some("s0".into()),
+                    },
+                    disposition: Disposition::included(),
+                    aggregate: None,
+                    values: None,
+                }],
+                port_labels: vec![SelinuxPortLabel {
+                    protocol: "tcp".into(),
+                    port: "8080".into(),
+                    label_type: if odd {
+                        "http_cache_port_t"
+                    } else {
+                        "http_port_t"
+                    }
+                    .into(),
+                    disposition: Disposition::included(),
+                    aggregate: None,
+                }],
+                ..Default::default()
+            });
+            snap.config = Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![ConfigFileEntry {
+                    path: "/etc/rhsm/syspurpose/syspurpose.json".into(),
+                    kind: ConfigFileKind::Unowned,
+                    category: ConfigCategory::Other,
+                    content: format!(
+                        "{{\"role\": \"Red Hat Enterprise Linux Server\", \"usage\": \"{}\"}}\n",
+                        if odd {
+                            "Development/Test"
+                        } else {
+                            "Production"
+                        }
+                    ),
+                    // As a scan records a carriable class file (spec § 6.9).
+                    disposition: Disposition::decided(
+                        false,
+                        Some(DefaultReason::MachineState {
+                            member: CarriableMember::Syspurpose,
+                        }),
+                    ),
+                    ..Default::default()
+                }],
+            });
+            snap
+        })
+        .collect()
+}

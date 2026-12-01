@@ -19,6 +19,7 @@ const mockAggregateView: AggregateViewResponse = {
   stats: {},
   fcontext_rules: [],
   kernel_arguments: [],
+  repo_files: [],
   summary: {
     host_count: 5,
     actionable_variant_items: [

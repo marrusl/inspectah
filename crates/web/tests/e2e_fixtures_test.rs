@@ -508,6 +508,154 @@ async fn aggregate_fleet_rows_preset() {
     record("aggregate/fleet-rows-aggregate-view.json", view, None);
 }
 
+/// A four-host fleet with a variant or a payload of every kind of spec
+/// § 9.2's table on one host, `var-d`: the variant view's recording.
+#[tokio::test]
+async fn aggregate_variant_kinds_preset() {
+    let app = app(fleet(e2e_presets::variant_kinds_hosts()));
+    let view = aggregate_view(&app).await;
+
+    // One row per unmanaged path, its entries the row's variants and
+    // observations; the observation a path with no other offered entry
+    // keeps is marked selected only when it is the winner.
+    let unmanaged = aggregate_rows(&view, "unmanaged_files");
+    assert_eq!(unmanaged.len(), 3, "one row per path: {unmanaged:?}");
+    let bin = unmanaged
+        .iter()
+        .find(|r| r["item_id"]["key"]["path"] == "/opt/tool/bin")
+        .expect("a /opt/tool/bin row");
+    assert_eq!(bin["variants"]["count"], 2, "{bin}");
+    assert_eq!(
+        bin["variant_payload"]["unshipped"],
+        json!([{"file_type": "symlink", "hosts": ["var-d.example.com"], "host_count": 1, "selected": false}])
+    );
+
+    // One row per language environment, the included version's.
+    let envs = aggregate_rows(&view, "language_packages");
+    assert_eq!(envs.len(), 1, "one row per environment: {envs:?}");
+    assert_eq!(envs[0]["variants"]["count"], 2, "{}", envs[0]);
+
+    // A path with no offered entry lists every entry, the winner kept.
+    let current = unmanaged
+        .iter()
+        .find(|r| r["item_id"]["key"]["path"] == "/opt/tool/current")
+        .expect("a /opt/tool/current row");
+    assert!(current["variants"].is_null(), "{current}");
+    let kept: Vec<bool> = current["variant_payload"]["unshipped"]
+        .as_array()
+        .expect("unshipped entries")
+        .iter()
+        .map(|e| e["selected"].as_bool().expect("selected"))
+        .collect();
+    assert_eq!(kept, [true, false], "{current}");
+
+    // A unit's state row carries the kept state and its hosts.
+    let chronyd = aggregate_rows(&view, "units")
+        .into_iter()
+        .find(|r| r["item_id"]["kind"] == "Unit")
+        .expect("a chronyd row");
+    assert_eq!(
+        chronyd["variant_payload"],
+        json!({"kind": "unit_state", "state": "enabled",
+               "kept_hosts": ["var-a.example.com", "var-b.example.com", "var-c.example.com"],
+               "other_hosts": ["var-d.example.com"], "other_counts": [1]})
+    );
+
+    // A row with no picker whose hosts hold two payloads lists both.
+    let port = aggregate_rows(&view, "selinux")
+        .into_iter()
+        .next()
+        .expect("a port label row");
+    assert_eq!(
+        port["variant_payload"],
+        json!({"kind": "payloads",
+               "kept_hosts": ["var-a.example.com", "var-b.example.com", "var-c.example.com"],
+               "other_hosts": ["var-d.example.com"], "other_counts": [1]})
+    );
+
+    // The repo file's two versions, which its picker selects and diffs.
+    let repo_file = &view["repo_files"][0];
+    assert_eq!(
+        repo_file["item_id"],
+        json!({"kind": "RepoFile", "key": {"path": "/etc/yum.repos.d/vendor.repo"}})
+    );
+    assert_eq!(repo_file["variants"]["count"], 2, "{repo_file}");
+    record(
+        "aggregate/variant-kinds-aggregate-view.json",
+        view.clone(),
+        None,
+    );
+
+    let selected = repo_file["variants"]["selected"].clone();
+    let other = repo_file["variants"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|o| o["hash"] != selected)
+        .expect("a second version")["hash"]
+        .clone();
+    let diff = send(
+        &app,
+        "POST",
+        "/api/aggregate/diff",
+        Some(json!({"item_id": repo_file["item_id"], "base": selected, "target": other})),
+    )
+    .await;
+    record(
+        "post-responses/aggregate-diff/repo-file.json",
+        diff,
+        Some(200),
+    );
+    let item_id: ItemId =
+        serde_json::from_value(repo_file["item_id"].clone()).expect("a repo file id");
+    op(&app, select_variant(item_id, &other)).await;
+    let after = aggregate_view(&app).await;
+    assert_eq!(
+        after["repo_files"][0]["variants"]["selected"], other,
+        "{after}"
+    );
+}
+
+/// A `SelectVariant` naming `hash`, as the variant picker sends it.
+fn select_variant(item_id: ItemId, hash: &Value) -> TimelineEntry {
+    TimelineEntry::Op(RefinementOp::SelectVariant {
+        item_id,
+        target: inspectah_refine::types::ContentHash::new(
+            hash.as_str().expect("a hash").to_string(),
+        )
+        .expect("a content hash"),
+        acknowledged: false,
+    })
+}
+
+/// The compose file's other version, as the picker offers it, is one the
+/// server accepts: the option's hash is the key `SelectVariant` checks.
+#[tokio::test]
+async fn a_compose_option_the_view_offers_is_selectable() {
+    let app = app(fleet(e2e_presets::fleet_rows_hosts()));
+    let view = aggregate_view(&app).await;
+    let compose = aggregate_rows(&view, "compose")
+        .into_iter()
+        .next()
+        .expect("a compose row")
+        .clone();
+    let other = compose["variants"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|o| o["selected"] == false)
+        .expect("an unselected version")["hash"]
+        .clone();
+    let item_id: ItemId = serde_json::from_value(compose["item_id"].clone()).expect("an id");
+    op(&app, select_variant(item_id, &other)).await;
+    let after = aggregate_view(&app).await;
+    let compose = aggregate_rows(&after, "compose")
+        .into_iter()
+        .next()
+        .expect("a compose row");
+    assert_eq!(compose["variants"]["selected"], other, "{compose}");
+}
+
 /// The fleet's `vendor` repo kept while its two packages, on two of three
 /// hosts, are excluded; the repo switch includes them; undo; redo.
 #[tokio::test]

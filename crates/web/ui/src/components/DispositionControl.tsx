@@ -51,6 +51,10 @@ export const ADVISORIES_HEADING = "Advisories";
 /** The confirmation's default title, when the row gives none. */
 const DEFAULT_CONFIRM_TITLE = "Include in the image?";
 
+/** A read-only decided row's state, in place of its switch. */
+const READ_ONLY_INCLUDED = "Included";
+const READ_ONLY_EXCLUDED = "Excluded";
+
 /** The confirming button's text. */
 const CONFIRM_LABEL = "Include in image";
 
@@ -150,6 +154,11 @@ export interface DispositionControlProps {
   notesId?: string;
   /** More ids the switch is described by: the row's own notes. */
   describedBy?: string;
+  /**
+   * A row no op names yet: a decided row shows its state in words, with
+   * no switch, and nothing calls `onChange`.
+   */
+  readOnly?: boolean;
 }
 
 /** What a row can ask of its control: the change its switch would make. */
@@ -236,6 +245,7 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
       switchId,
       notesId,
       describedBy,
+      readOnly = false,
     },
     ref,
   ) {
@@ -253,7 +263,7 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
     const included = isIncluded(disposition);
 
     const requestChange = () => {
-      if (disposition.kind !== "decided" || pending) return;
+      if (disposition.kind !== "decided" || pending || readOnly) return;
       const include = !disposition.include;
       if (include && level === "warn") {
         setConfirming(true);
@@ -289,7 +299,12 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
       >
         {(disposition.kind !== "informational" || fleet !== undefined) && (
           <span className="inspectah-disposition-control__decision">
-            {disposition.kind === "decided" && (
+            {disposition.kind === "decided" && readOnly && (
+              <span className="inspectah-disposition-control__state" data-testid="disposition-state">
+                {included ? READ_ONLY_INCLUDED : READ_ONLY_EXCLUDED}
+              </span>
+            )}
+            {disposition.kind === "decided" && !readOnly && (
               <input
                 ref={switchRef}
                 type="checkbox"

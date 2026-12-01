@@ -62,6 +62,10 @@ pub struct AggregateViewResponse {
     /// per name, in the order the carried command line writes them.
     pub kernel_arguments: Vec<AggregateKernelArgument>,
     pub repo_groups: Vec<crate::handlers::RepoGroupInfo>,
+    /// Each repo file whose hosts hold more than one version, with its
+    /// versions and their hosts (spec § 9.2, decision 9): the picker its
+    /// repo group's detail shows. Every other repo file is absent.
+    pub repo_files: Vec<AggregateRepoFile>,
     pub repo_conflict_count: usize,
     /// The read-only sysctl panel; always `Aggregate` on a fleet.
     pub sysctl: SysctlViewDto,
@@ -288,6 +292,59 @@ pub enum VariantPayload {
     /// profile): each value the hosts hold, by its display text, with
     /// those hosts, the selected value first.
     Values(ValuesPayload),
+    /// A unit's state row (spec § 6.4): the state the fleet keeps, with
+    /// its hosts, and the hosts that hold another.
+    UnitState(UnitStatePayload),
+    /// A row merged to one representative payload with no picker (spec
+    /// § 6.8: a cron job, a flatpak, an SELinux port label) whose hosts
+    /// hold more than one: the hosts of the kept payload and the others.
+    Payloads(PayloadHosts),
+}
+
+/// The hosts of a row merged to one representative payload: those that
+/// hold the kept payload, those that hold another, and how many hosts
+/// hold each other payload, in the merge's rank order. The merge keeps no
+/// host list per other payload, so the other hosts are one list.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PayloadHosts {
+    pub kept_hosts: Vec<String>,
+    pub other_hosts: Vec<String>,
+    pub other_counts: Vec<u32>,
+}
+
+/// A fleet unit state row's payload: the winning state and its hosts,
+/// and the hosts of every other state with each state's host count.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitStatePayload {
+    pub state: inspectah_core::types::units::UnitState,
+    pub kept_hosts: Vec<String>,
+    pub other_hosts: Vec<String>,
+    pub other_counts: Vec<u32>,
+}
+
+impl PayloadHosts {
+    /// The hosts of `fp`'s payloads, when they hold more than one.
+    fn differing(fp: Option<&AggregatePrevalence>) -> Option<Self> {
+        let fp = fp?;
+        let kept = fp.payload_hosts.as_ref()?;
+        Some(Self::of(fp, kept))
+    }
+
+    /// The hosts of `fp`'s payloads, `kept` holding the kept one.
+    fn of(fp: &AggregatePrevalence, kept: &[String]) -> Self {
+        Self {
+            kept_hosts: kept.to_vec(),
+            other_hosts: fp
+                .hosts
+                .iter()
+                .filter(|h| !kept.contains(h))
+                .cloned()
+                .collect(),
+            other_counts: fp.other_payload_counts.clone(),
+        }
+    }
 }
 
 /// The values of a row that keeps one value, in rank order.
@@ -411,6 +468,10 @@ pub struct UnshippedFileObservation {
     pub file_type: String,
     pub hosts: Vec<String>,
     pub host_count: usize,
+    /// The observation the path keeps: on a path where no entry is
+    /// offered, the winner, which carries the path's disposition and,
+    /// when it is a link and included, ships (spec § 6.2).
+    pub selected: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -422,6 +483,15 @@ pub struct VariantFileMetadata {
     pub selected: bool,
     pub size: u64,
     pub last_modified: u64,
+}
+
+/// A repo file whose hosts hold more than one version (spec § 9.2): its
+/// id for the variant ops and the diff, and its versions.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateRepoFile {
+    pub item_id: ItemId,
+    pub variants: AggregateVariants,
 }
 
 // ---------------------------------------------------------------------------
@@ -739,6 +809,7 @@ fn build_aggregate_view_response(
         fcontext_rules: build_fcontext_rows(&snap, ctx),
         kernel_arguments: build_kernel_arguments(&snap, ctx),
         repo_groups,
+        repo_files: build_repo_files(&snap),
         repo_conflict_count,
         sysctl: project_sysctl(&snap),
         machine_state: crate::adapter::machine_state_rows(&snap),
@@ -1083,18 +1154,30 @@ fn build_aggregate_sections(
             .map(|s| {
                 let unit = s.entry.unit().name();
                 let fp = s.entry.aggregate.as_ref();
-                AggregateItem::new(
-                    ItemId::Unit { unit: unit.clone() },
-                    &s.entry.disposition,
-                    advisories.row(
-                        advisories.unit(unit.as_str()),
-                        RowKind::UnitState,
-                        &s.entry,
-                        None,
-                    ),
-                    build_triage_dto(&s.triage, fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
-                )
+                AggregateItem {
+                    variant_payload: fp.map(|fp| {
+                        let hosts =
+                            PayloadHosts::of(fp, fp.payload_hosts.as_ref().unwrap_or(&fp.hosts));
+                        VariantPayload::UnitState(UnitStatePayload {
+                            state: s.entry.current_state(),
+                            kept_hosts: hosts.kept_hosts,
+                            other_hosts: hosts.other_hosts,
+                            other_counts: hosts.other_counts,
+                        })
+                    }),
+                    ..AggregateItem::new(
+                        ItemId::Unit { unit: unit.clone() },
+                        &s.entry.disposition,
+                        advisories.row(
+                            advisories.unit(unit.as_str()),
+                            RowKind::UnitState,
+                            &s.entry,
+                            None,
+                        ),
+                        build_triage_dto(&s.triage, fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
+                }
             })
             .collect();
 
@@ -1237,17 +1320,20 @@ fn build_aggregate_sections(
         // Flatpaks: standalone decision items with aggregate prevalence from
         // the merge layer's per-entry AggregatePrevalence.
         for f in &flatpaks {
-            items.push(AggregateItem::new(
-                ItemId::Flatpak {
-                    app_id: f.entry.app_id.clone(),
-                    remote: f.entry.remote.clone(),
-                    branch: f.entry.branch.clone(),
-                },
-                &f.entry.disposition,
-                advisories.row(Vec::new(), RowKind::Flatpak, &f.entry, None),
-                build_triage_dto(&f.triage, None, ctx),
-                aggregate_prevalence_dto(f.entry.aggregate.as_ref(), ctx),
-            ));
+            items.push(AggregateItem {
+                variant_payload: payloads(f.entry.aggregate.as_ref()),
+                ..AggregateItem::new(
+                    ItemId::Flatpak {
+                        app_id: f.entry.app_id.clone(),
+                        remote: f.entry.remote.clone(),
+                        branch: f.entry.branch.clone(),
+                    },
+                    &f.entry.disposition,
+                    advisories.row(Vec::new(), RowKind::Flatpak, &f.entry, None),
+                    build_triage_dto(&f.triage, None, ctx),
+                    aggregate_prevalence_dto(f.entry.aggregate.as_ref(), ctx),
+                )
+            });
         }
 
         if !items.is_empty() {
@@ -1542,15 +1628,18 @@ fn build_reference_sections(
             .iter()
             .map(|cron| {
                 let fp = cron.aggregate.as_ref();
-                AggregateItem::new(
-                    ItemId::CronJob {
-                        path: cron.path.clone(),
-                    },
-                    &cron.disposition,
-                    advisories.row(Vec::new(), RowKind::CronJob, cron, Some(&cron.path)),
-                    default_context_triage(fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
-                )
+                AggregateItem {
+                    variant_payload: payloads(fp),
+                    ..AggregateItem::new(
+                        ItemId::CronJob {
+                            path: cron.path.clone(),
+                        },
+                        &cron.disposition,
+                        advisories.row(Vec::new(), RowKind::CronJob, cron, Some(&cron.path)),
+                        default_context_triage(fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
+                }
             })
             .collect();
         if !items.is_empty() {
@@ -1559,25 +1648,29 @@ fn build_reference_sections(
     }
 
     // SELinux port labels. The file-context rules are the view's
-    // read-only `fcontext_rules` list.
+    // read-only `fcontext_rules` list, which the section shows, so it is
+    // sent when the fleet has either.
     if let Some(ref selinux) = snap.selinux {
         let items: Vec<AggregateItem> = selinux
             .port_labels
             .iter()
             .map(|port| {
                 let fp = port.aggregate.as_ref();
-                AggregateItem::new(
-                    ItemId::SelinuxPort {
-                        protocol_port: format!("{}:{}", port.protocol, port.port),
-                    },
-                    &port.disposition,
-                    advisories.row(Vec::new(), RowKind::PortLabel, port, None),
-                    default_context_triage(fp, ctx),
-                    aggregate_prevalence_dto(fp, ctx),
-                )
+                AggregateItem {
+                    variant_payload: payloads(fp),
+                    ..AggregateItem::new(
+                        ItemId::SelinuxPort {
+                            protocol_port: format!("{}:{}", port.protocol, port.port),
+                        },
+                        &port.disposition,
+                        advisories.row(Vec::new(), RowKind::PortLabel, port, None),
+                        default_context_triage(fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
+                }
             })
             .collect();
-        if !items.is_empty() {
+        if !items.is_empty() || !selinux.fcontext_rules.is_empty() {
             sections.push(build_section("selinux", "SELinux", &items, ctx));
         }
     }
@@ -1622,8 +1715,29 @@ fn build_reference_sections(
                 lang_by_key.entry(key).or_default().push(idx);
             }
 
+            // One row per environment, as for every other kind with
+            // variants: the one that is included, which a selection
+            // includes (`apply_select`), or the first of its key.
+            let mut keys_seen: Vec<String> = Vec::new();
             let items: Vec<AggregateItem> = lang_envs
                 .iter()
+                .filter(|(_, item_id)| {
+                    let key = lang_env_group_key(item_id);
+                    if keys_seen.contains(&key) {
+                        return false;
+                    }
+                    keys_seen.push(key);
+                    true
+                })
+                .map(|(_, item_id)| {
+                    let sibs = &lang_by_key[&lang_env_group_key(item_id)];
+                    let idx = sibs
+                        .iter()
+                        .copied()
+                        .find(|&i| lang_envs[i].0.disposition.is_included())
+                        .unwrap_or(sibs[0]);
+                    &lang_envs[idx]
+                })
                 .map(|(entry, item_id)| {
                     let fp = entry.aggregate.as_ref();
 
@@ -1667,18 +1781,33 @@ fn build_reference_sections(
 
     // Unmanaged Files — decision items with aggregate prevalence
     if let Some(ref unmanaged) = snap.unmanaged_files {
-        // Group by path to detect variants (same path, different content hash).
+        // Group by path to detect variants (same path, different content
+        // hash), in the order the paths first appear.
         let mut unmanaged_by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut paths: Vec<&str> = Vec::new();
         for (idx, f) in unmanaged.items.iter().enumerate() {
-            unmanaged_by_path
-                .entry(f.path.as_str())
-                .or_default()
-                .push(idx);
+            let entries = unmanaged_by_path.entry(f.path.as_str()).or_default();
+            if entries.is_empty() {
+                paths.push(f.path.as_str());
+            }
+            entries.push(idx);
         }
 
-        let items: Vec<AggregateItem> = unmanaged
-            .items
+        // One row per path, as for every other kind with variants: the
+        // path's selected entry, or its first where none is selected. Each
+        // entry is a variant or an observation of that one row, and its
+        // disposition is the path's (spec § 6.2).
+        let items: Vec<AggregateItem> = paths
             .iter()
+            .map(|path| {
+                let entries = &unmanaged_by_path[path];
+                let idx = entries
+                    .iter()
+                    .copied()
+                    .find(|&i| is_selected(unmanaged.items[i].variant_selection))
+                    .unwrap_or(entries[0]);
+                &unmanaged.items[idx]
+            })
             .map(|f| {
                 let fp = f.aggregate.as_ref();
 
@@ -1997,6 +2126,7 @@ fn build_unmanaged_file_variant_payload(
                 file_type: unmanaged_file_type_wire(f),
                 hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
+                selected: is_selected(f.variant_selection),
             }
         })
         .collect();
@@ -2152,21 +2282,16 @@ fn build_content_variants(
     selected_variants(options)
 }
 
-/// Build read-only `AggregateVariants` for compose files. Compose files lack a
-/// single `content` field, so we hash `path + serialized images` to produce
-/// a stable content identity.
+/// Build `AggregateVariants` for compose files. A compose file has no
+/// single `content` field: its key is the SHA-256 of its serialized
+/// images, the key `SelectVariant` checks (`validate_select`), so a
+/// selection names an option the server accepts.
 fn build_compose_variants(
     entries: &[&inspectah_core::types::containers::ComposeFile],
 ) -> AggregateVariants {
     fn compose_hash(c: &inspectah_core::types::containers::ComposeFile) -> ContentHash {
-        let mut key = c.path.clone();
-        for svc in &c.images {
-            key.push(':');
-            key.push_str(&svc.service);
-            key.push('=');
-            key.push_str(&svc.image);
-        }
-        ContentHash::from_content(key.as_bytes())
+        let images = serde_json::to_string(&c.images).expect("compose images serialize");
+        ContentHash::from_content(images.as_bytes())
     }
 
     let options: Vec<AggregateVariantOption> = entries
@@ -2187,6 +2312,42 @@ fn build_compose_variants(
         })
         .collect();
     selected_variants(options)
+}
+
+/// The payload hosts of a row with no picker, when they hold more than
+/// one payload.
+fn payloads(fp: Option<&AggregatePrevalence>) -> Option<VariantPayload> {
+    PayloadHosts::differing(fp).map(VariantPayload::Payloads)
+}
+
+/// Each repo file path whose hosts hold more than one version, with its
+/// versions, in the order the paths first appear (spec § 9.2).
+fn build_repo_files(snap: &InspectionSnapshot) -> Vec<AggregateRepoFile> {
+    let Some(rpm) = snap.rpm.as_ref() else {
+        return Vec::new();
+    };
+    let mut by_path: Vec<(&str, Vec<&inspectah_core::types::rpm::RepoFile>)> = Vec::new();
+    for file in &rpm.repo_files {
+        match by_path.iter_mut().find(|(p, _)| *p == file.path) {
+            Some((_, files)) => files.push(file),
+            None => by_path.push((file.path.as_str(), vec![file])),
+        }
+    }
+    by_path
+        .into_iter()
+        .filter(|(_, files)| files.len() >= 2)
+        .map(|(path, files)| AggregateRepoFile {
+            item_id: ItemId::RepoFile {
+                path: path.to_string(),
+            },
+            variants: build_content_variants(
+                &files
+                    .iter()
+                    .map(|f| (&f.content, f.variant_selection, f.aggregate.as_ref()))
+                    .collect::<Vec<_>>(),
+            ),
+        })
+        .collect()
 }
 
 /// The variants of `options`, `selected` naming the selected option's hash,
@@ -3533,7 +3694,11 @@ mod tests {
                 .find(|s| s.id == "unmanaged_files")
                 .and_then(|s| s.items.clone())
                 .expect("unmanaged_files flat items");
-            assert_eq!(items.len(), hostnames.len(), "one row per observation");
+            assert_eq!(
+                items.len(),
+                1,
+                "one row per path, every entry its variant or observation"
+            );
 
             for item in &items {
                 let options = item.variants.as_ref().map(|v| v.options.as_slice());

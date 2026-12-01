@@ -55,8 +55,10 @@ export function DiffDrawer({
   targetLabel,
   baseLabel,
 }: DiffDrawerProps) {
+  // The base is the `-` side of every hunk and the target the `+` side,
+  // so the title names them in that order and with those signs.
   const title =
-    targetLabel && baseLabel ? `Diff: ${targetLabel} vs ${baseLabel}` : "Diff";
+    targetLabel && baseLabel ? `Diff: - ${baseLabel} + ${targetLabel}` : "Diff";
 
   return (
     <div className="diff-drawer" data-testid="diff-drawer">

@@ -123,6 +123,7 @@ function makeView(repo: RepoGroupInfo): AggregateViewResponse {
     stats: {},
     fcontext_rules: [],
     kernel_arguments: [],
+    repo_files: [],
     summary: {
       host_count: 3,
       actionable_variant_items: [],

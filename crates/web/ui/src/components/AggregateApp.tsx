@@ -57,6 +57,8 @@ import {
   type RepoFailure,
 } from "./repoControl";
 import { SysctlPanel } from "./SysctlPanel";
+import { RepoFileVersions } from "./aggregate/RepoFileVersions";
+import { FcontextRuleList, KernelArgumentList } from "./aggregate/FleetLists";
 import { PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
 
@@ -430,15 +432,21 @@ export function AggregateApp({
     setExpandedItemId(itemId);
   }, []);
 
+  // A selection is held as a toggle is, under the row's key: until the
+  // view after it arrives, a second choice against the stale selection,
+  // or a toggle of the same row, sends nothing.
   const handleSelectVariant = useCallback(
     (itemId: ItemId, hash: string) => {
-      mutate({
-        op: "SelectVariant",
-        target: { item_id: itemId, target: hash },
+      runGuarded(JSON.stringify(itemId), () => {
+        const settled = mutate({
+          op: "SelectVariant",
+          target: { item_id: itemId, target: hash },
+        });
+        confirmDivergent(itemId);
+        return settled;
       });
-      confirmDivergent(itemId);
     },
-    [mutate, confirmDivergent],
+    [mutate, confirmDivergent, runGuarded],
   );
 
   const handleBannerNavigate = useCallback(
@@ -485,6 +493,12 @@ export function AggregateApp({
 
   // A repo-owned Configuration row's link: open Packages and focus the
   // repo's switch under Repositories, or its row when it has none.
+  // The repo files whose hosts hold more than one version, by path: each
+  // is chosen in the detail of the repos that own it (spec § 9.2).
+  const repoFiles = useMemo(
+    () => new Map((view?.repo_files ?? []).map((f) => [f.item_id.key.path, f] as const)),
+    [view],
+  );
   const repoOwners = useMemo(
     () => buildRepoOwners(view?.repo_groups ?? []),
     [view],
@@ -784,6 +798,21 @@ export function AggregateApp({
                     <>
                       <RepoBar
                         repos={aggregateView.repo_groups}
+                        renderRepoDetail={(repo) =>
+                          repo.owns
+                            .map((path) => repoFiles.get(path))
+                            .filter((file) => file !== undefined)
+                            .map((file) => (
+                              <RepoFileVersions
+                                key={file.item_id.key.path}
+                                file={file}
+                                ack={ack}
+                                onSelectVariant={handleSelectVariant}
+                                diffHook={diffHook}
+                                pending={pendingKeys.has(JSON.stringify(file.item_id))}
+                              />
+                            ))
+                        }
                         onToggle={handleAggregateRepoToggle}
                         failures={repoFailures}
                         onDismissFailure={clearRepoFailure}
@@ -821,7 +850,13 @@ export function AggregateApp({
                       onNavigateToRepo={handleNavigateToRepo}
                     />
                     {activeSection === "system_tuning" && (
-                      <SysctlPanel sysctl={aggregateView.sysctl} />
+                      <>
+                        <SysctlPanel sysctl={aggregateView.sysctl} />
+                        <KernelArgumentList args={aggregateView.kernel_arguments} />
+                      </>
+                    )}
+                    {activeSection === "selinux" && (
+                      <FcontextRuleList rows={aggregateView.fcontext_rules} />
                     )}
                     {(activeSection === "configs" ||
                       activeSection === "config_files") && (

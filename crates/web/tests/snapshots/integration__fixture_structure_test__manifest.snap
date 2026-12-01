@@ -24,11 +24,19 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "aggregate/variant-kinds-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "errors/malformed.txt": {
       "category": "excluded"
     },
     "errors/server-500.json": {
       "category": "error-envelope"
+    },
+    "post-responses/aggregate-diff/repo-file.json": {
+      "category": "wrapper",
+      "schema": "AggregateDiffResponse"
     },
     "post-responses/aggregate-diff/success.json": {
       "category": "wrapper",

@@ -105,6 +105,8 @@ export function itemDisplayName(itemId: ItemId): string {
       return itemId.key.path;
     case "Repo":
       return itemId.key.path;
+    case "RepoFile":
+      return itemId.key.path;
     case "ModuleStream":
       return itemId.key.module_stream;
     case "VersionLock":

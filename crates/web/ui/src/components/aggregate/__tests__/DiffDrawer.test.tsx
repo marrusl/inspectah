@@ -189,7 +189,7 @@ describe("DiffDrawer", () => {
     expect(screen.getByText("@@ -1,3 +1,4 @@")).toBeInTheDocument();
   });
 
-  it("shows descriptive title with operand labels", () => {
+  it("names the base as the - side and the target as the + side, as the hunks are", () => {
     render(
       <DiffDrawer
         diff={sampleDiff}
@@ -204,7 +204,7 @@ describe("DiffDrawer", () => {
 
     const title = screen.getByTestId("diff-drawer-title");
     expect(title.textContent).toBe(
-      "Diff: e5f6g7h8 (web-4, web-5) vs a1b2c3d4 (web-1, web-2) [selected]",
+      "Diff: - a1b2c3d4 (web-1, web-2) [selected] + e5f6g7h8 (web-4, web-5)",
     );
   });
 

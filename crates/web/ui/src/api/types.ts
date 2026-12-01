@@ -1403,6 +1403,12 @@ export interface ItemIdRepo {
   key: { path: string };
 }
 
+/** One repo file: the row its variant picker and diff name. */
+export interface ItemIdRepoFile {
+  kind: "RepoFile";
+  key: { path: string };
+}
+
 export interface ItemIdModuleStream {
   kind: "ModuleStream";
   key: { module_stream: string };
@@ -1670,7 +1676,23 @@ export interface UnshippedFileObservation {
   file_type: string;
   hosts: string[];
   host_count: number;
+  /** The observation the path keeps, on a path where no entry is offered. */
+  selected: boolean;
 }
+
+/**
+ * The hosts of a row merged to one representative payload: those that
+ * hold the kept payload, those that hold another, and each other
+ * payload's host count in rank order.
+ */
+export interface PayloadHosts {
+  kept_hosts: string[];
+  other_hosts: string[];
+  other_counts: number[];
+}
+
+/** Rust: UnitState, a unit's durable state. */
+export type UnitStateName = "enabled" | "disabled" | "masked";
 
 /** One value a fleet's hosts hold for a row that keeps one value. */
 export interface ValueEntry<V> {
@@ -1694,7 +1716,9 @@ export type SectionMetadata =
 export type VariantPayload =
   | ({ kind: "language_env" } & LanguagePackageVariantPayload)
   | ({ kind: "unmanaged_file" } & UnmanagedFileVariantPayload)
-  | { kind: "values"; values: ValueEntry<string>[] };
+  | { kind: "values"; values: ValueEntry<string>[] }
+  | ({ kind: "unit_state"; state: UnitStateName } & PayloadHosts)
+  | ({ kind: "payloads" } & PayloadHosts);
 
 export interface VariantFileMetadata {
   content_hash: string;
@@ -1721,6 +1745,7 @@ export type ItemId =
   | ItemIdPackage
   | ItemIdConfig
   | ItemIdRepo
+  | ItemIdRepoFile
   | ItemIdModuleStream
   | ItemIdVersionLock
   | ItemIdUnit
@@ -1908,6 +1933,12 @@ export type AggregateFcontextRow =
     }
   | { kind: "unparsed"; raw: string };
 
+/** A repo file whose hosts hold more than one version, and its versions. */
+export interface AggregateRepoFile {
+  item_id: ItemIdRepoFile;
+  variants: AggregateVariants;
+}
+
 /** One kernel argument across a fleet, read-only. */
 export interface AggregateKernelArgument {
   name: string;
@@ -1930,6 +1961,8 @@ export interface AggregateViewResponse {
   fcontext_rules: AggregateFcontextRow[];
   kernel_arguments: AggregateKernelArgument[];
   repo_groups: RepoGroupInfo[];
+  /** Each repo file whose hosts hold more than one version. */
+  repo_files: AggregateRepoFile[];
   repo_conflict_count: number;
   /** The read-only sysctl panel; always `aggregate` on a fleet. */
   sysctl: SysctlViewDto;
