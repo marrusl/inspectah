@@ -426,6 +426,45 @@ pub fn aggregate_hosts() -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// The `unit-states` fleet: three hosts with `chrony` installed and
+/// `chronyd.service` enabled on `us-a`, disabled on `us-b` and masked on
+/// `us-c`. A three-way tie, which the enabled host wins (spec § 6.4), so
+/// the row keeps one host and names each other state with its own host.
+pub fn unit_states_hosts() -> Vec<InspectionSnapshot> {
+    [
+        ("us-a.example.com", UnitState::Enabled),
+        ("us-b.example.com", UnitState::Disabled),
+        ("us-c.example.com", UnitState::Masked),
+    ]
+    .into_iter()
+    .map(|(name, state)| {
+        let mut snap = fleet_host(name);
+        snap.rpm = Some(RpmSection {
+            packages_added: vec![package("chrony", "4.5", "1.el9", BASEOS)],
+            leaf_packages: Some(vec!["chrony.x86_64".into()]),
+            auto_packages: Some(Vec::new()),
+            ..Default::default()
+        });
+        let chronyd = unit(
+            "chronyd.service",
+            UnitFragment::Vendor {
+                file: named("chronyd.service"),
+                owning_package: Some("chrony".into()),
+            },
+            Disposition::included(),
+        );
+        let chronyd =
+            UnitStateChange::new(chronyd.unit().clone(), state, Some(PresetDefault::Enable))
+                .expect("a state change");
+        snap.units = Some(UnitSection {
+            state_changes: vec![chronyd],
+            ..Default::default()
+        });
+        snap
+    })
+    .collect()
+}
+
 /// The aggregate repo-disagreement presets: three hosts with the verified
 /// third-party `vendor` repo. With `on_every_host` both of its packages
 /// are leaves on every host, so the fleet carries them; without, the

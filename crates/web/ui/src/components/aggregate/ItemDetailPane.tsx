@@ -154,7 +154,9 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
   const kind = item.item_id.kind;
 
   const isPackage =
-    kind === "Package" || kind === "VersionLock" || kind === "NonRpm";
+    kind === "Package" ||
+    kind === "VersionLock" ||
+    (item.item_id.kind === "NonRpm" && item.item_id.key.by === "name");
   // What the row's hosts hold where it has no picker (spec § 9.2).
   const payload = item.variant_payload;
 
@@ -196,9 +198,7 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
         {sectionId === "unmanaged_files" && item.section_metadata && (
           <UnmanagedFileDetail item={item} />
         )}
-        {payload?.kind === "unit_state" && (
-          <UnitStateDetail state={payload.state} payload={payload} />
-        )}
+        {payload?.kind === "unit_state" && <UnitStateDetail payload={payload} />}
         {payload?.kind === "payloads" && <PayloadsDetail payload={payload} />}
       </dl>
       {payload?.kind === "values" && <ValuesDetail values={payload.values} />}

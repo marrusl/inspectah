@@ -566,14 +566,20 @@ async fn aggregate_variant_kinds_preset() {
 
     // One Non-RPM row per merged item: the `venv` environment's two
     // versions are one row, and the two binaries named `tool`, at two
-    // paths, are two (the merge's identity key, not the name).
+    // paths, are two, each with its own id (the merge's identity, not the
+    // name).
     let nonrpm = aggregate_rows(&view, "nonrpm");
-    let mut names: Vec<&str> = nonrpm
-        .iter()
-        .map(|r| r["item_id"]["key"]["name"].as_str().expect("a name"))
-        .collect();
-    names.sort_unstable();
-    assert_eq!(names, ["tool", "tool", "venv"], "{nonrpm:?}");
+    let mut ids: Vec<&Value> = nonrpm.iter().map(|r| &r["item_id"]).collect();
+    ids.sort_by_key(|id| id["key"]["path"].as_str().unwrap_or_default().to_owned());
+    assert_eq!(
+        ids,
+        [
+            &json!({"kind": "NonRpm", "key": {"by": "path", "ecosystem": "other", "path": "/opt/a/tool"}}),
+            &json!({"kind": "NonRpm", "key": {"by": "path", "ecosystem": "pip", "path": "/opt/app/venv"}}),
+            &json!({"kind": "NonRpm", "key": {"by": "path", "ecosystem": "other", "path": "/opt/b/tool"}}),
+        ],
+        "{nonrpm:?}"
+    );
     assert_eq!(view["stats"]["nonrpm"]["total"], 3, "{}", view["stats"]);
 
     // The carriable machine-state file whose hosts differ offers its
@@ -605,7 +611,7 @@ async fn aggregate_variant_kinds_preset() {
         chronyd["variant_payload"],
         json!({"kind": "unit_state", "state": "enabled",
                "kept_hosts": ["var-a.example.com", "var-b.example.com", "var-c.example.com"],
-               "other_hosts": ["var-d.example.com"], "other_counts": [1]})
+               "other_states": [{"state": "disabled", "hosts": ["var-d.example.com"]}]})
     );
 
     // A row with no picker whose hosts hold two payloads lists both.
@@ -683,6 +689,29 @@ async fn aggregate_variant_kinds_preset() {
         after["repo_files"][3]["variants"]["selected"], other,
         "{after}"
     );
+}
+
+/// A three-host fleet whose hosts hold one unit enabled, disabled and
+/// masked: the unit state row keeps the enabled host and names each other
+/// state with its own host (spec § 6.4, § 9.2).
+#[tokio::test]
+async fn aggregate_unit_states_preset() {
+    let app = app(fleet(e2e_presets::unit_states_hosts()));
+    let view = aggregate_view(&app).await;
+    let chronyd = aggregate_rows(&view, "units")
+        .into_iter()
+        .find(|r| r["item_id"]["kind"] == "Unit")
+        .expect("a chronyd row");
+    assert_eq!(
+        chronyd["variant_payload"],
+        json!({"kind": "unit_state", "state": "enabled",
+        "kept_hosts": ["us-a.example.com"],
+        "other_states": [
+            {"state": "disabled", "hosts": ["us-b.example.com"]},
+            {"state": "masked", "hosts": ["us-c.example.com"]}
+        ]})
+    );
+    record("aggregate/unit-states-aggregate-view.json", view, None);
 }
 
 /// A `SelectVariant` naming `hash`, as the variant picker sends it.

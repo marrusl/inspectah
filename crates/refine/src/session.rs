@@ -36,6 +36,7 @@ use crate::types::{
 };
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::machine_state::OverrideLevel;
+use inspectah_core::types::nonrpm::{NonRpmIdentity, NonRpmItem};
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::classify::{TriageBucket, TriageReason};
@@ -651,9 +652,25 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
                     .any(|i| is_language_env_at(i, ecosystem, path) && i.disposition.is_locked())
             })
         }
+        ItemId::NonRpm(identity) => {
+            nonrpm_items(snapshot, identity).any(|i| i.disposition.is_locked())
+        }
         // Item kinds not yet handled: not lockable
         _ => false,
     }
+}
+
+/// The non-RPM items `identity` names: every entry with that identity,
+/// so on a fleet aggregate every variant of the merged item.
+fn nonrpm_items<'a>(
+    snapshot: &'a InspectionSnapshot,
+    identity: &'a NonRpmIdentity,
+) -> impl Iterator<Item = &'a NonRpmItem> {
+    snapshot
+        .non_rpm_software
+        .iter()
+        .flat_map(|nrs| &nrs.items)
+        .filter(move |i| i.identity() == *identity)
 }
 
 /// The repo index in force at each point of a replay of the timeline: the
@@ -2675,11 +2692,15 @@ impl RefineSession {
                              include or exclude"
                         )));
                     }
+                    ItemId::NonRpm(identity) => {
+                        if nonrpm_items(&self.original, identity).next().is_none() {
+                            return Err(RefineError::UnknownTarget(identity.to_string()));
+                        }
+                    }
                     // Phase 2-3 item kinds: not yet handled, accept without validation
                     ItemId::Compose { .. }
                     | ItemId::SelinuxPort { .. }
                     | ItemId::Fstab { .. }
-                    | ItemId::NonRpm { .. }
                     | ItemId::LanguageEnv { .. }
                     | ItemId::LanguagePackage { .. }
                     | ItemId::UnmanagedFile { .. }
@@ -3056,7 +3077,8 @@ impl RefineSession {
                 | ItemId::TunedSelection { .. }
                 | ItemId::CronJob { .. }
                 | ItemId::GeneratedTimer { .. }
-                | ItemId::LanguageEnv { .. } => projected == self.project_ops(Some(op)),
+                | ItemId::LanguageEnv { .. }
+                | ItemId::NonRpm(_) => projected == self.project_ops(Some(op)),
                 // Other item kinds: never noop for now
                 _ => false,
             },
@@ -3604,6 +3626,18 @@ impl RefineSession {
                                         unmanaged.items.iter_mut().filter(|f| f.path == *path)
                                     {
                                         edit_include(&mut file.disposition, *include);
+                                    }
+                                }
+                            }
+                            // Every entry with the identity, so on a fleet
+                            // every variant of the merged item; an entry
+                            // that shares only the name is another item.
+                            ItemId::NonRpm(identity) => {
+                                if let Some(ref mut nrs) = snap.non_rpm_software {
+                                    for item in
+                                        nrs.items.iter_mut().filter(|i| i.identity() == *identity)
+                                    {
+                                        edit_include(&mut item.disposition, *include);
                                     }
                                 }
                             }

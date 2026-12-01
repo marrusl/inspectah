@@ -93,10 +93,10 @@ describe("AggregateItemRow", () => {
 
   it("renders a switch by the disposition alone, in a section the old flag called non-decision", () => {
     // Non-RPM Software was a reference section; its recorded rows are decided.
-    const venv = recordedRow(softwareView, "nonrpm", "venv");
+    const venv = recordedRow(softwareView, "nonrpm", "/opt/app/venv");
     expect(venv.disposition.kind).toBe("decided");
     renderRow(venv, { sectionId: "nonrpm" });
-    expect(screen.getByRole("checkbox", { name: "venv" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "/opt/app/venv" })).toBeChecked();
   });
 
   it("renders no switch on an informational row", () => {

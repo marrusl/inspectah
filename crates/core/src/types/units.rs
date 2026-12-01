@@ -1024,6 +1024,22 @@ pub struct UnitStateChange {
     #[serde(default)]
     pub disposition: Disposition,
     pub aggregate: Option<AggregatePrevalence>,
+    /// In a fleet, each state other than `current_state` that hosts hold,
+    /// with those hosts, in the merge's rank order (spec § 6.4: a unit's
+    /// state is a payload with a winner). Empty on a single host and when
+    /// every host holds the kept state. No entry repeats a state or names
+    /// `current_state`, and none has an empty host list: checked on load
+    /// and by [`UnitStateChange::set_other_states`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    other_states: Vec<UnitStateHosts>,
+}
+
+/// One state a fleet's hosts hold for a unit, with those hosts, sorted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitStateHosts {
+    pub state: UnitState,
+    pub hosts: Vec<String>,
 }
 
 /// The unchecked wire form [`UnitStateChange`] is deserialized through.
@@ -1052,6 +1068,8 @@ struct UnitStateChangeWire {
     #[serde(default)]
     disposition: Disposition,
     aggregate: Option<AggregatePrevalence>,
+    #[serde(default)]
+    other_states: Vec<UnitStateHosts>,
 }
 
 impl TryFrom<UnitStateChangeWire> for UnitStateChange {
@@ -1091,6 +1109,7 @@ impl TryFrom<UnitStateChangeWire> for UnitStateChange {
         change.reads_unknown = wire.reads_unknown;
         change.disposition = wire.disposition;
         change.aggregate = wire.aggregate;
+        change.set_other_states(wire.other_states)?;
         Ok(change)
     }
 }
@@ -1135,6 +1154,13 @@ pub enum UnitStateChangeError {
          under /var, outside /var/run and /var/lock"
     )]
     InstanceDataPath { path: String },
+    /// A fleet row's other states each name a state the row does not keep,
+    /// once, with at least one host.
+    #[error(
+        "other_states holds {state}: each other state is one the row does not keep, \
+         listed once with its hosts"
+    )]
+    OtherState { state: UnitState },
 }
 
 /// The directory an instance's required configuration sits under (§ 7.5).
@@ -1349,7 +1375,32 @@ impl UnitStateChange {
             reads_unknown: false,
             disposition: Disposition::included(),
             aggregate: None,
+            other_states: Vec::new(),
         })
+    }
+
+    /// In a fleet, each state other than the kept one that hosts hold,
+    /// with those hosts, in the merge's rank order. Empty on a single host.
+    pub fn other_states(&self) -> &[UnitStateHosts] {
+        &self.other_states
+    }
+
+    /// Record the fleet's other states. Refused when an entry names the
+    /// kept state or a state already listed, or has no host.
+    pub fn set_other_states(
+        &mut self,
+        other_states: Vec<UnitStateHosts>,
+    ) -> Result<(), UnitStateChangeError> {
+        for (i, entry) in other_states.iter().enumerate() {
+            if entry.state == self.current_state
+                || entry.hosts.is_empty()
+                || other_states[..i].iter().any(|e| e.state == entry.state)
+            {
+                return Err(UnitStateChangeError::OtherState { state: entry.state });
+            }
+        }
+        self.other_states = other_states;
+        Ok(())
     }
 
     /// The unit, with the fragment it loads from and its owning package.
@@ -1584,6 +1635,7 @@ mod tests {
                 reads_unknown: _,    // exempt: a flag
                 disposition: _,      // decision
                 aggregate: _,        // fleet counts
+                other_states: _,     // fleet: states and host names, no content
             } = change;
         }
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent, within } from "@testing-library/react";
 import { AggregateSectionContent } from "../AggregateSection";
 import type { AggregateSection, AggregateViewResponse } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
@@ -9,6 +9,7 @@ import {
   reposView,
   softwareView,
   twoHostView,
+  variantKindsView,
 } from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
@@ -129,7 +130,7 @@ describe("AggregateSectionContent", () => {
 
     it("opens a decided row's detail, whatever section it is listed in", () => {
       // Non-RPM Software was a reference section; its recorded rows are decided.
-      const { target, onForceExpandVariant } = renderTarget(softwareView, "nonrpm", "venv");
+      const { target, onForceExpandVariant } = renderTarget(softwareView, "nonrpm", "/opt/app/venv");
       expect(onForceExpandVariant).toHaveBeenCalledWith(target.item_id);
     });
 
@@ -217,5 +218,42 @@ describe("AggregateSectionContent", () => {
 
       expect(onNavTargetConsumed).not.toHaveBeenCalled();
     });
+  });
+
+  it("keeps two same-name Non-RPM binaries apart: two rows, distinct keys, independent toggles", () => {
+    // The recorded variant-kinds fleet: binaries named `tool` at /opt/a
+    // and /opt/b, two items to the merge and two ids.
+    const section = recordedSection(variantKindsView, "nonrpm");
+    const onToggle = vi.fn();
+    const keyWarning = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <AggregateSectionContent
+        section={section}
+        filterText=""
+        onToggle={onToggle}
+        ack={defaultAck}
+      />,
+    );
+    // The two binaries are on every host: open the consensus zone.
+    fireEvent.click(within(screen.getByTestId("zone-consensus")).getByRole("button"));
+    const rowFor = (path: string) =>
+      screen.getAllByTestId("aggregate-item-row").find((r) => within(r).queryByText(path))!;
+    const a = rowFor("/opt/a/tool");
+    const b = rowFor("/opt/b/tool");
+    expect(a).toBeDefined();
+    expect(b).toBeDefined();
+    expect(a).not.toBe(b);
+    expect(
+      keyWarning.mock.calls.some((c) => String(c[0]).includes("same key")),
+    ).toBe(false);
+    keyWarning.mockRestore();
+
+    fireEvent.click(within(b).getByRole("checkbox"));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onToggle.mock.calls[0][0]).toEqual({
+      kind: "NonRpm",
+      key: { by: "path", ecosystem: "other", path: "/opt/b/tool" },
+    });
+    expect(within(a).getByRole("checkbox")).toBeChecked();
   });
 });

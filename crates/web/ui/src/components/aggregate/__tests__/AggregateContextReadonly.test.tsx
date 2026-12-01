@@ -135,7 +135,7 @@ describe("read-only rows in the fleet view", () => {
       .getAllByTestId("aggregate-item-row")
       .find((r) => r.textContent?.includes("venv"));
     expect(row).toBeDefined();
-    expect(within(row!).getByRole("checkbox", { name: "venv" })).toBeChecked();
+    expect(within(row!).getByRole("checkbox", { name: "/opt/app/venv" })).toBeChecked();
 
     await user.click(row!);
 

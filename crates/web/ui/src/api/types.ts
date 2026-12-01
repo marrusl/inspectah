@@ -1499,9 +1499,17 @@ export interface ItemIdFstab {
   key: { mount_point: string };
 }
 
+/**
+ * Rust: NonRpmIdentity, the identity the fleet merge groups a non-RPM
+ * item by: its ecosystem and path, or the name of an item with no path.
+ */
+export type NonRpmIdentity =
+  | { by: "path"; ecosystem: "pip" | "npm" | "gem" | "other"; path: string }
+  | { by: "name"; name: string };
+
 export interface ItemIdNonRpm {
   kind: "NonRpm";
-  key: { name: string };
+  key: NonRpmIdentity;
 }
 
 export interface ItemIdGroup {
@@ -1706,7 +1714,7 @@ export type VariantDetailMessage =
   | { kind: "version_hosts"; hosts: number }
   | { kind: "other_version_hosts"; hosts: number }
   | { kind: "unit_state_hosts"; state: UnitStateName; hosts: number }
-  | { kind: "other_state_hosts"; hosts: number }
+  | { kind: "other_state_hosts"; state: UnitStateName; hosts: number }
   | { kind: "link_to"; target: string }
   | { kind: "payload_withheld"; cause: WithheldCause }
   | { kind: "payload_not_in_inputs" };
@@ -1724,6 +1732,22 @@ export interface PayloadHosts {
 
 /** Rust: UnitState, a unit's durable state. */
 export type UnitStateName = "enabled" | "disabled" | "masked";
+
+/** Rust: UnitStateHosts, one state a fleet's hosts hold, with those hosts. */
+export interface UnitStateHosts {
+  state: UnitStateName;
+  hosts: string[];
+}
+
+/**
+ * Rust: UnitStatePayload. A fleet unit state row: the kept state and its
+ * hosts, and each other state with its own hosts, in rank order.
+ */
+export interface UnitStatePayload {
+  state: UnitStateName;
+  kept_hosts: string[];
+  other_states: UnitStateHosts[];
+}
 
 /** One value a fleet's hosts hold for a row that keeps one value. */
 export interface ValueEntry<V> {
@@ -1748,7 +1772,7 @@ export type VariantPayload =
   | ({ kind: "language_env" } & LanguagePackageVariantPayload)
   | ({ kind: "unmanaged_file" } & UnmanagedFileVariantPayload)
   | { kind: "values"; values: ValueEntry<string>[] }
-  | ({ kind: "unit_state"; state: UnitStateName } & PayloadHosts)
+  | ({ kind: "unit_state" } & UnitStatePayload)
   | ({ kind: "payloads" } & PayloadHosts);
 
 export interface VariantFileMetadata {

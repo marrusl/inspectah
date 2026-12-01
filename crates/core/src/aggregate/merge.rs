@@ -754,21 +754,11 @@ impl AggregateMergeable for NonRpmItem {
         None
     }
 
+    /// The text of [`NonRpmItem::identity`]: ecosystem and path, or the
+    /// name of an item with no path. Refine's `ItemId::NonRpm` holds the
+    /// same identity, so a row and an op name the item the merge built.
     fn identity_key(&self) -> Cow<'_, str> {
-        // Composite key: method determines the ecosystem, path provides
-        // the environment scope. Falls back to name for legacy items
-        // that lack a path (binary detection, etc.).
-        if self.path.is_empty() {
-            Cow::Borrowed(&self.name)
-        } else {
-            let ecosystem = match self.method.as_str() {
-                "pip list" | "pip dist-info" | "venv" => "pip",
-                "npm lockfile" => "npm",
-                "gem lockfile" => "gem",
-                _ => "other",
-            };
-            Cow::Owned(format!("{ecosystem}:{}", self.path))
-        }
+        Cow::Owned(self.identity().to_string())
     }
 
     fn content_variant_key(&self) -> Option<Cow<'_, str>> {
@@ -1734,7 +1724,7 @@ use crate::types::selinux::{
 use crate::types::storage::StorageSection;
 use crate::types::units::{
     AlsoMember, CarriedUnit, DefaultTarget, MemberLinks, UnitFragment, UnitInventoryEntry,
-    UnitName, UnitSection, UnitState, UnitSubject, VendorOwner,
+    UnitName, UnitSection, UnitState, UnitStateHosts, UnitSubject, VendorOwner,
 };
 use crate::types::users::{LocalUserDelivery, UserGroupSection};
 
@@ -2553,7 +2543,9 @@ fn unrecorded_row(
 /// The most prevalent state wins, a tie broken by [`unit_state_tie_rank`].
 /// The row's prevalence counts every voting host, the winning state's
 /// hosts in `payload_hosts` when they are fewer, and each other state's
-/// host count in `other_payload_counts`, in rank order.
+/// host count in `other_payload_counts`, in rank order; the row's
+/// `other_states` names each other state with its hosts, in the same
+/// order.
 ///
 /// The merged row is the first host's row, in host order, with the winning
 /// state. When the winning state comes only from hosts at their preset, it
@@ -2636,6 +2628,19 @@ fn merge_unit_states(
             .iter()
             .map(|(_, h)| u32::try_from(h.len()).unwrap_or(u32::MAX))
             .collect();
+        let other_states = losers
+            .iter()
+            .map(|(state, h)| {
+                let mut hosts = h.clone();
+                hosts.sort();
+                UnitStateHosts {
+                    state: *state,
+                    hosts,
+                }
+            })
+            .collect();
+        row.set_other_states(other_states)
+            .expect("each vote is one state, the winner's apart, with at least one host");
         row.aggregate = Some(AggregatePrevalence {
             count: hosts.len() as i32,
             total: total_hosts as i32,

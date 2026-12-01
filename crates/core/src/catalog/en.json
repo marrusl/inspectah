@@ -428,10 +428,17 @@
   "other_state_hosts": {
     "label": "Other state",
     "sentence": {
-      "one": "Another state on {hosts} host.",
-      "other": "Another state on {hosts} hosts."
+      "one": "{state} on {hosts} host, a state the fleet does not keep.",
+      "other": "{state} on {hosts} hosts, a state the fleet does not keep."
     },
-    "plural_on": "hosts"
+    "plural_on": "hosts",
+    "variants": {
+      "state": {
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "masked": "Masked"
+      }
+    }
   },
   "link_to": {
     "label": "Link",

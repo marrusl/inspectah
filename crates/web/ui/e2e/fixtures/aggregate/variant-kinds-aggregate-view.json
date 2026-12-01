@@ -502,11 +502,13 @@
                   "var-c.example.com"
                 ],
                 "kind": "unit_state",
-                "other_counts": [
-                  1
-                ],
-                "other_hosts": [
-                  "var-d.example.com"
+                "other_states": [
+                  {
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "state": "disabled"
+                  }
                 ],
                 "state": "enabled"
               }
@@ -784,7 +786,9 @@
               },
               "item_id": {
                 "key": {
-                  "name": "tool"
+                  "by": "path",
+                  "ecosystem": "other",
+                  "path": "/opt/a/tool"
                 },
                 "kind": "NonRpm"
               },
@@ -813,7 +817,9 @@
               },
               "item_id": {
                 "key": {
-                  "name": "tool"
+                  "by": "path",
+                  "ecosystem": "other",
+                  "path": "/opt/b/tool"
                 },
                 "kind": "NonRpm"
               },
@@ -857,7 +863,9 @@
               },
               "item_id": {
                 "key": {
-                  "name": "venv"
+                  "by": "path",
+                  "ecosystem": "pip",
+                  "path": "/opt/app/venv"
                 },
                 "kind": "NonRpm"
               },

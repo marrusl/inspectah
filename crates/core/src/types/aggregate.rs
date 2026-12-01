@@ -63,8 +63,11 @@ pub enum VariantDetail {
         state: crate::types::units::UnitState,
         hosts: u32,
     },
-    /// How many hosts hold one state other than the kept one.
-    OtherStateHosts { hosts: u32 },
+    /// A state other than the kept one, and how many hosts hold it.
+    OtherStateHosts {
+        state: crate::types::units::UnitState,
+        hosts: u32,
+    },
     /// An unmanaged entry that is a link, by its target (spec § 6.2).
     LinkTo { target: String },
     /// An unmanaged entry whose payload the export leaves out, and why.

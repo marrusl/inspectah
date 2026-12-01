@@ -1,8 +1,8 @@
 /**
  * Aggregate rows as the real handler sends them (convergence spec § 9.4):
  * every body here is recorded through a real merge, the fleet pass and
- * the router, by `e2e_fixtures_test` (the `aggregate-3`, software and
- * fleet-rows presets) and `system_tuning_fixtures_test` (the case-21
+ * the router, by `e2e_fixtures_test` (the `aggregate-3`, software,
+ * fleet-rows, variant-kinds and unit-states presets) and `system_tuning_fixtures_test` (the case-21
  * fleet and the two-host repo fleet). Tests start from these
  * rows and override only the field a case is about.
  */
@@ -19,6 +19,7 @@ import twoHostJson from "../../../__tests__/fixtures/system-tuning/aggregate.agg
 import noSelectionJson from "../../../__tests__/fixtures/system-tuning/no-selected-variant.aggregate-view.json";
 import reposJson from "../../../__tests__/fixtures/system-tuning/repos-aggregate.aggregate-view.json";
 import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-aggregate-view.json";
+import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggregate-view.json";
 import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
 
 /** The `aggregate-3` preset's view: three hosts, packages, configs, a unit. */
@@ -48,6 +49,11 @@ export const noSelectionView = noSelectionJson as unknown as AggregateViewRespon
  * file-context rule, an SELinux port label and a kernel argument.
  */
 export const variantKindsView = variantKindsJson as unknown as AggregateViewResponse;
+/**
+ * Three hosts holding `chronyd.service` enabled, disabled and masked: the
+ * row keeps the enabled host and names each other state with its host.
+ */
+export const unitStatesView = unitStatesJson as unknown as AggregateViewResponse;
 /** The diff of the variant-kinds fleet's two `vendor.repo` versions. */
 export const repoFileDiff = repoFileDiffJson as unknown as AggregateDiffResponse;
 

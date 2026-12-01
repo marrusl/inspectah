@@ -65,6 +65,83 @@ pub struct NonRpmItem {
     pub notes: String,
 }
 
+impl NonRpmItem {
+    /// The item's identity: what a fleet merge groups the hosts' entries
+    /// by (`AggregateMergeable::identity_key` is its text) and what refine
+    /// names the item by (`ItemId::NonRpm`).
+    pub fn identity(&self) -> NonRpmIdentity {
+        if self.path.is_empty() {
+            NonRpmIdentity::Name {
+                name: self.name.clone(),
+            }
+        } else {
+            NonRpmIdentity::Path {
+                ecosystem: NonRpmEcosystem::of_method(&self.method),
+                path: self.path.clone(),
+            }
+        }
+    }
+}
+
+/// The ecosystem part of a pathful non-RPM item's identity, read from its
+/// detection method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NonRpmEcosystem {
+    Pip,
+    Npm,
+    Gem,
+    /// Every other method: a binary, a script, a git checkout.
+    Other,
+}
+
+impl NonRpmEcosystem {
+    /// The ecosystem of an item detected by `method`.
+    pub fn of_method(method: &str) -> Self {
+        match method {
+            "pip list" | "pip dist-info" | "venv" => Self::Pip,
+            "npm lockfile" => Self::Npm,
+            "gem lockfile" => Self::Gem,
+            _ => Self::Other,
+        }
+    }
+
+    /// The ecosystem as the identity key spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pip => "pip",
+            Self::Npm => "npm",
+            Self::Gem => "gem",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Which non-RPM item a row is. An item with a path is its ecosystem and
+/// path, and its name is no part of it: two binaries named `tool` at two
+/// paths are two items. Only an item with no path is named by its name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum NonRpmIdentity {
+    Path {
+        ecosystem: NonRpmEcosystem,
+        path: String,
+    },
+    Name {
+        name: String,
+    },
+}
+
+impl std::fmt::Display for NonRpmIdentity {
+    /// The fleet merge's identity key: `<ecosystem>:<path>`, or the name.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Path { ecosystem, path } => write!(f, "{}:{path}", ecosystem.as_str()),
+            Self::Name { name } => f.write_str(name),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NonRpmSoftwareSection {
     #[serde(default)]

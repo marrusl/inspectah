@@ -146,7 +146,7 @@ export function itemDisplayName(itemId: ItemId): string {
     case "Fstab":
       return itemId.key.mount_point;
     case "NonRpm":
-      return itemId.key.name;
+      return itemId.key.by === "path" ? itemId.key.path : itemId.key.name;
     case "Group":
       return itemId.key.name;
     case "LanguageEnv":

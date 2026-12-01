@@ -27,6 +27,7 @@ use inspectah_core::types::selinux::{
 use inspectah_core::types::storage::{FstabEntry, MountPoint, StorageSection};
 use inspectah_core::types::units::{
     PresetDefault, SystemdDropIn, UnitInventoryEntry, UnitSection, UnitState, UnitStateChange,
+    UnitStateHosts,
 };
 use inspectah_core::types::users::UserGroupSection;
 
@@ -1301,6 +1302,57 @@ fn test_merge_service_sections_dedup_units() {
             ("firewalld.service", UnitState::Disabled, None),
             ("httpd.service", UnitState::Enabled, None),
             ("sshd.service", UnitState::Enabled, None),
+        ]
+    );
+}
+
+/// Three hosts hold one unit enabled, disabled and masked: the merged row
+/// keeps the winner (enabled, by the tie rank) with its host, and names
+/// each losing state with its own host, in rank order (spec § 6.4, § 9.2).
+#[test]
+fn fleet_unit_losing_states_keep_hosts() {
+    let row = |state: UnitState| {
+        let name: inspectah_core::types::units::UnitName =
+            "chronyd.service".to_owned().try_into().unwrap();
+        UnitStateChange::new(test_carried_unit(name, None), state, None).unwrap()
+    };
+    let section = |state: UnitState| {
+        Some(UnitSection {
+            state_changes: vec![row(state)],
+            ..Default::default()
+        })
+    };
+    let hostnames: Vec<String> = vec!["h1".into(), "h2".into(), "h3".into()];
+    let result = merge_service_sections(
+        vec![
+            section(UnitState::Masked),
+            section(UnitState::Disabled),
+            section(UnitState::Enabled),
+        ],
+        &[],
+        3,
+        &hostnames,
+        &inspectah_core::aggregate::merge::ClassPaths::default(),
+    )
+    .unwrap();
+
+    assert_eq!(result.state_changes.len(), 1);
+    let merged = &result.state_changes[0];
+    assert_eq!(merged.current_state(), UnitState::Enabled);
+    let agg = merged.aggregate.as_ref().expect("a fleet row's prevalence");
+    assert_eq!(agg.payload_hosts.as_deref(), Some(&["h3".to_string()][..]));
+    assert_eq!(agg.other_payload_counts, vec![1, 1]);
+    assert_eq!(
+        merged.other_states(),
+        [
+            UnitStateHosts {
+                state: UnitState::Disabled,
+                hosts: vec!["h2".into()],
+            },
+            UnitStateHosts {
+                state: UnitState::Masked,
+                hosts: vec!["h1".into()],
+            },
         ]
     );
 }

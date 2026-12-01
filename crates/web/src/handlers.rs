@@ -1065,9 +1065,7 @@ pub async fn batch_toggle_group(
                         });
                     } else {
                         ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                            item_id: inspectah_refine::types::ItemId::NonRpm {
-                                name: item.name.clone(),
-                            },
+                            item_id: inspectah_refine::types::ItemId::NonRpm(item.identity()),
                             include: false,
                             acknowledged: false,
                         });

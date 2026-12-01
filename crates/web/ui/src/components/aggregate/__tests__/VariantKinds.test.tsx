@@ -31,6 +31,7 @@ import {
   recordedRow,
   repoFileDiff,
   rowsOf,
+  unitStatesView,
   variantKindsView,
 } from "./recordedRows";
 
@@ -308,16 +309,29 @@ describe("§ 9.2 kinds with a picker", () => {
 });
 
 describe("§ 9.2 kinds with a payload and no picker", () => {
-  it("Unit state: the kept state with its hosts, and each other state's count with the hosts", () => {
+  it("Unit state: the kept state with its hosts, and the other state with its own hosts", () => {
     render(<ItemDetailPane item={kindRow("units", "Unit")} sectionId="units" />);
     const detail = screen.getByTestId("detail-unit-state");
     expect(detail).toHaveTextContent(
       `Enabled on 3 hosts, the state the fleet keeps. ${THREE.join(", ")}`,
     );
     expect(within(detail).getAllByTestId("variant-detail-other").map((e) => e.textContent)).toEqual([
-      "Another state on 1 host.",
+      `Disabled on 1 host, a state the fleet does not keep. ${ODD}`,
     ]);
-    expect(within(detail).getByTestId("variant-detail-other-hosts")).toHaveTextContent(ODD);
+  });
+
+  it("Unit state held three ways: each losing state with its own count and host", () => {
+    const item = recordedRow(unitStatesView, "units", "chronyd.service");
+    render(<ItemDetailPane item={item} sectionId="units" />);
+    const detail = screen.getByTestId("detail-unit-state");
+    expect(detail).toHaveTextContent(
+      "Enabled on 1 host, the state the fleet keeps. us-a.example.com",
+    );
+    expect(within(detail).getAllByTestId("variant-detail-other").map((e) => e.textContent)).toEqual([
+      "Disabled on 1 host, a state the fleet does not keep. us-b.example.com",
+      "Masked on 1 host, a state the fleet does not keep. us-c.example.com",
+    ]);
+    expect(detail).not.toHaveTextContent("Another state");
   });
 
   it("SELinux port label with three labels: each losing label keeps its own host count", () => {

@@ -962,13 +962,6 @@
     },
     {
       "message": {
-        "kind": "other_state_hosts",
-        "hosts": 1
-      },
-      "sentence": "Another state on 1 host."
-    },
-    {
-      "message": {
         "kind": "version_hosts",
         "hosts": 3
       },
@@ -980,13 +973,6 @@
         "hosts": 3
       },
       "sentence": "Another version is held by 3 hosts."
-    },
-    {
-      "message": {
-        "kind": "other_state_hosts",
-        "hosts": 3
-      },
-      "sentence": "Another state on 3 hosts."
     },
     {
       "message": {
@@ -1019,6 +1005,38 @@
         "hosts": 1
       },
       "sentence": "Enabled on 1 host, the state the fleet keeps."
+    },
+    {
+      "message": {
+        "kind": "other_state_hosts",
+        "state": "enabled",
+        "hosts": 3
+      },
+      "sentence": "Enabled on 3 hosts, a state the fleet does not keep."
+    },
+    {
+      "message": {
+        "kind": "other_state_hosts",
+        "state": "disabled",
+        "hosts": 3
+      },
+      "sentence": "Disabled on 3 hosts, a state the fleet does not keep."
+    },
+    {
+      "message": {
+        "kind": "other_state_hosts",
+        "state": "masked",
+        "hosts": 3
+      },
+      "sentence": "Masked on 3 hosts, a state the fleet does not keep."
+    },
+    {
+      "message": {
+        "kind": "other_state_hosts",
+        "state": "masked",
+        "hosts": 1
+      },
+      "sentence": "Masked on 1 host, a state the fleet does not keep."
     },
     {
       "message": {

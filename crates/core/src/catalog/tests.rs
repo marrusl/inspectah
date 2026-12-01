@@ -396,7 +396,6 @@ fn variant_detail_examples() -> Vec<VariantDetail> {
     for hosts in [1, 3] {
         out.push(VariantDetail::VersionHosts { hosts });
         out.push(VariantDetail::OtherVersionHosts { hosts });
-        out.push(VariantDetail::OtherStateHosts { hosts });
     }
     let states = every_unit_variant!(UnitState {
         Enabled,
@@ -405,7 +404,12 @@ fn variant_detail_examples() -> Vec<VariantDetail> {
     });
     for state in states {
         out.push(VariantDetail::UnitStateHosts { state, hosts: 3 });
+        out.push(VariantDetail::OtherStateHosts { state, hosts: 3 });
     }
+    out.push(VariantDetail::OtherStateHosts {
+        state: UnitState::Masked,
+        hosts: 1,
+    });
     out.push(VariantDetail::UnitStateHosts {
         state: UnitState::Enabled,
         hosts: 1,

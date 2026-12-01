@@ -5,6 +5,7 @@ use inspectah_core::types::aggregate::{AggregateSnapshotMeta, PrevalenceZone, Re
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::{FlatpakApp, QuadletUnit};
 use inspectah_core::types::finding::{Bucket, bucket};
+use inspectah_core::types::nonrpm::NonRpmIdentity;
 use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::PackageEntry;
 use inspectah_core::types::units::{SystemdDropIn, UnitName, UnitStateChange};
@@ -122,9 +123,12 @@ pub enum ItemId {
     },
 
     // Non-RPM section
-    NonRpm {
-        name: String,
-    },
+    /// A non-RPM item by the identity the fleet merge groups it by
+    /// ([`NonRpmItem::identity`](inspectah_core::types::nonrpm::NonRpmItem::identity)):
+    /// ecosystem and path, or the name of an item with no path. A name
+    /// alone never names an item that has a path, so two items that share
+    /// a name are two ids.
+    NonRpm(NonRpmIdentity),
 
     // Language packages section
     LanguageEnv {

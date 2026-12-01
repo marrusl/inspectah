@@ -236,7 +236,7 @@ describe("AggregateApp", () => {
     );
     renderAggregateApp();
     await userEvent.click(await screen.findByText("Non-RPM Software", { exact: false }));
-    const toggle = screen.getByRole("checkbox", { name: "venv" });
+    const toggle = screen.getByRole("checkbox", { name: "/opt/app/venv" });
 
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).toBeDisabled());

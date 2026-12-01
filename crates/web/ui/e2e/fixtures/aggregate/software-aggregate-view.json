@@ -46,7 +46,9 @@
               },
               "item_id": {
                 "key": {
-                  "name": "web"
+                  "by": "path",
+                  "ecosystem": "npm",
+                  "path": "/opt/web"
                 },
                 "kind": "NonRpm"
               },
@@ -75,7 +77,9 @@
               },
               "item_id": {
                 "key": {
-                  "name": "venv"
+                  "by": "path",
+                  "ecosystem": "pip",
+                  "path": "/opt/app/venv"
                 },
                 "kind": "NonRpm"
               },

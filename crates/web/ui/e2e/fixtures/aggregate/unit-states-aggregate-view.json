@@ -1,0 +1,223 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Packages (1) ===\nRUN dnf install -y \\\n    chrony \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [],
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "repo_conflict_count": 0,
+  "repo_files": [],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 1,
+      "effective_member_count": 1,
+      "effective_unlisted": 0,
+      "is_distro": true,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-baseos-rpms",
+      "tier": "distro"
+    }
+  ],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "zones": {
+        "consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "chrony"
+                },
+                "kind": "Package"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "explicit_on": 3,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "rhel-9-for-x86_64-baseos-rpms",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "package_provenance_unavailable",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Services",
+      "id": "units",
+      "zones": {
+        "consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "tied_winner",
+                  "tied_count": 2,
+                  "total": 3,
+                  "winner_hosts": 1,
+                  "winner_hosts_list": [
+                    "us-a.example.com"
+                  ]
+                },
+                {
+                  "key": "minority_winner",
+                  "total": 3,
+                  "winner_hosts": 1
+                },
+                {
+                  "key": "payload_differs",
+                  "total": 3,
+                  "winner_hosts": 1
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "per_host_content"
+                }
+              },
+              "item_id": {
+                "key": {
+                  "unit": "chronyd.service"
+                },
+                "kind": "Unit"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "servicenondefaultstate",
+                "zone": "Consensus"
+              },
+              "variant_payload": {
+                "kept_hosts": [
+                  "us-a.example.com"
+                ],
+                "kind": "unit_state",
+                "other_states": [
+                  {
+                    "hosts": [
+                      "us-b.example.com"
+                    ],
+                    "state": "disabled"
+                  },
+                  {
+                    "hosts": [
+                      "us-c.example.com"
+                    ],
+                    "state": "masked"
+                  }
+                ],
+                "state": "enabled"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "packages": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
+      "total": 1
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "units": {
+      "excluded": 1,
+      "included": 0,
+      "informational": 0,
+      "total": 1
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 3,
+    "leaf_authority_hosts": 3,
+    "leaf_total_hosts": 3,
+    "variant_count_without_picker": 0
+  },
+  "sysctl": {
+    "state": "aggregate"
+  }
+}

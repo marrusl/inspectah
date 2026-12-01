@@ -11,7 +11,7 @@ import { useId } from "react";
 import { Label } from "@patternfly/react-core";
 import type {
   PayloadHosts,
-  UnitStateName,
+  UnitStatePayload,
   UnshippedFileObservation,
   ValueEntry,
   VariantDetailMessage,
@@ -94,20 +94,14 @@ export function ValuesDetail({ values }: { values: readonly ValueEntry<string>[]
  * that hold any of them. The merge keeps no host list per losing payload,
  * so the hosts are one list.
  */
-function OtherPayloads({
-  payload,
-  kind,
-}: {
-  payload: PayloadHosts;
-  kind: "other_version_hosts" | "other_state_hosts";
-}) {
+function OtherPayloads({ payload }: { payload: PayloadHosts }) {
   if (payload.other_counts.length === 0) return null;
   return (
     <>
       <ul className="variant-detail__others">
         {payload.other_counts.map((hosts, i) => (
           <li key={i} data-testid="variant-detail-other">
-            {detailText({ kind, hosts })}
+            {detailText({ kind: "other_version_hosts", hosts })}
           </li>
         ))}
       </ul>
@@ -122,16 +116,10 @@ function OtherPayloads({
 }
 
 /**
- * A unit's state row: the state the fleet keeps with its hosts, and each
- * other state's host count with the hosts that hold one.
+ * A unit's state row: the state the fleet keeps with its hosts, then each
+ * other state with its own count and hosts, in the server's rank order.
  */
-export function UnitStateDetail({
-  state,
-  payload,
-}: {
-  state: UnitStateName;
-  payload: PayloadHosts;
-}) {
+export function UnitStateDetail({ payload }: { payload: UnitStatePayload }) {
   return (
     <div className="item-detail-pane__field" data-testid="detail-unit-state">
       <dt>State</dt>
@@ -139,10 +127,29 @@ export function UnitStateDetail({
         <div>
           <HostsLine
             hosts={payload.kept_hosts}
-            message={{ kind: "unit_state_hosts", state, hosts: payload.kept_hosts.length }}
+            message={{
+              kind: "unit_state_hosts",
+              state: payload.state,
+              hosts: payload.kept_hosts.length,
+            }}
           />
         </div>
-        <OtherPayloads payload={payload} kind="other_state_hosts" />
+        {payload.other_states.length > 0 && (
+          <ul className="variant-detail__others">
+            {payload.other_states.map((other) => (
+              <li key={other.state} data-testid="variant-detail-other">
+                <HostsLine
+                  hosts={other.hosts}
+                  message={{
+                    kind: "other_state_hosts",
+                    state: other.state,
+                    hosts: other.hosts.length,
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
       </dd>
     </div>
   );
@@ -157,7 +164,7 @@ export function PayloadsDetail({ payload }: { payload: PayloadHosts }) {
         <div>
           <KeptLabel /> <HostsLine hosts={payload.kept_hosts} />
         </div>
-        <OtherPayloads payload={payload} kind="other_version_hosts" />
+        <OtherPayloads payload={payload} />
       </dd>
     </div>
   );

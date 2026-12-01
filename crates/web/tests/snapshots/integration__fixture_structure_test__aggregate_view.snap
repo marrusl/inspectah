@@ -351,8 +351,7 @@ expression: value
                   "host-02.example.com"
                 ],
                 "kind": "unit_state",
-                "other_counts": [],
-                "other_hosts": [],
+                "other_states": [],
                 "state": "enabled"
               }
             }

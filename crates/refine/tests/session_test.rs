@@ -4827,3 +4827,102 @@ fn edit_of_shared_fleet_identity_resumes_and_exports() {
         .collect();
     assert_eq!(shipped, ["edited\n"]);
 }
+
+/// Two Go binaries named `tool` at `/opt/a/tool` and `/opt/b/tool`, both
+/// included: two non-RPM items that share only a name.
+fn same_name_binaries() -> InspectionSnapshot {
+    use inspectah_core::types::nonrpm::{NonRpmItem, NonRpmSoftwareSection};
+    let binary = |path: &str| NonRpmItem {
+        path: path.into(),
+        name: "tool".into(),
+        method: "readelf (go)".into(),
+        confidence: "high".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let mut snap = test_snapshot();
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![binary("/opt/a/tool"), binary("/opt/b/tool")],
+        ..Default::default()
+    });
+    snap
+}
+
+/// A non-RPM item's id is the merge's identity, not its name: two items
+/// that share a name at two paths have two ids, each spelled as the
+/// merge's identity key, and the wire form names the path.
+#[test]
+fn nonrpm_same_name_items_have_distinct_ids() {
+    use inspectah_core::aggregate::merge::AggregateMergeable;
+    use inspectah_core::types::nonrpm::{NonRpmEcosystem, NonRpmIdentity};
+    let snap = same_name_binaries();
+    let items = &snap.non_rpm_software.as_ref().unwrap().items;
+    let ids: Vec<ItemId> = items.iter().map(|i| ItemId::NonRpm(i.identity())).collect();
+    assert_ne!(ids[0], ids[1]);
+    for item in items {
+        assert_eq!(item.identity().to_string(), item.identity_key());
+    }
+    assert_eq!(
+        serde_json::to_value(&ids[1]).unwrap(),
+        serde_json::json!({"kind": "NonRpm", "key": {"by": "path", "ecosystem": "other", "path": "/opt/b/tool"}})
+    );
+    let pathless = inspectah_core::types::nonrpm::NonRpmItem {
+        name: "tool".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        pathless.identity(),
+        NonRpmIdentity::Name {
+            name: "tool".into()
+        }
+    );
+    assert_eq!(
+        items[0].identity(),
+        NonRpmIdentity::Path {
+            ecosystem: NonRpmEcosystem::Other,
+            path: "/opt/a/tool".into()
+        }
+    );
+}
+
+/// `SetInclude` on `/opt/b/tool` excludes that binary only; the binary
+/// of the same name at `/opt/a/tool` stays included. An id naming no item
+/// is refused.
+#[test]
+fn nonrpm_set_include_changes_only_the_named_item() {
+    use inspectah_core::types::nonrpm::{NonRpmEcosystem, NonRpmIdentity};
+    let mut session = RefineSession::new(same_name_binaries());
+    let at = |path: &str| {
+        ItemId::NonRpm(NonRpmIdentity::Path {
+            ecosystem: NonRpmEcosystem::Other,
+            path: path.into(),
+        })
+    };
+    session
+        .apply(RefinementOp::SetInclude {
+            item_id: at("/opt/b/tool"),
+            include: false,
+            acknowledged: false,
+        })
+        .unwrap();
+    let projected = session.snapshot_projected();
+    let included: Vec<(&str, bool)> = projected
+        .non_rpm_software
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|i| (i.path.as_str(), i.disposition.is_included()))
+        .collect();
+    assert_eq!(included, [("/opt/a/tool", true), ("/opt/b/tool", false)]);
+
+    let unknown = session.apply(RefinementOp::SetInclude {
+        item_id: at("/opt/c/tool"),
+        include: false,
+        acknowledged: false,
+    });
+    assert!(
+        matches!(unknown, Err(RefineError::UnknownTarget(_))),
+        "{unknown:?}"
+    );
+}

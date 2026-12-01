@@ -724,6 +724,48 @@ fn a_logical_line_knows_the_line_it_starts_on() {
     );
 }
 
+/// A fleet row's `other_states` loads when each entry is a state the row
+/// does not keep, listed once, with a host; any other list fails the load.
+#[test]
+fn state_change_other_states_are_checked_on_load() {
+    let with_other = |other: serde_json::Value| {
+        let mut payload: serde_json::Value = serde_json::from_str(&payload_with_state_change(
+            subject("chronyd.service", "vendor", Some("chrony")),
+            "enabled",
+        ))
+        .unwrap();
+        payload["units"]["state_changes"][0]["other_states"] = other;
+        payload.to_string()
+    };
+    let snap = InspectionSnapshot::load(&with_other(serde_json::json!([
+        {"state": "disabled", "hosts": ["h2"]},
+        {"state": "masked", "hosts": ["h1"]}
+    ])))
+    .expect("two losing states load");
+    let row = &snap.units.expect("units present").state_changes[0];
+    assert_eq!(row.other_states().len(), 2);
+    for (bad, state) in [
+        (
+            serde_json::json!([{"state": "enabled", "hosts": ["h2"]}]),
+            UnitState::Enabled,
+        ),
+        (
+            serde_json::json!([{"state": "masked", "hosts": ["h1"]}, {"state": "masked", "hosts": ["h2"]}]),
+            UnitState::Masked,
+        ),
+        (
+            serde_json::json!([{"state": "disabled", "hosts": []}]),
+            UnitState::Disabled,
+        ),
+    ] {
+        let err = InspectionSnapshot::load(&with_other(bad.clone()))
+            .expect_err("a bad other state is refused")
+            .to_string();
+        let refusal = UnitStateChangeError::OtherState { state }.to_string();
+        assert!(err.contains(&refusal), "{bad}: {err}");
+    }
+}
+
 /// T2, `state_changes`: a template and a unit with no file load masked
 /// and fail in any other state, naming the rule.
 #[test]

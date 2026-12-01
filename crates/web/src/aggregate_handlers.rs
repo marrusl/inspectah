@@ -16,6 +16,7 @@ use inspectah_core::types::aggregate::{
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
 use inspectah_core::types::machine_state::OverrideLevel;
+use inspectah_core::types::nonrpm::NonRpmIdentity;
 use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
 use inspectah_pipeline::classify::{
     Triage, TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
@@ -25,7 +26,6 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -295,7 +295,7 @@ pub enum VariantPayload {
     /// those hosts, the selected value first.
     Values(ValuesPayload),
     /// A unit's state row (spec § 6.4): the state the fleet keeps, with
-    /// its hosts, and the hosts that hold another.
+    /// its hosts, and each other state with its own hosts.
     UnitState(UnitStatePayload),
     /// A row merged to one representative payload with no picker (spec
     /// § 6.8: a cron job, a flatpak, an SELinux port label) whose hosts
@@ -316,14 +316,13 @@ pub struct PayloadHosts {
 }
 
 /// A fleet unit state row's payload: the winning state and its hosts,
-/// and the hosts of every other state with each state's host count.
+/// and each other state with its hosts, in the merge's rank order.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitStatePayload {
     pub state: inspectah_core::types::units::UnitState,
     pub kept_hosts: Vec<String>,
-    pub other_hosts: Vec<String>,
-    pub other_counts: Vec<u32>,
+    pub other_states: Vec<inspectah_core::types::units::UnitStateHosts>,
 }
 
 impl PayloadHosts {
@@ -1221,13 +1220,10 @@ fn build_aggregate_sections(
                 let fp = s.entry.aggregate.as_ref();
                 AggregateItem {
                     variant_payload: fp.map(|fp| {
-                        let hosts =
-                            PayloadHosts::of(fp, fp.payload_hosts.as_ref().unwrap_or(&fp.hosts));
                         VariantPayload::UnitState(UnitStatePayload {
                             state: s.entry.current_state(),
-                            kept_hosts: hosts.kept_hosts,
-                            other_hosts: hosts.other_hosts,
-                            other_counts: hosts.other_counts,
+                            kept_hosts: fp.payload_hosts.as_ref().unwrap_or(&fp.hosts).clone(),
+                            other_states: s.entry.other_states().to_vec(),
                         })
                     }),
                     ..AggregateItem::new(
@@ -1746,22 +1742,23 @@ fn build_reference_sections(
     // read-only `kernel_arguments` list.
 
     // Non-RPM Software: one row per merged item, the included entry's or
-    // the first. Items are told apart by the key the merge groups them by
-    // (`AggregateMergeable::identity_key`: ecosystem and path, or the name
-    // of an item with no path), never by name alone: two binaries called
-    // `tool` under different paths are two items.
+    // the first. Items are told apart by the identity the merge groups
+    // them by (`NonRpmItem::identity`: ecosystem and path, or the name of
+    // an item with no path), which is also the row's `ItemId`, never by
+    // name alone: two binaries called `tool` under different paths are
+    // two items.
     if let Some(ref nonrpm) = snap.non_rpm_software {
-        let mut keys: Vec<Cow<'_, str>> = Vec::new();
+        let mut keys: Vec<NonRpmIdentity> = Vec::new();
         for entry in &nonrpm.items {
-            let key = entry.identity_key();
+            let key = entry.identity();
             if !keys.contains(&key) {
                 keys.push(key);
             }
         }
         let items: Vec<AggregateItem> = keys
-            .iter()
+            .into_iter()
             .map(|key| {
-                let of_key = || nonrpm.items.iter().filter(|e| e.identity_key() == *key);
+                let of_key = || nonrpm.items.iter().filter(|e| e.identity() == key);
                 of_key()
                     .find(|e| e.disposition.is_included())
                     .or_else(|| of_key().next())
@@ -1770,9 +1767,7 @@ fn build_reference_sections(
             .map(|entry| {
                 let fp = entry.aggregate.as_ref();
                 AggregateItem::new(
-                    ItemId::NonRpm {
-                        name: entry.name.clone(),
-                    },
+                    ItemId::NonRpm(entry.identity()),
                     &entry.disposition,
                     advisories.row(Vec::new(), RowKind::NonRpmItem, entry, None),
                     default_context_triage(fp, ctx),
