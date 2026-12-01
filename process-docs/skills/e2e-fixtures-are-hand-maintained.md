@@ -70,7 +70,8 @@ unmanaged files carry the section metadata the detail pane reads, and
 `fleet-rows-aggregate-view.json`, twenty hosts with `jq` on 20/20,
 included on 15, 3 by an edit, a drop-in file the units section decides,
 `localtool` from no repo at `warn`, `tmux` whose hosts disagree on its
-repo, and a compose file in two versions; `fleetPackages` converts its
+repo, and a compose file in two versions, sent in `containers`;
+`fleetPackages` converts its
 packages for the fleet `PackageList` tests, and
 `variant-kinds-aggregate-view.json`, four hosts where `var-d` differs in
 every kind of the convergence spec's § 9.2 table, which

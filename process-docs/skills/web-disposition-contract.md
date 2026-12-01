@@ -414,9 +414,31 @@ an operator sees them.
   section decides (`shadowed_by`), whose ops the server refuses. The
   summary's `variant_count_without_picker` counts the rows with variants
   that offer no picker by the same two facts (`offers_variant_picker`:
-  a kind `variant_ops::item_path` names, and no shadow). Until the fleet
-  sidebar is fed from the groups endpoint (spec § 9.3 item 3), it puts a
-  section under Reference when it has rows and none is decided.
+  a kind `variant_ops::item_path` names, and no shadow).
+
+- **Aggregate section ids are registry ids** (spec § 9.3 item 3). Every
+  aggregate section takes its id and display name from
+  `SectionGroup::member_sections` (`crates/pipeline/src/section_group.rs`),
+  the registry `/api/groups` serves: `build_section` looks the label up
+  by id and panics on an id outside it. So the fleet's Configuration
+  Files are `config`, Scheduled Tasks `scheduled_tasks` and Non-RPM
+  Software `non_rpm_software`, in `sections`, in `stats` and in
+  `summary.actionable_variant_items`. The registry has no `compose`: the
+  compose rows are sent in `containers`, beside the quadlets and
+  flatpaks, as on a single host. `every_aggregate_section_id_is_a_registry_id`
+  (`e2e_fixtures_test`) holds every preset fleet, and one with a row of
+  every kind, to the registry. A new aggregate section takes a registry
+  id, or the registry gains it first.
+- **The fleet sidebar is the groups endpoint's.** `AggregateApp` reads
+  `/api/groups` with `useGroups`; `AggregateSidebar` lists the registry's
+  groups in order, each with the member sections the view sent, joined by
+  id, and hides a registry section the view did not send and a group
+  left empty. The static `is_triage` decides nothing. Until the groups
+  answer, it lists the sent sections flat in the server's order, then
+  regroups them, which replaces every link: a test that clicks a sidebar
+  link waits for a group (`section`) first. Number keys follow
+  `sidebarSectionIds`, the sidebar's order, and search, banner links and
+  machine-state search results (`config` in fleet mode) use registry ids.
 
 - `prevalence` is the one home for host counts: `count` (hosts where the
   item is present: a variant row's `aggregate_count`, else its `count`),
@@ -630,19 +652,27 @@ Who counts what:
 - `StatsBar.tsx`, `ExportDialog.tsx` and the single-host sidebar read
   `stats`. In a fleet, `AggregateApp` hands the toolbar and the Export
   dialog the aggregate view's `stats` map, one entry per section id, with
-  `packages` and `configs` given the `package` and `config` kinds they
-  look up, and sums its `total`s for the toolbar's row count. A remainder
+  `packages` given the `package` kind they look up (`config` is its own
+  kind), and sums its `total`s for the toolbar's row count. A remainder
   there (`items.length - included`, and a lookup of a `config_files` id
   the server never sent) once made the fleet Export dialog read 0
-  configs excluded. The fleet sidebar (`AggregateSidebar`) still counts
-  its badges from the rows with `isIncluded`, which agrees with `stats`
-  but is not read from it, until it is fed from the groups endpoint
-  (spec § 9.3 item 3).
+  configs excluded. The fleet sidebar's badges are `stats` too: the total
+  alone for a section whose rows are all informational, `included / total`
+  for any other. Every recording's stats equal its rows' counts, so the
+  test that proves the badge reads `stats` moves only the stats.
   `SectionCounts` shows `N informational` as a third count only when it
-  is not zero. The Export dialog sums `informational` across sections
-  and says those rows are listed in the audit report. It does not say
-  their files are not copied: an informational row can be carried
-  through another row.
+  is not zero. The Export dialog sums `informational` across the sections
+  its stats carry and says those rows are listed in the audit report,
+  naming the scope: a single host's stats count packages and configs
+  only ("Informational package and configuration rows"), a fleet's every
+  section ("Informational rows in all sections"). It does not say their
+  files are not copied: an informational row can be carried through
+  another row.
+- **The fleet banner is the active section's.** `AggregateBanner` counts
+  the active section's `actionable_variant_items` in its headline and
+  severity, says "All N variants reviewed" with that section's N, and is
+  hidden on a section with none. Today only Configuration Files sends
+  actionable items, so the banner shows there alone.
 - The in-list rollups count the rows of their own list with `bucketOf`:
   `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
   toggle text and the Export dialog's machine-state "left out" count
