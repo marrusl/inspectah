@@ -5209,9 +5209,7 @@ fn timeline_items(state: &AppState) -> Vec<inspectah_refine::types::ItemId> {
 }
 
 fn tuned_item() -> inspectah_refine::types::ItemId {
-    inspectah_refine::types::ItemId::TunedSelection {
-        profile: TUNED_PROFILE.into(),
-    }
+    inspectah_refine::types::ItemId::TunedSelection
 }
 
 #[tokio::test]
@@ -7789,11 +7787,10 @@ async fn a_switch_that_would_leave_only_warn_rows_names_them() {
 /// password choice, and an RPM upload and its removal. Each applies, does
 /// what it says, and leaves the `warn` package excluded.
 ///
-/// Not covered here, owned by later tasks: `SelectVariant` on the value
-/// rows (`DefaultTarget`, `TunedSelection`), which no session accepts
-/// until Task 36 gives them values; `SetInclude` on `ItemId::FcontextRule`,
-/// also Task 36; and a fleet machine-state member that names the machine
-/// at `warn`, Task 24.
+/// Covered elsewhere: `SelectVariant` on the value rows (`DefaultTarget`,
+/// `TunedSelection`) and `SetInclude` on `ItemId::FcontextRule`, in
+/// `aggregate_dto_test` and the refine crate's `value_choice_test`; and a
+/// fleet machine-state member that names the machine at `warn`.
 #[tokio::test]
 async fn acknowledgement_request_table_rows_that_need_none() {
     let state = ack_state(ack_snapshot());

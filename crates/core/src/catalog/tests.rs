@@ -428,7 +428,9 @@ fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'stati
             ValueSharedHosts,
             CopyNotReadHosts,
             FileNeverHeldHosts,
-            VersionChangeShips
+            VersionChangeShips,
+            ImageDefaultWhileExcluded,
+            FcontextIncludeShips
         }
     )
 }
@@ -446,6 +448,8 @@ fn variant_detail_examples() -> Vec<VariantDetail> {
         },
         VariantDetail::PayloadNotInInputs {},
         VariantDetail::VersionChangeShips {},
+        VariantDetail::ImageDefaultWhileExcluded {},
+        VariantDetail::FcontextIncludeShips {},
     ];
     for hosts in [1, 3] {
         out.push(VariantDetail::VersionHosts { hosts });

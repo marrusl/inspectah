@@ -1,8 +1,11 @@
-// The fleet's read-only lists beside its sections (convergence spec
-// § 9.2): the kernel arguments, shown with System Tuning, and the SELinux
-// file-context rules, shown with SELinux. Each value is listed with the
-// server's hosts for it. No op names either kind yet: a kernel argument
-// is not a row (§ 6.6), and the file-context switch is a later task's.
+// The fleet's lists beside its sections (convergence spec § 9.2): the
+// kernel arguments, shown with System Tuning, and the SELinux file-context
+// rules, shown with SELinux. Each value is listed with the server's hosts
+// for it. A kernel argument is not a row (§ 6.6), so its list is
+// read-only. A keyed file-context rule has a switch (§ 6.8): including a
+// rule the hosts set differently waits on a confirmation that names each
+// value with its hosts (§ 9.1, decision 43). An unparsed line stays
+// read-only, with its hosts.
 
 import { useId } from "react";
 import { Label } from "@patternfly/react-core";
@@ -11,12 +14,18 @@ import type {
   AggregateKernelArgument,
   CarryAdvisory,
   FcontextValue,
+  ItemId,
+  VariantDetailMessage,
 } from "../../api/types";
 import { catalogLabel, catalogSentence, isCatalogKey } from "../../catalog/catalog";
-import { ADVISORIES_HEADING, DispositionControl } from "../DispositionControl";
+import {
+  ADVISORIES_HEADING,
+  DispositionControl,
+  type DispositionConfirmation,
+} from "../DispositionControl";
 import { HostsLine, KeptLabel } from "./PayloadDetail";
 
-/** A no-op change handler: the file-context rows are read-only here. */
+/** A no-op change handler, for a list rendered with no `onToggle`. */
 const READ_ONLY_CHANGE = () => {};
 
 /** One occurrence of an argument as the command line writes it. */
@@ -120,12 +129,58 @@ function fcontextValueText(value: FcontextValue): string {
   }
 }
 
+type FcontextRule = Extract<AggregateFcontextRow, { kind: "rule" }>;
+
 /**
- * The fleet's file-context rules: each rule key's decision, counts and
- * advisories, read-only, and each value with its hosts; a line the parser
- * could not place, as written.
+ * The confirmation an include of a rule waits on at `warn` (spec § 9.1,
+ * decision 43): what including it does, then each value with the hosts
+ * that hold it, the kept one marked.
  */
-export function FcontextRuleList({ rows }: { rows: readonly AggregateFcontextRow[] }) {
+export function fcontextConfirmation(row: FcontextRule): DispositionConfirmation {
+  const message: VariantDetailMessage = { kind: "fcontext_include_ships" };
+  return {
+    title: catalogLabel(message.kind, "reason"),
+    body: (
+      <>
+        <p data-testid="confirm-fcontext-ships">{catalogSentence(message)}</p>
+        <p>
+          <code>{row.subject}</code>
+        </p>
+        <ul data-testid="confirm-fcontext-values">
+          {row.values.map((v, j) => (
+            <li key={j}>
+              <code>{fcontextValueText(v.value)}</code>{" "}
+              {j === 0 && (
+                <>
+                  <KeptLabel />{" "}
+                </>
+              )}
+              <HostsLine hosts={v.hosts} />
+            </li>
+          ))}
+        </ul>
+      </>
+    ),
+  };
+}
+
+export interface FcontextRuleListProps {
+  rows: readonly AggregateFcontextRow[];
+  /**
+   * A rule's switch change. `acknowledged` is true only from the `warn`
+   * confirmation. Without it the list is read-only.
+   */
+  onToggle?: (itemId: ItemId, include: boolean, acknowledged: boolean) => void;
+  /** The rows whose request is in flight, by `JSON.stringify(item_id)`. */
+  pendingKeys?: ReadonlySet<string>;
+}
+
+/**
+ * The fleet's file-context rules: each rule key's switch, counts and
+ * advisories, and each value with its hosts; a line the parser could not
+ * place, as written, with its hosts.
+ */
+export function FcontextRuleList({ rows, onToggle, pendingKeys }: FcontextRuleListProps) {
   const headingId = useId();
   if (rows.length === 0) return null;
   return (
@@ -144,7 +199,8 @@ export function FcontextRuleList({ rows }: { rows: readonly AggregateFcontextRow
               <code>{row.raw}</code>{" "}
               <Label color="grey" isCompact>
                 Not parsed
-              </Label>
+              </Label>{" "}
+              <HostsLine hosts={row.hosts} />
             </li>
           ) : (
             <li
@@ -162,10 +218,16 @@ export function FcontextRuleList({ rows }: { rows: readonly AggregateFcontextRow
                   level={row.level}
                   advisories={row.advisories}
                   fleet={row.prevalence}
+                  itemId={row.item_id}
                   label={row.subject}
-                  pending={false}
-                  onChange={READ_ONLY_CHANGE}
-                  readOnly
+                  pending={pendingKeys?.has(JSON.stringify(row.item_id)) ?? false}
+                  onChange={
+                    onToggle === undefined
+                      ? READ_ONLY_CHANGE
+                      : (include, acknowledged) => onToggle(row.item_id, include, acknowledged)
+                  }
+                  confirmation={fcontextConfirmation(row)}
+                  readOnly={onToggle === undefined}
                 />
               </div>
               <ul className="aggregate-fleet-list__values">

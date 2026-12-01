@@ -3252,7 +3252,7 @@ pub fn redact(snapshot: &mut InspectionSnapshot, _opts: &RedactOptions) {
     if let Some(ref mut selinux) = snapshot.selinux {
         for rule in &mut selinux.fcontext_rules {
             match rule {
-                FcontextRule::Unparsed { raw } => {
+                FcontextRule::Unparsed { raw, .. } => {
                     all_findings.extend(scan_and_redact_field(
                         raw,
                         SELINUX_FCONTEXT_PATH,

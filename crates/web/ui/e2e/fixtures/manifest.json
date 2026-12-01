@@ -67,6 +67,10 @@
     "aggregate/machine-state-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "post-responses/op/machine-state-include.json": { "category": "wrapper", "schema": "OpResponse" },
     "sequences/machine-state/01-after-include.json": { "category": "body", "schema": "AggregateViewResponse" },
-    "sequences/machine-state/02-after-syspurpose-include.json": { "category": "body", "schema": "AggregateViewResponse" }
+    "sequences/machine-state/02-after-syspurpose-include.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "post-responses/op/value-row-select.json": { "category": "wrapper", "schema": "OpResponse" },
+    "post-responses/op/fcontext-include.json": { "category": "wrapper", "schema": "OpResponse" },
+    "sequences/value-rows/01-after-tuned-select.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/value-rows/02-after-fcontext-include.json": { "category": "body", "schema": "AggregateViewResponse" }
   }
 }

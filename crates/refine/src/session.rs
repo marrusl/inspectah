@@ -38,6 +38,7 @@ use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::{NonRpmIdentity, NonRpmItem};
 use inspectah_core::types::rpm::{PackageEntry, RpmSection};
+use inspectah_core::types::selinux::{FcontextRule, FcontextRuleKey};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::classify::{TriageBucket, TriageReason};
 use inspectah_pipeline::defaults::check_locks;
@@ -492,19 +493,21 @@ fn withheld_target(snapshot: &InspectionSnapshot, item_id: &ItemId) -> Option<St
 
 /// What an included `warn` row ships: the content of its included
 /// variant for a config path, which an edit, a discard or another
-/// selection changes, and nothing more for a package.
+/// selection changes, and nothing more for a package or a file-context
+/// rule, whose value no op changes.
 #[derive(Debug, PartialEq, Eq)]
 enum WarnShipment {
     Package,
     Config(ContentHash),
+    FcontextRule,
 }
 
 /// What the row `item_id` names ships, when it is included at `warn` in
 /// `snap`. `None` when it is excluded, at `plain`, or of a kind no `warn`
 /// reason is written on. A `warn` reason is written on a package
-/// (`unknown_provenance`) and a config path (`machine_state`,
-/// `machine_state_varies`); the fleet file-context rule that will carry
-/// `value_differs_across_hosts` has no op yet.
+/// (`unknown_provenance`), a config path (`machine_state`,
+/// `machine_state_varies`) and a fleet file-context rule
+/// (`value_differs_across_hosts`, decision 43).
 fn warn_shipment(snap: &InspectionSnapshot, item_id: &ItemId, fleet: bool) -> Option<WarnShipment> {
     let at_warn = |d: &Disposition| d.is_included() && d.level(fleet) == OverrideLevel::Warn;
     match item_id {
@@ -523,6 +526,10 @@ fn warn_shipment(snap: &InspectionSnapshot, item_id: &ItemId, fleet: bool) -> Op
             .iter()
             .find(|e| e.path == *path && at_warn(&e.disposition))
             .map(|e| WarnShipment::Config(ContentHash::from_content(e.content.as_bytes()))),
+        ItemId::FcontextRule { key } => fcontext_rule(snap, key)
+            .and_then(FcontextRule::disposition)
+            .filter(|d| at_warn(d))
+            .map(|_| WarnShipment::FcontextRule),
         _ => None,
     }
 }
@@ -544,6 +551,9 @@ fn may_be_warn(original: &InspectionSnapshot, item_id: &ItemId, fleet: bool) -> 
                 .iter()
                 .any(|e| e.path == *path && warn(&e.disposition))
         }),
+        ItemId::FcontextRule { key } => fcontext_rule(original, key)
+            .and_then(FcontextRule::disposition)
+            .is_some_and(warn),
         _ => false,
     }
 }
@@ -655,6 +665,13 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
         ItemId::NonRpm(identity) => {
             nonrpm_items(snapshot, identity).any(|i| i.disposition.is_locked())
         }
+        ItemId::TunedSelection => snapshot
+            .kernel_boot
+            .as_ref()
+            .is_some_and(|kb| kb.tuned_disposition.is_locked()),
+        ItemId::FcontextRule { key } => fcontext_rule(snapshot, key)
+            .and_then(FcontextRule::disposition)
+            .is_some_and(Disposition::is_locked),
         // Item kinds not yet handled: not lockable
         _ => false,
     }
@@ -671,6 +688,21 @@ fn nonrpm_items<'a>(
         .iter()
         .flat_map(|nrs| &nrs.items)
         .filter(move |i| i.identity() == *identity)
+}
+
+/// The file-context rule `key` names: the one rule with that key, since
+/// the merge keeps one row per key and a single host records each key
+/// once. An unparsed line has no key, so none is ever found.
+fn fcontext_rule<'a>(
+    snapshot: &'a InspectionSnapshot,
+    key: &FcontextRuleKey,
+) -> Option<&'a FcontextRule> {
+    snapshot
+        .selinux
+        .as_ref()?
+        .fcontext_rules
+        .iter()
+        .find(|r| r.key().as_ref() == Some(key))
 }
 
 /// The repo index in force at each point of a replay of the timeline: the
@@ -2652,15 +2684,27 @@ impl RefineSession {
                             )));
                         }
                     }
-                    ItemId::TunedSelection { profile } => {
+                    // The snapshot records at most one active profile, so
+                    // the item names none: the check is that there is one.
+                    ItemId::TunedSelection => {
                         let found = self
                             .original
                             .kernel_boot
                             .as_ref()
-                            .map(|kb| kb.tuned_active == *profile)
-                            .unwrap_or(false);
+                            .is_some_and(|kb| !kb.tuned_active.is_empty());
                         if !found {
-                            return Err(RefineError::UnknownTarget(profile.clone()));
+                            return Err(RefineError::UnknownTarget(
+                                "tuned profile (the snapshot records no active profile)".into(),
+                            ));
+                        }
+                    }
+                    // A keyed rule's override (spec § 6.8); an unparsed
+                    // line has no key, so no op reaches here naming one.
+                    ItemId::FcontextRule { key } => {
+                        if fcontext_rule(&self.original, key).is_none() {
+                            return Err(RefineError::UnknownTarget(format!(
+                                "file-context rule {key:?}"
+                            )));
                         }
                     }
                     // Inventory items: not toggleable
@@ -3074,7 +3118,8 @@ impl RefineSession {
                 | ItemId::DefaultTarget
                 | ItemId::Quadlet { .. }
                 | ItemId::Flatpak { .. }
-                | ItemId::TunedSelection { .. }
+                | ItemId::TunedSelection
+                | ItemId::FcontextRule { .. }
                 | ItemId::CronJob { .. }
                 | ItemId::GeneratedTimer { .. }
                 | ItemId::LanguageEnv { .. }
@@ -3538,11 +3583,25 @@ impl RefineSession {
                                     edit_include(&mut flatpak.disposition, *include);
                                 }
                             }
-                            ItemId::TunedSelection { profile } => {
-                                if let Some(ref mut kb) = snap.kernel_boot
-                                    && kb.tuned_active == *profile
-                                {
+                            ItemId::TunedSelection => {
+                                if let Some(ref mut kb) = snap.kernel_boot {
                                     edit_include(&mut kb.tuned_disposition, *include);
+                                }
+                            }
+                            // The merged rule is the most prevalent value's
+                            // (spec § 6.8), so an include ships that value.
+                            ItemId::FcontextRule { key } => {
+                                if let Some(disposition) = snap
+                                    .selinux
+                                    .as_mut()
+                                    .and_then(|se| {
+                                        se.fcontext_rules
+                                            .iter_mut()
+                                            .find(|r| r.key().as_ref() == Some(key))
+                                    })
+                                    .and_then(FcontextRule::disposition_mut)
+                                {
+                                    edit_include(disposition, *include);
                                 }
                             }
                             ItemId::Group { name } => {
@@ -6921,9 +6980,7 @@ mod tests {
 
         session
             .apply(RefinementOp::SetInclude {
-                item_id: ItemId::TunedSelection {
-                    profile: "throughput-performance".into(),
-                },
+                item_id: ItemId::TunedSelection,
                 include: false,
                 acknowledged: false,
             })
@@ -6943,23 +7000,21 @@ mod tests {
     }
 
     #[test]
-    fn unknown_tuned_profile_is_error() {
-        let snap = test_snapshot_with_kernel_boot();
+    fn a_tuned_op_with_no_active_profile_is_error() {
+        let mut snap = test_snapshot_with_kernel_boot();
+        snap.kernel_boot.as_mut().unwrap().tuned_active.clear();
         let mut session = RefineSession::new(snap);
 
         let result = session.apply(RefinementOp::SetInclude {
-            item_id: ItemId::TunedSelection {
-                profile: "balanced".into(),
-            },
+            item_id: ItemId::TunedSelection,
             include: false,
             acknowledged: false,
         });
 
-        assert!(result.is_err(), "unknown tuned profile must be rejected");
-        let err = result.unwrap_err();
+        let err = result.expect_err("no active profile: nothing to decide");
         assert!(
-            err.to_string().contains("balanced"),
-            "error must name the unknown target, got: {err}"
+            err.to_string().contains("no active profile"),
+            "error must say why, got: {err}"
         );
     }
 

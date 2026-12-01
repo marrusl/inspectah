@@ -1080,6 +1080,66 @@ fn select_variant(item_id: ItemId, hash: &Value) -> TimelineEntry {
     })
 }
 
+/// The variant-kinds fleet's value rows through real ops (spec § 9.2,
+/// § 9.3): the tuned profile's other value, as its option offers it, is
+/// selected while the row is excluded, which keeps it excluded and its
+/// reason and sets `edited`; then the `/srv/www` file-context rule, whose
+/// hosts differ, is included with the acknowledgement. Each answer and the
+/// view after it are recorded for the Playwright sequence.
+#[tokio::test]
+async fn aggregate_value_rows_sequence() {
+    const DIR: &str = "sequences/value-rows";
+    let app = app(fleet(e2e_presets::variant_kinds_hosts()));
+    let view = aggregate_view(&app).await;
+    let tuned = aggregate_rows(&view, "system_tuning")[0].clone();
+    assert_eq!(tuned["item_id"], json!({"kind": "TunedSelection"}));
+    let other = tuned["variants"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|o| o["value"] == "virtual-guest")
+        .expect("the other profile is offered")
+        .clone();
+
+    let answer = op(&app, select_variant(ItemId::TunedSelection, &other["hash"])).await;
+    record("post-responses/op/value-row-select.json", answer, Some(200));
+    let after = aggregate_view(&app).await;
+    let tuned = aggregate_rows(&after, "system_tuning")[0].clone();
+    assert_eq!(tuned["variants"]["selected"], other["hash"], "{tuned}");
+    assert_eq!(
+        tuned["disposition"],
+        json!({"kind": "decided", "include": false,
+               "reason": {"kind": "stock_tuned_profile"}, "edited": true}),
+        "{tuned}"
+    );
+    record(
+        &format!("{DIR}/01-after-tuned-select.json"),
+        after.clone(),
+        None,
+    );
+
+    let rule = after["fcontext_rules"][0].clone();
+    assert_eq!(rule["level"], "warn", "{rule}");
+    let include = TimelineEntry::Op(RefinementOp::SetInclude {
+        item_id: serde_json::from_value(rule["item_id"].clone()).expect("the row's id"),
+        include: true,
+        acknowledged: true,
+    });
+    let answer = op(&app, include).await;
+    record("post-responses/op/fcontext-include.json", answer, Some(200));
+    let after = aggregate_view(&app).await;
+    assert_eq!(
+        after["fcontext_rules"][0]["disposition"]["include"], true,
+        "{}",
+        after["fcontext_rules"][0]
+    );
+    record(
+        &format!("{DIR}/02-after-fcontext-include.json"),
+        after,
+        None,
+    );
+}
+
 /// The compose file's other version, as the picker offers it, is one the
 /// server accepts: the option's hash is the key `SelectVariant` checks.
 #[tokio::test]

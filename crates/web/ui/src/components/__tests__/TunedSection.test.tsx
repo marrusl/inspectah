@@ -158,10 +158,8 @@ describe("TunedSection", () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const callBody = JSON.parse(mockFetch.mock.calls[0][1].body);
     expect(callBody.op).toBe("SetInclude");
-    expect(callBody.target.item_id).toEqual({
-      kind: "TunedSelection",
-      key: { profile: "throughput-performance" },
-    });
+    // The row names no profile (decision 53).
+    expect(callBody.target.item_id).toEqual({ kind: "TunedSelection" });
     expect(callBody.target.include).toBe(false);
   });
 

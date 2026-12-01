@@ -924,9 +924,7 @@ pub async fn batch_toggle_group(
                 && kernel.tuned_disposition.is_decided()
             {
                 ops.push(inspectah_refine::types::RefinementOp::SetInclude {
-                    item_id: inspectah_refine::types::ItemId::TunedSelection {
-                        profile: kernel.tuned_active.clone(),
-                    },
+                    item_id: inspectah_refine::types::ItemId::TunedSelection,
                     include: false,
                     acknowledged: false,
                 });

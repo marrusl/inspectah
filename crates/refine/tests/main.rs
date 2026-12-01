@@ -43,4 +43,5 @@ mod testdata_tarballs_load;
 mod types_test;
 mod upload_export_test;
 mod users_integration_test;
+mod value_choice_test;
 mod variant_ownership_test;

@@ -366,7 +366,7 @@ pub fn summary_label(rule: &FcontextRule) -> String {
         } => format!("{subject} = {labeled_like}"),
         // The line is its own identity: nothing was parsed out of it to name
         // it by.
-        FcontextRule::Unparsed { raw } => raw.clone(),
+        FcontextRule::Unparsed { raw, .. } => raw.clone(),
     }
 }
 
@@ -901,7 +901,7 @@ fn fixme_lines(cause: &str) -> Vec<String> {
 /// policy. Line 1 is generic, so without the second half a type-rejected rule
 /// would name no path and a spec-rejected rule would name no type.
 fn unrenderable_cause(rule: &FcontextRule) -> String {
-    if let FcontextRule::Unparsed { raw } = rule {
+    if let FcontextRule::Unparsed { raw, .. } = rule {
         // The line is its own identity; § 5.1's "raw line" case.
         return format!("{raw:?} ({UNPARSED_LINE})");
     }
@@ -925,7 +925,7 @@ fn rule_identity(rule: &FcontextRule) -> String {
             labeled_like,
             ..
         } => format!("the rule maps {subject:?} to {labeled_like:?}"),
-        FcontextRule::Unparsed { raw } => format!("the collected line was {raw:?}"),
+        FcontextRule::Unparsed { raw, .. } => format!("the collected line was {raw:?}"),
     }
 }
 
@@ -1115,7 +1115,7 @@ fn rule_faults(rule: &FcontextRule) -> Vec<OperandFault<'_>> {
                 equivalence_operand_fault(labeled_like),
             ));
         }
-        FcontextRule::Unparsed { raw } => {
+        FcontextRule::Unparsed { raw, .. } => {
             faults.extend(fault("raw", raw, Some(UNPARSED_LINE)));
         }
     }

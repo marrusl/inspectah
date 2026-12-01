@@ -1496,9 +1496,12 @@ export interface ItemIdKernelModule {
   key: { name: string };
 }
 
+/**
+ * The active tuned profile. It names no profile, as the default target
+ * names no target, so it has no `key` (decision 53).
+ */
 export interface ItemIdTunedSelection {
   kind: "TunedSelection";
-  key: { profile: string };
 }
 
 export interface ItemIdCronJob {
@@ -1519,6 +1522,21 @@ export interface ItemIdGeneratedTimer {
 export interface ItemIdSelinuxPort {
   kind: "SelinuxPort";
   key: { protocol_port: string };
+}
+
+/**
+ * Rust: `FcontextRuleKey`, the key the fleet merge groups a file-context
+ * rule by: a label or unlabel rule's spec and file type, or an
+ * equivalence's subject. An unparsed line has none.
+ */
+export type FcontextRuleKey =
+  | { kind: "path"; spec: string; file_type: string }
+  | { kind: "equivalence"; subject: string };
+
+/** A `Label`, `Unlabel` or `Equivalence` file-context rule (spec § 9.2). */
+export interface ItemIdFcontextRule {
+  kind: "FcontextRule";
+  key: { key: FcontextRuleKey };
 }
 
 export interface ItemIdFstab {
@@ -1748,7 +1766,9 @@ export type VariantDetailMessage =
   | { kind: "value_shared_hosts"; hosts: number }
   | { kind: "copy_not_read_hosts"; hosts: number }
   | { kind: "file_never_held_hosts"; hosts: number }
-  | { kind: "version_change_ships" };
+  | { kind: "version_change_ships" }
+  | { kind: "image_default_while_excluded" }
+  | { kind: "fcontext_include_ships" };
 
 /**
  * The hosts of a row merged to one representative payload: those that
@@ -1795,14 +1815,13 @@ export type SectionMetadata =
   | ({ kind: "unmanaged_file" } & UnmanagedFileMetadata);
 
 /**
- * Rust: VariantPayload, tagged on `kind`. What a row's variants or values
- * are compared by; `values` lists each value of a row that keeps one
- * (the default target, the tuned profile) by its display text.
+ * Rust: VariantPayload, tagged on `kind`. What a row's variants are
+ * compared by. A row that keeps one value (the default target, the tuned
+ * profile) sends its values as `variants` options instead.
  */
 export type VariantPayload =
   | ({ kind: "language_env" } & LanguagePackageVariantPayload)
   | ({ kind: "unmanaged_file" } & UnmanagedFileVariantPayload)
-  | { kind: "values"; values: ValueEntry<string>[] }
   | ({ kind: "unit_state" } & UnitStatePayload)
   | ({ kind: "payloads" } & PayloadHosts);
 
@@ -1848,6 +1867,7 @@ export type ItemId =
   | ItemIdAtJob
   | ItemIdGeneratedTimer
   | ItemIdSelinuxPort
+  | ItemIdFcontextRule
   | ItemIdFstab
   | ItemIdNonRpm
   | ItemIdGroup
@@ -1894,6 +1914,11 @@ export interface AggregateTriageDto {
 
 export interface AggregateVariantOption {
   hash: string;
+  /**
+   * A value option's display text: the default target's name or the
+   * tuned profile's. Absent on a content option, which shows its hash.
+   */
+  value?: string;
   hosts: string[];
   host_count: number;
   selected: boolean;
@@ -2006,10 +2031,14 @@ export type FcontextValue =
   | { kind: "unlabel" }
   | { kind: "equivalence"; labeled_like: string };
 
-/** A fleet's SELinux file-context row, read-only. */
+/**
+ * A fleet's SELinux file-context row: a keyed rule, which its `item_id`
+ * switches at its level, or an unparsed line, read-only with its hosts.
+ */
 export type AggregateFcontextRow =
   | {
       kind: "rule";
+      item_id: ItemIdFcontextRule;
       subject: string;
       file_type?: string;
       values: ValueEntry<FcontextValue>[];
@@ -2018,7 +2047,7 @@ export type AggregateFcontextRow =
       advisories: CarryAdvisory[];
       prevalence: AggregateItemPrevalence;
     }
-  | { kind: "unparsed"; raw: string };
+  | { kind: "unparsed"; raw: string; hosts: string[] };
 
 /** A repo file whose hosts hold more than one version, and its versions. */
 export interface AggregateRepoFile {

@@ -933,7 +933,11 @@ export function AggregateApp({
                       </>
                     )}
                     {activeSection === "selinux" && (
-                      <FcontextRuleList rows={aggregateView.fcontext_rules} />
+                      <FcontextRuleList
+                        rows={aggregateView.fcontext_rules}
+                        onToggle={handleToggle}
+                        pendingKeys={pendingKeys}
+                      />
                     )}
                     {activeSection === "config" && (
                       // A row whose hosts hold more than one version offers

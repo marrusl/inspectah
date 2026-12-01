@@ -717,7 +717,7 @@ mod tests {
                 } => {}
                 // scrubbed: the content pass. A line the parser could not
                 // place, which the Containerfile's FIXME prints.
-                FcontextRule::Unparsed { raw: _ } => {}
+                FcontextRule::Unparsed { .. } => {}
             }
         }
         let SelinuxPortLabel {
@@ -1371,6 +1371,7 @@ mod tests {
                         raw: "https://u:SENTINEL-URL-SELINUX@repo.example/ \
                               password=SENTINEL-SELINUX"
                             .into(),
+                        hosts: None,
                     },
                 ],
                 ..Default::default()

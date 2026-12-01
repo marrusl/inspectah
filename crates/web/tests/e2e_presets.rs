@@ -803,7 +803,9 @@ fn target_unit(name: &str) -> TargetUnit {
 /// `chronyd.service` is disabled on `var-d`; the tuned profile, the
 /// default target, the `/srv/www` file context, the SELinux label of
 /// `tcp/8080`, `hugepages` and `syspurpose.json` each hold another value
-/// there; `/etc/app/tier.conf` and the label of `tcp/8443` have three.
+/// there; `/etc/app/tier.conf` and the label of `tcp/8443` have three;
+/// every host sets the `/srv/home` equivalence alike, and every host but
+/// `var-a` holds one file-context line the parser could not place.
 pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
     use inspectah_core::defaults::reasons::DefaultReason;
     use inspectah_core::types::kernelboot::KernelBootSection;
@@ -1001,7 +1003,22 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                     disposition: Disposition::included(),
                     aggregate: None,
                     values: None,
-                }],
+                }]
+                .into_iter()
+                // One equivalence every host sets alike, and a line the
+                // parser could not place on every host but `var-a`.
+                .chain([FcontextRule::Equivalence {
+                    subject: "/srv/home".into(),
+                    labeled_like: "/home".into(),
+                    disposition: Disposition::included(),
+                    aggregate: None,
+                    values: None,
+                }])
+                .chain((i != 0).then(|| FcontextRule::Unparsed {
+                    raw: "/srv/legacy -z bogus_t".into(),
+                    hosts: None,
+                }))
+                .collect(),
                 port_labels: vec![
                     SelinuxPortLabel {
                         protocol: "tcp".into(),

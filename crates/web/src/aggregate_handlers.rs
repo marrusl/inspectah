@@ -21,6 +21,7 @@ use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextVal
 use inspectah_pipeline::classify::{
     Triage, TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
 };
+use inspectah_refine::aggregate::variant_ops::value_option_hash;
 use inspectah_refine::classify::{classify_containers, classify_services, classify_tuned};
 use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
@@ -295,6 +296,11 @@ pub struct AggregateVariants {
 #[serde(deny_unknown_fields)]
 pub struct AggregateVariantOption {
     pub hash: String,
+    /// A value option's display text (spec § 9.2): the target's name for
+    /// the default target, the profile's name for the tuned profile. Not
+    /// the stored value, which `hash` covers. Absent on a content option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
     pub hosts: Vec<String>,
     pub host_count: usize,
     pub selected: bool,
@@ -314,10 +320,6 @@ pub enum SectionMetadata {
 pub enum VariantPayload {
     LanguageEnv(LanguagePackageVariantPayload),
     UnmanagedFile(UnmanagedFileVariantPayload),
-    /// A row that keeps one value (the default target, the active tuned
-    /// profile): each value the hosts hold, by its display text, with
-    /// those hosts, the selected value first.
-    Values(ValuesPayload),
     /// A unit's state row (spec § 6.4): the state the fleet keeps, with
     /// its hosts, and each other state with its own hosts.
     UnitState(UnitStatePayload),
@@ -370,13 +372,6 @@ impl PayloadHosts {
             other_counts: fp.other_payload_counts.clone(),
         }
     }
-}
-
-/// The values of a row that keeps one value, in rank order.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ValuesPayload {
-    pub values: Vec<ValueEntry<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -554,22 +549,25 @@ pub struct AggregateRepoFile {
 // DTOs — read-only fleet lists
 // ---------------------------------------------------------------------------
 
-/// One SELinux file-context row of a fleet (spec § 6.8, § 9.2). Read-only
-/// here: no op names one yet.
+/// One SELinux file-context row of a fleet (spec § 6.8, § 9.2).
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AggregateFcontextRow {
-    /// A `Label`, `Unlabel` or `Equivalence` rule key.
-    Rule(AggregateFcontextRule),
-    /// A line the parser could not place: informational, with its raw
-    /// text only, since the merge keeps no hosts for it.
-    Unparsed { raw: String },
+    /// A `Label`, `Unlabel` or `Equivalence` rule key, which its
+    /// `item_id` switches (the override of § 6.8). Boxed: a rule row is
+    /// far larger than an unparsed line.
+    Rule(Box<AggregateFcontextRule>),
+    /// A line the parser could not place: informational and read-only,
+    /// with no id, its raw text and the hosts that hold it.
+    Unparsed { raw: String, hosts: Vec<String> },
 }
 
 /// One file-context rule key across a fleet.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateFcontextRule {
+    /// The rule's id, `FcontextRule { key }`, which `SetInclude` names.
+    pub item_id: ItemId,
     /// A label or unlabel rule's file spec, or an equivalence's subject.
     pub subject: String,
     /// A label or unlabel rule's file type; absent on an equivalence.
@@ -1118,11 +1116,13 @@ fn build_aggregate_summary(
 }
 
 /// Whether a row with variants offers the variant picker: its kind is one
-/// the variant ops name, and no other section decides it. The section a
+/// the variant ops name (a content kind by its path, or one of the two
+/// value rows, spec § 9.2), and no other section decides it. The section a
 /// row is listed in does not decide it (spec § 9.3 item 2).
 fn offers_variant_picker(item: &AggregateItem) -> bool {
     item.shadowed_by.is_none()
-        && inspectah_refine::aggregate::variant_ops::item_path(&item.item_id).is_some()
+        && (matches!(item.item_id, ItemId::DefaultTarget | ItemId::TunedSelection)
+            || inspectah_refine::aggregate::variant_ops::item_path(&item.item_id).is_some())
 }
 
 /// Iterate over all items in a section regardless of zone/flat layout.
@@ -1469,15 +1469,9 @@ fn build_aggregate_sections_with(
         if let Some(target) = snap.units.as_ref().and_then(|u| u.default_target.as_ref()) {
             let fp = target.aggregate.as_ref();
             items.push(AggregateItem {
-                variant_payload: target.values.as_ref().map(|values| {
-                    VariantPayload::Values(ValuesPayload {
-                        values: values
-                            .iter()
-                            .map(|v| ValueEntry {
-                                value: v.value.name().as_unit_name().as_str().to_string(),
-                                hosts: v.hosts.clone(),
-                            })
-                            .collect(),
+                variants: target.values.as_ref().map(|values| {
+                    value_variants(values, &target.target, |t| {
+                        t.name().as_unit_name().as_str().to_string()
                     })
                 }),
                 ..AggregateItem::new(
@@ -1582,15 +1576,10 @@ fn build_aggregate_sections_with(
         let items: Vec<AggregateItem> = classify_tuned(snap)
             .iter()
             .map(|t| AggregateItem {
-                variant_payload: values.map(|values| {
-                    VariantPayload::Values(ValuesPayload {
-                        values: values.clone(),
-                    })
-                }),
+                variants: values
+                    .map(|values| value_variants(values, &t.active_profile, String::clone)),
                 ..AggregateItem::new(
-                    ItemId::TunedSelection {
-                        profile: t.active_profile.clone(),
-                    },
+                    ItemId::TunedSelection,
                     &t.disposition,
                     item_advisories(snap, &ItemKey::tuned_profile()),
                     build_triage_dto(&t.triage, None, ctx),
@@ -1687,8 +1676,11 @@ fn build_fcontext_rows(
         .flat_map(|s| &s.fcontext_rules)
         .map(|rule| {
             let (subject, file_type, disposition, aggregate, values) = match rule {
-                FcontextRule::Unparsed { raw } => {
-                    return AggregateFcontextRow::Unparsed { raw: raw.clone() };
+                FcontextRule::Unparsed { raw, hosts } => {
+                    return AggregateFcontextRow::Unparsed {
+                        raw: raw.clone(),
+                        hosts: hosts.clone().unwrap_or_default(),
+                    };
                 }
                 FcontextRule::Label {
                     spec,
@@ -1713,7 +1705,11 @@ fn build_fcontext_rows(
                     ..
                 } => (subject, None, disposition, aggregate, values),
             };
-            AggregateFcontextRow::Rule(AggregateFcontextRule {
+            let key = rule
+                .key()
+                .expect("a label, unlabel or equivalence rule has a key");
+            AggregateFcontextRow::Rule(Box::new(AggregateFcontextRule {
+                item_id: ItemId::FcontextRule { key },
                 subject: subject.clone(),
                 file_type,
                 values: values.clone().unwrap_or_default(),
@@ -1721,7 +1717,7 @@ fn build_fcontext_rows(
                 disposition: disposition.clone(),
                 advisories: item_advisories(snap, &ItemKey::fcontext(rule)),
                 prevalence: aggregate_prevalence_dto(aggregate.as_ref(), ctx),
-            })
+            }))
         })
         .collect()
 }
@@ -2247,6 +2243,7 @@ fn build_language_package_variants(
             let fp = entry.aggregate.as_ref();
             AggregateVariantOption {
                 hash,
+                value: None,
                 hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
                 selected: entry.disposition.is_included(),
@@ -2319,6 +2316,7 @@ fn build_unmanaged_file_variants(
             let fp = f.aggregate.as_ref();
             AggregateVariantOption {
                 hash: f.content_hash.clone(),
+                value: None,
                 hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
                 selected: is_selected(f.variant_selection),
@@ -2526,6 +2524,7 @@ fn build_content_variants(
             hash: ContentHash::from_content(content.as_bytes())
                 .as_str()
                 .to_string(),
+            value: None,
             hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
             host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
             selected: is_selected(*vs),
@@ -2550,6 +2549,7 @@ fn build_compose_variants(
         .iter()
         .map(|c| AggregateVariantOption {
             hash: compose_hash(c).as_str().to_string(),
+            value: None,
             hosts: c
                 .aggregate
                 .as_ref()
@@ -2604,6 +2604,30 @@ fn build_repo_files(snap: &InspectionSnapshot) -> Vec<AggregateRepoFile> {
 
 /// The variants of `options`, `selected` naming the selected option's hash,
 /// or empty when none is selected.
+/// The options of a value row (spec § 9.2): one per value the hosts hold,
+/// in the merge's rank order, each keyed by the hash of its stored value
+/// (`value_option_hash`, the key `SelectVariant` checks) and shown by
+/// `display`. The selected option is the one equal to `selected`, the
+/// value the snapshot holds in `default_target.target` or `tuned_active`.
+fn value_variants<T: PartialEq + Serialize>(
+    values: &[ValueEntry<T>],
+    selected: &T,
+    display: impl Fn(&T) -> String,
+) -> AggregateVariants {
+    selected_variants(
+        values
+            .iter()
+            .map(|v| AggregateVariantOption {
+                hash: value_option_hash(&v.value).as_str().to_string(),
+                value: Some(display(&v.value)),
+                host_count: v.hosts.len(),
+                hosts: v.hosts.clone(),
+                selected: v.value == *selected,
+            })
+            .collect(),
+    )
+}
+
 fn selected_variants(options: Vec<AggregateVariantOption>) -> AggregateVariants {
     AggregateVariants {
         count: options.len(),
@@ -2821,14 +2845,16 @@ mod tests {
     /// Both file-context row kinds refuse a field the server never sends.
     #[test]
     fn fcontext_rows_refuse_unknown_fields() {
-        let unparsed = json!({"kind": "unparsed", "raw": "/srv(/.*)? foo"});
+        let unparsed = json!({"kind": "unparsed", "raw": "/srv(/.*)? foo", "hosts": ["a"]});
         assert!(serde_json::from_value::<AggregateFcontextRow>(unparsed.clone()).is_ok());
         let mut extra = unparsed;
-        extra["hosts"] = json!(["a"]);
+        extra["item_id"] = json!({"kind": "TunedSelection"});
         assert!(serde_json::from_value::<AggregateFcontextRow>(extra).is_err());
 
         let rule = json!({
-            "kind": "rule", "subject": "/srv(/.*)?", "values": [],
+            "kind": "rule",
+            "item_id": {"kind": "FcontextRule", "key": {"key": {"kind": "path", "spec": "/srv(/.*)?", "file_type": "all"}}},
+            "subject": "/srv(/.*)?", "values": [],
             "disposition": {"kind": "decided", "include": true, "edited": false},
             "level": "plain", "advisories": [],
             "prevalence": {"count": 1, "total": 1, "included_on": 1, "edited_on": 0,

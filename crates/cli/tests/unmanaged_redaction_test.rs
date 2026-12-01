@@ -1198,7 +1198,7 @@ fn every_credential_class_ships_masked_on_both_export_paths() {
     assert!(
         selinux.fcontext_rules.iter().any(|rule| matches!(
             rule,
-            inspectah_core::types::selinux::FcontextRule::Unparsed { raw }
+            inspectah_core::types::selinux::FcontextRule::Unparsed { raw, .. }
                 if raw.contains("repo.example")
         )),
         "{selinux:#?}"

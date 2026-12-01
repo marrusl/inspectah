@@ -371,7 +371,7 @@ describe("§ 9.2 kinds with a payload and no picker", () => {
 
   it("SELinux file-context rule: its values with their hosts, its reason and advisory, no switch", () => {
     render(<FcontextRuleList rows={variantKindsView.fcontext_rules} />);
-    const rule = screen.getByTestId("fcontext-rule");
+    const rule = screen.getAllByTestId("fcontext-rule")[0];
     expect(rule).toHaveTextContent("/srv/www(/.*)?");
     expect(within(rule).queryByRole("checkbox")).toBeNull();
     expect(within(rule).getByTestId("disposition-state")).toHaveTextContent("Excluded");
@@ -388,6 +388,15 @@ describe("§ 9.2 kinds with a payload and no picker", () => {
       `system_u:object_r:httpd_sys_content_t:s0 Kept Held by 3 hosts. ${THREE.join(", ")}`,
     );
     expect(values[1]).toHaveTextContent(`system_u:object_r:httpd_sys_rw_content_t:s0 Held by 1 host. ${ODD}`);
+  });
+
+  it("Unparsed file-context line: as written, read-only, with its hosts", () => {
+    render(<FcontextRuleList rows={variantKindsView.fcontext_rules} onToggle={vi.fn()} />);
+    const line = screen.getByTestId("fcontext-unparsed");
+    expect(line).toHaveTextContent(
+      "/srv/legacy -z bogus_t Not parsed Held by 3 hosts. var-b.example.com, var-c.example.com, var-d.example.com",
+    );
+    expect(within(line).queryByRole("checkbox")).toBeNull();
   });
 
   it("Kernel argument: each value with its hosts, the winner marked, carried, with its advisory", () => {
@@ -433,5 +442,112 @@ describe("the variant view's selection", () => {
     expect(screen.getByTestId("variant-selection-status")).toHaveTextContent(
       "The selected version 01234567 is not among the versions listed.",
     );
+  });
+});
+
+describe("the value rows' choice and the file-context switch (spec § 9.3)", () => {
+  it("names the default target's radio group and shows values, with no diff", () => {
+    render(
+      <VariantView
+        item={kindRow("units", "DefaultTarget")}
+        ack={makeAck()}
+        onSelectVariant={vi.fn()}
+        diffHook={makeDiffHook()}
+      />,
+    );
+    const group = screen.getByRole("radiogroup", { name: "Default target value" });
+    const options = within(group).getAllByTestId("variant-option");
+    expect(options[0]).toHaveTextContent(`multi-user.target 3 hosts: ${THREE.join(", ")}`);
+    expect(options[1]).toHaveTextContent(`graphical.target 1 host: ${ODD}`);
+    expect(screen.queryByRole("button", { name: "Diff vs selected" })).toBeNull();
+    // Included: no image-default line.
+    expect(screen.queryByTestId("variant-image-default")).toBeNull();
+  });
+
+  it("names the tuned profile's radio group and, with the switch off, says the image default is used and stays operable", async () => {
+    const item = kindRow("system_tuning", "TunedSelection");
+    expect(item.disposition).toMatchObject({ kind: "decided", include: false });
+    const onSelect = vi.fn();
+    render(
+      <VariantView item={item} ack={makeAck()} onSelectVariant={onSelect} diffHook={makeDiffHook()} />,
+    );
+    const group = screen.getByRole("radiogroup", { name: "Tuned profile" });
+    expect(screen.getByTestId("variant-image-default")).toHaveTextContent(
+      "This row is off, so the image keeps its own default. The value chosen here applies once the row is included.",
+    );
+    const other = within(group).getByRole("radio", { name: /virtual-guest/ });
+    expect(other).not.toBeDisabled();
+    await userEvent.click(other);
+    const hash = item.variants!.options.find((o) => o.value === "virtual-guest")!.hash;
+    expect(onSelect).toHaveBeenCalledWith({ kind: "TunedSelection" }, hash);
+  });
+
+  it("keeps the generic name on a content row's radio group", () => {
+    render(
+      <VariantView
+        item={recordedRow(aggregate3View, "config", "/etc/chrony.conf")}
+        ack={makeAck()}
+        onSelectVariant={vi.fn()}
+        diffHook={makeDiffHook()}
+      />,
+    );
+    expect(screen.getByRole("radiogroup", { name: "Variant options" })).toBeInTheDocument();
+  });
+
+  it("opens the file-context confirmation naming each value's hosts; cancel sends nothing, confirm acknowledges", async () => {
+    const onToggle = vi.fn();
+    render(<FcontextRuleList rows={variantKindsView.fcontext_rules} onToggle={onToggle} />);
+    const row = variantKindsView.fcontext_rules[0];
+    if (row.kind !== "rule") throw new Error("the first row is a rule");
+    const toggle = within(screen.getAllByTestId("fcontext-rule")[0]).getByRole("checkbox", {
+      name: "/srv/www(/.*)?",
+    });
+
+    await userEvent.click(toggle);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Include a rule the hosts set differently?",
+    });
+    const values = within(within(dialog).getByTestId("confirm-fcontext-values")).getAllByRole(
+      "listitem",
+    );
+    expect(values.map((v) => v.textContent)).toEqual([
+      `system_u:object_r:httpd_sys_content_t:s0 Kept Held by 3 hosts. ${THREE.join(", ")}`,
+      `system_u:object_r:httpd_sys_rw_content_t:s0 Held by 1 host. ${ODD}`,
+    ]);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(onToggle).not.toHaveBeenCalled();
+
+    await userEvent.click(toggle);
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Include in image" }),
+    );
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onToggle).toHaveBeenCalledWith(row.item_id, true, true);
+  });
+
+  it("switches a plain file-context rule with no confirmation, and holds a pending one", async () => {
+    const onToggle = vi.fn();
+    const row = variantKindsView.fcontext_rules[1];
+    if (row.kind !== "rule") throw new Error("the second row is a rule");
+    const { rerender } = render(
+      <FcontextRuleList rows={variantKindsView.fcontext_rules} onToggle={onToggle} />,
+    );
+    const toggle = within(screen.getAllByTestId("fcontext-rule")[1]).getByRole("checkbox", {
+      name: "/srv/home",
+    });
+    await userEvent.click(toggle);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onToggle).toHaveBeenCalledWith(row.item_id, false, false);
+
+    rerender(
+      <FcontextRuleList
+        rows={variantKindsView.fcontext_rules}
+        onToggle={onToggle}
+        pendingKeys={new Set([JSON.stringify(row.item_id)])}
+      />,
+    );
+    expect(
+      within(screen.getAllByTestId("fcontext-rule")[1]).getByRole("checkbox"),
+    ).toBeDisabled();
   });
 });

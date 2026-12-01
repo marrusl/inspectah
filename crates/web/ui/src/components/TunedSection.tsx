@@ -60,7 +60,7 @@ export function TunedSection({
       const op: RefinementOp = {
         op: "SetInclude",
         target: {
-          item_id: { kind: "TunedSelection", key: { profile } },
+          item_id: { kind: "TunedSelection" },
           include: !currentInclude,
         },
       };

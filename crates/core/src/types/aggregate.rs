@@ -100,6 +100,15 @@ pub enum VariantDetail {
     /// what every machine built from it gets: the confirmation's sentence
     /// (spec § 9.1), its label the confirmation's title.
     VersionChangeShips {},
+    /// A value row whose switch is off: the image keeps its own default,
+    /// and the value chosen applies once the row is included (spec § 9.3,
+    /// decision 40).
+    ImageDefaultWhileExcluded {},
+    /// Including a file-context rule that hosts set differently sets the
+    /// most common value on every machine built from the image: the
+    /// confirmation's sentence before each value and its hosts (spec
+    /// § 9.1, decision 43), its label the confirmation's title.
+    FcontextIncludeShips {},
 }
 
 /// Why an unmanaged entry's payload ships nothing (spec § 6.2's table of

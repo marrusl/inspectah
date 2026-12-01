@@ -1293,12 +1293,7 @@ pub fn web_kernel_boot_section(data: &RefKernelBoot) -> ReferenceSection {
             subtitle: Some(tuned.clone()),
             detail: None,
             searchable_text: tuned.clone(),
-            decision: context_decision(
-                ItemId::TunedSelection {
-                    profile: tuned.clone(),
-                },
-                &data.tuned_disposition,
-            ),
+            decision: context_decision(ItemId::TunedSelection, &data.tuned_disposition),
             ..Default::default()
         });
     }

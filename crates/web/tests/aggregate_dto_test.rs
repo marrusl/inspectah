@@ -27,6 +27,16 @@ use inspectah_web::handlers::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
+/// The hash a value option carries (spec § 9.2): the SHA-256 of the
+/// stored value's JSON, built here from the JSON text rather than through
+/// the server's helper.
+fn value_hash<T: serde::Serialize>(value: &T) -> String {
+    let json = serde_json::to_string(value).expect("a value serializes");
+    inspectah_core::types::hash::ContentHash::from_content(json.as_bytes())
+        .as_str()
+        .to_owned()
+}
+
 /// The fields § 7 removes from every aggregate row.
 const RETIRED_ROW_FIELDS: [&str; 3] = ["include", "locked", "attention_reason"];
 
@@ -361,9 +371,11 @@ async fn fleet_tuned_default_target_fcontext_rows_carry_counts() {
     assert_eq!(tuned["prevalence"]["total"], 3, "of 3: {tuned}");
     assert_eq!(tuned["prevalence"]["included_on"], 2, "{tuned}");
     assert_eq!(
-        tuned["variant_payload"],
-        json!({"kind": "values", "values": [{"value": "web-tuned", "hosts": ["host-a", "host-b"]}]})
+        tuned["variants"]["options"],
+        json!([{"hash": value_hash(&"web-tuned"), "value": "web-tuned",
+                "hosts": ["host-a", "host-b"], "host_count": 2, "selected": true}])
     );
+    assert!(tuned.get("variant_payload").is_none(), "{tuned}");
     assert_eq!(tuned["level"], "plain");
 
     let target = row(&view, "units", "DefaultTarget", Value::Null);
@@ -374,10 +386,12 @@ async fn fleet_tuned_default_target_fcontext_rows_carry_counts() {
     );
     assert_eq!(target["prevalence"]["total"], 3);
     assert_eq!(
-        target["variant_payload"],
-        json!({"kind": "values", "values": [
-            {"value": "graphical.target", "hosts": ["host-a", "host-b"]},
-            {"value": "multi-user.target", "hosts": ["host-c"]},
+        target["variants"],
+        json!({"count": 2, "selected": value_hash(&vendor_target("graphical.target")), "options": [
+            {"hash": value_hash(&vendor_target("graphical.target")), "value": "graphical.target",
+             "hosts": ["host-a", "host-b"], "host_count": 2, "selected": true},
+            {"hash": value_hash(&vendor_target("multi-user.target")), "value": "multi-user.target",
+             "hosts": ["host-c"], "host_count": 1, "selected": false},
         ]})
     );
     assert_eq!(
@@ -513,4 +527,288 @@ async fn a_config_path_with_no_selected_variant_keeps_its_row() {
     assert_eq!(options.len(), 2);
     assert!(options.iter().all(|o| o["selected"] == false), "{config}");
     assert_eq!(config["disposition"]["include"], false);
+}
+
+/// A router serving `snapshot`, kept across requests.
+fn served(snapshot: InspectionSnapshot) -> axum::Router {
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snapshot))),
+    });
+    inspectah_web::router(state, "http://localhost:8642")
+}
+
+/// `method path` on `app` with a JSON body, its status and its JSON body.
+async fn send(app: &axum::Router, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "localhost:8642")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes)
+            .unwrap_or(Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+    )
+}
+
+/// An op posted to `/api/op`.
+async fn op(app: &axum::Router, op: &str, target: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        "POST",
+        "/api/op",
+        json!({"kind": "Op", "op": op, "target": target}),
+    )
+    .await
+}
+
+/// The three-host value fleet of the counts test above.
+fn value_fleet() -> InspectionSnapshot {
+    fleet(vec![
+        value_host(
+            "host-a",
+            "graphical.target",
+            "web-tuned",
+            "httpd_sys_content_t",
+            "quiet",
+        ),
+        value_host(
+            "host-b",
+            "graphical.target",
+            "web-tuned",
+            "httpd_sys_content_t",
+            "quiet",
+        ),
+        value_host("host-c", "multi-user.target", "db-tuned", "var_t", "quiet"),
+    ])
+}
+
+/// A value option's hash is the SHA-256 of the JSON of the value the
+/// snapshot stores (spec § 9.2): for the default target the whole
+/// `TargetUnit`, so it covers the fragment as well as the name.
+#[tokio::test]
+async fn value_option_hash_is_sha256_of_stored_value_json() {
+    let snapshot = value_fleet();
+    let stored = snapshot
+        .units
+        .as_ref()
+        .unwrap()
+        .default_target
+        .as_ref()
+        .unwrap();
+    let stored_values = stored.values.as_ref().expect("a fleet lists its values");
+    let view = aggregate_view(snapshot.clone()).await;
+    let target = row(&view, "units", "DefaultTarget", Value::Null);
+    let options = target["variants"]["options"].as_array().expect("options");
+    assert_eq!(options.len(), stored_values.len());
+    for (option, stored) in options.iter().zip(stored_values) {
+        let json = serde_json::to_string(&stored.value).expect("the value serializes");
+        assert!(
+            json.contains("\"fragment\""),
+            "the stored value has its fragment: {json}"
+        );
+        assert_eq!(option["hash"], value_hash(&stored.value), "{option}");
+        assert_eq!(
+            option["value"],
+            stored.value.name().as_unit_name().as_str(),
+            "display text, not the stored value"
+        );
+    }
+    let local = TargetUnit::try_from(
+        UnitSubject::new(
+            unit_name("graphical.target"),
+            UnitFragment::Local {
+                file: unit_name("graphical.target"),
+            },
+        )
+        .expect("a subject"),
+    )
+    .expect("a target");
+    assert_ne!(
+        value_hash(&local),
+        value_hash(&vendor_target("graphical.target")),
+        "one name, another fragment: another option"
+    );
+}
+
+/// The value rows through `/api/op` (spec § 9.2): a listed value is
+/// selected and keeps the include, a value no host has is 422, an edit or
+/// a discard is 400, and on a single host a selection is 400.
+#[tokio::test]
+async fn value_rows_select_through_the_api() {
+    let app = served(value_fleet());
+    let multi = value_hash(&vendor_target("multi-user.target"));
+    let (status, body) = op(
+        &app,
+        "SelectVariant",
+        json!({"item_id": {"kind": "DefaultTarget"}, "target": multi}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let target = row(&view, "units", "DefaultTarget", Value::Null);
+    assert_eq!(target["variants"]["selected"], multi, "{target}");
+    assert_eq!(
+        target["disposition"],
+        json!({"kind": "decided", "include": true, "edited": true})
+    );
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert!(
+        preview.contains("set-default -- multi-user.target"),
+        "{preview}"
+    );
+
+    let db = value_hash(&"db-tuned");
+    let (status, body) = op(
+        &app,
+        "SelectVariant",
+        json!({"item_id": {"kind": "TunedSelection"}, "target": db}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for item_id in [
+        json!({"kind": "DefaultTarget"}),
+        json!({"kind": "TunedSelection"}),
+    ] {
+        let (status, body) = op(
+            &app,
+            "SelectVariant",
+            json!({"item_id": item_id, "target": value_hash(&"rescue.target")}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{item_id}: {body}"
+        );
+        let (status, body) = op(
+            &app,
+            "EditVariant",
+            json!({"item_id": item_id, "content": "x", "based_on": null}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{item_id}: {body}");
+        let (status, body) = op(
+            &app,
+            "DiscardVariant",
+            json!({"item_id": item_id, "variant": multi}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{item_id}: {body}");
+    }
+
+    let single = served(value_host(
+        "solo",
+        "graphical.target",
+        "web-tuned",
+        "var_t",
+        "quiet",
+    ));
+    for (item_id, hash) in [
+        (
+            json!({"kind": "DefaultTarget"}),
+            value_hash(&vendor_target("graphical.target")),
+        ),
+        (json!({"kind": "TunedSelection"}), value_hash(&"web-tuned")),
+    ] {
+        let (status, body) = op(
+            &single,
+            "SelectVariant",
+            json!({"item_id": item_id, "target": hash}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{item_id}: {body}");
+    }
+}
+
+/// A file-context rule that hosts set differently is switched by its id at
+/// `warn` (spec § 9.1): without the acknowledgement 422
+/// `warn_unacknowledged`, with it included, the most prevalent value
+/// rendered. An unparsed line is listed with its hosts and no id, and an
+/// op that names one does not deserialize (400).
+#[tokio::test]
+async fn the_file_context_switch_carries_the_acknowledgement() {
+    let mut hosts = vec![
+        value_host(
+            "host-a",
+            "graphical.target",
+            "",
+            "httpd_sys_content_t",
+            "quiet",
+        ),
+        value_host(
+            "host-b",
+            "graphical.target",
+            "",
+            "httpd_sys_content_t",
+            "quiet",
+        ),
+        value_host("host-c", "graphical.target", "", "var_t", "quiet"),
+    ];
+    for h in &mut hosts[1..] {
+        h.selinux
+            .as_mut()
+            .unwrap()
+            .fcontext_rules
+            .push(FcontextRule::Unparsed {
+                raw: "/srv/legacy -z bogus_t".into(),
+                hosts: None,
+            });
+    }
+    let app = served(fleet(hosts));
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let rows = view["fcontext_rules"].as_array().expect("fcontext_rules");
+    assert_eq!(
+        rows[1],
+        json!({"kind": "unparsed", "raw": "/srv/legacy -z bogus_t", "hosts": ["host-b", "host-c"]})
+    );
+    let id = rows[0]["item_id"].clone();
+    assert_eq!(
+        id,
+        json!({"kind": "FcontextRule", "key": {"key": {"kind": "path", "spec": "/srv/www(/.*)?", "file_type": "all"}}})
+    );
+
+    let (status, body) = op(&app, "SetInclude", json!({"item_id": id, "include": true})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body, json!({"error": "warn_unacknowledged", "item_id": id}));
+
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": id, "include": true, "acknowledged": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(
+        view["fcontext_rules"][0]["disposition"],
+        json!({"kind": "decided", "include": true,
+               "reason": {"kind": "value_differs_across_hosts"}, "edited": true})
+    );
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert!(
+        preview.contains("semanage fcontext -a -t httpd_sys_content_t"),
+        "{preview}"
+    );
+    assert!(!preview.contains("-t var_t"), "{preview}");
+
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": {"kind": "FcontextRule", "key": {"key": {"kind": "unparsed", "raw": "/srv/legacy -z bogus_t"}}},
+               "include": true, "acknowledged": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

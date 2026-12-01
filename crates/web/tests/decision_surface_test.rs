@@ -610,18 +610,11 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "tuned row and the active_profile line \
-                   (SetInclude(TunedSelection(throughput-performance), false))",
+                   (SetInclude(TunedSelection, false))",
             endpoint: "/api/snapshot/sections",
             snapshot: kernel_and_storage_snapshot,
             setup: Vec::new,
-            op: || {
-                set_include(
-                    ItemId::TunedSelection {
-                        profile: TUNED_PROFILE.to_string(),
-                    },
-                    false,
-                )
-            },
+            op: || set_include(ItemId::TunedSelection, false),
             surface: |s| kernel_boot_include(s, "tuned_active"),
             export: |e| {
                 e.containerfile()

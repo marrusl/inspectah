@@ -184,7 +184,7 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
             </dd>
           </div>
         )}
-        {item.variants && item.variants.count === 1 && (
+        {item.variants && item.variants.count === 1 && item.variants.options[0]?.value === undefined && (
           <div className="item-detail-pane__field">
             <dt>Content hash</dt>
             <dd className="item-detail-pane__mono">
@@ -201,7 +201,12 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
         {payload?.kind === "unit_state" && <UnitStateDetail payload={payload} />}
         {payload?.kind === "payloads" && <PayloadsDetail payload={payload} />}
       </dl>
-      {payload?.kind === "values" && <ValuesDetail values={payload.values} />}
+      {item.variants?.options.some((o) => o.value !== undefined) && (
+        // A value row with one value has no chooser: its value and hosts.
+        <ValuesDetail
+          values={item.variants.options.map((o) => ({ value: o.value ?? o.hash, hosts: o.hosts }))}
+        />
+      )}
       {payload?.kind === "unmanaged_file" && (
         <UnshippedList entries={payload.unshipped ?? []} />
       )}

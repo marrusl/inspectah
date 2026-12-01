@@ -1,0 +1,1514 @@
+{
+  "can_redo": false,
+  "can_undo": true,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Leaf classification: 0/4 hosts (partial authority)\n\n# === Custom Repositories (3) ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n# /etc/yum.repos.d/archive.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n# /etc/yum.repos.d/extra.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n# /etc/yum.repos.d/vendor.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/app /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\nRUN for p in /usr /usr/lib /usr/lib/bootc /usr/lib/bootc/kargs.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/usr/ /usr/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Systemd Unit State ===\n# dnf may or may not install the packages these units come from, so each\n# command runs only if the unit files it tests are in the image.\nRUN if [ -e /usr/lib/systemd/system/multi-user.target ]; then systemctl set-default -- multi-user.target; fi && \\\n    if [ -e /usr/lib/systemd/system/chronyd.service ]; then systemctl enable -- chronyd.service; fi\n\n\n# === Unmanaged files (no package manager provenance) ===\n# These files were copied directly from the source host. They have\n# no upstream update path and must be manually maintained.\nRUN mkdir -p -- '/opt/tool' && ln -sfn -- '/opt/tool/releases/1' '/opt/tool/current'\n# Carried file ownership: 4 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Security & Access Control ===\n# SELinux file contexts (1 custom rule). Labels for image content are computed\n# when bootc pulls the image, from the image's own policy under /etc/selinux, so\n# a rule only needs to be in the policy store: no restorecon at build time. Each\n# rule below is either a command or a FIXME saying why it could not be one. Data\n# you restore into /var (/var/srv included) keeps the labels it arrived with;\n# run restorecon -R on it before starting the services that use it.\n# The file context and port rules below need semanage, which this base does not\n# carry; policycoreutils-python-utils provides it.\nRUN dnf install -y policycoreutils-python-utils \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\nRUN eqs=\"$(semanage fcontext -l -C)\" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\\n' '/srv/home' >&2; exit 1; }; \\\n    eq=\"$(printf '%s\\n' \"$eqs\" | awk -v s='/srv/home' '$2 == \"=\" && $1 == s { print $3 }')\"; \\\n    if [ -z \"$eq\" ]; then semanage fcontext -a -e '/home' '/srv/home'; \\\n    elif [ \"$eq\" != '/home' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\\n' '/srv/home' \"$eq\" '/home' \"$eq\" '/srv/home' >&2; exit 1; fi\n# FIXME: add this file context by hand with: RUN semanage fcontext -a -t <type> '<spec>' || semanage fcontext -m -t <type> '<spec>' (labels apply when bootc pulls the image; no restorecon needed)\n#   the collected rule could not be rendered: \"/srv/legacy -z bogus_t\" (the collector could not place this line)\n# 2 custom SELinux port label(s) detected\nRUN semanage port -a -t http_port_t -p tcp 8080\nRUN semanage port -a -t http_port_t -p tcp 8443\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [
+    {
+      "advisories": [
+        {
+          "key": "payload_differs",
+          "total": 4,
+          "winner_hosts": 3
+        }
+      ],
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "value_differs_across_hosts"
+        }
+      },
+      "file_type": "all",
+      "item_id": {
+        "key": {
+          "key": {
+            "file_type": "all",
+            "kind": "path",
+            "spec": "/srv/www(/.*)?"
+          }
+        },
+        "kind": "FcontextRule"
+      },
+      "kind": "rule",
+      "level": "warn",
+      "prevalence": {
+        "count": 4,
+        "edited_on": 0,
+        "included_on": 4,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 4
+      },
+      "subject": "/srv/www(/.*)?",
+      "values": [
+        {
+          "hosts": [
+            "var-a.example.com",
+            "var-b.example.com",
+            "var-c.example.com"
+          ],
+          "value": {
+            "context": {
+              "level": "s0",
+              "role": "object_r",
+              "type_": "httpd_sys_content_t",
+              "user": "system_u"
+            },
+            "kind": "label"
+          }
+        },
+        {
+          "hosts": [
+            "var-d.example.com"
+          ],
+          "value": {
+            "context": {
+              "level": "s0",
+              "role": "object_r",
+              "type_": "httpd_sys_rw_content_t",
+              "user": "system_u"
+            },
+            "kind": "label"
+          }
+        }
+      ]
+    },
+    {
+      "advisories": [],
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "item_id": {
+        "key": {
+          "key": {
+            "kind": "equivalence",
+            "subject": "/srv/home"
+          }
+        },
+        "kind": "FcontextRule"
+      },
+      "kind": "rule",
+      "level": "plain",
+      "prevalence": {
+        "count": 4,
+        "edited_on": 0,
+        "included_on": 4,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 4
+      },
+      "subject": "/srv/home",
+      "values": [
+        {
+          "hosts": [
+            "var-a.example.com",
+            "var-b.example.com",
+            "var-c.example.com",
+            "var-d.example.com"
+          ],
+          "value": {
+            "kind": "equivalence",
+            "labeled_like": "/home"
+          }
+        }
+      ]
+    },
+    {
+      "hosts": [
+        "var-b.example.com",
+        "var-c.example.com",
+        "var-d.example.com"
+      ],
+      "kind": "unparsed",
+      "raw": "/srv/legacy -z bogus_t"
+    }
+  ],
+  "generation": 1,
+  "kernel_arguments": [
+    {
+      "advisories": [
+        {
+          "key": "payload_differs",
+          "total": 4,
+          "winner_hosts": 3
+        }
+      ],
+      "carried": true,
+      "name": "hugepages",
+      "values": [
+        {
+          "hosts": [
+            "var-a.example.com",
+            "var-b.example.com",
+            "var-c.example.com"
+          ],
+          "value": [
+            "1024"
+          ],
+          "winner": true
+        },
+        {
+          "hosts": [
+            "var-d.example.com"
+          ],
+          "value": [
+            "2048"
+          ],
+          "winner": false
+        }
+      ]
+    }
+  ],
+  "machine_state": [
+    {
+      "absent_hosts": [],
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state_varies",
+          "member": "syspurpose"
+        }
+      },
+      "hosts": [
+        "var-a.example.com",
+        "var-b.example.com",
+        "var-c.example.com",
+        "var-d.example.com"
+      ],
+      "item_id": {
+        "key": {
+          "path": "/etc/rhsm/syspurpose/syspurpose.json"
+        },
+        "kind": "Config"
+      },
+      "member": "syspurpose",
+      "mode": null,
+      "names_machine": false,
+      "notice": {
+        "command": "subscription-manager register or rhc connect",
+        "kind": "owed",
+        "step": "subscription_register"
+      },
+      "override": "warn",
+      "path": "/etc/rhsm/syspurpose/syspurpose.json",
+      "prevalence": {
+        "count": 4,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [
+          {
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com",
+              "var-d.example.com"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "syspurpose"
+            }
+          }
+        ],
+        "total": 4
+      },
+      "reason": "host_identity",
+      "size": null,
+      "unread_hosts": [],
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "37afda5c1dd4fdb9650f8977affb362598a9822ca2ccbf8ab8ba3fd98c242c83",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6"
+      }
+    }
+  ],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "1 machine-state file left out. At provisioning: subscription-manager register."
+    }
+  ],
+  "machine_state_steps": [
+    {
+      "command": "subscription-manager register or rhc connect",
+      "paths": [
+        "/etc/rhsm/syspurpose/syspurpose.json"
+      ],
+      "step": "subscription_register"
+    }
+  ],
+  "repo_conflict_count": 0,
+  "repo_files": [
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/archive.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "540a75fbb1e2a08dba53e7ce8b70eaab5c08563fd0f88fbb2e727c9f9de7477c",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "1f53a23e914080e649c01304b0fd9e80e55bb7a5713f1c3e494f4c8e81edfdd3",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "540a75fbb1e2a08dba53e7ce8b70eaab5c08563fd0f88fbb2e727c9f9de7477c"
+      }
+    },
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/extra.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "fac7e653898630d0ce156995cc8b45bc7c195f04a2ca16b9d537150e28c7074a",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "8d41bb44e6a539c3b129e1ca35a32ebb98efc3bff9df1a712463fb3d7d540bd8",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "fac7e653898630d0ce156995cc8b45bc7c195f04a2ca16b9d537150e28c7074a"
+      }
+    },
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/redhat.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "77ab76a38b589d54d4904fec5723f5b8c7671d05df9e378268e0b471fb3b0219",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "4297ed0538646dd887d60b376d8482a0bac21f142831111d77fc90ac593ef31b",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "77ab76a38b589d54d4904fec5723f5b8c7671d05df9e378268e0b471fb3b0219"
+      }
+    },
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/vendor.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "d5aeb7a99a7d5b4b129e26055460e7a42c18270dfbd88d4b35e17aa45c3ab140",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "5a1731ebe2a4c07a01bb051bccb18f996c512d979830850e66426ed7eff26984",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "d5aeb7a99a7d5b4b129e26055460e7a42c18270dfbd88d4b35e17aa45c3ab140"
+      }
+    }
+  ],
+  "repo_groups": [
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "carriage_only",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/archive.repo"
+      ],
+      "package_count": 0,
+      "provenance": "disabled",
+      "section_id": "archive",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "full",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/extra.repo"
+      ],
+      "package_count": 0,
+      "provenance": "verified",
+      "section_id": "extra",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "full",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/vendor.repo"
+      ],
+      "package_count": 0,
+      "provenance": "verified",
+      "section_id": "vendor",
+      "tier": "third_party"
+    }
+  ],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Configuration Files",
+      "id": "config",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/etc/app/tier.conf"
+                },
+                "kind": "Config"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "investigate",
+                "reason": "config_unowned",
+                "zone": "Divergent"
+              },
+              "variants": {
+                "count": 3,
+                "options": [
+                  {
+                    "hash": "cd84adfc93ccb445d849d122521dd69637cd4dcd9db759b95177784fff41a038",
+                    "host_count": 2,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com"
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "hash": "5459aaa5609122e1a0603e5fd5ae1ff5173dfd7d10b65f544735ea0484db9265",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-c.example.com"
+                    ],
+                    "selected": false
+                  },
+                  {
+                    "hash": "e4f7ef43ba207d2eedd9e4c041aceb4bb2fbb8de46c7ae1db0fd66ba599897c3",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "selected": "cd84adfc93ccb445d849d122521dd69637cd4dcd9db759b95177784fff41a038"
+              }
+            }
+          ]
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Systemd units",
+      "id": "units",
+      "zones": {
+        "consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "unit": "chronyd.service"
+                },
+                "kind": "Unit"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "servicenondefaultstate",
+                "zone": "Consensus"
+              },
+              "variant_payload": {
+                "kept_hosts": [
+                  "var-a.example.com",
+                  "var-b.example.com",
+                  "var-c.example.com"
+                ],
+                "kind": "unit_state",
+                "other_states": [
+                  {
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "state": "disabled"
+                  }
+                ],
+                "state": "enabled"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "kind": "DefaultTarget"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "selected": true,
+                    "value": "multi-user.target"
+                  },
+                  {
+                    "hash": "1e935d031cd955519fea696b73e7304c4be8a999a042346cdd0f6371cd09c6c5",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false,
+                    "value": "graphical.target"
+                  }
+                ],
+                "selected": "b56f3a84b944f46f73e8c4854129c664250a427638dcb5d431cbadb8d70bb076"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "zones": {
+        "consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": true,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "stock_tuned_profile"
+                }
+              },
+              "item_id": {
+                "kind": "TunedSelection"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "investigate",
+                "reason": "tunedunusualstate"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "bbd6503e9818716d999eba7631b20c27069c73eb72abd3edb9c4b31ff5d1a17e",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "selected": false,
+                    "value": "throughput-performance"
+                  },
+                  {
+                    "hash": "ea6fa651f35bae060a27723ff7a4ec1eb27325c446e9522137b62eff7ac6bbb3",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": true,
+                    "value": "virtual-guest"
+                  }
+                ],
+                "selected": "ea6fa651f35bae060a27723ff7a4ec1eb27325c446e9522137b62eff7ac6bbb3"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Security & Access Control",
+      "id": "selinux",
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "protocol_port": "tcp:8080"
+                },
+                "kind": "SelinuxPort"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              },
+              "variant_payload": {
+                "kept_hosts": [
+                  "var-a.example.com",
+                  "var-b.example.com",
+                  "var-c.example.com"
+                ],
+                "kind": "payloads",
+                "other_counts": [
+                  1
+                ],
+                "other_hosts": [
+                  "var-d.example.com"
+                ]
+              }
+            },
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 2
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "protocol_port": "tcp:8443"
+                },
+                "kind": "SelinuxPort"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              },
+              "variant_payload": {
+                "kept_hosts": [
+                  "var-a.example.com",
+                  "var-b.example.com"
+                ],
+                "kind": "payloads",
+                "other_counts": [
+                  1,
+                  1
+                ],
+                "other_hosts": [
+                  "var-c.example.com",
+                  "var-d.example.com"
+                ]
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Non-RPM Software",
+      "id": "non_rpm_software",
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "by": "path",
+                  "ecosystem": "other",
+                  "path": "/opt/a/tool"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "by": "path",
+                  "ecosystem": "other",
+                  "path": "/opt/b/tool"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "by": "path",
+                  "ecosystem": "pip",
+                  "path": "/opt/app/venv"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "display_name": "Language Packages",
+      "id": "language_packages",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "ecosystem": "pip",
+                  "path": "/opt/app/venv"
+                },
+                "kind": "LanguageEnv"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "section_metadata": {
+                "confidence": "high",
+                "ecosystem": "pip",
+                "kind": "language_env",
+                "manifest_basis": "requirements.txt",
+                "package_count": 2,
+                "packages": [
+                  {
+                    "detected_version": "2.3.3",
+                    "name": "flask",
+                    "pinned": true
+                  },
+                  {
+                    "detected_version": "2.31.0",
+                    "name": "requests",
+                    "pinned": true
+                  }
+                ]
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              },
+              "variant_payload": {
+                "kind": "language_env",
+                "variant_packages": [
+                  {
+                    "content_hash": "56486debc3314785a394544c88ab1029d01cb8cd0d43dc4c6bfe534a10ac693a",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "packages": [
+                      {
+                        "detected_version": "2.3.3",
+                        "name": "flask",
+                        "pinned": true
+                      },
+                      {
+                        "detected_version": "2.31.0",
+                        "name": "requests",
+                        "pinned": true
+                      }
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "content_hash": "8dfbe4c869fcf403057a253b7e636f5dc2f81ce666c241723057389e03d6d527",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "packages": [
+                      {
+                        "detected_version": "3.0.0",
+                        "name": "flask",
+                        "pinned": true
+                      },
+                      {
+                        "detected_version": "2.31.0",
+                        "name": "requests",
+                        "pinned": true
+                      }
+                    ],
+                    "selected": false
+                  }
+                ]
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "56486debc3314785a394544c88ab1029d01cb8cd0d43dc4c6bfe534a10ac693a",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "hash": "8dfbe4c869fcf403057a253b7e636f5dc2f81ce666c241723057389e03d6d527",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "selected": "56486debc3314785a394544c88ab1029d01cb8cd0d43dc4c6bfe534a10ac693a"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "display_name": "Unmanaged Files",
+      "id": "unmanaged_files",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 3,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "entry_kinds_differ"
+                }
+              },
+              "item_id": {
+                "key": {
+                  "path": "/opt/tool/bin"
+                },
+                "kind": "UnmanagedFile"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "section_metadata": {
+                "file_type": "elf_binary",
+                "kind": "unmanaged_file",
+                "provenance": {
+                  "gid": 0,
+                  "last_modified": 1700000000,
+                  "mutability": false,
+                  "permissions": "",
+                  "service_working_dir": false,
+                  "uid": 0,
+                  "writable_mount": false
+                },
+                "size": 4096,
+                "under_var": false
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              },
+              "variant_payload": {
+                "kind": "unmanaged_file",
+                "unshipped": [
+                  {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/usr/local/bin/tool"
+                    },
+                    "file_type": "symlink",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "variant_metadata": [
+                  {
+                    "content_hash": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+                    "host_count": 2,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com"
+                    ],
+                    "last_modified": 1700000000,
+                    "selected": true,
+                    "size": 4096
+                  },
+                  {
+                    "content_hash": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-c.example.com"
+                    ],
+                    "last_modified": 1700000000,
+                    "selected": false,
+                    "size": 4096
+                  }
+                ]
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+                    "host_count": 2,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com"
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "hash": "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-c.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "selected": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
+              }
+            },
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 3
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/opt/tool/current"
+                },
+                "kind": "UnmanagedFile"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "section_metadata": {
+                "file_type": "symlink",
+                "kind": "unmanaged_file",
+                "provenance": {
+                  "gid": 0,
+                  "last_modified": 1700000000,
+                  "mutability": false,
+                  "permissions": "",
+                  "service_working_dir": false,
+                  "uid": 0,
+                  "writable_mount": false
+                },
+                "size": 4096,
+                "under_var": false
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              },
+              "variant_payload": {
+                "kind": "unmanaged_file",
+                "unshipped": [
+                  {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/opt/tool/releases/1"
+                    },
+                    "file_type": "symlink",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com",
+                      "var-c.example.com"
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/opt/tool/releases/2"
+                    },
+                    "file_type": "symlink",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "variant_metadata": []
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "entry_kinds_differ"
+                }
+              },
+              "item_id": {
+                "key": {
+                  "path": "/opt/tool/helper"
+                },
+                "kind": "UnmanagedFile"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "section_metadata": {
+                "file_type": "elf_binary",
+                "kind": "unmanaged_file",
+                "provenance": {
+                  "gid": 0,
+                  "last_modified": 1700000000,
+                  "mutability": false,
+                  "permissions": "",
+                  "service_working_dir": false,
+                  "uid": 0,
+                  "writable_mount": false
+                },
+                "size": 4096,
+                "under_var": false
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              },
+              "variant_payload": {
+                "kind": "unmanaged_file",
+                "unshipped": [
+                  {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/usr/local/bin/tool"
+                    },
+                    "file_type": "symlink",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-a.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "variant_metadata": [
+                  {
+                    "content_hash": "0c1d2e3f405162738495a6b7c8d9e0f10c1d2e3f405162738495a6b7c8d9e0f1",
+                    "host_count": 3,
+                    "hosts": [
+                      "var-b.example.com",
+                      "var-c.example.com",
+                      "var-d.example.com"
+                    ],
+                    "last_modified": 1700000000,
+                    "selected": true,
+                    "size": 4096
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "config": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
+      "total": 1
+    },
+    "language_packages": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
+      "total": 1
+    },
+    "non_rpm_software": {
+      "excluded": 0,
+      "included": 3,
+      "informational": 0,
+      "total": 3
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "selinux": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    },
+    "system_tuning": {
+      "excluded": 1,
+      "included": 0,
+      "informational": 0,
+      "total": 1
+    },
+    "units": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    },
+    "unmanaged_files": {
+      "excluded": 2,
+      "included": 1,
+      "informational": 0,
+      "total": 3
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/app/tier.conf"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 2,
+        "section_id": "config",
+        "variant_count": 3
+      },
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/rhsm/syspurpose/syspurpose.json"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 3,
+        "section_id": "config",
+        "variant_count": 2
+      }
+    ],
+    "host_count": 4,
+    "leaf_authority_hosts": 0,
+    "leaf_total_hosts": 4,
+    "variants_without_picker": {}
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "users_groups": []
+}

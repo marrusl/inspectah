@@ -54,11 +54,19 @@ expression: value
       "category": "wrapper",
       "schema": "AggregateDiffResponse"
     },
+    "post-responses/op/fcontext-include.json": {
+      "category": "wrapper",
+      "schema": "OpResponse"
+    },
     "post-responses/op/machine-state-include.json": {
       "category": "wrapper",
       "schema": "OpResponse"
     },
     "post-responses/op/success.json": {
+      "category": "wrapper",
+      "schema": "OpResponse"
+    },
+    "post-responses/op/value-row-select.json": {
       "category": "wrapper",
       "schema": "OpResponse"
     },
@@ -221,6 +229,14 @@ expression: value
     "sequences/units-exclude-tmp-mount/01-after-exclude.json": {
       "category": "body",
       "schema": "ViewResponse"
+    },
+    "sequences/value-rows/01-after-tuned-select.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/value-rows/02-after-fcontext-include.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
     },
     "single-host/changes-empty.json": {
       "category": "body",

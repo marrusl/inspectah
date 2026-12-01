@@ -4,7 +4,9 @@
 //! the `project_snapshot()` replay loop. They handle SelectVariant,
 //! EditVariant, and DiscardVariant ops for Config, DropIn, Quadlet, and
 //! Compose items. Compose items only support SelectVariant (no Edit/Discard
-//! because they are structured carriers without raw content).
+//! because they are structured carriers without raw content), and so do
+//! the two value rows, the default target and the tuned profile, which
+//! have no content at all.
 //!
 //! The `user_variants` map tracks user-created content (from EditVariant)
 //! so that DiscardVariant can distinguish user-created from host-sourced
@@ -63,6 +65,112 @@ pub struct VariantProjectionState {
     /// a later edit that recreates a discarded ancestor never changes a
     /// surviving descendant's origin.
     pub edit_origins: HashMap<String, HashMap<ContentHash, ContentHash>>,
+    /// The default target value selected on a fleet, by the hash of its
+    /// stored value ([`value_option_hash`]), when an op selected one (spec
+    /// § 9.2, decision 40). Materialization writes the whole selected
+    /// `TargetUnit` into `default_target.target`.
+    pub selected_default_target: Option<ContentHash>,
+    /// The active tuned profile selected on a fleet, by the hash of its
+    /// name, when an op selected one. Materialization writes it into
+    /// `kernel_boot.tuned_active`.
+    pub selected_tuned: Option<ContentHash>,
+}
+
+/// A value option's hash: the SHA-256 of the JSON serialization of the
+/// stored value (spec § 9.2), the hash the merge ranks values by. For a
+/// default target that is the whole `TargetUnit`, its fragment included;
+/// for a tuned profile, its name.
+pub fn value_option_hash<T: serde::Serialize>(value: &T) -> ContentHash {
+    inspectah_core::types::hash::value_hash(value).expect(
+        "a stored value is a target unit or a profile name: plain data with string keys, \
+         which serde_json always serializes",
+    )
+}
+
+/// The hashes of the values a fleet's value row lists, for the two value
+/// rows (`DefaultTarget`, `TunedSelection`); `None` on a snapshot that
+/// lists none, as a single host's, and for every other kind.
+fn listed_value_hashes(snap: &InspectionSnapshot, item_id: &ItemId) -> Option<Vec<ContentHash>> {
+    match item_id {
+        ItemId::DefaultTarget => snap
+            .units
+            .as_ref()?
+            .default_target
+            .as_ref()?
+            .values
+            .as_ref()
+            .map(|values| values.iter().map(|v| value_option_hash(&v.value)).collect()),
+        ItemId::TunedSelection => snap
+            .kernel_boot
+            .as_ref()?
+            .tuned_values
+            .as_ref()
+            .map(|values| values.iter().map(|v| value_option_hash(&v.value)).collect()),
+        _ => None,
+    }
+}
+
+/// Validate a `SelectVariant` on a value row (spec § 9.2): on a snapshot
+/// whose row lists values the target is the hash of one of them, or the
+/// op is refused as an unknown target (422); on one that lists none, a
+/// single host's, the op is refused as a request the row does not
+/// accept (400).
+fn validate_value_select(
+    snap: &InspectionSnapshot,
+    item_id: &ItemId,
+    target: &ContentHash,
+) -> Result<(), RefineError> {
+    let Some(hashes) = listed_value_hashes(snap, item_id) else {
+        return Err(RefineError::BadRequest(format!(
+            "SelectVariant on {item_id:?} needs a fleet that lists its values"
+        )));
+    };
+    if !hashes.contains(target) {
+        return Err(RefineError::UnknownTarget(format!(
+            "value hash {} is not a value the hosts hold for {item_id:?}",
+            target.as_str()
+        )));
+    }
+    Ok(())
+}
+
+/// Write each selected value into the field the render reads (spec
+/// § 9.2): the whole selected `TargetUnit` into `default_target.target`,
+/// the selected profile into `kernel_boot.tuned_active`. A selection keeps
+/// the row's include and reason and sets `edited` (§ 6.2's one
+/// disposition per path), so a selection on an excluded row ships nothing.
+fn materialize_value_selections(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
+    if let Some(hash) = &state.selected_default_target
+        && let Some(target) = snap
+            .units
+            .as_mut()
+            .and_then(|units| units.default_target.as_mut())
+        && let Some(value) = target
+            .values
+            .iter()
+            .flatten()
+            .find(|v| value_option_hash(&v.value) == *hash)
+            .map(|v| v.value.clone())
+    {
+        target.target = value;
+        target.disposition = target
+            .disposition
+            .with_edit(target.disposition.is_included());
+    }
+    if let Some(hash) = &state.selected_tuned
+        && let Some(kernel) = snap.kernel_boot.as_mut()
+        && let Some(value) = kernel
+            .tuned_values
+            .iter()
+            .flatten()
+            .find(|v| value_option_hash(&v.value) == *hash)
+            .map(|v| v.value.clone())
+    {
+        kernel.tuned_active = value;
+        kernel.tuned_disposition = kernel
+            .tuned_disposition
+            .with_edit(kernel.tuned_disposition.is_included());
+    }
 }
 
 /// Whether `item` is the language environment a `LanguageEnv` or
@@ -113,7 +221,11 @@ pub fn item_path(item_id: &ItemId) -> Option<&str> {
 /// for a language environment, for its ecosystem at that path. Selecting
 /// a language environment also includes it.
 pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target: &ContentHash) {
-    if let ItemId::LanguageEnv { ecosystem, path } = item_id {
+    if let ItemId::DefaultTarget = item_id {
+        state.selected_default_target = Some(target.clone());
+    } else if let ItemId::TunedSelection = item_id {
+        state.selected_tuned = Some(target.clone());
+    } else if let ItemId::LanguageEnv { ecosystem, path } = item_id {
         let identity = language_env_identity(ecosystem, path);
         state.selected_language_env.insert(identity, target.clone());
         state
@@ -322,6 +434,9 @@ pub fn validate_select(
     item_id: &ItemId,
     target: &ContentHash,
 ) -> Result<(), RefineError> {
+    if matches!(item_id, ItemId::DefaultTarget | ItemId::TunedSelection) {
+        return validate_value_select(snap, item_id, target);
+    }
     let Some(path) = item_path(item_id) else {
         return Err(RefineError::BadRequest(
             "SelectVariant only supported for Config/DropIn/Quadlet/Compose items".into(),
@@ -588,6 +703,9 @@ pub fn validate_discard(
 /// 3. Applies variant selection overrides
 /// 4. Derives VariantSelection (Only when single, Selected/Alternative when multiple)
 pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
+    // --- The two value rows (no path, select-only) ---
+    materialize_value_selections(snap, state);
+
     // Collect all paths that have any variant state
     let mut affected_paths: HashSet<String> = HashSet::new();
     affected_paths.extend(state.user_variants.keys().cloned());

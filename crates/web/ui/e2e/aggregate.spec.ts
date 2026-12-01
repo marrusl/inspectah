@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import {
@@ -609,6 +610,22 @@ test.describe("Fleet row controls", () => {
   });
 });
 
+/** No axe violation of any impact inside `selector`, contrast included. */
+async function expectClean(page: import("@playwright/test").Page, selector: string) {
+  // Colours are read mid-transition otherwise (an expanding section
+  // fades in), which reports contrast the settled page does not have.
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
+  const results = await new AxeBuilder({ page })
+    .include(selector)
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+    .analyze();
+  expect(
+    results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`),
+  ).toEqual([]);
+}
+
 // Each kind with variants or a payload (convergence spec § 9.2), on the
 // recorded variant-kinds fleet (`e2e_fixtures_test`): four hosts, `var-d`
 // differing from the other three in every kind. Each new control is
@@ -633,22 +650,6 @@ test.describe("Fleet variant kinds", () => {
     await expect(
       page.getByTestId("aggregate-app").locator(".inspectah-statsbar"),
     ).toBeVisible({ timeout: 10_000 });
-  }
-
-  /** No axe violation of any impact inside `selector`, contrast included. */
-  async function expectClean(page: import("@playwright/test").Page, selector: string) {
-    // Colours are read mid-transition otherwise (an expanding section
-    // fades in), which reports contrast the settled page does not have.
-    await page.evaluate(() =>
-      Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
-    );
-    const results = await new AxeBuilder({ page })
-      .include(selector)
-      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
-      .analyze();
-    expect(
-      results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`),
-    ).toEqual([]);
   }
 
   test("a repo file's versions open in its repo's detail and diff against the selected", async ({ page }) => {
@@ -707,22 +708,156 @@ test.describe("Fleet variant kinds", () => {
     await expectClean(page, '[data-testid="machine-state-versions-/etc/rhsm/syspurpose/syspurpose.json"]');
   });
 
-  test("the tuned profile's values, the kernel arguments and the file-context rules are listed with their hosts", async ({ page }) => {
+  test("the value rows name their radio groups and show values, the kernel arguments and the file-context rules their hosts", async ({ page }) => {
     await open(page);
     const sidebar = page.getByTestId("aggregate-sidebar");
     await sidebar.getByText("System Tuning").click();
-    await page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" }).click();
-    const values = page.getByTestId("detail-values");
-    await expect(values).toContainText("virtual-guest");
-    await expect(values).toContainText(`Held by 1 host. ${ODD}`);
-    await expectClean(page, '[data-testid="detail-values"]');
+    const tuned = page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" });
+    await tuned.getByRole("button", { name: /2 variants/ }).click();
+    const profiles = page.getByRole("radiogroup", { name: "Tuned profile" });
+    await expect(profiles.getByTestId("variant-option").nth(1)).toContainText(
+      `virtual-guest 1 host: ${ODD}`,
+    );
+    await expect(profiles.getByRole("button", { name: /diff vs selected/i })).toHaveCount(0);
+    // The row is off (a stock profile): the image default line, and the
+    // choice stays operable.
+    await expect(page.getByTestId("variant-image-default")).toHaveText(
+      "This row is off, so the image keeps its own default. The value chosen here applies once the row is included.",
+    );
+    await expect(profiles.getByRole("radio", { name: /virtual-guest/ })).toBeEnabled();
+    await expectClean(page, '[data-testid="variant-view"]');
     await expect(page.getByTestId("kernel-argument-hugepages")).toContainText("hugepages=2048");
     await expectClean(page, '[data-testid="fleet-kernel-arguments"]');
 
+    await sidebar.getByText("Systemd units").click();
+    const target = page.getByTestId("aggregate-item-row").filter({ hasText: "default.target" });
+    await target.getByRole("button", { name: /2 variants/ }).click();
+    const targets = page.getByRole("radiogroup", { name: "Default target value" });
+    await expect(targets.getByTestId("variant-option").first()).toContainText("multi-user.target");
+    await expect(page.getByTestId("variant-image-default")).toHaveCount(0);
+    await expectClean(page, '[data-testid="variant-view"]');
+
     await sidebar.getByRole("link", { name: /^Security & Access Control / }).click();
-    const rule = page.getByTestId("fcontext-rule");
+    const rule = page.getByTestId("fcontext-rule").first();
     await expect(rule).toContainText("httpd_sys_rw_content_t");
-    await expect(rule.getByRole("checkbox")).toHaveCount(0);
+    await expect(rule.getByRole("checkbox", { name: "/srv/www(/.*)?" })).not.toBeChecked();
+    await expect(page.getByTestId("fcontext-unparsed")).toContainText(
+      "Held by 3 hosts. var-b.example.com, var-c.example.com, var-d.example.com",
+    );
     await expectClean(page, '[data-testid="fleet-fcontext-rules"]');
+  });
+});
+
+// The value rows' choice and the file-context switch through real ops
+// (spec § 9.1, § 9.3), each answer and view recorded by
+// `aggregate_value_rows_sequence`.
+test.describe("Fleet value rows, through their ops", () => {
+  const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
+  const read = (name: string) => fs.readFileSync(path.join(FIXTURES, name), "utf-8");
+  let current: string;
+  let after: string[];
+  let opBodies: unknown[];
+  let answers: string[];
+
+  async function open(page: import("@playwright/test").Page) {
+    await applyMockApi(page, "aggregate-3", {});
+    current = read("aggregate/variant-kinds-aggregate-view.json");
+    after = [
+      read("sequences/value-rows/01-after-tuned-select.json"),
+      read("sequences/value-rows/02-after-fcontext-include.json"),
+    ];
+    answers = [
+      read("post-responses/op/value-row-select.json"),
+      read("post-responses/op/fcontext-include.json"),
+    ];
+    opBodies = [];
+    await page.route("**/api/aggregate/view", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: current }),
+    );
+    await page.route("**/api/op", (route) => {
+      opBodies.push(route.request().postDataJSON());
+      current = after.shift() ?? current;
+      const { _status, ...body } = JSON.parse(answers.shift() ?? "{\"_status\": 200}");
+      return route.fulfill({ status: _status, contentType: "application/json", body: JSON.stringify(body) });
+    });
+    await page.goto("/");
+    await expect(page.getByTestId("aggregate-app").locator(".inspectah-statsbar")).toBeVisible({
+      timeout: 10_000,
+    });
+  }
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  test("a tuned profile chosen while the row is off is sent by its value's hash and stays off", async ({ page }) => {
+    await open(page);
+    await page.getByTestId("aggregate-sidebar").getByText("System Tuning").click();
+    const row = page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" });
+    await row.getByRole("button", { name: /2 variants/ }).click();
+    const view = JSON.parse(read("aggregate/variant-kinds-aggregate-view.json"));
+    type Row = { item_id: { kind: string }; variants: { options: { value: string; hash: string }[] } };
+    const section = view.sections.find((s: { id: string }) => s.id === "system_tuning");
+    const rows: Row[] = [
+      ...(section.items ?? []),
+      ...Object.values(section.zones ?? {}).flatMap((z) => (z as { items: Row[] }).items),
+    ];
+    const tuned = rows.find((i) => i.item_id.kind === "TunedSelection")!;
+    const other = tuned.variants.options.find((o) => o.value === "virtual-guest")!;
+
+    await page
+      .getByRole("radiogroup", { name: "Tuned profile" })
+      .getByRole("radio", { name: /virtual-guest/ })
+      .click();
+    await expect
+      .poll(() => opBodies)
+      .toEqual([
+        {
+          kind: "Op",
+          op: "SelectVariant",
+          target: { item_id: { kind: "TunedSelection" }, target: other.hash, acknowledged: false },
+        },
+      ]);
+    const selected = page
+      .getByTestId("aggregate-item-row")
+      .filter({ hasText: "virtual-guest" });
+    await expect(selected.getByRole("checkbox", { name: "virtual-guest" })).not.toBeChecked();
+    await expect(page.getByTestId("variant-image-default")).toBeVisible();
+  });
+
+  test("a file-context include waits on its confirmation: Cancel sends nothing, confirming acknowledges", async ({ page }) => {
+    await open(page);
+    // The first recorded answer is the tuned selection's; this test sends
+    // only the include, so skip to its view and answer.
+    current = after[0];
+    after.shift();
+    answers.shift();
+    await page.reload();
+    await page
+      .getByTestId("aggregate-sidebar")
+      .getByRole("link", { name: /^Security & Access Control / })
+      .click();
+    const rule = page.getByTestId("fcontext-rule").first();
+    const toggle = rule.getByRole("checkbox", { name: "/srv/www(/.*)?" });
+    await toggle.click();
+    const dialog = page.getByRole("dialog", { name: "Include a rule the hosts set differently?" });
+    await expect(dialog.getByTestId("confirm-fcontext-values")).toContainText(
+      "system_u:object_r:httpd_sys_rw_content_t:s0 Held by 1 host. var-d.example.com",
+    );
+    await expectClean(page, '[role="dialog"]');
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(opBodies).toEqual([]);
+
+    await toggle.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Include in image" }).click();
+    await expect.poll(() => opBodies.length).toBe(1);
+    const view = JSON.parse(read("sequences/value-rows/01-after-tuned-select.json"));
+    expect(opBodies[0]).toEqual({
+      kind: "Op",
+      op: "SetInclude",
+      target: { item_id: view.fcontext_rules[0].item_id, include: true, acknowledged: true },
+    });
+    await expect(page.getByTestId("fcontext-rule").first().getByRole("checkbox")).toBeChecked();
   });
 });

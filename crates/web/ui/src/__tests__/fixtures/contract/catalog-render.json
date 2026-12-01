@@ -948,6 +948,18 @@
     },
     {
       "message": {
+        "kind": "image_default_while_excluded"
+      },
+      "sentence": "This row is off, so the image keeps its own default. The value chosen here applies once the row is included."
+    },
+    {
+      "message": {
+        "kind": "fcontext_include_ships"
+      },
+      "sentence": "Hosts set this file-context rule differently. Including it sets the most common value on every machine built from the image, whichever value its host held. Each value and the hosts that hold it:"
+    },
+    {
+      "message": {
         "kind": "payload_not_in_inputs"
       },
       "sentence": "A version whose bytes no input tarball holds, so it cannot ship."

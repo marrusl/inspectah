@@ -3,7 +3,7 @@ use super::finding::Disposition;
 use serde::{Deserialize, Serialize};
 
 /// The `-f` flag of `semanage fcontext`; `All` emits no flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FcontextFileType {
     All,
@@ -102,8 +102,33 @@ pub enum FcontextRule {
         values: Option<Vec<ValueEntry<FcontextValue>>>,
     },
     /// A line the parser could not place. Display-only; the renderer prints
-    /// it inside the FIXME so the operator can transcribe it.
-    Unparsed { raw: String },
+    /// it inside the FIXME so the operator can transcribe it. It has no
+    /// [`FcontextRuleKey`], so no operation can name it.
+    Unparsed {
+        raw: String,
+        /// In a fleet, the hosts that hold this line, in the merge's host
+        /// order (spec § 9.2). Absent on a single host.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosts: Option<Vec<String>>,
+    },
+}
+
+/// What names one file-context rule across hosts (spec § 9.2,
+/// decision 43): the key the fleet merge groups rules by. A `Label` and an
+/// `Unlabel` of one spec and file type are one entry of the local
+/// database, so they share a key; an `Equivalence` is keyed by its
+/// subject. An `Unparsed` line has no key: there is no variant to spell
+/// one, so an operation naming it does not deserialize.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FcontextRuleKey {
+    /// A `Label` or `Unlabel` rule's file spec and file type.
+    Path {
+        spec: String,
+        file_type: FcontextFileType,
+    },
+    /// An `Equivalence` rule's subject.
+    Equivalence { subject: String },
 }
 
 /// What a file-context rule sets for its key: the part of the rule a
@@ -118,6 +143,45 @@ pub enum FcontextValue {
 }
 
 impl FcontextRule {
+    /// The key that names this rule; `None` for an unparsed line.
+    pub fn key(&self) -> Option<FcontextRuleKey> {
+        match self {
+            Self::Label {
+                spec, file_type, ..
+            }
+            | Self::Unlabel {
+                spec, file_type, ..
+            } => Some(FcontextRuleKey::Path {
+                spec: spec.clone(),
+                file_type: *file_type,
+            }),
+            Self::Equivalence { subject, .. } => Some(FcontextRuleKey::Equivalence {
+                subject: subject.clone(),
+            }),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
+    /// The rule's disposition; `None` for an unparsed line, which has none.
+    pub fn disposition(&self) -> Option<&Disposition> {
+        match self {
+            Self::Label { disposition, .. }
+            | Self::Unlabel { disposition, .. }
+            | Self::Equivalence { disposition, .. } => Some(disposition),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
+    /// The rule's disposition, to write; `None` for an unparsed line.
+    pub fn disposition_mut(&mut self) -> Option<&mut Disposition> {
+        match self {
+            Self::Label { disposition, .. }
+            | Self::Unlabel { disposition, .. }
+            | Self::Equivalence { disposition, .. } => Some(disposition),
+            Self::Unparsed { .. } => None,
+        }
+    }
+
     /// The value this rule sets for its key; `None` for an unparsed line.
     pub fn value(&self) -> Option<FcontextValue> {
         match self {

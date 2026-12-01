@@ -665,12 +665,14 @@ pub fn parse_file_contexts_local_line(line: &str) -> Option<FcontextRule> {
             None => {
                 return Some(FcontextRule::Unparsed {
                     raw: trimmed.to_string(),
+                    hosts: None,
                 });
             }
         },
         _ => {
             return Some(FcontextRule::Unparsed {
                 raw: trimmed.to_string(),
+                hosts: None,
             });
         }
     };
@@ -696,6 +698,7 @@ pub fn parse_file_contexts_local_line(line: &str) -> Option<FcontextRule> {
         }),
         None => Some(FcontextRule::Unparsed {
             raw: trimmed.to_string(),
+            hosts: None,
         }),
     }
 }
@@ -717,6 +720,7 @@ pub fn parse_file_contexts_subs_line(line: &str) -> Option<FcontextRule> {
     let [subject, labeled_like] = tokens.as_slice() else {
         return Some(FcontextRule::Unparsed {
             raw: trimmed.to_string(),
+            hosts: None,
         });
     };
     let (subject, labeled_like) = (subject.to_string(), labeled_like.to_string());
@@ -792,6 +796,7 @@ pub fn parse_semanage_line(line: &str) -> Option<FcontextRule> {
 
     Some(FcontextRule::Unparsed {
         raw: trimmed.to_string(),
+        hosts: None,
     })
 }
 

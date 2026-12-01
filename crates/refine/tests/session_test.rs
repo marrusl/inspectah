@@ -3672,12 +3672,7 @@ mod operator_writes {
             (
                 "tuned profile",
                 snapshot(),
-                set(
-                    ItemId::TunedSelection {
-                        profile: TUNED.into(),
-                    },
-                    true,
-                ),
+                set(ItemId::TunedSelection, true),
                 vec![tuned],
             ),
             (
@@ -4075,12 +4070,7 @@ mod operator_writes {
                 false,
             ),
             set(flatpak_id, false),
-            set(
-                ItemId::TunedSelection {
-                    profile: TUNED.into(),
-                },
-                false,
-            ),
+            set(ItemId::TunedSelection, false),
             set(ItemId::CronJob { path: CRON.into() }, true),
             set(ItemId::GeneratedTimer { name: TIMER.into() }, true),
             set(

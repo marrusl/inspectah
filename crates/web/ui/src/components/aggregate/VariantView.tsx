@@ -22,12 +22,31 @@ const HASH_PREFIX = 8;
  */
 const DIFFABLE_KINDS: ReadonlySet<ItemId["kind"]> = new Set(["Config", "RepoFile"]);
 
+/**
+ * The radio group's accessible name: a value row's names the row (spec
+ * § 9.3); every other row's names the versions.
+ */
+function radioGroupName(kind: ItemId["kind"]): string {
+  switch (kind) {
+    case "DefaultTarget":
+      return "Default target value";
+    case "TunedSelection":
+      return "Tuned profile";
+    default:
+      return "Variant options";
+  }
+}
+
+/** The two rows whose options are values, not content (spec § 9.2). */
+const VALUE_KINDS: ReadonlySet<ItemId["kind"]> = new Set(["DefaultTarget", "TunedSelection"]);
+
 export interface VariantViewProps {
   /**
    * The row whose versions are offered: an aggregate row, or a repo file,
    * which has no row of its own and is chosen in its repo group's detail.
    */
-  item: Pick<AggregateItem, "item_id" | "variants" | "variant_payload">;
+  item: Pick<AggregateItem, "item_id" | "variants" | "variant_payload"> &
+    Partial<Pick<AggregateItem, "disposition">>;
   ack: UseVariantAckResult;
   onSelectVariant: (itemId: ItemId, hash: string) => void;
   diffHook: UseAggregateDiffResult;
@@ -269,6 +288,12 @@ export function VariantView({
   };
   const status = selectionStatus(selectedHash, selectedOption !== undefined);
   const diffable = DIFFABLE_KINDS.has(item.item_id.kind);
+  // A value row whose switch is off keeps the image's own default; its
+  // choice stays operable and applies once the row is included.
+  const switchedOff =
+    VALUE_KINDS.has(item.item_id.kind) &&
+    item.disposition?.kind === "decided" &&
+    !item.disposition.include;
   const payload = item.variant_payload;
 
   const isReviewed = ack.isAcked(item.item_id);
@@ -328,7 +353,7 @@ export function VariantView({
       <div
         className="variant-view__options"
         role="radiogroup"
-        aria-label="Variant options"
+        aria-label={radioGroupName(item.item_id.kind)}
       >
         {variants.options.map((option) => {
           const hostLabel =
@@ -350,9 +375,13 @@ export function VariantView({
                 onChange={() => handleSelect(option.hash)}
               />
               <span className="variant-view__option-info">
-                <span className="variant-view__option-hash">
-                  {option.hash.substring(0, HASH_PREFIX)}
-                </span>{" "}
+                {option.value !== undefined ? (
+                  <span className="variant-view__option-value">{option.value}</span>
+                ) : (
+                  <span className="variant-view__option-hash">
+                    {option.hash.substring(0, HASH_PREFIX)}
+                  </span>
+                )}{" "}
                 <span className="variant-view__option-hosts">{hostLabel}:</span>{" "}
                 <span className="variant-view__option-hostnames">
                   {option.hosts.join(", ")}
@@ -383,6 +412,12 @@ export function VariantView({
           );
         })}
       </div>
+
+      {switchedOff && (
+        <p className="variant-view__image-default" data-testid="variant-image-default">
+          {detailText({ kind: "image_default_while_excluded" })}
+        </p>
+      )}
 
       {status !== null && (
         <p className="variant-view__selection-status" data-testid="variant-selection-status">

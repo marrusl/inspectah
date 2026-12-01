@@ -1,0 +1,612 @@
+{
+  "_status": 200,
+  "baseline_summary": null,
+  "config_files": [
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": {
+          "aggregate_count": 4,
+          "aggregate_hosts": [
+            "var-a.example.com",
+            "var-b.example.com",
+            "var-c.example.com",
+            "var-d.example.com"
+          ],
+          "count": 2,
+          "edited_on": 0,
+          "hosts": [
+            "var-a.example.com",
+            "var-b.example.com"
+          ],
+          "included_on": 4,
+          "no_decision": 0,
+          "total": 4
+        },
+        "category": "other",
+        "content": "tier = gold\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": true,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/app/tier.conf",
+        "rpm_va_flags": null,
+        "variant_selection": "Selected"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "bucket": "divergent",
+          "mode": "aggregate",
+          "prevalence": {
+            "count": 2,
+            "total": 4
+          }
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": {
+          "aggregate_count": 4,
+          "aggregate_hosts": [
+            "var-a.example.com",
+            "var-b.example.com",
+            "var-c.example.com",
+            "var-d.example.com"
+          ],
+          "count": 1,
+          "edited_on": 0,
+          "hosts": [
+            "var-c.example.com"
+          ],
+          "included_on": 4,
+          "no_decision": 0,
+          "total": 4
+        },
+        "category": "other",
+        "content": "tier = silver\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/app/tier.conf",
+        "rpm_va_flags": null,
+        "variant_selection": "Alternative"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "bucket": "divergent",
+          "mode": "aggregate",
+          "prevalence": {
+            "count": 1,
+            "total": 4
+          }
+        }
+      }
+    },
+    {
+      "advisories": [],
+      "entry": {
+        "aggregate": {
+          "aggregate_count": 4,
+          "aggregate_hosts": [
+            "var-a.example.com",
+            "var-b.example.com",
+            "var-c.example.com",
+            "var-d.example.com"
+          ],
+          "count": 1,
+          "edited_on": 0,
+          "hosts": [
+            "var-d.example.com"
+          ],
+          "included_on": 4,
+          "no_decision": 0,
+          "total": 4
+        },
+        "category": "other",
+        "content": "tier = bronze\n",
+        "diff_against_rpm": null,
+        "disposition": {
+          "edited": false,
+          "include": false,
+          "kind": "decided"
+        },
+        "kind": "unowned",
+        "package": null,
+        "path": "/etc/app/tier.conf",
+        "rpm_va_flags": null,
+        "variant_selection": "Alternative"
+      },
+      "level": "plain",
+      "triage": {
+        "primary_reason": "config_unowned",
+        "triage": {
+          "bucket": "divergent",
+          "mode": "aggregate",
+          "prevalence": {
+            "count": 1,
+            "total": 4
+          }
+        }
+      }
+    }
+  ],
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Leaf classification: 0/4 hosts (partial authority)\n\n# === Custom Repositories (3) ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n# /etc/yum.repos.d/archive.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n# /etc/yum.repos.d/extra.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n# /etc/yum.repos.d/vendor.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/app /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\nRUN for p in /usr /usr/lib /usr/lib/bootc /usr/lib/bootc/kargs.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/usr/ /usr/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Systemd Unit State ===\n# dnf may or may not install the packages these units come from, so each\n# command runs only if the unit files it tests are in the image.\nRUN if [ -e /usr/lib/systemd/system/multi-user.target ]; then systemctl set-default -- multi-user.target; fi && \\\n    if [ -e /usr/lib/systemd/system/chronyd.service ]; then systemctl enable -- chronyd.service; fi\n\n\n# === Unmanaged files (no package manager provenance) ===\n# These files were copied directly from the source host. They have\n# no upstream update path and must be manually maintained.\nRUN mkdir -p -- '/opt/tool' && ln -sfn -- '/opt/tool/releases/1' '/opt/tool/current'\n# Carried file ownership: 4 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Security & Access Control ===\n# NOTE: rule order comes from a sorted listing, not insertion order; if two expressions overlap, reorder so the intended winner is last.\n# SELinux file contexts (2 custom rules). Labels for image content are computed\n# when bootc pulls the image, from the image's own policy under /etc/selinux, so\n# a rule only needs to be in the policy store: no restorecon at build time. Each\n# rule below is either a command or a FIXME saying why it could not be one. Data\n# you restore into /var (/var/srv included) keeps the labels it arrived with;\n# run restorecon -R on it before starting the services that use it.\n# The file context and port rules below need semanage, which this base does not\n# carry; policycoreutils-python-utils provides it.\nRUN dnf install -y policycoreutils-python-utils \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n# Each rule removes its own key from the local store if present, then adds it, or\n# modifies it when the target policy defines the key; the rules end the local\n# list in the order the source host held them. A rule whose path the target\n# already maps as an equivalence is skipped with a FIXME in the build output,\n# because deleting its key would delete that equivalence.\n# /srv is a symlink to /var/srv on this base and the policy has no /var/srv alias;\n# this makes every /srv rule, stock and custom, apply to the real path. The\n# equivalence is added when absent and left alone when identical; a different\n# target mapping stops the build with an instruction.\nRUN eqs=\"$(semanage fcontext -l -C)\" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\\n' '/var/srv' >&2; exit 1; }; \\\n    eq=\"$(printf '%s\\n' \"$eqs\" | awk -v s='/var/srv' '$2 == \"=\" && $1 == s { print $3 }')\"; \\\n    if [ -z \"$eq\" ]; then semanage fcontext -a -e '/srv' '/var/srv'; \\\n    elif [ \"$eq\" != '/srv' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\\n' '/var/srv' \"$eq\" '/srv' \"$eq\" '/var/srv' >&2; exit 1; fi\nRUN spec='/srv/www(/.*)?'; \\\n    eqs=\"$(semanage fcontext -l -C)\" || { printf 'FIXME: could not list the target file contexts before replaying the rule for %s; fix semanage in the base, or exclude this rule, then rebuild\\n' \"$spec\" >&2; exit 1; }; \\\n    if printf '%s\\n' \"$eqs\" | awk '$2 == \"=\" { print $1 }' | grep -qxF -- \"$spec\"; then \\\n      printf 'FIXME: skipped the file context rule for %s; the target maps that path as an equivalence, which semanage fcontext -d would delete instead of a label; delete it with semanage fcontext -d -e <its target> %s, or exclude this rule, then rebuild\\n' \"$spec\" \"$spec\" >&2; \\\n    else semanage fcontext -d \"$spec\" 2>/dev/null || true; \\\n      semanage fcontext -a -t httpd_sys_content_t \"$spec\" \\\n      || semanage fcontext -m -t httpd_sys_content_t \"$spec\"; fi\nRUN eqs=\"$(semanage fcontext -l -C)\" || { printf 'FIXME: could not list the target file contexts before adding the equivalence for %s; fix semanage in the base, or exclude this rule, then rebuild\\n' '/srv/home' >&2; exit 1; }; \\\n    eq=\"$(printf '%s\\n' \"$eqs\" | awk -v s='/srv/home' '$2 == \"=\" && $1 == s { print $3 }')\"; \\\n    if [ -z \"$eq\" ]; then semanage fcontext -a -e '/home' '/srv/home'; \\\n    elif [ \"$eq\" != '/home' ]; then printf 'FIXME: %s is already equivalent to %s on the target, not %s; delete that equivalence with semanage fcontext -d -e %s %s, or exclude this rule, then rebuild\\n' '/srv/home' \"$eq\" '/home' \"$eq\" '/srv/home' >&2; exit 1; fi\n# FIXME: add this file context by hand with: RUN semanage fcontext -a -t <type> '<spec>' || semanage fcontext -m -t <type> '<spec>' (labels apply when bootc pulls the image; no restorecon needed)\n#   the collected rule could not be rendered: \"/srv/legacy -z bogus_t\" (the collector could not place this line)\n# 2 custom SELinux port label(s) detected\nRUN semanage port -a -t http_port_t -p tcp 8080\nRUN semanage port -a -t http_port_t -p tcp 8443\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "default_target": {
+    "advisories": [],
+    "declined": null,
+    "disposition": {
+      "edited": false,
+      "include": true,
+      "kind": "decided"
+    },
+    "level": "plain",
+    "target": "multi-user.target"
+  },
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 2,
+  "has_unmanaged_scan": true,
+  "left_unchanged": [],
+  "local_user_delivery": "provisioning",
+  "machine_state": [
+    {
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state_varies",
+          "member": "syspurpose"
+        }
+      },
+      "item_id": {
+        "key": {
+          "path": "/etc/rhsm/syspurpose/syspurpose.json"
+        },
+        "kind": "Config"
+      },
+      "member": "syspurpose",
+      "mode": null,
+      "names_machine": false,
+      "notice": {
+        "command": "subscription-manager register or rhc connect",
+        "kind": "owed",
+        "step": "subscription_register"
+      },
+      "override": "warn",
+      "path": "/etc/rhsm/syspurpose/syspurpose.json",
+      "reason": "host_identity",
+      "size": null
+    }
+  ],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "1 machine-state file left out. At provisioning: subscription-manager register."
+    }
+  ],
+  "machine_state_steps": [
+    {
+      "command": "subscription-manager register or rhc connect",
+      "paths": [
+        "/etc/rhsm/syspurpose/syspurpose.json"
+      ],
+      "step": "subscription_register"
+    }
+  ],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [],
+  "preserved_hash_in_image": false,
+  "quadlets": [],
+  "repo_groups": [
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "carriage_only",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/archive.repo"
+      ],
+      "package_count": 0,
+      "provenance": "disabled",
+      "section_id": "archive",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "full",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/extra.repo"
+      ],
+      "package_count": 0,
+      "provenance": "verified",
+      "section_id": "extra",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "full",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/vendor.repo"
+      ],
+      "package_count": 0,
+      "provenance": "verified",
+      "section_id": "vendor",
+      "tier": "third_party"
+    }
+  ],
+  "repo_owned": [
+    {
+      "destination": "/etc/yum.repos.d/archive.repo",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "carriage_only",
+          "kept": true,
+          "section_id": "archive"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/yum.repos.d/archive.repo"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/extra.repo",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "full",
+          "kept": true,
+          "section_id": "extra"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/yum.repos.d/extra.repo"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/redhat.repo",
+      "export": {
+        "state": "default_repo_file"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "none",
+          "kept": true,
+          "section_id": "rhel-9-for-x86_64-baseos-rpms"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/yum.repos.d/redhat.repo"
+      ]
+    },
+    {
+      "destination": "/etc/yum.repos.d/vendor.repo",
+      "export": {
+        "kept_by": [],
+        "state": "ships"
+      },
+      "kind": "repo_file",
+      "owners": [
+        {
+          "control": "full",
+          "kept": true,
+          "section_id": "vendor"
+        }
+      ],
+      "recorded_paths": [
+        "/etc/yum.repos.d/vendor.repo"
+      ]
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 3,
+    "ops_applied": 2,
+    "sections": [
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "package",
+        "total": 0
+      },
+      {
+        "excluded": 2,
+        "included": 1,
+        "informational": 0,
+        "kind": "config",
+        "total": 3
+      }
+    ]
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "tuned": [
+    {
+      "active_profile": "virtual-guest",
+      "advisories": [],
+      "custom_profiles": [],
+      "disposition": {
+        "edited": true,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "stock_tuned_profile"
+        }
+      },
+      "level": "plain",
+      "triage": {
+        "annotations": [
+          {
+            "requires_projected_package": {
+              "name": "tuned"
+            }
+          }
+        ],
+        "primary_reason": "tuned_unusual_state",
+        "triage": {
+          "investigate": null,
+          "mode": "single_host"
+        }
+      }
+    }
+  ],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [
+    {
+      "advisories": [],
+      "current_state": "enabled",
+      "data_paths": [],
+      "default_state": "disable",
+      "disposition": {
+        "edited": false,
+        "include": true,
+        "kind": "decided"
+      },
+      "fragment": "vendor",
+      "kind": "service",
+      "level": "plain",
+      "owning_package": "chrony",
+      "required_config": [],
+      "triage": {
+        "primary_reason": "service_non_default_state",
+        "triage": {
+          "mode": "single_host",
+          "site": null
+        }
+      },
+      "unit": "chronyd.service"
+    }
+  ],
+  "unmanaged_files": [
+    {
+      "directory": "/opt/tool",
+      "items": [
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided",
+            "reason": {
+              "kind": "entry_kinds_differ"
+            }
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/bin",
+          "provenance": {
+            "file_type": "elf_binary",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided",
+            "reason": {
+              "kind": "entry_kinds_differ"
+            }
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/bin",
+          "provenance": {
+            "file_type": "elf_binary",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided",
+            "reason": {
+              "kind": "entry_kinds_differ"
+            }
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/bin",
+          "provenance": {
+            "file_type": "symlink",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/current",
+          "provenance": {
+            "file_type": "symlink",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided"
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/current",
+          "provenance": {
+            "file_type": "symlink",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided",
+            "reason": {
+              "kind": "entry_kinds_differ"
+            }
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/helper",
+          "provenance": {
+            "file_type": "elf_binary",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        },
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": false,
+            "kind": "decided",
+            "reason": {
+              "kind": "entry_kinds_differ"
+            }
+          },
+          "is_var_path": false,
+          "level": "plain",
+          "path": "/opt/tool/helper",
+          "provenance": {
+            "file_type": "symlink",
+            "gid": 0,
+            "last_modified": 1700000000,
+            "mutability": false,
+            "permissions": "",
+            "service_working_dir": false,
+            "uid": 0,
+            "writable_mount": false
+          },
+          "size": 4096
+        }
+      ]
+    }
+  ],
+  "users_groups_decisions": [],
+  "version_changes": []
+}

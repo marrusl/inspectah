@@ -1210,8 +1210,11 @@ async fn aggregate_tuned_selection_is_under_system_tuning() {
 
     let items = section_items(system_tuning(&json));
     assert_eq!(items.len(), 1, "{items:?}");
-    assert_eq!(items[0]["item_id"]["kind"], "TunedSelection");
-    assert_eq!(items[0]["item_id"]["key"]["profile"], "site-throughput");
+    assert_eq!(
+        items[0]["item_id"],
+        serde_json::json!({"kind": "TunedSelection"}),
+        "the row names no profile (decision 53)"
+    );
     assert!(
         !section_ids(&json).contains(&"tuned"),
         "the tuned row has one section"

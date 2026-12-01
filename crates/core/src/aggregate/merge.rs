@@ -1416,7 +1416,7 @@ pub(crate) fn fcontext_rule_key(rule: &FcontextRule) -> (u8, String, String) {
             spec, file_type, ..
         } => (0, spec.clone(), format!("{file_type:?}")),
         FcontextRule::Equivalence { subject, .. } => (1, subject.clone(), String::new()),
-        FcontextRule::Unparsed { raw } => (2, raw.clone(), String::new()),
+        FcontextRule::Unparsed { raw, .. } => (2, raw.clone(), String::new()),
     }
 }
 
@@ -1477,9 +1477,15 @@ fn merge_fcontext_rules(
             .expect("key was just recorded in key_order");
 
         // An unparsed line's key is its whole text: one value, no
-        // prevalence of its own.
-        if matches!(entries[0].1, FcontextRule::Unparsed { .. }) {
-            result.push(entries[0].1.clone());
+        // prevalence of its own, and the hosts that hold it (spec § 9.2).
+        if let FcontextRule::Unparsed { raw, .. } = &entries[0].1 {
+            let mut host_idxs: Vec<usize> = entries.iter().map(|(idx, _)| *idx).collect();
+            host_idxs.sort_unstable();
+            host_idxs.dedup();
+            result.push(FcontextRule::Unparsed {
+                raw: raw.clone(),
+                hosts: Some(host_idxs.iter().map(|&i| hostnames[i].clone()).collect()),
+            });
             continue;
         }
 

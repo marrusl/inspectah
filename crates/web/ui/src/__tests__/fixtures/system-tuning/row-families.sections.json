@@ -151,9 +151,6 @@
                 "kind": "decided"
               },
               "item_id": {
-                "key": {
-                  "profile": "throughput-performance"
-                },
                 "kind": "TunedSelection"
               },
               "level": "plain"

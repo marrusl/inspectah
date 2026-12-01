@@ -8,6 +8,7 @@ use inspectah_core::types::finding::{Bucket, bucket};
 use inspectah_core::types::nonrpm::NonRpmIdentity;
 use inspectah_core::types::ownership::PathRecord;
 use inspectah_core::types::rpm::PackageEntry;
+use inspectah_core::types::selinux::FcontextRuleKey;
 use inspectah_core::types::units::{SystemdDropIn, UnitName, UnitStateChange};
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_pipeline::classify::TriageTag;
@@ -94,9 +95,10 @@ pub enum ItemId {
     },
 
     // Kernel/boot section
-    TunedSelection {
-        profile: String,
-    },
+    /// The active tuned profile. It names no profile, as `DefaultTarget`
+    /// names no target: the snapshot holds at most one, and the row keeps
+    /// its id when a fleet selects another value (spec § 9.2, decision 53).
+    TunedSelection,
 
     // Scheduled section
     CronJob {
@@ -115,6 +117,12 @@ pub enum ItemId {
     // SELinux section
     SelinuxPort {
         protocol_port: String,
+    },
+    /// A `Label`, `Unlabel` or `Equivalence` file-context rule, by the key
+    /// the fleet merge groups it by (spec § 9.2, decision 43). An
+    /// `Unparsed` line has no key, so no id names one.
+    FcontextRule {
+        key: FcontextRuleKey,
     },
 
     // Storage section
@@ -925,14 +933,52 @@ mod item_id_tests {
         assert_eq!(id, back);
     }
 
+    /// The tuned row names no profile, as the default target names no
+    /// target (decision 53): its wire form is a kind with no key.
     #[test]
-    fn item_id_tuned_selection_serde_roundtrip() {
-        let id = ItemId::TunedSelection {
-            profile: "throughput-performance".into(),
-        };
-        let json = serde_json::to_string(&id).unwrap();
-        let back: ItemId = serde_json::from_str(&json).unwrap();
-        assert_eq!(id, back);
+    fn item_id_tuned_selection_is_a_kind_with_no_key() {
+        let json = serde_json::to_value(ItemId::TunedSelection).unwrap();
+        assert_eq!(json, serde_json::json!({"kind": "TunedSelection"}));
+        let back: ItemId = serde_json::from_value(json).unwrap();
+        assert_eq!(back, ItemId::TunedSelection);
+        // The beta.8 form named the profile; a saved session holding it
+        // does not resume.
+        let old = serde_json::json!({"kind": "TunedSelection", "key": {"profile": "balanced"}});
+        assert!(serde_json::from_value::<ItemId>(old).is_err());
+    }
+
+    /// A file-context rule is named by its key; an unparsed line has none,
+    /// so no spelling of one deserializes (spec § 9.2).
+    #[test]
+    fn item_id_fcontext_rule_names_a_keyed_rule_only() {
+        use inspectah_core::types::selinux::FcontextFileType;
+        for id in [
+            ItemId::FcontextRule {
+                key: FcontextRuleKey::Path {
+                    spec: "/srv/www(/.*)?".into(),
+                    file_type: FcontextFileType::All,
+                },
+            },
+            ItemId::FcontextRule {
+                key: FcontextRuleKey::Equivalence {
+                    subject: "/srv/home".into(),
+                },
+            },
+        ] {
+            let json = serde_json::to_string(&id).unwrap();
+            let back: ItemId = serde_json::from_str(&json).unwrap();
+            assert_eq!(id, back);
+        }
+        for unparsed in [
+            serde_json::json!({"kind": "FcontextRule", "key": {"key": {"kind": "unparsed", "raw": "x"}}}),
+            serde_json::json!({"kind": "FcontextRule", "key": {"key": {"kind": "path", "spec": "/x", "file_type": "all", "raw": "x"}}}),
+            serde_json::json!({"kind": "FcontextRule", "key": {"raw": "x"}}),
+        ] {
+            assert!(
+                serde_json::from_value::<ItemId>(unparsed.clone()).is_err(),
+                "{unparsed}"
+            );
+        }
     }
 
     #[test]

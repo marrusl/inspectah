@@ -426,6 +426,7 @@ fn fcontext_parser_table() {
             "this is not a valid fcontext line",
             FcontextRule::Unparsed {
                 raw: "this is not a valid fcontext line".into(),
+                hosts: None,
             },
         ),
     ];
@@ -492,6 +493,7 @@ fn policy_store_forms_and_order() {
         parse_file_contexts_local_line("a b c d"),
         Some(FcontextRule::Unparsed {
             raw: "a b c d".into(),
+            hosts: None,
         }),
         "too many tokens",
     );
@@ -499,6 +501,7 @@ fn policy_store_forms_and_order() {
         parse_file_contexts_local_line("/srv/x -z system_u:object_r:foo_t:s0"),
         Some(FcontextRule::Unparsed {
             raw: "/srv/x -z system_u:object_r:foo_t:s0".into(),
+            hosts: None,
         }),
         "unrecognized flag token",
     );
@@ -506,6 +509,7 @@ fn policy_store_forms_and_order() {
         parse_file_contexts_local_line("/srv/x -d a:b"),
         Some(FcontextRule::Unparsed {
             raw: "/srv/x -d a:b".into(),
+            hosts: None,
         }),
         "context missing the type field",
     );
@@ -513,6 +517,7 @@ fn policy_store_forms_and_order() {
         parse_file_contexts_subs_line("/home1"),
         Some(FcontextRule::Unparsed {
             raw: "/home1".into(),
+            hosts: None,
         }),
         "missing labeled_like token",
     );
@@ -520,6 +525,7 @@ fn policy_store_forms_and_order() {
         parse_file_contexts_subs_line("/home1 /home extra"),
         Some(FcontextRule::Unparsed {
             raw: "/home1 /home extra".into(),
+            hosts: None,
         }),
         "extra token",
     );

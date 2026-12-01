@@ -134,7 +134,7 @@ export function itemDisplayName(itemId: ItemId): string {
     case "KernelModule":
       return itemId.key.name;
     case "TunedSelection":
-      return itemId.key.profile;
+      return "tuned profile";
     case "CronJob":
       return itemId.key.path;
     case "AtJob":
@@ -143,6 +143,8 @@ export function itemDisplayName(itemId: ItemId): string {
       return itemId.key.name;
     case "SelinuxPort":
       return itemId.key.protocol_port;
+    case "FcontextRule":
+      return itemId.key.key.kind === "path" ? itemId.key.key.spec : itemId.key.key.subject;
     case "Fstab":
       return itemId.key.mount_point;
     case "NonRpm":
@@ -167,7 +169,13 @@ export function AggregateItemRow({
   repoOwners,
   onNavigateToRepo,
 }: AggregateItemRowProps) {
-  const name = itemDisplayName(item.item_id);
+  // The tuned row names no profile (decision 53): it reads as the value
+  // its options select.
+  const selectedValue = item.variants?.options.find((o) => o.selected)?.value;
+  const name =
+    item.item_id.kind === "TunedSelection" && selectedValue !== undefined
+      ? selectedValue
+      : itemDisplayName(item.item_id);
   const hasVariants = item.variants != null && item.variants.count > 1;
   const locked = isLocked(item.disposition);
   const opens = opensDetail(item);

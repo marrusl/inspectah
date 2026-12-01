@@ -71,7 +71,10 @@ pub fn label_with(
 /// A line the collector could not place. Display-only: it carries no
 /// disposition and is not a decision, so § 4's count line excludes it.
 pub fn unparsed(raw: &str) -> FcontextRule {
-    FcontextRule::Unparsed { raw: raw.into() }
+    FcontextRule::Unparsed {
+        raw: raw.into(),
+        hosts: None,
+    }
 }
 
 pub fn unlabel(spec: &str, file_type: FcontextFileType) -> FcontextRule {

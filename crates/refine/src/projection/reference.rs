@@ -972,7 +972,7 @@ fn project_ref_selinux(snap: &InspectionSnapshot) -> Vec<GenericRefItem> {
                 labeled_like,
                 ..
             } => format!("{subject} = {labeled_like}"),
-            FcontextRule::Unparsed { raw } => raw.clone(),
+            FcontextRule::Unparsed { raw, .. } => raw.clone(),
         };
         items.push(GenericRefItem {
             id: text.clone(),
@@ -3035,6 +3035,7 @@ mod tests {
                     },
                     FcontextRule::Unparsed {
                         raw: "garbage line".into(),
+                        hosts: None,
                     },
                 ],
                 ..Default::default()

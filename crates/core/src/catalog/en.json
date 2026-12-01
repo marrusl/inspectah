@@ -438,6 +438,14 @@
     "label": "Change the version in the image?",
     "sentence": "This file is in the image. Choosing this version changes the copy that every machine built from the image gets, whichever version its host held."
   },
+  "image_default_while_excluded": {
+    "label": "Image default in use",
+    "sentence": "This row is off, so the image keeps its own default. The value chosen here applies once the row is included."
+  },
+  "fcontext_include_ships": {
+    "label": "Include a rule the hosts set differently?",
+    "sentence": "Hosts set this file-context rule differently. Including it sets the most common value on every machine built from the image, whichever value its host held. Each value and the hosts that hold it:"
+  },
   "unit_state_hosts": {
     "label": "Kept state",
     "sentence": {
