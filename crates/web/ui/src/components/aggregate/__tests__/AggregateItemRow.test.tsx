@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { AggregateItemRow, formatFileType, formatSize } from "../AggregateItemRow";
 import type { AggregateItem, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
-import { aggregate3View, recordedRow } from "./recordedRows";
+import { aggregate3View, recordedRow, softwareView } from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
   isAcked: () => false,
@@ -283,23 +283,8 @@ describe("AggregateItemRow", () => {
   // --- Section-aware metadata rendering ---
 
   describe("language_packages section metadata", () => {
-    const langItem = makeItem({
-      item_id: {
-        kind: "LanguageEnv",
-        key: { ecosystem: "pip", path: "/app/requirements.txt" },
-      },
-      section_metadata: {
-        kind: "language_env" as const,
-        ecosystem: "pip",
-        confidence: "high",
-        package_count: 12,
-        manifest_basis: "requirements.txt",
-        packages: [
-          { name: "flask", detected_version: "2.3.0", pinned: false },
-          { name: "requests", detected_version: "2.31.0", pinned: false },
-        ],
-      },
-    });
+    // The recorded fleet's pip virtual environment, with a requirements.txt.
+    const langItem = recordedRow(softwareView, "language_packages", "/opt/app/venv");
 
     it("renders ecosystem label for language package items", () => {
       render(
@@ -334,20 +319,8 @@ describe("AggregateItemRow", () => {
     });
 
     it("renders orange confidence badge for medium confidence", () => {
-      const medItem = makeItem({
-        item_id: {
-          kind: "LanguageEnv",
-          key: { ecosystem: "npm", path: "/app/package.json" },
-        },
-        section_metadata: {
-          kind: "language_env" as const,
-          ecosystem: "npm",
-          confidence: "medium",
-          package_count: 5,
-          manifest_basis: null,
-          packages: [],
-        },
-      });
+      // The recorded npm project, found at medium confidence.
+      const medItem = recordedRow(softwareView, "language_packages", "/opt/web");
 
       render(
         <AggregateItemRow
@@ -376,7 +349,7 @@ describe("AggregateItemRow", () => {
       );
 
       expect(screen.getByTestId("section-meta-pkg-count")).toHaveTextContent(
-        "12 packages",
+        "2 packages",
       );
     });
 
@@ -396,21 +369,9 @@ describe("AggregateItemRow", () => {
       ).toHaveTextContent("requirements.txt");
     });
 
-    it("omits manifest basis when null", () => {
-      const noManifest = makeItem({
-        item_id: {
-          kind: "LanguageEnv",
-          key: { ecosystem: "gem", path: "/app/Gemfile" },
-        },
-        section_metadata: {
-          kind: "language_env" as const,
-          ecosystem: "gem",
-          confidence: "low",
-          package_count: 3,
-          manifest_basis: null,
-          packages: [],
-        },
-      });
+    it("omits manifest basis when the server sends none", () => {
+      // The recorded npm project has no manifest file.
+      const noManifest = recordedRow(softwareView, "language_packages", "/opt/web");
 
       render(
         <AggregateItemRow
@@ -445,27 +406,10 @@ describe("AggregateItemRow", () => {
   });
 
   describe("unmanaged_files section metadata", () => {
-    const fileItem = makeItem({
-      item_id: {
-        kind: "UnmanagedFile",
-        key: { path: "/var/lib/myapp/data.bin" },
-      },
-      section_metadata: {
-        kind: "unmanaged_file" as const,
-        file_type: "elf_binary",
-        size: 2400000,
-        under_var: true,
-        provenance: {
-          last_modified: 1700000000,
-          uid: 0,
-          gid: 0,
-          permissions: "0755",
-          writable_mount: false,
-          mutability: false,
-          service_working_dir: false,
-        },
-      },
-    });
+    // The recorded fleet's ELF binary under /opt, and its data file the
+    // scan marked as under /var.
+    const fileItem = recordedRow(softwareView, "unmanaged_files", "/opt/app/server");
+    const varItem = recordedRow(softwareView, "unmanaged_files", "/opt/splunk/var/data.db");
 
     it("renders file type label for unmanaged file items", () => {
       render(
@@ -495,14 +439,14 @@ describe("AggregateItemRow", () => {
       );
 
       expect(screen.getByTestId("section-meta-size")).toHaveTextContent(
-        "2.3 MB",
+        "1.0 MB",
       );
     });
 
     it("renders /var warning icon when under /var", () => {
       render(
         <AggregateItemRow
-          item={fileItem}
+          item={varItem}
           isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}
@@ -516,31 +460,9 @@ describe("AggregateItemRow", () => {
     });
 
     it("does not render /var warning when not under /var", () => {
-      const noVarItem = makeItem({
-        item_id: {
-          kind: "UnmanagedFile",
-          key: { path: "/opt/myapp/data.bin" },
-        },
-        section_metadata: {
-          kind: "unmanaged_file" as const,
-          file_type: "data",
-          size: 500,
-          under_var: false,
-          provenance: {
-            last_modified: 1700000000,
-            uid: 0,
-            gid: 0,
-            permissions: "0644",
-            writable_mount: false,
-            mutability: false,
-            service_working_dir: false,
-          },
-        },
-      });
-
       render(
         <AggregateItemRow
-          item={noVarItem}
+          item={fileItem}
           isDecisionSection={false}
           onToggle={vi.fn()}
           ack={defaultAck}

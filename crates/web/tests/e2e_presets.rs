@@ -456,3 +456,102 @@ pub fn vendor_repo_hosts(on_every_host: bool) -> Vec<InspectionSnapshot> {
         })
         .collect()
 }
+
+/// The digest the fleet's unmanaged files ship, the same on every host.
+const SERVER_DIGEST: &str = "5f0c3c1a9b7e2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f1a3c5e7b9d0f";
+const VAR_DIGEST: &str = "8e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a";
+
+/// The aggregate software preset's hosts: the three fleet hosts, each with
+/// a pip virtual environment that has a `requirements.txt`, an npm
+/// project with no manifest, and two unmanaged files, an ELF binary under
+/// `/opt` and a data file the scan marked as under `/var`, owned by uid
+/// and gid 1000.
+pub fn software_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::types::nonrpm::{
+        FileType, LanguagePackage, NonRpmItem, NonRpmSoftwareSection, ProvenanceSignals,
+        UnmanagedFile, UnmanagedFileSection,
+    };
+    let pip = |name: &str, version: &str| LanguagePackage {
+        name: name.into(),
+        version: version.into(),
+        pinned: false,
+    };
+    let file =
+        |path: &str, file_type: FileType, size: u64, under_var: bool, digest: &str| UnmanagedFile {
+            path: path.into(),
+            size,
+            file_type: file_type.clone(),
+            provenance: ProvenanceSignals {
+                file_type,
+                last_modified: 1_700_000_000,
+                mutable: under_var,
+                writable_mount: true,
+                service_working_dir: !under_var,
+            },
+            disposition: Disposition::included(),
+            under_var,
+            content_hash: digest.into(),
+            ..Default::default()
+        };
+    let record = |path: &str| {
+        (
+            Destination::new(path).expect("a destination"),
+            PathRecord::File {
+                host: Ownership::Recorded {
+                    owner: account_ref(1000, Some("app".into())),
+                    group: account_ref(1000, Some("app".into())),
+                    mode: Mode::try_from("0755".to_string()).expect("a mode"),
+                },
+                clamp: None,
+            },
+        )
+    };
+    const SERVER: &str = "/opt/app/server";
+    const DATA: &str = "/opt/splunk/var/data.db";
+    FLEET_HOSTS
+        .iter()
+        .map(|(name, _, _)| {
+            let mut snap = fleet_host(name);
+            snap.non_rpm_software = Some(NonRpmSoftwareSection {
+                items: vec![
+                    NonRpmItem {
+                        path: "/opt/app/venv".into(),
+                        name: "venv".into(),
+                        method: "venv".into(),
+                        confidence: "high".into(),
+                        disposition: Disposition::included(),
+                        packages: vec![pip("flask", "2.3.3"), pip("requests", "2.31.0")],
+                        manifest_files: HashMap::from([(
+                            "requirements.txt".into(),
+                            "flask==2.3.3\nrequests==2.31.0\n".into(),
+                        )]),
+                        ..Default::default()
+                    },
+                    NonRpmItem {
+                        path: "/opt/web".into(),
+                        name: "web".into(),
+                        method: "npm lockfile".into(),
+                        confidence: "medium".into(),
+                        disposition: Disposition::included(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            });
+            snap.unmanaged_files = Some(UnmanagedFileSection {
+                items: vec![
+                    file(SERVER, FileType::ElfBinary, 1_048_576, false, SERVER_DIGEST),
+                    file(DATA, FileType::DataFile, 52_000_000, true, VAR_DIGEST),
+                ],
+                total_size: 1_048_576 + 52_000_000,
+                total_count: 2,
+                ..Default::default()
+            });
+            snap.ownership = Some(OwnershipSection {
+                paths: BTreeMap::from([record(SERVER), record(DATA)]),
+                ..Default::default()
+            });
+            snap
+        })
+        .collect()
+}

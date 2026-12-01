@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ItemDetailPane } from "../ItemDetailPane";
 import type { AggregateItem, ItemId } from "../../../api/types";
-import { aggregate3View, recordedRow, twoHostView } from "./recordedRows";
+import { aggregate3View, recordedRow, softwareView, twoHostView } from "./recordedRows";
 
 /**
  * A row from the recorded `aggregate-3` view (`httpd`, on 2 of 3 hosts),
@@ -62,38 +62,19 @@ describe("ItemDetailPane", () => {
     expect(screen.getByText("Unit")).toBeInTheDocument();
   });
 
-  it("renders base fields for a path item", () => {
-    const item = makeItem({
-      item_id: {
-        kind: "UnmanagedFile",
-        key: { path: "/opt/app/server" },
-      },
-    });
+  it("renders base fields for a recorded path item", () => {
+    const item = recordedRow(softwareView, "unmanaged_files", "/opt/app/server");
 
     render(<ItemDetailPane item={item} />);
 
     expect(screen.getByText("Path")).toBeInTheDocument();
     expect(screen.getByText("/opt/app/server")).toBeInTheDocument();
+    expect(screen.getByText("3/3 hosts")).toBeInTheDocument();
   });
 
   describe("language_packages section", () => {
-    const langItem = makeItem({
-      item_id: {
-        kind: "LanguageEnv",
-        key: { ecosystem: "pip", path: "/opt/app/venv" },
-      },
-      section_metadata: {
-        kind: "language_env" as const,
-        ecosystem: "pip",
-        confidence: "high",
-        package_count: 2,
-        manifest_basis: "requirements.txt",
-        packages: [
-          { name: "flask", detected_version: "2.3.3", pinned: false },
-          { name: "requests", detected_version: "2.31.0", pinned: false },
-        ],
-      },
-    });
+    // The recorded fleet's pip virtual environment, with a requirements.txt.
+    const langItem = recordedRow(softwareView, "language_packages", "/opt/app/venv");
 
     it("renders full package list in detail pane", () => {
       render(<ItemDetailPane item={langItem} sectionId="language_packages" />);
@@ -127,21 +108,10 @@ describe("ItemDetailPane", () => {
       ).toBeInTheDocument();
     });
 
-    it("omits manifest basis when null", () => {
-      const item = makeItem({
-        item_id: {
-          kind: "LanguageEnv",
-          key: { ecosystem: "pip", path: "/opt/app/venv" },
-        },
-        section_metadata: {
-          kind: "language_env" as const,
-          ecosystem: "pip",
-          confidence: "medium",
-          package_count: 0,
-          manifest_basis: null,
-          packages: [],
-        },
-      });
+    it("omits manifest basis when the server sends none", () => {
+      // The recorded npm project has no manifest file.
+      const item = recordedRow(softwareView, "language_packages", "/opt/web");
+      expect(item.section_metadata).not.toHaveProperty("manifest_basis");
 
       render(<ItemDetailPane item={item} sectionId="language_packages" />);
 
@@ -156,27 +126,8 @@ describe("ItemDetailPane", () => {
   });
 
   describe("unmanaged_files section", () => {
-    const unmanagedItem = makeItem({
-      item_id: {
-        kind: "UnmanagedFile",
-        key: { path: "/opt/app/server" },
-      },
-      section_metadata: {
-        kind: "unmanaged_file" as const,
-        file_type: "elf_binary",
-        size: 1048576,
-        under_var: false,
-        provenance: {
-          last_modified: 1700000000,
-          uid: 1000,
-          gid: 1000,
-          permissions: "rwxr-xr-x",
-          writable_mount: true,
-          mutability: false,
-          service_working_dir: true,
-        },
-      },
-    });
+    // The recorded fleet's ELF binary under /opt, owned by uid and gid 1000.
+    const unmanagedItem = recordedRow(softwareView, "unmanaged_files", "/opt/app/server");
 
     it("renders provenance signals in detail pane", () => {
       render(
@@ -188,7 +139,7 @@ describe("ItemDetailPane", () => {
 
       // Check key provenance fields
       expect(within(prov).getByText("Permissions")).toBeInTheDocument();
-      expect(within(prov).getByText("rwxr-xr-x")).toBeInTheDocument();
+      expect(within(prov).getByText("0755")).toBeInTheDocument();
       expect(within(prov).getByText("UID")).toBeInTheDocument();
       // UID and GID both have value 1000 — verify both are present
       const thousandTexts = within(prov).getAllByText("1000");
@@ -259,27 +210,8 @@ describe("ItemDetailPane", () => {
     });
 
     it("shows /var warning when under_var is true", () => {
-      const varItem = makeItem({
-        item_id: {
-          kind: "UnmanagedFile",
-          key: { path: "/var/lib/splunk/data" },
-        },
-        section_metadata: {
-          kind: "unmanaged_file" as const,
-          file_type: "elf_binary",
-          size: 52000000,
-          under_var: true,
-          provenance: {
-            last_modified: 1700000000,
-            uid: 1001,
-            gid: 1001,
-            permissions: "0755",
-            writable_mount: true,
-            mutability: true,
-            service_working_dir: false,
-          },
-        },
-      });
+      // The recorded data file the scan marked as under /var.
+      const varItem = recordedRow(softwareView, "unmanaged_files", "/opt/splunk/var/data.db");
 
       render(
         <ItemDetailPane item={varItem} sectionId="unmanaged_files" />,

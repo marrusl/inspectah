@@ -16,6 +16,10 @@ expression: value
       "category": "body",
       "schema": "ContextSections"
     },
+    "aggregate/software-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "errors/malformed.txt": {
       "category": "excluded"
     },

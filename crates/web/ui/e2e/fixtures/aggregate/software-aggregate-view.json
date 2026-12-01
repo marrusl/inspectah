@@ -1,0 +1,363 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Language Packages ===\n\n# npm packages: /opt/web (detected via package-lock.json)\n# Not captured from the source host: package.json, package-lock.json\n# The export does not carry this project's manifests. Put package.json and\n# package-lock.json in '/opt/web' in the image, then uncomment:\n# RUN cd /opt/web && npm ci --production\n\n\n# === Unmanaged files (no package manager provenance) ===\n# These files were copied directly from the source host. They have\n# no upstream update path and must be manually maintained.\nCOPY unmanaged/opt/app/server /opt/app/server\nCOPY unmanaged/opt/splunk/var/data.db /opt/splunk/var/data.db\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [],
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "repo_conflict_count": 0,
+  "repo_groups": [],
+  "sections": [
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "is_decision_section": true,
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Non-RPM Software",
+      "id": "nonrpm",
+      "is_decision_section": false,
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "web"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "venv"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Language Packages",
+      "id": "language_packages",
+      "is_decision_section": true,
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "ecosystem": "npm",
+                  "path": "/opt/web"
+                },
+                "kind": "LanguageEnv"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "section_metadata": {
+                "confidence": "medium",
+                "ecosystem": "npm",
+                "kind": "language_env",
+                "package_count": 0,
+                "packages": []
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "ecosystem": "pip",
+                  "path": "/opt/app/venv"
+                },
+                "kind": "LanguageEnv"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "section_metadata": {
+                "confidence": "high",
+                "ecosystem": "pip",
+                "kind": "language_env",
+                "manifest_basis": "requirements.txt",
+                "package_count": 2,
+                "packages": [
+                  {
+                    "detected_version": "2.3.3",
+                    "name": "flask",
+                    "pinned": false
+                  },
+                  {
+                    "detected_version": "2.31.0",
+                    "name": "requests",
+                    "pinned": false
+                  }
+                ]
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Unmanaged Files",
+      "id": "unmanaged_files",
+      "is_decision_section": true,
+      "zones": {
+        "consensus": {
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/opt/app/server"
+                },
+                "kind": "UnmanagedFile"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "section_metadata": {
+                "file_type": "elf_binary",
+                "kind": "unmanaged_file",
+                "provenance": {
+                  "gid": 1000,
+                  "last_modified": 1700000000,
+                  "mutability": false,
+                  "permissions": "0755",
+                  "service_working_dir": true,
+                  "uid": 1000,
+                  "writable_mount": true
+                },
+                "size": 1048576,
+                "under_var": false
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/opt/splunk/var/data.db"
+                },
+                "kind": "UnmanagedFile"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 3,
+                "edited_on": 0,
+                "included_on": 3,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 3
+              },
+              "section_metadata": {
+                "file_type": "data_file",
+                "kind": "unmanaged_file",
+                "provenance": {
+                  "gid": 1000,
+                  "last_modified": 1700000000,
+                  "mutability": true,
+                  "permissions": "0755",
+                  "service_working_dir": false,
+                  "uid": 1000,
+                  "writable_mount": true
+                },
+                "size": 52000000,
+                "under_var": true
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            }
+          ]
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "language_packages": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    },
+    "nonrpm": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "unmanaged_files": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 0,
+      "total": 2
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [],
+    "host_count": 3,
+    "leaf_authority_hosts": null,
+    "leaf_total_hosts": null,
+    "variant_count_without_picker": 0
+  },
+  "sysctl": {
+    "state": "aggregate"
+  }
+}

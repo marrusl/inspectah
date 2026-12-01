@@ -1612,7 +1612,8 @@ export interface LanguagePackageMetadata {
   ecosystem: string;
   confidence: string;
   package_count: number;
-  manifest_basis: string | null;
+  /** Absent when the environment has no manifest file. */
+  manifest_basis?: string;
   packages: LanguagePackageDto[];
 }
 

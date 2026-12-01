@@ -1,17 +1,21 @@
 /**
  * Aggregate rows as the real handler sends them (convergence spec § 9.4):
  * every body here is recorded through a real merge, the fleet pass and
- * the router, by `e2e_fixtures_test` (the `aggregate-3` preset) and
+ * the router, by `e2e_fixtures_test` (the `aggregate-3` and software
+ * presets) and
  * `system_tuning_fixtures_test` (the case-21 fleet). Tests start from these
  * rows and override only the field a case is about.
  */
 import type { AggregateItem, AggregateSection, AggregateViewResponse } from "../../../api/types";
 import aggregate3Json from "../../../../e2e/fixtures/aggregate/aggregate-view.json";
+import softwareJson from "../../../../e2e/fixtures/aggregate/software-aggregate-view.json";
 import twoHostJson from "../../../__tests__/fixtures/system-tuning/aggregate.aggregate-view.json";
 import noSelectionJson from "../../../__tests__/fixtures/system-tuning/no-selected-variant.aggregate-view.json";
 
 /** The `aggregate-3` preset's view: three hosts, packages, configs, a unit. */
 export const aggregate3View = aggregate3Json as unknown as AggregateViewResponse;
+/** Three hosts' language environments and unmanaged files. */
+export const softwareView = softwareJson as unknown as AggregateViewResponse;
 /** Two hosts with different content at one sysctl path: a tied winner. */
 export const twoHostView = twoHostJson as unknown as AggregateViewResponse;
 /** The two-host fleet with no selected version of its sysctl file. */

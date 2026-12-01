@@ -454,6 +454,19 @@ async fn aggregate_preset_and_its_package_include() {
     );
 }
 
+/// A three-host fleet's language environments and unmanaged files, as the
+/// aggregate view sends their section metadata (spec § 9.4: the detail
+/// pane's tests read the server's metadata, not a hand-built copy).
+#[tokio::test]
+async fn aggregate_software_preset() {
+    let app = app(fleet(e2e_presets::software_hosts()));
+    record(
+        "aggregate/software-aggregate-view.json",
+        aggregate_view(&app).await,
+        None,
+    );
+}
+
 /// The fleet's `vendor` repo kept while its two packages, on two of three
 /// hosts, are excluded; the repo switch includes them; undo; redo.
 #[tokio::test]
