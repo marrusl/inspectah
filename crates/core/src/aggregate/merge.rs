@@ -2624,10 +2624,6 @@ fn merge_unit_states(
         hosts.sort();
         let mut winner_hosts = winner_hosts.clone();
         winner_hosts.sort();
-        let other_payload_counts = losers
-            .iter()
-            .map(|(_, h)| u32::try_from(h.len()).unwrap_or(u32::MAX))
-            .collect();
         let other_states = losers
             .iter()
             .map(|(state, h)| {
@@ -2641,6 +2637,9 @@ fn merge_unit_states(
             .collect();
         row.set_other_states(other_states)
             .expect("each vote is one state, the winner's apart, with at least one host");
+        // Derived from the states, so the counts the winner advisories
+        // read and the hosts the view lists cannot disagree.
+        let other_payload_counts = row.other_state_counts();
         row.aggregate = Some(AggregatePrevalence {
             count: hosts.len() as i32,
             total: total_hosts as i32,

@@ -1717,3 +1717,86 @@ fn export_redacts_compose_secrets() {
         "non-secret was incorrectly redacted: {content}"
     );
 }
+
+/// Two static Go binaries named `tool` at `/opt/a/tool` and
+/// `/opt/b/tool`, both marked for migration: excluding `/opt/b/tool`
+/// removes only its Containerfile stub and changes only its exported
+/// disposition. The same-name binary at `/opt/a/tool` keeps both.
+#[test]
+fn excluding_one_same_name_binary_changes_only_its_export() {
+    use inspectah_core::types::nonrpm::{NonRpmEcosystem, NonRpmIdentity};
+    let binary = |path: &str| NonRpmItem {
+        path: path.into(),
+        name: "tool".into(),
+        method: "readelf (go)".into(),
+        lang: "go".into(),
+        r#static: true,
+        confidence: "high".into(),
+        review_status: "migration_planned".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    let mut snap = test_snapshot();
+    snap.non_rpm_software = Some(NonRpmSoftwareSection {
+        items: vec![binary("/opt/a/tool"), binary("/opt/b/tool")],
+        ..Default::default()
+    });
+
+    let export = |session: &RefineSession, name: &str| {
+        let tempdir = tempfile::tempdir().unwrap();
+        let tarball = tempdir.path().join(format!("{name}.tar.gz"));
+        session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball)
+            .unwrap();
+        let containerfile = tarball_read_file(&tarball, "Containerfile").expect("a Containerfile");
+        let snap_json =
+            tarball_read_file(&tarball, "inspection-snapshot.json").expect("a snapshot");
+        let snap: InspectionSnapshot = serde_json::from_str(&snap_json).unwrap();
+        let items = snap.non_rpm_software.unwrap().items;
+        (containerfile, items)
+    };
+
+    let mut session = RefineSession::new(snap);
+    let (before_cf, before_items) = export(&session, "before");
+    let stub = |path: &str| format!("# COPY {path} /usr/local/bin/tool");
+    assert!(
+        before_cf.lines().any(|l| l == stub("/opt/a/tool")),
+        "{before_cf}"
+    );
+    assert!(
+        before_cf.lines().any(|l| l == stub("/opt/b/tool")),
+        "{before_cf}"
+    );
+
+    session
+        .apply(RefinementOp::SetInclude {
+            item_id: ItemId::NonRpm(NonRpmIdentity::Path {
+                ecosystem: NonRpmEcosystem::Other,
+                path: "/opt/b/tool".into(),
+            }),
+            include: false,
+            acknowledged: false,
+        })
+        .unwrap();
+    let (after_cf, after_items) = export(&session, "after");
+
+    let removed: Vec<&str> = before_cf
+        .lines()
+        .filter(|l| !after_cf.lines().any(|a| a == *l))
+        .collect();
+    let added: Vec<&str> = after_cf
+        .lines()
+        .filter(|l| !before_cf.lines().any(|b| b == *l))
+        .collect();
+    assert_eq!(removed, [stub("/opt/b/tool").as_str()], "{after_cf}");
+    assert!(added.is_empty(), "{added:?}");
+
+    assert_eq!(after_items[0], before_items[0], "/opt/a/tool is unchanged");
+    assert!(before_items[1].disposition.is_included());
+    assert!(!after_items[1].disposition.is_included());
+    let mut b = after_items[1].clone();
+    b.disposition = before_items[1].disposition.clone();
+    assert_eq!(b, before_items[1], "only /opt/b/tool's disposition changed");
+}

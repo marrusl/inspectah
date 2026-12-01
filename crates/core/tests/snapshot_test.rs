@@ -766,6 +766,39 @@ fn state_change_other_states_are_checked_on_load() {
     }
 }
 
+/// A fleet row's `other_payload_counts` must be its other states' host
+/// counts, in order; a row whose counts disagree fails the load.
+#[test]
+fn state_change_other_state_counts_agree_on_load() {
+    let with = |counts: serde_json::Value| {
+        let mut payload: serde_json::Value = serde_json::from_str(&payload_with_state_change(
+            subject("chronyd.service", "vendor", Some("chrony")),
+            "enabled",
+        ))
+        .unwrap();
+        let row = &mut payload["units"]["state_changes"][0];
+        row["other_states"] = serde_json::json!([
+            {"state": "disabled", "hosts": ["h2", "h3"]},
+            {"state": "masked", "hosts": ["h1"]}
+        ]);
+        row["aggregate"] = serde_json::json!({
+            "count": 4, "total": 4, "hosts": ["h1", "h2", "h3", "h4"],
+            "payload_hosts": ["h4"], "other_payload_counts": counts
+        });
+        payload.to_string()
+    };
+    InspectionSnapshot::load(&with(serde_json::json!([2, 1]))).expect("agreeing counts load");
+    let err = InspectionSnapshot::load(&with(serde_json::json!([1, 2])))
+        .expect_err("disagreeing counts are refused")
+        .to_string();
+    let refusal = UnitStateChangeError::OtherStateCounts {
+        counts: vec![1, 2],
+        hosts: vec![2, 1],
+    }
+    .to_string();
+    assert!(err.contains(&refusal), "{err}");
+}
+
 /// T2, `state_changes`: a template and a unit with no file load masked
 /// and fail in any other state, naming the rule.
 #[test]

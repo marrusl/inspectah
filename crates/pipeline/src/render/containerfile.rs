@@ -2204,11 +2204,16 @@ fn non_rpm_section_lines(snap: &InspectionSnapshot) -> Vec<String> {
         None => return lines,
     };
 
+    // An item an operator or a default excluded gets no stub: the stubs
+    // follow the row's decision as refine's projection writes it, so
+    // excluding one of two same-name binaries drops only its own lines.
     let migration_items: Vec<_> = nrs
         .items
         .iter()
         .filter(|item| {
-            item.review_status == "migration_planned" && !language_packages::is_language_env(item)
+            item.review_status == "migration_planned"
+                && !language_packages::is_language_env(item)
+                && !(item.disposition.is_decided() && !item.disposition.is_included())
         })
         .collect();
 

@@ -1110,6 +1110,7 @@ impl TryFrom<UnitStateChangeWire> for UnitStateChange {
         change.disposition = wire.disposition;
         change.aggregate = wire.aggregate;
         change.set_other_states(wire.other_states)?;
+        change.check_other_state_counts()?;
         Ok(change)
     }
 }
@@ -1161,6 +1162,13 @@ pub enum UnitStateChangeError {
          listed once with its hosts"
     )]
     OtherState { state: UnitState },
+    /// A fleet row's `other_payload_counts` are the host counts of its
+    /// `other_states`, in the same order.
+    #[error(
+        "aggregate.other_payload_counts is {counts:?} and other_states hold {hosts:?} hosts: \
+         each count is the host count of the other state in the same place"
+    )]
+    OtherStateCounts { counts: Vec<u32>, hosts: Vec<u32> },
 }
 
 /// The directory an instance's required configuration sits under (§ 7.5).
@@ -1400,6 +1408,32 @@ impl UnitStateChange {
             }
         }
         self.other_states = other_states;
+        Ok(())
+    }
+
+    /// The host count of each other state, in order: what a fleet row's
+    /// `aggregate.other_payload_counts` holds.
+    pub fn other_state_counts(&self) -> Vec<u32> {
+        self.other_states
+            .iter()
+            .map(|o| u32::try_from(o.hosts.len()).unwrap_or(u32::MAX))
+            .collect()
+    }
+
+    /// Refused when the row's fleet prevalence counts other payloads that
+    /// are not its other states' host counts, so the winner advisories,
+    /// which read the counts, and the hosts the view lists cannot disagree.
+    fn check_other_state_counts(&self) -> Result<(), UnitStateChangeError> {
+        let Some(aggregate) = &self.aggregate else {
+            return Ok(());
+        };
+        let hosts = self.other_state_counts();
+        if aggregate.other_payload_counts != hosts {
+            return Err(UnitStateChangeError::OtherStateCounts {
+                counts: aggregate.other_payload_counts.clone(),
+                hosts,
+            });
+        }
         Ok(())
     }
 
