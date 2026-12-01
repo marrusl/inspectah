@@ -17,6 +17,7 @@ use inspectah_core::types::ownership::{
     AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership, OwnershipSection,
     PathRecord, UserLookup,
 };
+use inspectah_core::types::rpm::{PackageEntry, RpmSection};
 use inspectah_core::types::storage::{StorageSection, VarDirectory};
 use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -48,6 +49,16 @@ const CONSEQUENCE: [&str; 3] = [
 /// The measured tmpfiles.d fact (§ 12.5): a `d` line, not any line.
 const TMPFILES_PINNED: &str = "A tmpfiles.d line of type d re-owns only the directory it names, \
      not the files inside it, so pinning the id repairs nothing already on disk.";
+
+/// What the listing says of a pinned account under provisioning: the id
+/// is written, and the installer decides the order (decision 58).
+const PINNED_AT_PROVISIONING: &str = "Where provisioning creates it, id 1001 is written, but \
+     the installer decides the order it creates accounts in, so an account created earlier \
+     may already hold that id.";
+
+/// What the listing says of an unpinned account under provisioning.
+const UNPINNED_AT_PROVISIONING: &str = "At provisioning the installer decides the order, so \
+     it may take an id another account is pinned to.";
 
 fn name(n: &str) -> AccountName {
     AccountName::parse(n).expect("an account name")
@@ -234,6 +245,26 @@ impl Host {
         self
     }
 
+    /// The leaf package `n`, included.
+    fn package(mut self, n: &str) -> Self {
+        let rpm = self.0.rpm.get_or_insert_with(RpmSection::default);
+        rpm.packages_added.push(PackageEntry {
+            name: n.into(),
+            arch: "x86_64".into(),
+            source_repo: "appstream".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        });
+        rpm.leaf_packages
+            .get_or_insert_with(Vec::new)
+            .push(format!("{n}.x86_64"));
+        rpm.auto_packages.get_or_insert_with(Vec::new);
+        if rpm.leaf_dep_tree.is_null() {
+            rpm.leaf_dep_tree = serde_json::json!({});
+        }
+        self
+    }
+
     fn var_dir(mut self, path: &str, ownership: Ownership) -> Self {
         self.0
             .storage
@@ -371,8 +402,10 @@ fn account_listing_on_every_surface() {
         .find(|l| l.starts_with("- The user `appsvc` has different ids"))
         .unwrap_or_else(|| panic!("the user's line:\n{audit}"));
     for part in [
-        "Where the image or provisioning creates it, it gets id 1001; hosts also hold it at \
-         2001 (`db-3`).",
+        "Where the image creates it, it gets id 1001: the image creates its accounts before \
+         any package, those with a fixed id first.",
+        PINNED_AT_PROVISIONING,
+        "Hosts also hold it at 2001 (`db-3`).",
         "Directories recorded as its: `/var/lib/appsvc`.",
     ]
     .into_iter()
@@ -406,8 +439,10 @@ fn account_listing_on_every_surface() {
         .find(|l| l.starts_with("# The user appsvc has different ids"))
         .unwrap_or_else(|| panic!("the comment beside the pinning line:\n{containerfile}"));
     for part in [
-        "Where the image or provisioning creates it, it gets id 1001; hosts also hold it at \
-         2001 (db-3).",
+        "Where the image creates it, it gets id 1001: the image creates its accounts before \
+         any package, those with a fixed id first.",
+        PINNED_AT_PROVISIONING,
+        "Hosts also hold it at 2001 (db-3).",
         "Directories recorded as its: /var/lib/appsvc.",
     ]
     .into_iter()
@@ -855,7 +890,7 @@ fn account_creation_honors_the_pinned_id_with_a_minority_first_host() {
         .expect("the user's line");
     assert!(listing.contains("it gets id 1001"), "{listing}");
     assert!(
-        listing.contains("hosts also hold it at 2001 (db-3)"),
+        listing.contains("Hosts also hold it at 2001 (db-3)"),
         "{listing}"
     );
 
@@ -971,14 +1006,21 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
             .any(|l| l.contains("chown -h svc-a:svc-a /etc/svc-a /etc/svc-a/app.conf")),
         "{containerfile}"
     );
-    // Its directory is created before the users block, so it cannot
-    // name svc-a by number; it is root there.
+    // Its directory is never owned by 3001. The accounts phase made
+    // svc-a before the directory block runs (decision 58), so that block
+    // names it, with no row saying it comes later.
     assert!(
         !lines
             .iter()
             .any(|l| !l.starts_with('#') && l.contains("/etc/svc-a") && l.contains("3001")),
         "{containerfile}"
     );
+    assert!(
+        containerfile.contains("mkdir /etc/svc-a && chown -h svc-a:svc-a /etc/svc-a"),
+        "{containerfile}"
+    );
+    let audit = audit_of(&image);
+    assert!(!audit.contains("after the directory is made"), "{audit}");
 
     let provisioning = delivered(fleet_of(), LocalUserDelivery::Provisioning);
     let kickstart = render_kickstart(&provisioning);
@@ -1024,14 +1066,128 @@ fn an_account_with_no_id_left_gets_no_fixed_id() {
     );
 }
 
-/// Provisioning reserves each namespace on its own (§ 6.10): every fixed
-/// gid is created before any account whose gid is allocated, and every
-/// user with a fixed uid before any user without one. `z` holds uid 1001
-/// on two hosts and is pinned, its group losing gid 2001 to `a`'s
-/// (a tie, `a` first by name); `a`'s user has no uid left. So `a` has a
-/// fixed gid and no fixed uid, `z` the other way round.
+/// The phase of a fleet's Containerfile that creates every account under
+/// image delivery (§ 6.10, decision 58), and the lines that follow it.
+const ACCOUNTS_PHASE: &str = "# === Accounts ===";
+
+/// A placeholder account that holds an id, or the cleanup that frees one.
+/// No line may hold or delete one: the reservation is gone (decision 58).
+const PLACEHOLDER: [&str; 3] = ["inspectah-hold", "groupdel", "userdel"];
+
+/// The line installing the packages, which every account line precedes.
+fn packages_line(lines: &[&str]) -> usize {
+    lines
+        .iter()
+        .position(|l| l.starts_with("RUN dnf") && l.contains("install"))
+        .unwrap_or_else(|| panic!("the packages line:\n{}", lines.join("\n")))
+}
+
+/// No line holds an id with a placeholder or deletes an account.
+fn assert_no_placeholder(text: &str) {
+    for word in PLACEHOLDER {
+        assert!(
+            !text.lines().any(|l| l.contains(word)),
+            "{word:?} in:\n{text}"
+        );
+    }
+}
+
+/// § 6.10, decision 58: under image delivery a fleet creates every
+/// account in one phase before the packages, groups with a fixed gid,
+/// then the other groups, then users with a fixed uid, then the other
+/// users. `sysx`, a system account owning a carried file, holds 990 on
+/// one host; the local `loc` holds 990 on two and is pinned, user and
+/// group, so `sysx` has no id left. The pinned `loc` is created at 990
+/// before `sysx` is given any id, so `sysx` cannot take it, and no
+/// placeholder holds 990.
 #[test]
-fn provisioning_reserves_uids_and_gids_separately() {
+fn image_delivery_creates_every_account_in_one_phase_before_packages() {
+    let snap = every_config_included(fleet(vec![
+        Host::new("web-1")
+            .package("httpd")
+            .config("/etc/sysx.conf", "x\n")
+            .file("/etc/sysx.conf", rec(("sysx", 990), ("sysx", 990), 0o640))
+            .account("sysx", 990),
+        local_account_host(Host::new("web-2").package("httpd"), "loc", 990),
+        local_account_host(Host::new("web-3").package("httpd"), "loc", 990),
+    ]));
+    let snap = delivered(snap, LocalUserDelivery::Image);
+    let containerfile = render_containerfile(&snap, None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
+    let find = |parts: &[&str]| {
+        line_with(&lines, parts).unwrap_or_else(|| panic!("{parts:?} in:\n{containerfile}"))
+    };
+    let phase = find(&[ACCOUNTS_PHASE]);
+    let loc_group = find(&["groupadd -g 990 loc"]);
+    let sysx_group = find(&["groupadd -r sysx"]);
+    let loc_user = find(&["RUN useradd -M -u 990 -g loc", " loc"]);
+    let sysx_user = find(&["useradd -r -M -g sysx", " sysx"]);
+    let packages = packages_line(&lines);
+    let order = [phase, loc_group, sysx_group, loc_user, sysx_user, packages];
+    assert!(
+        order.windows(2).all(|w| w[0] < w[1]),
+        "{order:?}: the fixed gid, the other group, the fixed uid, the other \
+         user, then the packages:\n{containerfile}"
+    );
+    assert!(
+        !lines[sysx_group].contains("-g ") && !lines[sysx_user].contains("-u "),
+        "sysx has no fixed id:\n{containerfile}"
+    );
+    // Each account is created once, in the phase: the users section
+    // after the packages creates none.
+    for parts in [&["groupadd", " loc"][..], &["useradd", " loc"][..]] {
+        let count = lines
+            .iter()
+            .filter(|l| !l.starts_with('#') && parts.iter().all(|p| l.contains(p)))
+            .count();
+        assert_eq!(count, 1, "{parts:?} once:\n{containerfile}");
+    }
+    assert_no_placeholder(&containerfile);
+}
+
+/// Decision 58 with uid and gid pinned differently. `z` holds uid 1001 on
+/// two hosts and is pinned, its group losing gid 2001 to `a`'s (a tie,
+/// `a` first by name); `a`'s user has no uid left. So `a` has a fixed gid
+/// and no fixed uid, `z` the other way round. In each namespace the
+/// fixed id is created before any id is allocated.
+#[test]
+fn image_delivery_creates_fixed_ids_first_in_each_namespace() {
+    let snap = every_config_included(fleet(vec![
+        local_account_host_ids(Host::new("web-1").package("httpd"), "a", 1001, 2001),
+        local_account_host_ids(Host::new("web-2").package("httpd"), "z", 1001, 2001),
+        local_account_host_ids(Host::new("web-3").package("httpd"), "z", 1001, 2001),
+        Host::new("web-4").package("httpd").group_only("a", 2001),
+    ]));
+    let snap = delivered(snap, LocalUserDelivery::Image);
+    let containerfile = render_containerfile(&snap, None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
+    let find = |parts: &[&str]| {
+        line_with(&lines, parts).unwrap_or_else(|| panic!("{parts:?} in:\n{containerfile}"))
+    };
+    let phase = find(&[ACCOUNTS_PHASE]);
+    let group_a = find(&["groupadd -g 2001 a "]);
+    let group_z = find(&["groupadd z"]);
+    let user_z = find(&["RUN useradd -M -u 1001 -g z", " z"]);
+    let user_a = find(&["RUN useradd -M -g a", " a"]);
+    let packages = packages_line(&lines);
+    let order = [phase, group_a, group_z, user_z, user_a, packages];
+    assert!(
+        order.windows(2).all(|w| w[0] < w[1]),
+        "{order:?}: gid 2001, the allocated gid, uid 1001, the allocated \
+         uid, then the packages:\n{containerfile}"
+    );
+    assert!(!lines[group_z].contains("-g "), "{containerfile}");
+    assert!(!lines[user_a].contains("-u "), "{containerfile}");
+    assert_no_placeholder(&containerfile);
+}
+
+/// Decision 58 under provisioning delivery: the fixed ids are written,
+/// with no placeholder, no extra line and no claim that they are held,
+/// and the account listing promises no creation order: the installer
+/// decides it.
+#[test]
+fn provisioning_writes_fixed_ids_and_promises_no_order() {
+    // Uid and gid pinned differently, as above.
     let snap = every_config_included(fleet(vec![
         local_account_host_ids(Host::new("web-1"), "a", 1001, 2001),
         local_account_host_ids(Host::new("web-2"), "z", 1001, 2001),
@@ -1042,95 +1198,99 @@ fn provisioning_reserves_uids_and_gids_separately() {
 
     let kickstart = render_kickstart(&snap);
     let ks: Vec<&str> = kickstart.lines().collect();
-    let group_a = line_with(&ks, &["group --name=a --gid=2001"])
-        .unwrap_or_else(|| panic!("a's group created first:\n{kickstart}"));
     let user_z = line_with(&ks, &["user --name=z --uid=1001"])
         .unwrap_or_else(|| panic!("z at uid 1001:\n{kickstart}"));
-    let user_a = ks
-        .iter()
-        .position(|l| l.starts_with("user --name=a "))
-        .unwrap_or_else(|| panic!("{kickstart}"));
-    let first_user = ks
-        .iter()
-        .position(|l| l.starts_with("user "))
-        .expect("a user");
-    assert!(group_a < first_user, "every fixed gid first:\n{kickstart}");
-    assert!(user_z < user_a, "the fixed uid first:\n{kickstart}");
+    let user_a = line_with(&ks, &["user --name=a --gid=2001"])
+        .unwrap_or_else(|| panic!("a at gid 2001:\n{kickstart}"));
     assert!(!ks[user_z].contains("--gid"), "{kickstart}");
     assert!(!ks[user_a].contains("--uid"), "{kickstart}");
-    assert!(ks[user_a].contains("--gid=2001"), "{kickstart}");
-
+    assert!(
+        !ks.iter().any(|l| l.starts_with("group ")),
+        "no group line beyond the users':\n{kickstart}"
+    );
     let blueprint = render_blueprint_toml(&snap);
-    let at = |needle: &str| {
-        blueprint
-            .find(needle)
-            .unwrap_or_else(|| panic!("{needle:?} in:\n{blueprint}"))
-    };
-    let group_a = at("[[customizations.group]]\nname = \"a\"\ngid = 2001");
-    let user_z = at("[[customizations.user]]\nname = \"z\"\nuid = 1001");
-    let user_a = at("[[customizations.user]]\nname = \"a\"");
-    assert!(group_a < user_z && user_z < user_a, "{blueprint}");
-}
+    assert!(
+        blueprint.contains("[[customizations.user]]\nname = \"z\"\nuid = 1001\n"),
+        "{blueprint}"
+    );
+    assert!(
+        blueprint.contains("[[customizations.user]]\nname = \"a\"\ngid = 2001\n"),
+        "{blueprint}"
+    );
+    assert!(
+        !blueprint.contains("[[customizations.group]]"),
+        "{blueprint}"
+    );
+    for text in [&kickstart, &blueprint] {
+        assert_no_placeholder(text);
+        for claim in ["reserv", "hold", "held"] {
+            assert!(!text.contains(claim), "{claim:?} in:\n{text}");
+        }
+    }
 
-/// § 6.10 across the two blocks: the system accounts block runs before
-/// the packages and the local users, so its automatic allocation must
-/// not take an id a later local account is pinned to. `sysx`, a system
-/// account owning a carried file, holds 990 on one host; the local
-/// `loc` holds 990 on two and is pinned, user and group. The accounts
-/// block holds uid 990 and gid 990 while it creates `sysx` with no fixed
-/// id, then frees them for `loc`, whichever way `loc` is delivered.
-#[test]
-fn system_accounts_never_take_a_later_local_id() {
-    for delivery in [LocalUserDelivery::Image, LocalUserDelivery::Provisioning] {
-        let snap = every_config_included(fleet(vec![
+    // The listing: an unpinned account may take another's id at
+    // provisioning, where the installer decides the order.
+    let listing = |snap: &InspectionSnapshot, lead: &str| {
+        export_warnings(snap)
+            .into_iter()
+            .map(|w| w.text().to_string())
+            .find(|t| t.starts_with(lead))
+            .unwrap_or_else(|| panic!("{lead:?} line"))
+    };
+    for lead in [
+        "No id was left to pin the user a ",
+        "No id was left to pin the group z ",
+    ] {
+        let line = listing(&snap, lead);
+        assert!(line.contains(UNPINNED_AT_PROVISIONING), "{line}");
+    }
+    // A pinned id is written, with no promise that it is free: appsvc is
+    // pinned to 1001, which db-3 does not hold.
+    let pinned = delivered(
+        fleet(vec![
+            local_account_host(Host::new("db-3"), "appsvc", 2001),
+            local_account_host(Host::new("web-1"), "appsvc", 1001),
+            local_account_host(Host::new("web-2"), "appsvc", 1001),
+        ]),
+        LocalUserDelivery::Provisioning,
+    );
+    for lead in [
+        "The user appsvc has different ids",
+        "The group appsvc has different ids",
+    ] {
+        let line = listing(&pinned, lead);
+        assert!(line.contains(PINNED_AT_PROVISIONING), "{line}");
+        assert!(
+            !line.contains("Where the image or provisioning creates it"),
+            "{line}"
+        );
+    }
+
+    // The system account block, still before the packages under this
+    // delivery, holds nothing for `loc`, which the kickstart writes at
+    // its pinned id.
+    let snap = delivered(
+        every_config_included(fleet(vec![
             Host::new("web-1")
                 .config("/etc/sysx.conf", "x\n")
                 .file("/etc/sysx.conf", rec(("sysx", 990), ("sysx", 990), 0o640))
                 .account("sysx", 990),
             local_account_host(Host::new("web-2"), "loc", 990),
             local_account_host(Host::new("web-3"), "loc", 990),
-        ]));
-        let snap = delivered(snap, delivery);
-        let containerfile = render_containerfile(&snap, None, None);
-        let lines: Vec<&str> = containerfile.lines().collect();
-        let find = |parts: &[&str]| {
-            line_with(&lines, parts)
-                .unwrap_or_else(|| panic!("{delivery:?}: {parts:?} in:\n{containerfile}"))
-        };
-        let hold_gid = find(&["groupadd -r -g 990 inspectah-hold-g990"]);
-        let sysx_group = find(&["groupadd -r sysx"]);
-        let free_gid = find(&["groupdel inspectah-hold-g990"]);
-        let hold_uid = find(&["useradd -r -M -N -g root -u 990", "inspectah-hold-u990"]);
-        let sysx_user = find(&["useradd -r", " sysx"]);
-        let free_uid = find(&["userdel inspectah-hold-u990"]);
-        assert!(
-            hold_gid < sysx_group && sysx_group < free_gid,
-            "{delivery:?}: gid 990 held around sysx's group:\n{containerfile}"
-        );
-        assert!(
-            hold_uid < sysx_user && sysx_user < free_uid,
-            "{delivery:?}: uid 990 held around sysx's user:\n{containerfile}"
-        );
-        assert!(
-            !lines[sysx_group].contains("-g ") && !lines[sysx_user].contains("-u "),
-            "{delivery:?}: sysx has no fixed id:\n{containerfile}"
-        );
-        // `loc` is then created at 990: by the users block in the image,
-        // or at provisioning.
-        match delivery {
-            LocalUserDelivery::Image => {
-                let loc = find(&["RUN useradd -M -u 990 -g loc", " loc"]);
-                assert!(free_uid < loc, "{containerfile}");
-            }
-            LocalUserDelivery::Provisioning => {
-                let kickstart = render_kickstart(&snap);
-                assert!(
-                    kickstart.contains("user --name=loc --uid=990 --gid=990"),
-                    "{kickstart}"
-                );
-            }
-        }
-    }
+        ])),
+        LocalUserDelivery::Provisioning,
+    );
+    let containerfile = render_containerfile(&snap, None, None);
+    assert!(
+        containerfile.contains("groupadd -r sysx") && !containerfile.contains(ACCOUNTS_PHASE),
+        "{containerfile}"
+    );
+    assert_no_placeholder(&containerfile);
+    let kickstart = render_kickstart(&snap);
+    assert!(
+        kickstart.contains("user --name=loc --uid=990 --gid=990"),
+        "{kickstart}"
+    );
 }
 
 /// Both reports' users tables show the ids the creation lines write: a

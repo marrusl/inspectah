@@ -374,11 +374,12 @@ pub(crate) enum Provisioned<'a> {
 
 impl Provisioned<'_> {
     /// Where the entry is written: groups with a fixed gid, then groups
-    /// without, then users with a fixed uid, then users without. A user
-    /// whose gid is allocated comes after every fixed-gid group, since
-    /// each has a line of its own when anything is allocated. So neither
-    /// namespace's allocation takes an id a later line fixes. The sort is
-    /// stable, so the section's order holds within each rank.
+    /// without, then users with a fixed uid, then users without; the sort
+    /// is stable, so the section's order holds within each rank. This is
+    /// the order the fragment is written in, not one any account is
+    /// created in: the installer decides that (a blueprint builder may
+    /// create users in name order), so provisioning promises no order and
+    /// the account listing says so (convergence spec § 6.10, decision 58).
     fn order(&self) -> u8 {
         match self {
             Self::Group { gid, .. } => u8::from(*gid == 0),
@@ -437,39 +438,6 @@ impl<'a> ProvisioningDelivery<'a> {
                 Some(reason) => Provisioned::RefusedUser { name, reason },
                 None => Provisioned::User(u),
             });
-        }
-        // Each namespace on its own (§ 6.10). A user line creates its
-        // primary group, so when any line leaves an id to allocation,
-        // each fixed-gid primary group gets a group line of its own; then
-        // every group with a fixed gid comes before every account whose
-        // gid is allocated, and every user with a fixed uid before every
-        // user without one.
-        let allocates = walk.iter().any(|p| match p {
-            Provisioned::Group { gid, .. } => *gid == 0,
-            Provisioned::User(u) => uid_field(u, "uid") == 0 || uid_field(u, "gid") == 0,
-            Provisioned::RefusedGroup { .. } | Provisioned::RefusedUser { .. } => false,
-        });
-        if allocates {
-            let in_image = ContainerfileUserPlan::from_snapshot(snap, &VerifiedUploads::new());
-            let mut held: Vec<Provisioned<'a>> = Vec::new();
-            for p in &walk {
-                let Provisioned::User(u) = p else { continue };
-                let gid = uid_field(u, "gid");
-                let Ok(group) = AccountName::parse(str_field(u, "primary_group")) else {
-                    continue;
-                };
-                let listed = |q: &Provisioned<'_>| matches!(q, Provisioned::Group { name, .. } if *name == group);
-                // A group the image already has needs no line, and the
-                // blueprint's builder refuses one for a group that exists.
-                if gid > 0
-                    && !in_image.creates_group(group.as_str())
-                    && !walk.iter().any(listed)
-                    && !held.iter().any(listed)
-                {
-                    held.push(Provisioned::Group { name: group, gid });
-                }
-            }
-            walk.extend(held);
         }
         walk.sort_by_key(Provisioned::order);
 
@@ -569,24 +537,6 @@ impl<'a> ProvisioningDelivery<'a> {
     /// other group.
     pub(crate) fn group(&self, name: &AccountName) -> Option<Delivery> {
         self.groups.get(name).copied()
-    }
-
-    /// Every uid and every gid provisioning writes an account at: the
-    /// fixed ids of the users, of the custom and own groups, and of each
-    /// user's primary group.
-    pub(crate) fn fixed_ids(&self) -> (Vec<u32>, Vec<u32>) {
-        let at = |d: &Delivery| match d {
-            Delivery::AtId(id) => Some(*id),
-            Delivery::NotDelivered(_) => None,
-        };
-        let uids = self.users.values().filter_map(at).collect();
-        let gids = self
-            .groups
-            .values()
-            .filter_map(at)
-            .chain(self.primary.values().filter_map(|(_, gid)| *gid))
-            .collect();
-        (uids, gids)
     }
 
     /// Every listed local user with what provisioning makes of it.
@@ -923,6 +873,53 @@ pub(crate) struct ContainerfileUserPlan {
     refused: Vec<RefusedUser>,
     /// Deduplicated, first appearance wins, accepted users only.
     groups: Vec<PlannedGroup>,
+    /// A fleet's image delivery: the group and `useradd` lines go in the
+    /// accounts phase before the packages, with every other account the
+    /// build creates ([`CreationStep`]); the block after the packages
+    /// keeps the passwords, homes and keys.
+    before_packages: bool,
+}
+
+/// One step of the order a fleet's Containerfile creates its accounts in
+/// under image delivery, system accounts and local users alike, all
+/// before the packages (convergence spec § 6.10, decision 58). Every
+/// fixed id in a namespace exists before any id there is allocated, so
+/// no account created without a fixed id can take one, and every group
+/// exists before any user names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CreationStep {
+    FixedGroups,
+    OtherGroups,
+    FixedUsers,
+    OtherUsers,
+}
+
+impl CreationStep {
+    /// The steps in the order the phase runs them.
+    pub(crate) const ORDER: [Self; 4] = [
+        Self::FixedGroups,
+        Self::OtherGroups,
+        Self::FixedUsers,
+        Self::OtherUsers,
+    ];
+
+    /// The step creating a group, `fixed` when it has a fixed gid.
+    pub(crate) fn group(fixed: bool) -> Self {
+        if fixed {
+            Self::FixedGroups
+        } else {
+            Self::OtherGroups
+        }
+    }
+
+    /// The step creating a user, `fixed` when it has a fixed uid.
+    pub(crate) fn user(fixed: bool) -> Self {
+        if fixed {
+            Self::FixedUsers
+        } else {
+            Self::OtherUsers
+        }
+    }
 }
 
 /// A group an accepted user names, with its selected gid.
@@ -1062,11 +1059,20 @@ impl ContainerfileUserPlan {
         // A group with a fixed gid first, for the same reason.
         groups.sort_by_key(|g| g.gid == 0);
 
+        let before_packages = snap.aggregate_meta.is_some();
         Self {
             accepted,
             refused,
             groups,
+            before_packages,
         }
+    }
+
+    /// Whether the group and `useradd` lines go in the accounts phase
+    /// before the packages: a fleet's image delivery with a user to
+    /// create or refuse.
+    pub(crate) fn creates_before_packages(&self) -> bool {
+        self.before_packages && !(self.accepted.is_empty() && self.refused.is_empty())
     }
 
     /// Whether the Containerfile creates the account `name`, so a
@@ -1095,22 +1101,6 @@ impl ContainerfileUserPlan {
             .map(|g| g.gid)
     }
 
-    /// Every uid and every gid the block creates an account at.
-    pub(crate) fn fixed_ids(&self) -> (Vec<u32>, Vec<u32>) {
-        (
-            self.accepted
-                .iter()
-                .filter(|u| u.uid > 0)
-                .map(|u| u.uid)
-                .collect(),
-            self.groups
-                .iter()
-                .filter(|g| g.gid > 0)
-                .map(|g| g.gid)
-                .collect(),
-        )
-    }
-
     /// Whether a group line creates or keeps group `name`, with a fixed
     /// gid or without one.
     pub(crate) fn creates_group(&self, name: &str) -> bool {
@@ -1128,8 +1118,52 @@ impl ContainerfileUserPlan {
     /// The section's body, without its header. `listed` holds a fleet's
     /// account listing comments ([`super::fleet_notices::account_comments`]):
     /// each group's is printed ahead of its group line and each user's
-    /// ahead of its `useradd`, the lines that pin their ids.
+    /// ahead of its `useradd`, the lines that pin their ids. When the
+    /// accounts phase creates them ([`Self::creates_before_packages`]),
+    /// the body holds only what follows their creation.
     fn body(&self, listed: &[AccountComment]) -> Vec<String> {
+        let mut body: Vec<String> = Vec::new();
+        if self.accepted.is_empty() && self.refused.is_empty() {
+            return body;
+        }
+        if !self.before_packages {
+            body.extend(self.intro_lines());
+            for step in CreationStep::ORDER {
+                body.extend(self.step_lines(step, listed));
+            }
+        }
+        body.extend(self.chpasswd_lines());
+        body.extend(self.home_lines());
+        body.extend(self.keys_lines());
+        body
+    }
+
+    /// The comments ahead of the first group or `useradd` line: why the
+    /// image creates these users, what an update does to them, and, when
+    /// there is a group line, how a group keeps its gid. Empty when the
+    /// plan creates and refuses no user.
+    pub(crate) fn intro_lines(&self) -> Vec<String> {
+        if self.accepted.is_empty() && self.refused.is_empty() {
+            return Vec::new();
+        }
+        let groups: &[&str] = if self.groups.is_empty() {
+            &[]
+        } else {
+            &GROUP_COMMENT
+        };
+        DELIVERY_COMMENT
+            .iter()
+            .chain(&UPDATE_COMMENT)
+            .chain(groups)
+            .map(|l| l.to_string())
+            .collect()
+    }
+
+    /// The group or `useradd` lines of one creation step, each with its
+    /// listing comment ahead of it, and each refused user's FIXME in its
+    /// place among the users. Groups and users are sorted fixed id first,
+    /// so the steps in [`CreationStep::ORDER`] give the plan's own order.
+    pub(crate) fn step_lines(&self, step: CreationStep, listed: &[AccountComment]) -> Vec<String> {
         let comments = |namespace: AccountNamespace, name: &AccountName| -> Vec<String> {
             listed
                 .iter()
@@ -1138,32 +1172,31 @@ impl ContainerfileUserPlan {
                 .collect()
         };
         let mut body: Vec<String> = Vec::new();
-        if self.accepted.is_empty() && self.refused.is_empty() {
-            return body;
-        }
-        body.extend(DELIVERY_COMMENT.iter().map(|l| l.to_string()));
-        body.extend(UPDATE_COMMENT.iter().map(|l| l.to_string()));
-
-        // Group lines.
-        if !self.groups.is_empty() {
-            body.extend(GROUP_COMMENT.iter().map(|l| l.to_string()));
-            for group in &self.groups {
-                body.extend(comments(AccountNamespace::Group, &group.name));
-                body.extend(group_lines(group));
+        match step {
+            CreationStep::FixedGroups | CreationStep::OtherGroups => {
+                for group in self
+                    .groups
+                    .iter()
+                    .filter(|g| CreationStep::group(g.gid > 0) == step)
+                {
+                    body.extend(comments(AccountNamespace::Group, &group.name));
+                    body.extend(group_lines(group));
+                }
+            }
+            CreationStep::FixedUsers | CreationStep::OtherUsers => {
+                for (i, user) in self.accepted.iter().enumerate() {
+                    if CreationStep::user(user.uid > 0) != step {
+                        continue;
+                    }
+                    body.extend(self.refusals_at(i));
+                    body.extend(comments(AccountNamespace::User, &user.name));
+                    body.push(useradd_line(user));
+                }
+                if step == CreationStep::OtherUsers {
+                    body.extend(self.refusals_at(self.accepted.len()));
+                }
             }
         }
-
-        // `useradd` lines, each refusal in its place.
-        for (i, user) in self.accepted.iter().enumerate() {
-            body.extend(self.refusals_at(i));
-            body.extend(comments(AccountNamespace::User, &user.name));
-            body.push(useradd_line(user));
-        }
-        body.extend(self.refusals_at(self.accepted.len()));
-
-        body.extend(self.chpasswd_lines());
-        body.extend(self.home_lines());
-        body.extend(self.keys_lines());
         body
     }
 

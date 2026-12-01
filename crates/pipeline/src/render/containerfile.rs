@@ -55,6 +55,7 @@ use super::unit_plan::{
     GeneratedSource, OmissionReason, declined_line, generated_unit_name, is_package_installable,
     manual_follow_up_line, plan_units, systemctl_lines, unit_state_lines,
 };
+use super::users::{ContainerfileUserPlan, CreationStep};
 use super::var_dirs::{EffectiveBacking, UnresolvedReason, VarDirOutcome, effective_var_backing};
 
 /// Human-readable label for a `DegradationReason`.
@@ -176,13 +177,17 @@ fn render_containerfile_inner(
         lines.push(String::new());
     }
 
-    // 1. FROM, the system accounts carried files need, then the packages
-    //    (repos + GPG + modules + groups + packages) and the sysusers.d
-    //    declarations of those accounts (spec § 5.3).
+    // 1. FROM, the system accounts carried files need (in a fleet with
+    //    image delivery, every account the build creates: convergence
+    //    spec § 6.10), then the packages (repos + GPG + modules + groups
+    //    + packages) and the sysusers.d declarations of those accounts
+    //    (spec § 5.3).
     let ownership = OwnershipPlan::from_snapshot(snap, uploads);
+    let users = ContainerfileUserPlan::from_snapshot(snap, uploads);
     lines.extend(from_lines(base.as_deref()));
     lines.extend(accounts_section_lines(
         &ownership,
+        &users,
         &super::fleet_notices::account_comments(snap),
     ));
     lines.extend(packages_section_lines(snap, original_includes, render_ctx));
@@ -2995,8 +3000,17 @@ fn account_command(account: &SystemAccount) -> ShellCommand {
 /// account listing comments ([`super::fleet_notices::account_comments`]);
 /// the one for each account the block creates is printed ahead of the
 /// `RUN`, in the order the block creates them, since a comment cannot sit
-/// inside a continued `RUN`.
-fn accounts_section_lines(plan: &OwnershipPlan, listed: &[AccountComment]) -> Vec<String> {
+/// inside a continued `RUN`. When the users block's lines go here too
+/// ([`ContainerfileUserPlan::creates_before_packages`]), the block is the
+/// fleet's one accounts phase ([`accounts_phase_lines`]).
+fn accounts_section_lines(
+    plan: &OwnershipPlan,
+    users: &ContainerfileUserPlan,
+    listed: &[AccountComment],
+) -> Vec<String> {
+    if users.creates_before_packages() {
+        return accounts_phase_lines(plan, users, listed);
+    }
     if plan.create.is_empty() {
         return Vec::new();
     }
@@ -3004,103 +3018,64 @@ fn accounts_section_lines(plan: &OwnershipPlan, listed: &[AccountComment]) -> Ve
         "# Accounts carried files need, created at the source host's ids before".to_string(),
         "# any package can allocate them. Each stops the build if its id is taken.".to_string(),
     ];
-    for account in &plan.create {
-        let (namespace, name) = match account {
-            SystemAccount::Group { name, .. } => (AccountNamespace::Group, name),
-            SystemAccount::User { name, .. } => (AccountNamespace::User, name),
-        };
-        body.extend(
-            listed
-                .iter()
-                .filter(|c| c.namespace == namespace && c.name == name.as_str())
-                .map(|c| c.line.clone()),
-        );
-    }
-    body.extend(run_chain(account_commands(plan)));
+    body.extend(plan.create.iter().flat_map(|a| account_comments(a, listed)));
+    body.extend(run_chain(plan.create.iter().map(account_command).collect()));
     section("System Accounts", body)
 }
 
-/// The accounts block's commands, in the plan's order. Around the
-/// accounts of a namespace the block creates with no fixed id, each id a
-/// later account is created at ([`OwnershipPlan::reserved`]) is held by
-/// a placeholder entry, so automatic allocation cannot take it, and freed
-/// again once they exist (convergence spec § 6.10). The local users come
-/// later, by the users block or at provisioning, and their explicit id
-/// would otherwise find it taken.
-fn account_commands(plan: &OwnershipPlan) -> Vec<ShellCommand> {
-    let unpinned = |a: &SystemAccount| {
-        matches!(
-            a,
-            SystemAccount::Group { gid: None, .. } | SystemAccount::User { uid: None, .. }
-        )
+/// The comment lines before the accounts phase's own lines.
+const ACCOUNTS_PHASE_COMMENT: [&str; 5] = [
+    "# Every account the build creates, system accounts and local users, in one",
+    "# phase before any package can allocate an id: groups with a fixed gid, then",
+    "# the other groups, then users with a fixed uid, then the other users. So no",
+    "# account created without a fixed id can take a fixed one. An account with a",
+    "# fixed id stops the build if the image already uses that id differently.",
+];
+
+/// A fleet's accounts phase under image delivery (convergence spec
+/// § 6.10, decision 58): the accounts block's system accounts and the
+/// users block's group and `useradd` lines, step by step in
+/// [`CreationStep::ORDER`], all before the packages. Each step's system
+/// accounts are one `RUN`, with their listing comments ahead of it; the
+/// local lines keep their own form and comments. Passwords, homes and
+/// keys stay in the users block after the packages.
+fn accounts_phase_lines(
+    plan: &OwnershipPlan,
+    users: &ContainerfileUserPlan,
+    listed: &[AccountComment],
+) -> Vec<String> {
+    let step_of = |a: &SystemAccount| match a {
+        SystemAccount::Group { gid, .. } => CreationStep::group(gid.is_some()),
+        SystemAccount::User { uid, .. } => CreationStep::user(uid.is_some()),
     };
-    let is_group = |a: &SystemAccount| matches!(a, SystemAccount::Group { .. });
-    let mut out: Vec<ShellCommand> = Vec::new();
-    for group in [true, false] {
-        let accounts: Vec<&SystemAccount> = plan
-            .create
-            .iter()
-            .filter(|a| is_group(a) == group)
-            .collect();
-        let reserved = if group {
-            &plan.reserved.gids
-        } else {
-            &plan.reserved.uids
-        };
-        let hold = accounts.iter().any(|a| unpinned(a)) && !reserved.is_empty();
-        let mut held = false;
-        for account in accounts {
-            if hold && !held && unpinned(account) {
-                out.extend(reserved.iter().map(|id| hold_command(group, *id)));
-                held = true;
-            }
-            out.push(account_command(account));
-        }
-        if held {
-            out.extend(reserved.iter().map(|id| free_command(group, *id)));
-        }
+    let mut body: Vec<String> = ACCOUNTS_PHASE_COMMENT
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+    body.extend(users.intro_lines());
+    for step in CreationStep::ORDER {
+        let system: Vec<&SystemAccount> =
+            plan.create.iter().filter(|a| step_of(a) == step).collect();
+        body.extend(system.iter().flat_map(|a| account_comments(a, listed)));
+        body.extend(run_chain(system.into_iter().map(account_command).collect()));
+        body.extend(users.step_lines(step, listed));
     }
-    out
+    section("Accounts", body)
 }
 
-/// The placeholder name that holds id `id` in a namespace.
-fn holder_name(group: bool, id: u32) -> String {
-    format!("inspectah-hold-{}{id}", if group { "g" } else { "u" })
-}
-
-/// Hold `id` with a placeholder entry, unless the image already uses it.
-fn hold_command(group: bool, id: u32) -> ShellCommand {
-    let holder = holder_name(group, id);
-    let (db, add) = if group {
-        ("group", format!("groupadd -r -g {id} {holder}"))
-    } else {
-        (
-            "passwd",
-            format!("useradd -r -M -N -g root -u {id} -s /sbin/nologin {holder}"),
-        )
+/// The listing comments for one system account.
+fn account_comments<'a>(
+    account: &'a SystemAccount,
+    listed: &'a [AccountComment],
+) -> impl Iterator<Item = String> + 'a {
+    let (namespace, name) = match account {
+        SystemAccount::Group { name, .. } => (AccountNamespace::Group, name),
+        SystemAccount::User { name, .. } => (AccountNamespace::User, name),
     };
-    let what = if group { "gid" } else { "uid" };
-    vec![
-        format!("if ! getent {db} {id} >/dev/null; then \\"),
-        format!("      {add} \\"),
-        format!(
-            "        || {{ echo \"inspectah: {what} {id}: could not hold it for a later account\" >&2; exit 1; }}; \\"
-        ),
-        "    fi".to_string(),
-    ]
-}
-
-/// Free the placeholder [`hold_command`] made, if it made one.
-fn free_command(group: bool, id: u32) -> ShellCommand {
-    let holder = holder_name(group, id);
-    let (db, del) = if group {
-        ("group", "groupdel")
-    } else {
-        ("passwd", "userdel")
-    };
-    vec![format!(
-        "if getent {db} {holder} >/dev/null; then {del} {holder}; fi"
-    )]
+    listed
+        .iter()
+        .filter(move |c| c.namespace == namespace && c.name == name.as_str())
+        .map(|c| c.line.clone())
 }
 
 /// The `awk` lines both sysusers.d programs open with: the characters a
@@ -9804,7 +9779,11 @@ mod account_block_tests {
             ],
             Vec::new(),
         );
-        let lines = accounts_section_lines(&plan, &[]);
+        let users = crate::render::users::ContainerfileUserPlan::from_snapshot(
+            &InspectionSnapshot::new(),
+            &VerifiedUploads::new(),
+        );
+        let lines = accounts_section_lines(&plan, &users, &[]);
         for line in [
             "      groupadd -r dup \\",
             "        || { echo \"inspectah: group dup: groupadd failed\" >&2; exit 1; }; \\",

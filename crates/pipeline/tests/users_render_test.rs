@@ -1195,21 +1195,6 @@ fn t36_local_user_delivery() {
         let image = delivery == LocalUserDelivery::Image;
         let block = section(&snap);
         assert_eq!(!block.is_empty(), image, "{case}: {block}");
-        assert_eq!(
-            block.contains("not recommended for production"),
-            image,
-            "{case}: {block}"
-        );
-        assert_eq!(
-            block.contains("RUN useradd -M -u 1001 -g appgrp"),
-            image,
-            "{case}: {block}"
-        );
-        assert_eq!(
-            block.contains("RUN useradd -M -u 1002 -g users"),
-            image && !aggregate,
-            "{case}: {block}"
-        );
 
         let dir = tempfile::tempdir().expect("tempdir");
         inspectah_pipeline::render::render_all(&snap, &RenderContext { target: None }, dir.path())
@@ -1219,6 +1204,29 @@ fn t36_local_user_delivery() {
         assert_eq!(
             containerfile.contains("# === Users and Groups ==="),
             image,
+            "{case}: {containerfile}"
+        );
+        // A fleet creates its users in the accounts phase before the
+        // packages (convergence spec § 6.10, decision 58); a single host
+        // keeps them in the users block.
+        assert_eq!(
+            containerfile.contains("# === Accounts ==="),
+            image && aggregate,
+            "{case}: {containerfile}"
+        );
+        assert_eq!(
+            containerfile.contains("not recommended for production"),
+            image,
+            "{case}: {containerfile}"
+        );
+        assert_eq!(
+            containerfile.contains("RUN useradd -M -u 1001 -g appgrp"),
+            image,
+            "{case}: {containerfile}"
+        );
+        assert_eq!(
+            containerfile.contains("RUN useradd -M -u 1002 -g users"),
+            image && !aggregate,
             "{case}: {containerfile}"
         );
         let notices = usize::from(image && choice == "preserve");
