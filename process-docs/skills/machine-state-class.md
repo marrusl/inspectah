@@ -593,7 +593,9 @@ alone, never from its path, member or reason: `never` shows the text
 Include… button behind a confirm dialog. The block sits at the foot of
 Configuration in both modes; on a fleet a withheld row is `never`, a
 carried one is at its disposition's fleet level, and an identity lock is
-`locked`. Single-host
+`locked`, its hosts' values behind a read-only disclosure; the fleet
+fields and the confirmation's host lists are in
+[web-disposition-contract](web-disposition-contract.md). Single-host
 Configuration renders one tree in every state: the heading, the section
 search and the block keep their places, and an empty state ("all
 excluded", "no match") replaces only the decision list. A separate tree
@@ -619,7 +621,10 @@ state. The UI fixtures are the recorded `machine-state`,
 `machine-state-included`, `machine-state-configs-excluded` and
 `machine-state-unit` sessions in `system_tuning_fixtures_test.rs` (the
 last scans a unit host whose `tls-proxy@web.service` requires a private
-key path); record any new case there, never by hand. The export dialog
+key path), and for a fleet the `machine-state` preset in
+`e2e_fixtures_test.rs` (an unread copy, an absent host, a locked
+hostname, a differing `syspurpose.json`); record any new case there,
+never by hand. The export dialog
 lists `machine_state_steps` and drops the `machine_state_notices` entries
 after download
 ([refine-export-warnings-header](refine-export-warnings-header.md)).

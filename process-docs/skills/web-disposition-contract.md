@@ -502,12 +502,31 @@ an operator sees them.
   repo file has no switch) under Repositories on its own
   (`UnownedRepoFiles`, `unownedDetail`). The file has no row: its include
   is its repo's switch.
-- A fleet `MachineStateRowDto` whose reason is `machine_state_varies`
-  carries `variants`, from the path's config entries
-  (`fleet_machine_state_rows`); `MachineStateGroup.renderRowDetail` shows
-  them. The diff accepts its `Config` id. Its include and a choice while
-  included need the acknowledgement, which the fleet machine-state
-  wiring does not send yet.
+- A fleet `MachineStateRowDto` (`fleet_machine_state_rows`, levels read
+  with `FLEET`) that holds content also sends `hosts` (presence, an
+  unread copy included), `unread_hosts`, `absent_hosts` (the fleet's
+  hosts not in `hosts`), `prevalence` and the fleet's `advisories`; a
+  locked row sends no advisory, since a carry advisory warns about a row
+  with a decision. A `machine_state_varies` row also sends `variants`,
+  which `MachineStateGroup.renderRowDetail` shows and the diff accepts by
+  its `Config` id. Only a `Locked { machine_identity }` row sends
+  `values` (each host's content with its hosts), shown read-only behind
+  a disclosure; never put a captured identity value on any other row.
+  `item_id` is present exactly when `override` is `plain` or `warn`, and
+  `names_machine` is on every row (the Export dialog's identity warning
+  reads it, not the level). `AggregateApp` sends a row's include through
+  `handleToggle`, pending under its JSON `item_id`, and a version chosen
+  on an included `warn` row through `WarnConfirmDialog` with the row's
+  `machineStateConfirmation`, then `SelectVariant` with
+  `acknowledged: true`; on an excluded row the choice ships nothing and
+  is sent at once. The confirmation of a row that names the machine
+  lists `hosts` minus `unread_hosts` as sharing the value, the unread
+  hosts apart and `absent_hosts`, each a `VariantDetail` catalog sentence
+  with the names beside it (`confirmationHosts`).
+- `users_groups` lists the accounts whose ids differ (`FleetAccountDto`,
+  read from core's `account_ids_differ`), and the view then sends an
+  empty `users_groups` section so the sidebar lists Users & Groups only
+  when there is one; `FleetAccounts` renders each as its fleet notice.
 - A file with no row (repo file, machine-state file) is chosen through
   `VersionsDisclosure`, which keeps its own `useAggregateDiff`, and every
   `VariantView` names its radio group with `useId`, so two pickers open
