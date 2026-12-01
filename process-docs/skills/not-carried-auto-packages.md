@@ -285,9 +285,10 @@ to the owner of its template's vendor file (`worker@blue.service` loads
 enabled as its preset says, so without the template step its owner went
 unseen. A row decides on its own, since its fragment names the file
 that loads, a local replacement included. Units in
-`INCOMPATIBLE_SERVICES` never count (spec § 6.5): `decide_host` drops
-their enabled entries from the inventory, as refine's fleet loader does,
-and this reader skips them besides, for a fleet's `enabled_on_any_host`.
+`INCOMPATIBLE_SERVICES` never count (spec § 6.5): the inventory keeps
+their enabled entries, so a host casts its preset vote in a fleet
+(decision 57), and this reader is the filter that skips them, in the
+inventory and in a fleet's `enabled_on_any_host` alike.
 
 Two places must carry one, and each asks the unit-owner set rather than
 deciding it:

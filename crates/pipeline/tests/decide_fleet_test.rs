@@ -3172,10 +3172,9 @@ fn unit_row(name: &str, owner: Option<&str>, state: UnitState) -> UnitStateChang
 
 /// A host's unit section as the scan writes it: each row with its
 /// inventory entry, and each unit at its preset with an inventory entry
-/// alone. As `decide_host` does, an incompatible unit's enabled entry is
-/// dropped from the inventory.
+/// alone. An incompatible unit keeps its enabled entry, as `decide_host`
+/// keeps it (§ 6.5, decision 57).
 fn unit_section(rows: Vec<UnitStateChange>, at_preset: &[(&str, UnitState)]) -> UnitSection {
-    use inspectah_core::defaults::tables::is_incompatible_service;
     use inspectah_core::types::units::UnitInventoryEntry;
     let mut inventory: Vec<UnitInventoryEntry> = rows
         .iter()
@@ -3190,8 +3189,6 @@ fn unit_section(rows: Vec<UnitStateChange>, at_preset: &[(&str, UnitState)]) -> 
         state: *state,
         preset: preset_giving(*state),
     }));
-    inventory
-        .retain(|e| !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str())));
     UnitSection {
         state_changes: rows,
         inventory,
@@ -3509,11 +3506,12 @@ fn incompatible_service_fleet_rows() {
         "drop-in"
     );
     assert!(
-        !units
+        units
             .enabled_on_any_host
             .iter()
             .any(|u| u.as_str() == "packagekit.service"),
-        "an incompatible unit never counts as enabled"
+        "the inventory keeps an incompatible unit's entry; the package-owner \
+         rule, not the inventory, keeps it from counting as enabled"
     );
 
     // A state row that disables or masks one: ordinary, included.
@@ -3551,25 +3549,40 @@ fn incompatible_service_fleet_rows() {
     let row = state_row(&fleet, "packagekit.service");
     assert_eq!(row.current_state(), Enabled);
     assert_eq!(row.disposition, locked);
+}
 
-    // A stock host leaves the timer at its enabled preset, and the scan
-    // drops that enabled entry from its inventory (`decide_host`, as
-    // § 6.5's first bullet has it), so the host has no vote to give. Two
-    // hosts disabling the timer beside one stock host is then a row on
-    // 2/3 hosts, excluded `not_on_every_host`: deterministic, but not the
-    // answer § 6.4's preset vote would give (disabled wins 2/3, included).
-    let stock = || unit_section(Vec::new(), &[("dnf-makecache.timer", Enabled)]);
-    let fleet = units_fleet(&[
-        ("a", unit_section(vec![timer(Disabled)], &[])),
-        ("b", unit_section(vec![timer(Disabled)], &[])),
-        ("c", stock()),
+/// § 6.5's first bullet, decision 57: a stock host leaves
+/// `dnf-makecache.timer` at its enabled preset, and `decide_host` keeps
+/// that enabled entry in its inventory, so the host casts its preset vote
+/// under § 6.4. Two hosts disabling the timer beside one stock host give
+/// disabled on 3 of 3, included.
+#[test]
+fn stock_host_casts_preset_vote() {
+    use UnitState::{Disabled, Enabled};
+    use inspectah_pipeline::defaults::decide_host;
+    let decided = |name: &str, units: UnitSection| {
+        let mut snapshot = host(name);
+        snapshot.units = Some(units);
+        decide_host(&mut snapshot);
+        written_and_read(&snapshot)
+    };
+    let disabling = || {
+        unit_section(
+            vec![unit_row("dnf-makecache.timer", Some("dnf"), Disabled)],
+            &[],
+        )
+    };
+    let stock = unit_section(Vec::new(), &[("dnf-makecache.timer", Enabled)]);
+    let fleet = fleet(vec![
+        decided("a", disabling()),
+        decided("b", disabling()),
+        decided("c", stock),
     ]);
     let row = state_row(&fleet, "dnf-makecache.timer");
     assert_eq!(row.current_state(), Disabled);
-    assert_eq!(
-        row.disposition,
-        excluded_with(DefaultReason::NotOnEveryHost)
-    );
+    let p = row.aggregate.as_ref().unwrap();
+    assert_eq!((p.count, p.total), (3, 3), "{p:?}");
+    assert_eq!(row.disposition, Disposition::included());
 }
 
 /// § 12.1's precedence test, rows 1 and 6.

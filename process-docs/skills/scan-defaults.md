@@ -127,8 +127,9 @@ pull nothing in, and can move their dependencies from `installed_with` to
   (`BaselineData` with no packages is enough to put them in Site).
 - **Incompatible services** (§ 6.5): a state row that enables one is
   `Locked { incompatible_service }`; a disable, a mask and a drop-in are
-  ordinary rows. `decide_host` also drops the unit's enabled inventory
-  entries, so it never makes its owner a carried unit owner.
+  ordinary rows. The unit's enabled inventory entry stays, so the host
+  votes in a fleet (decision 57); `enabled_units_by_owner` filters the
+  incompatible units, so it never makes its owner a carried unit owner.
 - **A repo-less package with a cached RPM** is excluded as
   `unknown_provenance`, but the scan tarball still stages the RPM under
   `repoless-packages/`, and every refine export carries it the same way,

@@ -338,15 +338,38 @@ fn incompatible_service_rows() {
         &excluded(DefaultReason::NotNeeded),
         "an incompatible unit does not make its owner a carried unit owner"
     );
+}
+
+/// § 6.5's first bullet, decision 57: the enabled inventory keeps an
+/// incompatible unit's entry, so the host can cast its preset vote in a
+/// fleet, and the unit still does not count as enabled when the scan
+/// decides which packages to carry: the package-owner rule filters it.
+#[test]
+fn incompatible_unit_not_enabled_for_package_carry() {
+    let packagekit = scan_finished(
+        UnitHost::new()
+            .base_package("glibc")
+            .preset("disable *")
+            .package("dnf-data")
+            .package("PackageKit")
+            .userinstalled(&["dnf-data"])
+            .unit("packagekit.service", "enabled")
+            .vendor_unit("packagekit.service", SERVICE, Some("PackageKit")),
+    );
     assert!(
-        !packagekit
+        packagekit
             .units
             .as_ref()
             .unwrap()
             .inventory
             .iter()
             .any(|e| e.unit.as_str() == "packagekit.service" && e.state == UnitState::Enabled),
-        "the unit is absent from the enabled inventory"
+        "the enabled inventory keeps the unit's entry"
+    );
+    assert_eq!(
+        package(&packagekit, "PackageKit"),
+        &excluded(DefaultReason::NotNeeded),
+        "an enabled incompatible unit does not make its owner carried"
     );
 }
 

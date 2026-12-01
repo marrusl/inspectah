@@ -741,9 +741,10 @@ impl<'a> FleetDrops<'a> {
 ///
 /// A unit is enabled when the inventory says so, or, for an aggregate,
 /// when any host had it enabled (`units.enabled_on_any_host`). A unit in
-/// `INCOMPATIBLE_SERVICES` is never counted: refine drops those from the
-/// inventory when it loads a snapshot, so counting them here would make
-/// the scan carry a package refine does not.
+/// `INCOMPATIBLE_SERVICES` is never counted (spec § 6.5): the inventory
+/// keeps their enabled entries so a host casts its preset vote in a fleet
+/// (decision 57), and this filter is what keeps them from carrying their
+/// owner.
 ///
 /// An enabled unit is credited to:
 /// - the `owning_package` of its `state_changes` row, when it has one;

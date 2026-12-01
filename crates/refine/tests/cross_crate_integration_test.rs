@@ -232,7 +232,8 @@ fn service_surface_agreement() {
     });
 
     // As the scan writes it: `decide_host` locks the enabling row and
-    // drops the unit from the enabled inventory; refine loads it as is.
+    // keeps the unit's enabled inventory entry (§ 6.5, decision 57);
+    // refine loads it as is.
     inspectah_pipeline::defaults::decide_host(&mut snap);
     let raw_json = serde_json::to_string(&snap).unwrap();
 
@@ -273,10 +274,11 @@ fn service_surface_agreement() {
         "httpd.service must remain an enabled inventory entry"
     );
 
-    // dnf-makecache.service must NOT be an enabled inventory entry
+    // dnf-makecache.service keeps its enabled inventory entry: the
+    // locked row, not the inventory, keeps it out of the image.
     assert!(
-        !enabled("dnf-makecache.service"),
-        "dnf-makecache.service must be removed from the enabled inventory"
+        enabled("dnf-makecache.service"),
+        "dnf-makecache.service keeps its enabled inventory entry"
     );
 
     // Cross-crate: render_containerfile on the normalized snapshot

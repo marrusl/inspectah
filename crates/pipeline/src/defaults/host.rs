@@ -6,10 +6,8 @@ use inspectah_core::defaults::rules::{
     UnitOwnerFact, decide_config, decide_language_env, decide_package, decide_repo_file,
     decide_unit,
 };
-use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
-use inspectah_core::types::units::UnitState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
 use crate::classify::{TriageBucket, TriageReason, classify_configs, classify_packages};
@@ -99,10 +97,11 @@ fn decide_repo_files(snapshot: &mut InspectionSnapshot) {
 /// Unit state rows only. A drop-in is an ordinary row whatever its unit
 /// (§ 6.5): no rule decides one.
 ///
-/// An incompatible unit never counts as enabled on the host when the
-/// export decides which packages to carry (§ 6.5): its enabled inventory
-/// entries are removed, as refine's loader removed them before the scan
-/// decided.
+/// The enabled inventory keeps an incompatible unit's entry, so a host
+/// where the unit is enabled by preset casts its preset vote in a fleet
+/// (§ 6.5, decision 57). The package-owner rule (`enabled_units_by_owner`)
+/// filters the incompatible units, so the unit never counts as enabled
+/// when the export decides which packages to carry.
 fn decide_units(snapshot: &mut InspectionSnapshot) {
     let Some(units) = snapshot.units.as_mut() else {
         return;
@@ -111,9 +110,6 @@ fn decide_units(snapshot: &mut InspectionSnapshot) {
         let decided = decide_unit(&UnitFacts::of(change));
         write(&mut change.disposition, decided);
     }
-    units
-        .inventory
-        .retain(|e| !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str())));
 }
 
 fn decide_language_envs(snapshot: &mut InspectionSnapshot) {

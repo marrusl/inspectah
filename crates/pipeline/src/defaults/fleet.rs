@@ -26,13 +26,12 @@ use inspectah_core::defaults::rules::{
     incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, stock_tuned_profile,
     unknown_provenance,
 };
-use inspectah_core::defaults::tables::is_incompatible_service;
 use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::ValueEntry;
 use inspectah_core::types::selinux::FcontextRule;
-use inspectah_core::types::units::{CarriedUnit, UnitFragment, UnitState};
+use inspectah_core::types::units::{CarriedUnit, UnitFragment};
 
 use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
@@ -103,7 +102,7 @@ pub fn decide_fleet(facts: MergedFacts) -> InspectionSnapshot {
     let host_cmdlines = facts.host_cmdlines().to_vec();
     let (rows, contributions) = facts.into_parts();
     let mut snapshot = snapshot_of(rows);
-    let locks = fleet_locks(&mut snapshot);
+    let locks = fleet_locks(&snapshot);
     let mut items = ItemPass {
         contributions: &contributions,
         locks: &locks,
@@ -256,10 +255,9 @@ fn host_agreement_or_unit_step(f: &ItemFacts<'_>) -> Verdict {
 /// `inspectah_own_repo` by path, and `installer_platform` on a package
 /// any host installed with the anaconda installer and whose name is
 /// platform plumbing, read from every host's row through the merge's
-/// count, whichever payload won. An incompatible unit's enabled inventory entries are removed,
-/// as `decide_host` removes them, so it never counts as enabled when the
-/// packages are decided.
-fn fleet_locks(snapshot: &mut InspectionSnapshot) -> BTreeMap<ItemKey, LockReason> {
+/// count, whichever payload won. An incompatible unit's enabled inventory
+/// entries stay (§ 6.5, decision 57): the package-owner rule filters them.
+fn fleet_locks(snapshot: &InspectionSnapshot) -> BTreeMap<ItemKey, LockReason> {
     let mut locks = BTreeMap::new();
     let mut lock = |kind: RowKind, key: String, candidate: Option<Candidate>| {
         if let Some(Candidate::Lock(reason)) = candidate {
@@ -298,7 +296,7 @@ fn fleet_locks(snapshot: &mut InspectionSnapshot) -> BTreeMap<ItemKey, LockReaso
             }),
         );
     }
-    if let Some(units) = snapshot.units.as_mut() {
+    if let Some(units) = snapshot.units.as_ref() {
         for change in &units.state_changes {
             lock(
                 RowKind::UnitState,
@@ -306,9 +304,6 @@ fn fleet_locks(snapshot: &mut InspectionSnapshot) -> BTreeMap<ItemKey, LockReaso
                 incompatible_service(&UnitFacts::of(change)),
             );
         }
-        units.inventory.retain(|e| {
-            !(e.state == UnitState::Enabled && is_incompatible_service(e.unit.as_str()))
-        });
     }
     locks
 }

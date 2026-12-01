@@ -577,11 +577,14 @@ Since the state comes from the links, a test host that lists a unit
   `install_drop_ins`, `vendor_drop_ins`, `required_config` and
   `data_paths` after the representative is picked (`union_lists`), so the
   lists do not depend on which host won.
-- **`decide_host` drops an incompatible unit's enabled inventory entry**,
-  so a stock host with `dnf-makecache.timer` at its enabled preset has no
-  vote in a fleet: the scan tarball holds neither a row nor an entry for
-  it. Two hosts disabling the timer beside one stock host is a row on 2/3,
-  `not_on_every_host`, where § 6.4's preset vote would make it 3/3.
+- **An incompatible unit keeps its enabled inventory entry** (§ 6.5,
+  decision 57), so a stock host with `dnf-makecache.timer` at its enabled
+  preset casts its preset vote in a fleet: two hosts disabling the timer
+  beside one stock host give disabled on 3 of 3, included. Neither
+  `decide_host` nor `fleet_locks` removes the entry; the package-owner rule
+  (`enabled_units_by_owner`) is what keeps the unit from carrying its
+  owner. Refine's fleet loader (`normalize_incompatible_services`) still
+  removes the entry after the merge, which changes no vote.
 - Mount findings have no tie rule of their own: `merge_items` breaks a
   tie by the finding's hash, as for any payload (§ 6.8). A test that
   needs one finding to win gives it a majority, not the first hostname.
