@@ -192,12 +192,6 @@ impl Host {
         self
     }
 
-    /// The local user `n` at `id` in the users section, its primary group
-    /// of the same name and id.
-    fn local_user(self, n: &str, id: u32) -> Self {
-        self.local_user_ids(n, id, id)
-    }
-
     /// The local user `n` at `uid` in the users section, its primary group
     /// of the same name at `gid`.
     fn local_user_ids(mut self, n: &str, uid: u32, gid: u32) -> Self {
