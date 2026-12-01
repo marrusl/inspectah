@@ -47,4 +47,25 @@
     </table>
   </details>
   {% endif %}
+
+  {% if fleet_advisories %}
+  <div class="fleet-advisories">
+    <h4>Advisories</h4>
+    <div class="advisory-list" role="list" aria-label="Fleet advisories">
+      {% for a in fleet_advisories %}
+      <div class="advisory-item" role="listitem"
+           aria-label="Advisory: {{ a.label }} - {{ a.text }}"
+           tabindex="0">
+        <div class="advisory-item__header">
+          <span class="advisory-badge">
+            <span aria-hidden="true">&#x2139;</span> {{ a.label }}
+          </span>
+          <span>{{ a.subject }}</span>
+        </div>
+        <div class="advisory-rationale">{{ a.text }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
 </div>

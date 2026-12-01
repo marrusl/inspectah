@@ -7,35 +7,46 @@
 
 use inspectah_core::aggregate::merge_snapshots;
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::account_name::AccountName;
 use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::destination::Destination;
+use inspectah_core::types::kernelboot::KernelBootSection;
 use inspectah_core::types::os::OsRelease;
 use inspectah_core::types::ownership::{
     AccountRef, AccountSource, GroupLookup, HostGroup, HostUser, Mode, Ownership, OwnershipSection,
     PathRecord, UserLookup,
 };
 use inspectah_core::types::storage::{StorageSection, VarDirectory};
+use inspectah_core::types::users::{LocalUserDelivery, UserGroupSection};
 use inspectah_core::types::verified_upload::VerifiedUploads;
+use inspectah_core::types::{AdvisoryType, Disposition, ReportAdvisory};
 use inspectah_pipeline::defaults::decide_fleet;
 use inspectah_pipeline::export_warning::ExportWarningKind;
 use inspectah_pipeline::render::audit::render_audit;
 use inspectah_pipeline::render::containerfile::render_containerfile;
-use inspectah_pipeline::render::fleet_notices::{ACCOUNT_WARNINGS_MAX, export_warnings};
+use inspectah_pipeline::render::fleet_notices::export_warnings;
+use inspectah_pipeline::render::report::render_report;
 
 const APP: &str = "/etc/appsvc/app.conf";
 const DATA: &str = "/var/lib/appsvc";
 
+/// The audit report's heading for the fleet advisories and accounts.
+const FLEET_SECTION: &str = "## Fleet Advisories and Accounts";
+
 /// The consequence the account listing states (§ 10, § 12.5's
 /// R-accounts checks): pinning repairs nothing on disk, because a
-/// tmpfiles.d line re-owns only the directory and sysusers leaves an
+/// tmpfiles.d `d` line re-owns only the directory and sysusers leaves an
 /// existing account's id alone.
 const CONSEQUENCE: [&str; 3] = [
     "files under these directories keep that host's old id",
     "systemd-sysusers leaves the account at its old id",
-    "A tmpfiles.d line re-owns only the directory it names, not the files inside it, \
-     so pinning the id repairs nothing already on disk.",
+    TMPFILES_PINNED,
 ];
+
+/// The measured tmpfiles.d fact (§ 12.5): a `d` line, not any line.
+const TMPFILES_PINNED: &str = "A tmpfiles.d line of type d re-owns only the directory it names, \
+     not the files inside it, so pinning the id repairs nothing already on disk.";
 
 fn name(n: &str) -> AccountName {
     AccountName::parse(n).expect("an account name")
@@ -114,6 +125,75 @@ impl Host {
                 declared_by: None,
             }),
         );
+        self
+    }
+
+    /// The directory user and same-named group `n` at `id`.
+    fn directory_account(mut self, n: &str, id: u32) -> Self {
+        self.section().users.insert(
+            name(n),
+            UserLookup::Found(HostUser {
+                uid: id,
+                primary_group: named(n, id),
+                home: format!("/home/{n}"),
+                shell: "/bin/bash".into(),
+                source: AccountSource::Directory,
+                declared_by: None,
+            }),
+        );
+        self.section().groups.insert(
+            name(n),
+            GroupLookup::Found(HostGroup {
+                gid: id,
+                source: AccountSource::Directory,
+                declared_by: None,
+            }),
+        );
+        self
+    }
+
+    /// The local user `n` at `id` in the users section, its primary group
+    /// of the same name and id.
+    fn local_user(mut self, n: &str, id: u32) -> Self {
+        let section = self
+            .0
+            .users_groups
+            .get_or_insert_with(UserGroupSection::default);
+        section.users.push(serde_json::json!({
+            "name": n,
+            "uid": id,
+            "gid": id,
+            "home": format!("/var/lib/{n}"),
+            "shell": "/sbin/nologin",
+            "include": true,
+            "primary_group": n,
+            "group_gids": {n: id},
+        }));
+        self
+    }
+
+    /// A config file whose content the scan could not read.
+    fn unread_config(mut self, path: &str) -> Self {
+        let files = &mut self.0.config.as_mut().expect("config").files;
+        files.push(ConfigFileEntry {
+            path: path.into(),
+            disposition: Disposition::Informational {
+                advisory: Some(ReportAdvisory::new(
+                    AdvisoryType::ContentNotCaptured,
+                    "over the size cap",
+                )),
+            },
+            ..Default::default()
+        });
+        self
+    }
+
+    /// The active tuned profile.
+    fn tuned(mut self, profile: &str) -> Self {
+        self.0.kernel_boot = Some(KernelBootSection {
+            tuned_active: profile.into(),
+            ..Default::default()
+        });
         self
     }
 
@@ -202,7 +282,7 @@ fn ownership_advisories_in_audit_report() {
             .account("app", 1000),
     ]);
     let audit = audit_of(&snap);
-    let section = audit_section(&audit, "## Fleet Ownership and Accounts");
+    let section = audit_section(&audit, FLEET_SECTION);
     let advisories = audit_section(&section.join("\n"), "### Advisories").join("\n");
     assert!(
         advisories.contains(&format!(
@@ -231,7 +311,7 @@ fn ownership_advisories_in_audit_report() {
             .account("app", 1000),
     ]);
     assert!(
-        !audit_of(&agreeing).contains("## Fleet Ownership and Accounts"),
+        !audit_of(&agreeing).contains(FLEET_SECTION),
         "nothing to list"
     );
 }
@@ -247,7 +327,7 @@ fn account_listing_on_every_surface() {
 
     // The audit report.
     let audit = audit_of(&snap);
-    let section = audit_section(&audit, "## Fleet Ownership and Accounts").join("\n");
+    let section = audit_section(&audit, FLEET_SECTION).join("\n");
     let accounts = audit_section(&section, "### Accounts Whose Ids Differ");
     let user = accounts
         .iter()
@@ -326,10 +406,13 @@ fn account_listing_on_every_surface() {
     }
 }
 
-/// More accounts than the warnings name are counted in one more line; the
-/// audit report lists every one.
+/// Every account gets its warning line, however many there are: the
+/// list the aggregate command prints and the export sends is complete.
+/// Only the response header bounds its size, where refine serializes it
+/// (`warnings_header_value` in the web crate). The audit report lists
+/// every one too.
 #[test]
-fn account_warnings_are_bounded() {
+fn account_warnings_name_every_account() {
     let names = ["svc-a", "svc-b", "svc-c", "svc-d", "svc-e"];
     let host = |label: &str, base: u32| {
         let mut host = Host::new(label);
@@ -350,15 +433,25 @@ fn account_warnings_are_bounded() {
         .map(|w| w.text())
         .filter(|t| t.contains("has different ids"))
         .collect();
-    assert_eq!(accounts.len(), ACCOUNT_WARNINGS_MAX, "{warnings:?}");
-    let tail = warnings.last().expect("a tail line");
-    assert_eq!(tail.kind(), ExportWarningKind::Notice);
-    assert_eq!(
-        tail.text(),
-        "7 more accounts have different ids on different hosts. audit-report.md lists every one."
+    assert_eq!(accounts.len(), names.len() * 2, "{warnings:?}");
+    for n in names {
+        for namespace in ["user", "group"] {
+            let lead = format!("The {namespace} {n} has different ids");
+            assert_eq!(
+                accounts.iter().filter(|t| t.starts_with(&lead)).count(),
+                1,
+                "{lead}: {warnings:?}"
+            );
+        }
+    }
+    assert!(
+        warnings
+            .iter()
+            .all(|w| !w.text().contains(" more accounts")),
+        "no line stands in for others: {warnings:?}"
     );
     let audit = audit_of(&snap);
-    let section = audit_section(&audit, "## Fleet Ownership and Accounts").join("\n");
+    let section = audit_section(&audit, FLEET_SECTION).join("\n");
     assert_eq!(
         audit_section(&section, "### Accounts Whose Ids Differ")
             .iter()
@@ -431,4 +524,278 @@ fn fleet_warning_values_are_header_safe() {
     let text = warnings[0].text();
     assert!(text.bytes().all(|b| (0x20..0x7f).contains(&b)), "{text}");
     assert!(text.len() < 600, "{} bytes: {text}", text.len());
+}
+
+/// The HTML report's fleet advisories: the part of the page from the
+/// fleet advisory list on. Empty when the page has none.
+fn html_fleet_advisories(html: &str) -> &str {
+    html.find("class=\"fleet-advisories\"")
+        .map_or("", |start| &html[start..])
+}
+
+/// The audit report's fleet `### Advisories` list.
+fn audit_fleet_advisories(audit: &str) -> String {
+    let section = audit_section(audit, FLEET_SECTION).join("\n");
+    audit_section(&section, "### Advisories").join("\n")
+}
+
+/// § 10 "Advisories": both reports list each fleet item's computed
+/// advisories, `tied_winner`, `minority_winner`, `payload_differs` and
+/// `content_not_read`, under "Advisories" with the catalog label, computed
+/// from the stored facts (§ 3.4 rule 2).
+#[test]
+fn item_advisories_in_both_reports() {
+    let snap = fleet(vec![
+        Host::new("web-1")
+            .config("/etc/three.conf", "a\n")
+            .config("/etc/unread.conf", "x\n")
+            .tuned("app-a"),
+        Host::new("web-2")
+            .config("/etc/three.conf", "b\n")
+            .config("/etc/unread.conf", "x\n")
+            .tuned("app-a"),
+        Host::new("db-3")
+            .config("/etc/three.conf", "c\n")
+            .unread_config("/etc/unread.conf")
+            .tuned("app-b"),
+    ]);
+    let audit = audit_of(&snap);
+    let advisories = audit_fleet_advisories(&audit);
+    for line in [
+        "- ℹ **Tied winner:** `/etc/three.conf`. The variant on ",
+        "- ℹ **Minority winner:** `/etc/three.conf`. The selected variant is on 1 of 3 hosts, \
+         fewer than half.",
+        "- ℹ **Content not read:** `/etc/unread.conf`. 1 host has this item, but its copy could \
+         not be read.",
+        "- ℹ **Payload differs:** `app-a`. 2 of 3 hosts have the carried payload.",
+    ] {
+        assert!(advisories.contains(line), "{line:?} in:\n{audit}");
+    }
+
+    let html = render_report(&snap, &RenderContext { target: None });
+    let listed = html_fleet_advisories(&html);
+    for text in [
+        "Tied winner",
+        "Minority winner",
+        "The selected variant is on 1 of 3 hosts, fewer than half.",
+        "Content not read",
+        "1 host has this item, but its copy could not be read.",
+        "Payload differs",
+        "2 of 3 hosts have the carried payload.",
+        "/etc/three.conf",
+        "/etc/unread.conf",
+        "app-a",
+    ] {
+        assert!(
+            listed.contains(text),
+            "{text:?} in the HTML fleet advisories"
+        );
+    }
+
+    // A fleet whose hosts agree lists none in either report.
+    let agreeing = fleet(vec![
+        Host::new("web-1").config("/etc/same.conf", "x\n"),
+        Host::new("web-2").config("/etc/same.conf", "x\n"),
+    ]);
+    assert!(!audit_of(&agreeing).contains(FLEET_SECTION));
+    let html = render_report(&agreeing, &RenderContext { target: None });
+    assert_eq!(html_fleet_advisories(&html), "");
+}
+
+/// § 10 "Advisories": both reports list the ownership and account
+/// advisories, `account_id_varies`, `account_not_pinned` and
+/// `account_source_differs` among them, each with its catalog label.
+#[test]
+fn ownership_and_account_advisories_in_both_reports() {
+    let host = |label: &str, id: u32| {
+        Host::new(label)
+            .config(APP, "x\n")
+            .file(APP, rec(("appsvc", id), ("appsvc", id), 0o640))
+            .account("appsvc", id)
+            .var_dir(DATA, rec(("appsvc", id), ("appsvc", id), 0o750))
+    };
+    let snap = fleet(vec![
+        // `svc-a` and `svc-b` both want 3001; `svc-a` is pinned first and
+        // `svc-b` has no id left (§ 6.10 rule 4).
+        host("web-1", 1001)
+            .account("svc-a", 3001)
+            .account("mixed", 4001),
+        host("web-2", 1001)
+            .account("svc-b", 3001)
+            .directory_account("mixed", 4001),
+        host("db-3", 2001).file(APP, rec(("root", 0), ("appsvc", 2001), 0o600)),
+    ]);
+    let audit = audit_of(&snap);
+    let advisories = audit_fleet_advisories(&audit);
+    for line in [
+        "- ℹ **Account id varies:** user `appsvc`. `appsvc` has different ids on different \
+         hosts: 1001 (`web-1` and `web-2`) and 2001 (`db-3`). The image's files for it use \
+         id 1001.",
+        "- ℹ **Account id varies:** group `appsvc`.",
+        "- ℹ **Account not pinned:** user `svc-b`. No id was left to pin `svc-b` to. Its ids on \
+         the hosts: 3001 (`web-2`).",
+        "- ℹ **Account source differs:** user `mixed`.",
+        "- ℹ **Ownership differs:** `/etc/appsvc/app.conf`.",
+    ] {
+        assert!(advisories.contains(line), "{line:?} in:\n{audit}");
+    }
+
+    let html = render_report(&snap, &RenderContext { target: None });
+    let listed = html_fleet_advisories(&html);
+    for text in [
+        "Account id varies",
+        "user appsvc",
+        "group appsvc",
+        "Account not pinned",
+        "user svc-b",
+        "Account source differs",
+        "user mixed",
+        "Ownership differs",
+        APP,
+    ] {
+        assert!(
+            listed.contains(text),
+            "{text:?} in the HTML fleet advisories"
+        );
+    }
+}
+
+/// A directory account's listing (decision 16, Tasks 22 and 23): the
+/// image never creates it, so the text says how its files are owned
+/// instead, by number when pinned and by root when not, and says nothing
+/// about sysusers, which declares no directory account.
+#[test]
+fn directory_account_listing_says_the_image_does_not_create_it() {
+    let pinned = fleet(vec![
+        Host::new("web-1")
+            .var_dir(
+                "/var/lib/dirsvc",
+                rec(("dirsvc", 5001), ("dirsvc", 5001), 0o750),
+            )
+            .directory_account("dirsvc", 5001),
+        Host::new("web-2")
+            .var_dir(
+                "/var/lib/dirsvc",
+                rec(("dirsvc", 5001), ("dirsvc", 5001), 0o750),
+            )
+            .directory_account("dirsvc", 5001),
+        Host::new("db-3")
+            .var_dir(
+                "/var/lib/dirsvc",
+                rec(("dirsvc", 5002), ("dirsvc", 5002), 0o750),
+            )
+            .directory_account("dirsvc", 5002),
+    ]);
+    // `aaa` and `zzz` both want 5001; `aaa` is pinned first, and the
+    // directory account `zzz` has no id left.
+    let unpinned = fleet(vec![
+        Host::new("web-1").account("aaa", 5001),
+        Host::new("web-2").directory_account("zzz", 5001),
+    ]);
+    let cases = [
+        (
+            &pinned,
+            "dirsvc",
+            "The directory user dirsvc has different ids on different hosts. The image does not \
+             create it: the files the image carries for it are owned by the number 5001. Hosts \
+             also hold it at 5002 (db-3). Directories recorded as its: /var/lib/dirsvc.",
+            TMPFILES_PINNED,
+        ),
+        (
+            &unpinned,
+            "zzz",
+            "No id was left to pin the directory user zzz to, so the image does not create it \
+             and the files the image carries for it are owned by root. The hosts hold it at \
+             5001 (web-2).",
+            "A tmpfiles.d line of type d re-owns only the directory it names, not the files \
+             inside it, so the build repairs nothing already on disk.",
+        ),
+    ];
+    for (snap, account, lead, tail) in cases {
+        let warnings = export_warnings(snap);
+        let line = warnings
+            .iter()
+            .map(|w| w.text())
+            .find(|t| t.contains(&format!("directory user {account} ")))
+            .unwrap_or_else(|| panic!("{account}'s line: {warnings:?}"));
+        assert!(line.starts_with(lead), "{lead:?}\nin {line}");
+        assert!(line.ends_with(tail), "{tail:?}\nin {line}");
+        for wrong in [
+            "The image creates",
+            "an id the build picks",
+            "systemd-sysusers",
+        ] {
+            assert!(!line.contains(wrong), "{wrong:?} in {line}");
+        }
+        let audit = audit_of(snap);
+        assert!(
+            audit.contains(&format!("- The directory user `{account}`"))
+                || audit.contains(&format!(
+                    "- No id was left to pin the directory user `{account}`"
+                )),
+            "{account} in the audit report:\n{audit}"
+        );
+    }
+}
+
+/// A local user the image delivers (`LocalUserDelivery::Image`) is pinned
+/// by the users block, not the accounts block, so its listing comment is
+/// printed beside the users block's `useradd`, and its group's beside the
+/// group line, once each.
+#[test]
+fn image_delivered_user_gets_its_account_comment() {
+    let host = |label: &str, id: u32| {
+        Host::new(label)
+            .config(APP, "x\n")
+            .file(APP, rec(("appsvc", id), ("appsvc", id), 0o640))
+            .account("appsvc", id)
+            .local_user("appsvc", id)
+    };
+    // The users section keeps each user's first-seen uid, by host name
+    // (`merge_usersgroups_sections`), and the useradd line writes it; the
+    // hosts are named so that it is the pinned id.
+    let mut snap = fleet(vec![
+        host("db-3", 1001),
+        host("db-4", 1001),
+        host("web-1", 2001),
+    ]);
+    snap.users_groups
+        .as_mut()
+        .expect("the users section")
+        .local_user_delivery = LocalUserDelivery::Image;
+    let containerfile = render_containerfile(&snap, None, None);
+    let lines: Vec<&str> = containerfile.lines().collect();
+    let comment_before = |command: usize, lead: &str| {
+        lines[..command]
+            .iter()
+            .rev()
+            .take_while(|l| l.starts_with('#'))
+            .any(|l| l.starts_with(lead))
+    };
+    let useradd = lines
+        .iter()
+        .position(|l| l.starts_with("RUN useradd -M") && l.ends_with(" appsvc"))
+        .unwrap_or_else(|| panic!("the users block's useradd:\n{containerfile}"));
+    assert!(
+        comment_before(useradd, "# The user appsvc has different ids"),
+        "the user's comment beside its useradd:\n{containerfile}"
+    );
+    let group = lines
+        .iter()
+        .position(|l| l.starts_with("RUN ") && l.contains("groupadd -g") && l.contains(" appsvc "))
+        .unwrap_or_else(|| panic!("the users block's group line:\n{containerfile}"));
+    assert!(
+        comment_before(group, "# The group appsvc has different ids"),
+        "the group's comment beside its group line:\n{containerfile}"
+    );
+    for lead in [
+        "# The user appsvc has different ids",
+        "# The group appsvc has different ids",
+    ] {
+        assert_eq!(
+            lines.iter().filter(|l| l.starts_with(lead)).count(),
+            1,
+            "{lead} once:\n{containerfile}"
+        );
+    }
 }

@@ -298,13 +298,14 @@ fn fleet_notice_variant(n: &FleetNotice) -> (&'static str, &'static [&'static st
         n,
         FleetNotice {
             AccountIdsDiffer,
+            DirectoryAccountIdsDiffer,
             HostChangesNotCarried
         }
     )
 }
 
-/// Every `FleetNotice` variant: an account pinned and not, with and
-/// without directories, and both namespaces.
+/// Every `FleetNotice` variant: a local and a directory account, each
+/// pinned and not, with and without directories, and both namespaces.
 fn fleet_notice_examples() -> Vec<FleetNotice> {
     let ids = |list: &[(u32, &[&str])]| -> Vec<IdHosts> {
         list.iter()
@@ -321,11 +322,23 @@ fn fleet_notice_examples() -> Vec<FleetNotice> {
         other_ids: ids(&[(2001, &["db-3"])]),
         directories: hosts(directories),
     };
+    let directory =
+        |namespace, pinned_id, directories: &[&str]| FleetNotice::DirectoryAccountIdsDiffer {
+            namespace,
+            name: name("ldapsvc"),
+            pinned_id,
+            other_ids: ids(&[(7002, &["db-3"])]),
+            directories: hosts(directories),
+        };
     vec![
         account(AccountNamespace::User, Some(1001), &["/var/lib/appsvc"]),
         account(AccountNamespace::Group, Some(1001), &[]),
         account(AccountNamespace::User, None, &["/var/lib/appsvc"]),
         account(AccountNamespace::Group, None, &[]),
+        directory(AccountNamespace::User, Some(7001), &["/var/lib/ldapsvc"]),
+        directory(AccountNamespace::Group, Some(7001), &[]),
+        directory(AccountNamespace::User, None, &["/var/lib/ldapsvc"]),
+        directory(AccountNamespace::Group, None, &[]),
         FleetNotice::HostChangesNotCarried {
             counts_by_reason: ReasonCounts {
                 per_host_content: 1,

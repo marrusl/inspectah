@@ -599,6 +599,20 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
             })
             .collect();
 
+    // A fleet's advisories (§ 10): each item's, each path's ownership
+    // advisories and each account's, under their catalog labels, computed
+    // from the stored facts. Empty for a single host.
+    let fleet_advisories: Vec<Value> = super::fleet_notices::fleet_advisories(snap)
+        .into_iter()
+        .map(|a| {
+            Value::from_serialize(serde_json::json!({
+                "label": a.label(),
+                "subject": a.subject_with(&no_escape),
+                "text": a.sentence_with(&no_escape),
+            }))
+        })
+        .collect();
+
     let svc_count = services.len();
     let svc_advisory_count = snap
         .units
@@ -1313,6 +1327,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         aggregate_leaf_partial,
         aggregate_variant_conflict_count,
         aggregate_section_coverage => Value::from(aggregate_section_coverage),
+        fleet_advisories => Value::from(fleet_advisories),
         packages => packages_val,
         pkg_count,
         has_pkg_reasons,

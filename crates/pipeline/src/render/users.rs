@@ -1,6 +1,7 @@
 //! User and group renderers — produces kickstart, blueprint TOML, and
 //! Containerfile fragments from the enriched users/groups data.
 
+use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::users::LocalUserDelivery;
 use inspectah_core::types::verified_upload::VerifiedUploads;
@@ -8,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::comment::LINE_TERMINATORS;
+use super::fleet_notices::AccountComment;
 use super::language_packages::sanitize_for_comment;
 use super::safety::{AccountName, CryptHash, ExportPath, double_quoted_word_refusal};
 use super::var_dirs::EffectiveBacking;
@@ -926,8 +928,18 @@ impl ContainerfileUserPlan {
             .any(|u| u.preserved && matches!(u.password, PlannedPassword::Hash(_)))
     }
 
-    /// The section's body, without its header.
-    fn body(&self) -> Vec<String> {
+    /// The section's body, without its header. `listed` holds a fleet's
+    /// account listing comments ([`super::fleet_notices::account_comments`]):
+    /// each group's is printed ahead of its group line and each user's
+    /// ahead of its `useradd`, the lines that pin their ids.
+    fn body(&self, listed: &[AccountComment]) -> Vec<String> {
+        let comments = |namespace: AccountNamespace, name: &AccountName| -> Vec<String> {
+            listed
+                .iter()
+                .filter(|c| c.namespace == namespace && c.name == name.as_str())
+                .map(|c| c.line.clone())
+                .collect()
+        };
         let mut body: Vec<String> = Vec::new();
         if self.accepted.is_empty() && self.refused.is_empty() {
             return body;
@@ -939,6 +951,7 @@ impl ContainerfileUserPlan {
         if !self.groups.is_empty() {
             body.extend(GROUP_COMMENT.iter().map(|l| l.to_string()));
             for group in &self.groups {
+                body.extend(comments(AccountNamespace::Group, &group.name));
                 body.extend(group_lines(group));
             }
         }
@@ -946,6 +959,7 @@ impl ContainerfileUserPlan {
         // `useradd` lines, each refusal in its place.
         for (i, user) in self.accepted.iter().enumerate() {
             body.extend(self.refusals_at(i));
+            body.extend(comments(AccountNamespace::User, &user.name));
             body.push(useradd_line(user));
         }
         body.extend(self.refusals_at(self.accepted.len()));
@@ -1271,7 +1285,8 @@ pub fn render_containerfile_users(
     snap: &InspectionSnapshot,
     uploads: &VerifiedUploads,
 ) -> Vec<String> {
-    let body = ContainerfileUserPlan::from_snapshot(snap, uploads).body();
+    let body = ContainerfileUserPlan::from_snapshot(snap, uploads)
+        .body(&super::fleet_notices::account_comments(snap));
     super::containerfile::section("Users and Groups", body)
 }
 

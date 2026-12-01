@@ -283,6 +283,122 @@ pub fn item_tally(snapshot: &InspectionSnapshot, item: &ItemKey) -> Option<ItemT
     }
 }
 
+/// One fleet item's carry advisory, with what it is about: the reports'
+/// "Advisories" list (spec § 10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemAdvisory {
+    /// The item's path, or its name where it stages no file: a package's
+    /// `name.arch`, a unit's name, the selected default target or tuned
+    /// profile, a file-context rule's file spec, a kernel argument's name.
+    pub subject: String,
+    pub advisory: CarryAdvisory,
+}
+
+/// Every carry advisory of every item in a decided fleet snapshot, each
+/// computed from the stored facts as [`item_advisories`] computes one
+/// item's (§ 3.4 rule 2): the lists [`visit_rows`] walks, by kind and then
+/// by identity key, then the default target, the tuned profile, the
+/// file-context rules and the kernel arguments. Empty for a single host.
+pub fn fleet_item_advisories(snapshot: &InspectionSnapshot) -> Vec<ItemAdvisory> {
+    let Some(host_count) = snapshot.aggregate_meta.as_ref().map(|m| m.host_count) else {
+        return Vec::new();
+    };
+    let mut every = EveryItem::default();
+    visit_rows(snapshot, &mut every);
+    let mut out = every.out;
+    let mut push = |subject: String, tally: Option<ItemTally>| {
+        out.extend(
+            tally
+                .into_iter()
+                .flat_map(|t| t.advisories())
+                .map(|advisory| ItemAdvisory {
+                    subject: subject.clone(),
+                    advisory,
+                }),
+        );
+    };
+    if let Some(target) = snapshot
+        .units
+        .as_ref()
+        .and_then(|u| u.default_target.as_ref())
+    {
+        push(
+            target.target.name().as_unit_name().as_str().to_string(),
+            item_tally(snapshot, &ItemKey::default_target()),
+        );
+    }
+    if let Some(kernel) = snapshot.kernel_boot.as_ref() {
+        push(
+            kernel.tuned_active.clone(),
+            item_tally(snapshot, &ItemKey::tuned_profile()),
+        );
+    }
+    for rule in snapshot.selinux.iter().flat_map(|s| &s.fcontext_rules) {
+        let subject = match rule {
+            FcontextRule::Label { spec, .. } | FcontextRule::Unlabel { spec, .. } => spec,
+            FcontextRule::Equivalence { subject, .. } => subject,
+            FcontextRule::Unparsed { .. } => continue,
+        };
+        push(
+            subject.clone(),
+            item_tally(snapshot, &ItemKey::fcontext(rule)),
+        );
+    }
+    for argument in snapshot
+        .kernel_boot
+        .iter()
+        .flat_map(|k| k.argument_tallies.iter().flatten())
+    {
+        out.extend(
+            argument
+                .advisories(host_count)
+                .into_iter()
+                .map(|advisory| ItemAdvisory {
+                    subject: argument.name.clone(),
+                    advisory,
+                }),
+        );
+    }
+    out
+}
+
+/// Tallies every item of the lists [`visit_rows`] walks, as [`Finder`]
+/// tallies one.
+#[derive(Default)]
+struct EveryItem {
+    out: Vec<ItemAdvisory>,
+}
+
+impl RowVisitor for EveryItem {
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &[T]) {
+        let mut items: std::collections::BTreeMap<String, Vec<T>> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            items
+                .entry(row.identity_key().into_owned())
+                .or_default()
+                .push(row.clone());
+        }
+        for (key, rows) in items {
+            if !rows.iter().any(|row| prevalence(row).is_some()) {
+                continue;
+            }
+            let tally = ItemTally::of_rows(&rows);
+            let tally = if kind.shows_winner_advisories() {
+                tally
+            } else {
+                tally.without_competition()
+            };
+            let subject = rows[0].destination().map_or(key, str::to_string);
+            self.out
+                .extend(tally.advisories().into_iter().map(|advisory| ItemAdvisory {
+                    subject: subject.clone(),
+                    advisory,
+                }));
+        }
+    }
+}
+
 /// Finds one item's rows in the lists [`visit_rows`] walks.
 struct Finder<'a> {
     item: &'a ItemKey,

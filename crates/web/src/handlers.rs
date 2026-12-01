@@ -50,14 +50,44 @@ pub const EXPORT_WARNINGS_HEADER: &str = "x-export-warnings";
 /// about a kilobyte.
 const MAX_HEADER_WARNINGS: usize = 20;
 
+/// Most bytes the header value holds, the tail included: under the
+/// 8 KB at which browsers and proxies may drop a header, with room for
+/// the response's other headers. The count cap alone does not bound
+/// this, since an entry can be long (a fleet's account line states its
+/// consequence in full).
+const MAX_HEADER_BYTES: usize = 7 * 1024;
+
+/// Room [`warnings_header_value`] keeps for its tail entry: the comma,
+/// the longest kind, the text with a count of any width, and the braces.
+const HEADER_TAIL_BYTES: usize = 64;
+
 /// Render the export warnings as a JSON array small enough for a header.
 ///
-/// Past [`MAX_HEADER_WARNINGS`] the rest collapse into one `"...and N
-/// more"` entry. Its kind is the most serious kind it stands for: a
-/// failure when any dropped entry is one, else a notice, so a consumer
-/// that styles by kind never under-states what it cannot show.
+/// It carries the leading run of whole entries that stays within
+/// [`MAX_HEADER_WARNINGS`] entries and [`MAX_HEADER_BYTES`] bytes, and the
+/// rest collapse into one `"...and N more"` entry. Its kind is the most
+/// serious kind it stands for: a failure when any dropped entry is one,
+/// else a notice, so a consumer that styles by kind never under-states
+/// what it cannot show. The list itself stays complete: this is the only
+/// place it is bounded.
 fn warnings_header_value(warnings: &[ExportWarning]) -> String {
-    let (shown, dropped) = warnings.split_at(warnings.len().min(MAX_HEADER_WARNINGS));
+    // `[` and `]`, then each entry and its comma.
+    let mut bytes: usize = 2;
+    let mut fit = 0;
+    for (i, warning) in warnings.iter().take(MAX_HEADER_WARNINGS).enumerate() {
+        let entry = serde_json::to_string(warning).map_or(usize::MAX, |e| e.len() + 1);
+        let tail = if i + 1 < warnings.len() {
+            HEADER_TAIL_BYTES
+        } else {
+            0
+        };
+        if bytes.saturating_add(entry).saturating_add(tail) > MAX_HEADER_BYTES {
+            break;
+        }
+        bytes += entry;
+        fit += 1;
+    }
+    let (shown, dropped) = warnings.split_at(fit);
     let mut values: Vec<ExportWarning> = shown.to_vec();
     if !dropped.is_empty() {
         let text = format!("...and {} more", dropped.len());
@@ -1598,6 +1628,47 @@ mod tests {
             // Comfortably under the 8 KB a proxy may drop at.
             assert!(rendered.len() < 4096, "{total}: {} bytes", rendered.len());
         }
+    }
+
+    /// Long entries (a fleet's account lines state their consequence in
+    /// full, about 900 bytes each) are bounded by size as well as by
+    /// count: the header keeps a leading run of whole entries under
+    /// [`MAX_HEADER_BYTES`], stays valid JSON, and its tail counts every
+    /// entry left out. The list it was given stays complete; the CLI
+    /// prints all of it.
+    #[test]
+    fn warnings_header_value_bounds_long_entries_by_size() {
+        let long = |i: usize| ExportWarning::notice(format!("account {i}: {}", "x".repeat(900)));
+        for total in [8, 19, 60] {
+            let many: Vec<ExportWarning> = (0..total).map(long).collect();
+            let rendered = warnings_header_value(&many);
+            assert!(
+                rendered.len() <= MAX_HEADER_BYTES,
+                "{total}: {} bytes",
+                rendered.len()
+            );
+            let parsed = parse_header(&rendered);
+            let (tail, shown) = parsed.split_last().expect("a tail");
+            assert!(!shown.is_empty(), "{total}: some entries fit");
+            assert_eq!(shown, &many[..shown.len()], "{total}: a leading run, whole");
+            assert_eq!(
+                tail,
+                &ExportWarning::notice(format!("...and {} more", total - shown.len())),
+                "{total}"
+            );
+        }
+
+        // Entries that fit are all carried, with no tail.
+        let few: Vec<ExportWarning> = (0..3).map(long).collect();
+        assert_eq!(parse_header(&warnings_header_value(&few)), few);
+
+        // One entry too long for the header on its own still gives a
+        // valid header that says it was left out.
+        let huge = [ExportWarning::failure("y".repeat(MAX_HEADER_BYTES * 2))];
+        assert_eq!(
+            parse_header(&warnings_header_value(&huge)),
+            vec![ExportWarning::failure("...and 1 more")]
+        );
     }
 
     /// Serialize and parse back: both kinds, in order, and a tail whose

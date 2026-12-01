@@ -5496,16 +5496,20 @@ pub fn render_refine_export(
     for (i, notice) in ownership.into_iter().enumerate() {
         warnings.insert(after_redaction + i, notice);
     }
-    // A fleet's notices (convergence spec § 10), the lines the aggregate
-    // command prints, follow: the host changes left out, then the accounts
-    // whose ids differ. They are bounded (one, then at most four), so they
-    // go ahead of the unbounded machine-state and repo notices.
-    for (i, notice) in inspectah_pipeline::render::fleet_notices::export_warnings(snap)
-        .into_iter()
-        .enumerate()
-    {
-        warnings.insert(after_ownership + i, notice);
+    // A fleet's host changes notice (convergence spec § 10), the line the
+    // aggregate command prints, follows: there is at most one, so it goes
+    // ahead of the unbounded machine-state and repo notices.
+    if let Some(notice) = inspectah_pipeline::render::fleet_notices::host_changes_warning(snap) {
+        warnings.insert(after_ownership, notice);
     }
+    // Then, last, one line per account whose ids differ, every one, as
+    // the aggregate command prints them. Each states its consequence in
+    // full, so a large fleet's run of them is what the header's size limit
+    // drops first, never an entry ahead of them; the audit report lists
+    // every account.
+    warnings.extend(inspectah_pipeline::render::fleet_notices::account_warnings(
+        snap,
+    ));
 
     // 2e. Extract payload files from source tarball for unmanaged files
     //     and repo-less RPMs. These were bundled at scan time and must be

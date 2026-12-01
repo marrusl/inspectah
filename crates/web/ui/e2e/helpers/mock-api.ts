@@ -122,6 +122,12 @@ export async function applyMockApi(
       });
     });
   }
+
+  // The app also POSTs each section it shows to /api/viewed, which the
+  // GET-only presets above pass through to the dev server's proxy, and
+  // no backend listens in this suite (ECONNREFUSED in the run's output).
+  // Answer both methods, starting from no viewed sections.
+  await mockViewed(page);
 }
 
 // --- mockPostResponse: per-test POST handler ---

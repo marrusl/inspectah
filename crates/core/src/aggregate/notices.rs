@@ -17,7 +17,10 @@ use crate::snapshot::InspectionSnapshot;
 use crate::types::account_name::AccountName;
 use crate::types::advisory::IdHosts;
 use crate::types::finding::Disposition;
-use crate::types::ownership::{AccountRef, AccountTally, Ownership, PathRecord};
+use crate::types::ownership::{
+    AccountRef, AccountSource, AccountTally, GroupLookup, Ownership, OwnershipSection, PathRecord,
+    UserLookup,
+};
 
 use super::advisories::ItemTally;
 use super::facts::{RowKind, RowVisitor, visit_rows};
@@ -31,14 +34,33 @@ pub const HOST_CHANGES_PATHS_SHOWN: usize = 3;
 /// No `deny_unknown_fields`: serde refuses it beside a flattened field.
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FleetNotice {
-    /// An account the hosts hold at more than one id, or that no id was
-    /// left to pin (§ 6.10 rule 4), with the directories recorded as its
-    /// (decision 19). No repair is generated.
+    /// A local account the hosts hold at more than one id, or that no id
+    /// was left to pin (§ 6.10 rule 4), with the directories recorded as
+    /// its (decision 19). No repair is generated.
     AccountIdsDiffer {
         namespace: AccountNamespace,
         name: AccountName,
         /// The id the image creates the account with; absent when it is
         /// created without a fixed id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pinned_id: Option<u32>,
+        /// Every id other than the pinned one, with the hosts that hold
+        /// it: every id when the account is not pinned.
+        other_ids: Vec<IdHosts>,
+        /// The directories recorded as the account's, sorted; absent when
+        /// none is.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        directories: Vec<String>,
+    },
+    /// [`Self::AccountIdsDiffer`] for a directory account (decision 16):
+    /// the image never creates it, and owns its files by the pinned id,
+    /// or by root when it is not pinned (§ 6.10 rule 4). A kind of its
+    /// own, since its sentence differs throughout.
+    DirectoryAccountIdsDiffer {
+        namespace: AccountNamespace,
+        name: AccountName,
+        /// The id the image owns the account's files by; absent when
+        /// they fall back to root.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned_id: Option<u32>,
         /// Every id other than the pinned one, with the hosts that hold
@@ -116,7 +138,9 @@ pub struct HostChange {
 }
 
 /// Every account a fleet's hosts hold at more than one id, or that was
-/// left unpinned: users, then groups, each by name. Empty for a single
+/// left unpinned: users, then groups, each by name. A directory account
+/// (the merged section's `source`, the one the ownership resolver reads)
+/// is a [`FleetNotice::DirectoryAccountIdsDiffer`]. Empty for a single
 /// host, whose ownership has no fleet tallies.
 pub fn account_ids_differ(snap: &InspectionSnapshot) -> Vec<FleetNotice> {
     let Some(ownership) = snap.ownership.as_ref() else {
@@ -132,15 +156,49 @@ pub fn account_ids_differ(snap: &InspectionSnapshot) -> Vec<FleetNotice> {
             tallies
                 .iter()
                 .filter(|(_, tally)| tally.ids.len() > 1 || tally.unpinned())
-                .map(move |(name, tally)| FleetNotice::AccountIdsDiffer {
-                    namespace,
-                    name: name.clone(),
-                    pinned_id: tally.pinned,
-                    other_ids: other_ids(tally),
-                    directories: account_directories(snap, namespace, name),
+                .map(move |(name, tally)| {
+                    let name = name.clone();
+                    let pinned_id = tally.pinned;
+                    let other_ids = other_ids(tally);
+                    let directories = account_directories(snap, namespace, &name);
+                    if is_directory(ownership, namespace, &name) {
+                        FleetNotice::DirectoryAccountIdsDiffer {
+                            namespace,
+                            name,
+                            pinned_id,
+                            other_ids,
+                            directories,
+                        }
+                    } else {
+                        FleetNotice::AccountIdsDiffer {
+                            namespace,
+                            name,
+                            pinned_id,
+                            other_ids,
+                            directories,
+                        }
+                    }
                 })
         })
         .collect()
+}
+
+/// Whether the merged section records `name` as a directory account.
+fn is_directory(
+    ownership: &OwnershipSection,
+    namespace: AccountNamespace,
+    name: &AccountName,
+) -> bool {
+    match namespace {
+        AccountNamespace::User => matches!(
+            ownership.users.get(name),
+            Some(UserLookup::Found(u)) if u.source == AccountSource::Directory
+        ),
+        AccountNamespace::Group => matches!(
+            ownership.groups.get(name),
+            Some(GroupLookup::Found(g)) if g.source == AccountSource::Directory
+        ),
+    }
 }
 
 /// The tally's ids other than the pinned one.
