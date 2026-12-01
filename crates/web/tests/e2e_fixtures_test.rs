@@ -564,8 +564,17 @@ async fn aggregate_variant_kinds_preset() {
         ]
     );
 
-    // One Non-RPM row per name.
-    assert_eq!(aggregate_rows(&view, "nonrpm").len(), 1, "one venv row");
+    // One Non-RPM row per merged item: the `venv` environment's two
+    // versions are one row, and the two binaries named `tool`, at two
+    // paths, are two (the merge's identity key, not the name).
+    let nonrpm = aggregate_rows(&view, "nonrpm");
+    let mut names: Vec<&str> = nonrpm
+        .iter()
+        .map(|r| r["item_id"]["key"]["name"].as_str().expect("a name"))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["tool", "tool", "venv"], "{nonrpm:?}");
+    assert_eq!(view["stats"]["nonrpm"]["total"], 3, "{}", view["stats"]);
 
     // The carriable machine-state file whose hosts differ offers its
     // versions, each with its hosts.

@@ -449,7 +449,11 @@ an operator sees them.
   key, the selected entry's, or the first where none is selected:
   configs, drop-ins, quadlets and compose files always did, and unmanaged
   files (by path), language environments (by ecosystem and path, the
-  included one) and Non-RPM items (by name) do too. Sending one row per entry gave the UI duplicate
+  included one) and Non-RPM items (by the merge's `identity_key`:
+  ecosystem and path, or the name of an item with no path) do too. Never
+  dedupe by display name: two binaries named `tool` at two paths are two
+  merged items. `ItemId::NonRpm` still names only the name, so two such
+  rows share an id. Sending one row per entry gave the UI duplicate
   keys and the stats a count per entry.
 - **An option's `hash` is the key `SelectVariant` checks**, or the picker
   sends a selection the server refuses with 422. A compose file's is the

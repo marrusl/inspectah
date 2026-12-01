@@ -698,7 +698,8 @@ fn target_unit(name: &str) -> TargetUnit {
 /// `/opt/tool/helper` is a symlink on `var-a` and one build elsewhere;
 /// `/opt/tool/current` is a symlink everywhere, to another release on
 /// `var-d`;
-/// the `/opt/app/venv` environment pins another `flask` on `var-d`;
+/// the `/opt/app/venv` environment pins another `flask` on `var-d`, and
+/// every host has a binary named `tool` under `/opt/a` and `/opt/b`;
 /// `chronyd.service` is disabled on `var-d`; the tuned profile, the
 /// default target, the `/srv/www` file context, the SELinux label of
 /// `tcp/8080`, `hugepages` and `syspurpose.json` each hold another value
@@ -799,8 +800,17 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
             };
             let helper = (i != 0).then_some(HELPER_DIGEST);
             let flask = if odd { "3.0.0" } else { "2.3.3" };
+            // Two Go binaries both named `tool`, at two paths: two items.
+            let binary = |path: &str| NonRpmItem {
+                path: path.into(),
+                name: "tool".into(),
+                method: "readelf (go)".into(),
+                confidence: "high".into(),
+                disposition: Disposition::included(),
+                ..Default::default()
+            };
             snap.non_rpm_software = Some(NonRpmSoftwareSection {
-                items: vec![NonRpmItem {
+                items: vec![binary("/opt/a/tool"), binary("/opt/b/tool"), NonRpmItem {
                     path: "/opt/app/venv".into(),
                     name: "venv".into(),
                     method: "venv".into(),

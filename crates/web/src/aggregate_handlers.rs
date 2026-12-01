@@ -25,6 +25,7 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -1744,23 +1745,27 @@ fn build_reference_sections(
     // no decision to aggregate, and the kernel arguments are the view's
     // read-only `kernel_arguments` list.
 
-    // Non-RPM Software: one row per name, the included entry's or the
-    // first, as for every other kind whose hosts hold more than one entry.
+    // Non-RPM Software: one row per merged item, the included entry's or
+    // the first. Items are told apart by the key the merge groups them by
+    // (`AggregateMergeable::identity_key`: ecosystem and path, or the name
+    // of an item with no path), never by name alone: two binaries called
+    // `tool` under different paths are two items.
     if let Some(ref nonrpm) = snap.non_rpm_software {
-        let mut names: Vec<&str> = Vec::new();
+        let mut keys: Vec<Cow<'_, str>> = Vec::new();
         for entry in &nonrpm.items {
-            if !names.contains(&entry.name.as_str()) {
-                names.push(entry.name.as_str());
+            let key = entry.identity_key();
+            if !keys.contains(&key) {
+                keys.push(key);
             }
         }
-        let items: Vec<AggregateItem> = names
+        let items: Vec<AggregateItem> = keys
             .iter()
-            .map(|name| {
-                let of_name = || nonrpm.items.iter().filter(|e| e.name == *name);
-                of_name()
+            .map(|key| {
+                let of_key = || nonrpm.items.iter().filter(|e| e.identity_key() == *key);
+                of_key()
                     .find(|e| e.disposition.is_included())
-                    .or_else(|| of_name().next())
-                    .expect("a name listed is an entry's")
+                    .or_else(|| of_key().next())
+                    .expect("a key listed is an entry's")
             })
             .map(|entry| {
                 let fp = entry.aggregate.as_ref();

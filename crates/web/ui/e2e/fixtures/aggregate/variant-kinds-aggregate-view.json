@@ -773,8 +773,67 @@
       "id": "nonrpm",
       "zones": {
         "consensus": {
-          "count": 0,
-          "items": []
+          "count": 2,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "tool"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "name": "tool"
+                },
+                "kind": "NonRpm"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              }
+            }
+          ]
         },
         "divergent": {
           "count": 0,
@@ -1273,9 +1332,9 @@
     },
     "nonrpm": {
       "excluded": 0,
-      "included": 1,
+      "included": 3,
       "informational": 0,
-      "total": 1
+      "total": 3
     },
     "packages": {
       "excluded": 0,
