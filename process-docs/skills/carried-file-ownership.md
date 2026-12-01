@@ -318,9 +318,12 @@ it like a single host's (convergence spec § 6.10).
   holding the winner, whichever variant is selected.
 - **The selected variant's record ships**: refine's projection calls
   `variant_ops::ship_variant_ownership` after `materialize_variants`.
-  An `EditVariant` variant first takes the record of the variant it was
-  made from (`based_on`, else the one selected when the edit was
-  replayed, followed back through edits; `edit_sources`), then
+  An `EditVariant` variant first takes the record of its origin, the
+  host variant resolved when the edit is replayed (`based_on`, else the
+  one then selected; an edit made from an edit takes that edit's
+  origin; `edit_origins`). The origin is fixed at replay, so remaking a
+  discarded ancestor from another source never moves a surviving
+  descendant's ownership. Then
   `ship_selected_variants` copies each `Selected` row's record into
   `paths` and `fleet.paths` (`OwnershipSection::ship_variant`). The
   renderer, notices and row details read `paths` as before, so nothing
@@ -434,11 +437,17 @@ it like a single host's (convergence spec § 6.10).
     the packages, which can take an id a provisioned account is pinned
     to; the pinned account's listing says an earlier account may hold it.
 
-## Refine reads, never writes
+## Refine reads, and writes only a fleet's selected record
 
-Refine carries the `ownership` section through the session unchanged:
-no op writes it, and every edit reaches ownership only through the next
-render's plan. Its rows show the scan's record read-only. Config,
+On a single host, refine carries the `ownership` section through the
+session unchanged: no op writes it, and every edit reaches ownership
+only through the next render's plan. A fleet has one exception: the
+projection copies each path's selected variant's record from
+`fleet.variants` into `paths` and `fleet.paths`
+(`variant_ops::ship_variant_ownership`, see "A fleet's ownership"), so a
+selection, an edit, and their undo and redo change which host record
+ships. Nothing writes `fleet.variants`, the accounts or the clamps. Its
+rows show that record read-only. Config,
 repository, GPG key, firewall zone, drop-in and unmanaged rows each take
 `row_ownership(snap, path)` (`crates/refine/src/projection/reference.rs`),
 the record in `ownership.paths` at the row's own path, joined by
