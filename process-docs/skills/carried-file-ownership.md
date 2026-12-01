@@ -446,7 +446,11 @@ projection copies each path's selected variant's record from
 `fleet.variants` into `paths` and `fleet.paths`
 (`variant_ops::ship_variant_ownership`, see "A fleet's ownership"), so a
 selection, an edit, and their undo and redo change which host record
-ships. Nothing writes `fleet.variants`, the accounts or the clamps. Its
+ships. The one write to `fleet.variants` adds records: an edited
+variant takes a copy of its origin variant's record and tally
+(`OwnershipSection::inherit_variant`, called from
+`ship_variant_ownership`), and a host variant's record is never changed
+or removed. Nothing writes the accounts or the clamps. Its
 rows show that record read-only. Config,
 repository, GPG key, firewall zone, drop-in and unmanaged rows each take
 `row_ownership(snap, path)` (`crates/refine/src/projection/reference.rs`),
