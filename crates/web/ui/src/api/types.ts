@@ -1817,16 +1817,24 @@ export interface AggregateItemPrevalence {
 
 /**
  * Rust: `FleetCounts` (core `types::aggregate`), a catalog message the UI
- * builds from a fleet row's prevalence; `edited_on` is absent when no
- * host edited the row.
+ * builds from a fleet row's prevalence, as host counts or as percents of
+ * the fleet; `edited_on` is absent when no host edited the row.
  */
-export type FleetHostCountsMessage = {
-  kind: "fleet_host_counts";
-  count: number;
-  total: number;
-  included_on: number;
-  edited_on?: number;
-};
+export type FleetHostCountsMessage =
+  | {
+      kind: "fleet_host_counts";
+      count: number;
+      total: number;
+      included_on: number;
+      edited_on?: number;
+    }
+  | {
+      kind: "fleet_host_shares";
+      /** Whole percents of the fleet's hosts. */
+      present: number;
+      included: number;
+      edited_on?: number;
+    };
 
 export interface AggregateItem {
   item_id: ItemId;

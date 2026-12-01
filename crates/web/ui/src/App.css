@@ -596,6 +596,58 @@ body,
   font-size: var(--pf-t--global--font--size--body--sm);
 }
 
+/* ─── Fleet host counts (the disposition control's fleet button) ─────── */
+
+.prevalence-badge {
+  flex-shrink: 0;
+  display: inline-block;
+  padding: 1px 6px;
+  border: none;
+  border-radius: var(--pf-t--global--border--radius--small);
+  font-size: var(--pf-t--global--font--size--body--sm);
+  font-weight: var(--pf-t--global--font--weight--body--bold);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.prevalence-badge:hover {
+  opacity: 0.8;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.prevalence-badge--full {
+  background-color: #e6f2e6;
+  color: #1e4620;
+}
+
+.prevalence-badge--partial {
+  background-color: #fef3cd;
+  color: #664d03;
+}
+
+.prevalence-badge--low {
+  background-color: #fce8e6;
+  color: #842029;
+}
+
+/* Dark mode overrides for prevalence badges */
+.pf-v6-theme-dark .prevalence-badge--full {
+  background-color: #1a3a1a;
+  color: #a3d9a5;
+}
+
+.pf-v6-theme-dark .prevalence-badge--partial {
+  background-color: #3d3000;
+  color: #f5d678;
+}
+
+.pf-v6-theme-dark .prevalence-badge--low {
+  background-color: #3d1418;
+  color: #f5a3a8;
+}
+
 .inspectah-package-row__name-container {
   display: flex;
   flex-direction: column;
@@ -1877,9 +1929,9 @@ body,
   gap: var(--pf-t--global--spacer--xs);
 }
 
+/* The fleet counts are a button styled as a prevalence badge (above). */
 .inspectah-disposition-control__fleet {
   font-size: var(--pf-t--global--font--size--body--sm);
-  color: var(--pf-t--global--text--color--subtle);
 }
 
 .inspectah-disposition-control__notes {

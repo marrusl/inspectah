@@ -902,6 +902,23 @@
         "included_on": 2
       },
       "sentence": "on 2/3, included on 2"
+    },
+    {
+      "message": {
+        "kind": "fleet_host_shares",
+        "present": 100,
+        "included": 75,
+        "edited_on": 3
+      },
+      "sentence": "on 100%, included on 75%, 3 by an edit"
+    },
+    {
+      "message": {
+        "kind": "fleet_host_shares",
+        "present": 67,
+        "included": 67
+      },
+      "sentence": "on 67%, included on 67%"
     }
   ],
   "lists": [

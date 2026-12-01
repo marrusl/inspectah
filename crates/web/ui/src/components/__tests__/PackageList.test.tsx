@@ -1,28 +1,29 @@
-import { decidedRow, type RowDecisionFields } from "../../test-utils/recordedRows";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList } from "../PackageList";
-import type { AggregateItemPrevalence, RepoGroupInfo, GroupInfo } from "../../api/types";
+import type { RepoGroupInfo, GroupInfo, ViewResponse } from "../../api/types";
+import type { PackageListPackage } from "../PackageList";
+import { singleHostPackages } from "../singleHostPackages";
+import singleHostView from "../../../e2e/fixtures/single-host/view.json";
+import afterExcludeView from "../../../e2e/fixtures/sequences/exclude-undo-redo/01-after-exclude.json";
 import { aggregate3View, fleetRowsView } from "../aggregate/__tests__/recordedRows";
 import { fleetPackages } from "../aggregate/fleetPackages";
 
 // --- Test data factories ---
 
-interface TestPackage extends RowDecisionFields {
-  name: string;
-  source_repo: string;
-  prevalence?: AggregateItemPrevalence;
-  repo_conflict?: { repo: string; host_count: number }[];
-}
-
-function makePkg(
-  name: string,
-  source_repo: string,
-  include = true,
-  extras?: Partial<TestPackage>,
-): TestPackage {
-  return { name, source_repo, ...decidedRow(include), ...extras };
+/**
+ * A recorded single-host package row, converted as the single-host app
+ * converts it (`singleHostPackages`): the e2e `single-host` preset's `bash`
+ * as scanned (included), or its `httpd` after the operator excluded it.
+ * A case overrides only the name and repo it sorts, groups or tiers by.
+ */
+function makePkg(name: string, source_repo: string, include = true): PackageListPackage {
+  const view = (include ? singleHostView : afterExcludeView) as unknown as ViewResponse;
+  const recorded = view.packages.find((p) => p.entry.name === (include ? "bash" : "httpd"));
+  if (!recorded) throw new Error("the single-host recording lost its package");
+  const [row] = singleHostPackages([structuredClone(recorded)]);
+  return { ...row, name, source_repo };
 }
 
 /**

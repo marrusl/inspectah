@@ -353,11 +353,17 @@ fn fleet_notice_examples() -> Vec<FleetNotice> {
 }
 
 fn fleet_counts_variant(c: &FleetCounts) -> (&'static str, &'static [&'static str]) {
-    variant_names!(c, FleetCounts { FleetHostCounts })
+    variant_names!(
+        c,
+        FleetCounts {
+            FleetHostCounts,
+            FleetHostShares
+        }
+    )
 }
 
-/// A fleet row's counts with edits and without, so both the sentence and
-/// its `without` form are rendered.
+/// A fleet row's counts and shares, each with edits and without, so both
+/// sentences and their `without` forms are rendered.
 fn fleet_counts_examples() -> Vec<FleetCounts> {
     vec![
         FleetCounts::FleetHostCounts {
@@ -370,6 +376,16 @@ fn fleet_counts_examples() -> Vec<FleetCounts> {
             count: 2,
             total: 3,
             included_on: 2,
+            edited_on: None,
+        },
+        FleetCounts::FleetHostShares {
+            present: 100,
+            included: 75,
+            edited_on: Some(3),
+        },
+        FleetCounts::FleetHostShares {
+            present: 67,
+            included: 67,
             edited_on: None,
         },
     ]

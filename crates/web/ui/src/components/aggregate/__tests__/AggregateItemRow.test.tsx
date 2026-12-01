@@ -74,6 +74,13 @@ describe("AggregateItemRow", () => {
     expect(within(row).getByRole("checkbox", { name: "httpd.x86_64" })).not.toBeChecked();
   });
 
+  it("switches the counts' display without opening or toggling the row", async () => {
+    const { onToggle, onExpandVariant } = renderRow(network());
+    await userEvent.click(screen.getByTestId("disposition-fleet"));
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(onExpandVariant).not.toHaveBeenCalled();
+  });
+
   it("renders the variant count of a recorded row with two versions", () => {
     renderRow(chrony());
     expect(screen.getByText("2 variants")).toBeInTheDocument();

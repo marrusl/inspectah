@@ -13,9 +13,10 @@ pub enum VariantSelection {
 
 /// A fleet row's host counts as refine shows them beside its switch (spec
 /// § 9.3, "On an aggregate row"): a catalog message, tagged `kind`, whose
-/// fields are the row's [`AggregatePrevalence`] counts. The UI builds it
-/// from the counts the aggregate view sends and renders it from the
-/// catalog, so the sentence is never written in code.
+/// fields are the row's [`AggregatePrevalence`] counts, as host counts or
+/// as percents of the fleet, whichever display the operator chose. The UI
+/// builds it from the counts the aggregate view sends and renders it from
+/// the catalog, so the sentence is never written in code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FleetCounts {
@@ -26,6 +27,15 @@ pub enum FleetCounts {
         count: u32,
         total: u32,
         included_on: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edited_on: Option<u32>,
+    },
+    /// The same counts in the fleet's percent display: `present` and
+    /// `included` are whole percents of the fleet's hosts; `edited_on`
+    /// stays a host count, absent when no host edited the row.
+    FleetHostShares {
+        present: u32,
+        included: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edited_on: Option<u32>,
     },

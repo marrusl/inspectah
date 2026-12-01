@@ -480,6 +480,12 @@ test.describe("Fleet row controls", () => {
     );
     await expect(row.getByRole("checkbox", { name: "jq.x86_64" })).not.toBeChecked();
     await expectClean(page, '[data-testid="package-row-jq.x86_64"]');
+    // The counts switch the fleet between host counts and percents.
+    await row.getByTestId("disposition-fleet").click();
+    await expect(row.getByTestId("disposition-fleet")).toHaveText(
+      "on 100%, included on 75%, 3 by an edit",
+    );
+    await expectClean(page, '[data-testid="package-row-jq.x86_64"]');
   });
 
   test("a fleet package at warn asks first; the dialog is accessible", async ({ page }) => {

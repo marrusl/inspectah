@@ -40,6 +40,10 @@ import type {
 } from "../api/types";
 import { advisoryOf, isIncluded } from "../api/disposition";
 import { catalogLabel, catalogSentence, isCatalogKey } from "../catalog/catalog";
+import {
+  usePrevalenceDisplay,
+  type PrevalenceDisplayMode,
+} from "../hooks/usePrevalenceDisplay";
 
 /** The heading of the advisory list, the same on every surface (§ 3.4 item 6). */
 export const ADVISORIES_HEADING = "Advisories";
@@ -56,25 +60,62 @@ export type FleetCounts = Pick<
   "count" | "total" | "included_on" | "edited_on"
 >;
 
-/** The catalog message for a fleet row's counts (core `FleetCounts`). */
-export function fleetCountsMessage(fleet: FleetCounts): FleetHostCountsMessage {
+/** A whole percent of the fleet's hosts. */
+function percentOf(hosts: number, total: number): number {
+  return Math.round((hosts / total) * 100);
+}
+
+/**
+ * The catalog message for a fleet row's counts (core `FleetCounts`), in
+ * the display the operator chose: host counts, or percents of the fleet.
+ * A fleet of no hosts has no percents, so it keeps the counts.
+ */
+export function fleetCountsMessage(
+  fleet: FleetCounts,
+  mode: PrevalenceDisplayMode = "fraction",
+): FleetHostCountsMessage {
+  const edits = fleet.edited_on > 0 ? { edited_on: fleet.edited_on } : {};
+  if (mode === "percent" && fleet.total > 0) {
+    return {
+      kind: "fleet_host_shares",
+      present: percentOf(fleet.count, fleet.total),
+      included: percentOf(fleet.included_on, fleet.total),
+      ...edits,
+    };
+  }
   return {
     kind: "fleet_host_counts",
     count: fleet.count,
     total: fleet.total,
     included_on: fleet.included_on,
-    ...(fleet.edited_on > 0 ? { edited_on: fleet.edited_on } : {}),
+    ...edits,
   };
 }
 
 /**
  * A fleet row's counts as the control shows them (spec § 9.3, "On an
- * aggregate row"): the catalog's `fleet_host_counts` sentence, whose
- * `without` form leaves the edit clause out when no host edited the row.
+ * aggregate row"): the catalog's `fleet_host_counts` or `fleet_host_shares`
+ * sentence, whose `without` form leaves the edit clause out when no host
+ * edited the row.
  */
-export function fleetCountText(fleet: FleetCounts): string {
-  return catalogSentence(fleetCountsMessage(fleet));
+export function fleetCountText(
+  fleet: FleetCounts,
+  mode: PrevalenceDisplayMode = "fraction",
+): string {
+  return catalogSentence(fleetCountsMessage(fleet, mode));
 }
+
+/** The counts' colour band: every host, most hosts, or fewer. */
+function prevalenceLevel(count: number, total: number): "full" | "partial" | "low" {
+  if (total === 0) return "full";
+  const ratio = count / total;
+  if (ratio >= 1) return "full";
+  if (ratio >= 0.6) return "partial";
+  return "low";
+}
+
+/** The hint on the counts, which switch the display when clicked. */
+const DISPLAY_TOGGLE_HINT = "Click to toggle display format";
 
 /** A `warn` row's confirmation text, when the row words it itself. */
 export interface DispositionConfirmation {
@@ -199,6 +240,7 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
     ref,
   ) {
     const generated = useId().replace(/:/g, "");
+    const display = usePrevalenceDisplay();
     const ownNotesId = notesId ?? `${generated}-notes`;
     const cancelId = `${generated}-cancel`;
     const switchRef = useRef<HTMLInputElement>(null);
@@ -274,9 +316,20 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
               </Label>
             )}
             {fleet !== undefined && (
-              <span className="inspectah-disposition-control__fleet" data-testid="disposition-fleet">
-                {fleetCountText(fleet)}
-              </span>
+              // One click switches every fleet row between host counts
+              // and percents (the fleet-wide display choice).
+              <button
+                type="button"
+                className={`inspectah-disposition-control__fleet prevalence-badge prevalence-badge--${prevalenceLevel(fleet.count, fleet.total)}`}
+                data-testid="disposition-fleet"
+                title={DISPLAY_TOGGLE_HINT}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  display.cycle();
+                }}
+              >
+                {fleetCountText(fleet, display.mode)}
+              </button>
             )}
           </span>
         )}

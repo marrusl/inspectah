@@ -203,6 +203,15 @@ describe("DispositionControl", () => {
     );
   });
 
+  it("shows the counts as percents of the fleet in the percent display", () => {
+    const jq = recordedRow(fleetRowsView, "packages", "jq");
+    expect(fleetCountText(jq.prevalence, "percent")).toBe(
+      "on 100%, included on 75%, 3 by an edit",
+    );
+    const httpd = recordedRow(aggregate3View, "packages", "httpd");
+    expect(fleetCountText(httpd.prevalence, "percent")).toBe("on 67%, included on 67%");
+  });
+
   it("leaves the edit clause out when no host edited the row", () => {
     // The recorded aggregate-3 fleet: httpd on two hosts of three, untouched.
     const httpd = recordedRow(aggregate3View, "packages", "httpd");

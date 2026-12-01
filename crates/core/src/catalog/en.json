@@ -378,5 +378,12 @@
     "without": {
       "edited_on": "on {count}/{total}, included on {included_on}"
     }
+  },
+  "fleet_host_shares": {
+    "label": "Host shares",
+    "sentence": "on {present}%, included on {included}%, {edited_on} by an edit",
+    "without": {
+      "edited_on": "on {present}%, included on {included}%"
+    }
   }
 }

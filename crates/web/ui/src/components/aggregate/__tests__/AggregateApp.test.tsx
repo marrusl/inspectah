@@ -245,6 +245,29 @@ describe("AggregateApp", () => {
     await waitFor(() => expect(toggle).not.toBeDisabled());
   });
 
+  it("switches every fleet row's counts between host counts and percents", async () => {
+    vi.mocked(applyOp).mockClear();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(fleetRowsView));
+    renderAggregateApp();
+    const jq = within(await screen.findByTestId("package-row-jq.x86_64")).getByTestId(
+      "disposition-fleet",
+    );
+    const ansible = within(screen.getByTestId("package-row-ansible-core.x86_64")).getByTestId(
+      "disposition-fleet",
+    );
+    expect(jq).toHaveTextContent("on 20/20, included on 15, 3 by an edit");
+    expect(ansible).toHaveTextContent("on 5/20, included on 5");
+
+    await userEvent.click(jq);
+
+    expect(jq).toHaveTextContent("on 100%, included on 75%, 3 by an edit");
+    expect(ansible).toHaveTextContent("on 25%, included on 25%");
+    expect(applyOp).not.toHaveBeenCalled();
+
+    await userEvent.click(ansible);
+    expect(jq).toHaveTextContent("on 20/20, included on 15, 3 by an edit");
+  });
+
   it("renders AggregateSidebar with sections", async () => {
     mockFetchAggregateView.mockResolvedValue(makeAggregateView());
     renderAggregateApp();

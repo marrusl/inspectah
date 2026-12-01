@@ -17,7 +17,6 @@ import {
 } from "@patternfly/react-core";
 import type {
   ViewResponse,
-  RefinedPackage,
   RefinedConfig,
   RefinementOp,
   ReferenceSection,
@@ -47,7 +46,7 @@ import { ContainerSection } from "./ContainerSection";
 import { SectionSearch } from "./SectionSearch";
 import { RepoBar } from "./RepoBar";
 import { PackageList, PACKAGE_ROW_SELECTOR } from "./PackageList";
-import type { PackageListPackage } from "./PackageList";
+import { singleHostPackages } from "./singleHostPackages";
 import { LanguagePackageList } from "./LanguagePackageList";
 import { UnmanagedFileList } from "./UnmanagedFileList";
 import { SystemTuningSection } from "./SystemTuningSection";
@@ -253,21 +252,6 @@ function toConfigItems(configs: RefinedConfig[]): DecisionItemKind[] {
   return configs.map((cfg) => ({ type: "config" as const, data: cfg }));
 }
 
-/** Convert RefinedPackage[] to the flat PackageListPackage[] expected by PackageList. */
-function toPackageListPackages(
-  packages: RefinedPackage[],
-): PackageListPackage[] {
-  return packages.map((pkg) => ({
-    name: `${pkg.entry.name}.${pkg.entry.arch}`,
-    source_repo: pkg.entry.source_repo,
-    disposition: pkg.entry.disposition,
-    level: pkg.level,
-    advisories: pkg.advisories,
-    uploaded_version: pkg.entry.uploaded_version,
-    installed_version: pkg.entry.uploaded_version ? pkg.entry.version : undefined,
-  }));
-}
-
 export function MainContent({
   activeSection,
   loading,
@@ -381,7 +365,7 @@ export function MainContent({
 
   // Convert packages to the flat format expected by PackageList
   const packageListPackages = useMemo(
-    () => (viewData ? toPackageListPackages(viewData.packages) : []),
+    () => (viewData ? singleHostPackages(viewData.packages) : []),
     [viewData],
   );
 
