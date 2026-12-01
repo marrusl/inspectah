@@ -89,6 +89,20 @@ system gem set as `other`, so the include pass groups by the renderer's
 ecosystem instead; grouping by `identity_key` would leave every variant
 of a venv included.
 
+The two value rows, the default target and the active tuned profile,
+have one row and no entries per value: their values are listed in
+`default_target.values` and `kernel_boot.tuned_values`. A `SelectVariant`
+on `ItemId::DefaultTarget` or `ItemId::TunedSelection` names a value by
+the hash of its stored value (`value_option_hash`) and is recorded in
+`VariantProjectionState::selected_default_target` or `selected_tuned`;
+`materialize_value_selections` writes the whole selected value into
+`default_target.target` (the `TargetUnit` with its fragment, which the
+planner's file and package checks read) or `tuned_active`, and marks the
+row `edited`, keeping its include and reason. So a selection on an
+excluded row ships nothing until the row is included, and "Exclude all"
+leaves the selection. A single host lists no values, and a selection
+there is refused with 400. Test: `value_choice_test`.
+
 Single-host snapshots have one entry per path (`Only`), so the pass leaves
 them alone. A group with no `Selected` entry is also left alone.
 

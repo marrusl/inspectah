@@ -84,7 +84,11 @@ and whose drop-in has two versions and no picker),
 the chrony diff (`post-responses/aggregate-diff/success.json`), the
 `vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
-through the real ops. A script-converted fleet body can hold counts no
+through the real ops, and `sequences/value-rows/` on the variant-kinds
+fleet: its tuned profile's other value selected while the row is off,
+then its `/srv/www` file-context rule included with the acknowledgement,
+each with its op answer (`post-responses/op/value-row-select.json`,
+`fcontext-include.json`). A script-converted fleet body can hold counts no
 merge gives (a path present on fewer hosts than its versions cover), so
 re-record rather than edit. The Vitest aggregate component tests start
 from these rows and the recorded `*.aggregate-view.json` bodies under

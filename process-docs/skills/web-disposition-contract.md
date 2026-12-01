@@ -542,20 +542,40 @@ an operator sees them.
 - `DiffDrawer`'s title names the base (the selected version) first with
   `-` and the target with `+`, the signs its hunks use.
 - The view sends `stats` per section id, counted with core's `bucket`,
-  and two read-only lists beside the sections: `fcontext_rules` (one
-  `rule` per file-context key with its values, disposition, level,
-  advisories and prevalence; an `unparsed` line with its raw text only,
-  since the merge keeps no hosts for it) and `kernel_arguments` (each
-  value with its hosts and `winner`, advisories from
-  `ArgumentTally::advisories`). The file-context rows have no `ItemId`
-  yet, so no op names one. The UI shows the arguments under System
-  Tuning and the rules under SELinux (`FleetLists.tsx`); the rules use
-  `DispositionControl` with `readOnly`, which shows a decided row's state
-  in words in place of its switch. The SELinux section is sent when the
-  fleet has port labels or file-context rules.
-- The tuned row's counts come from `kernel_boot.tuned_aggregate`, which
-  the merge writes as it writes a default target's prevalence and the
-  fleet tallies fill.
+  and two lists beside the sections: `fcontext_rules` (one `rule` per
+  file-context key with its `item_id`, values, disposition, level,
+  advisories and prevalence; an `unparsed` line with its raw text and the
+  `hosts` the merge keeps for it, and no id) and `kernel_arguments`
+  (read-only, each value with its hosts and `winner`, advisories from
+  `ArgumentTally::advisories`). A rule's id is `ItemId::FcontextRule {
+  key }`, with `key` an `FcontextRuleKey` (`path` for a label or unlabel
+  rule's spec and file type, `equivalence` for its subject): an unparsed
+  line has no key variant, so an op naming one does not deserialize
+  (400). It accepts `SetInclude` only; a rule whose hosts differ is at
+  `warn` (`value_differs_across_hosts`), so its include needs
+  `acknowledged: true`, and it ships the most prevalent value, the one
+  the merge kept. The UI shows the arguments under System Tuning and the
+  rules under SELinux (`FleetLists.tsx`): `FcontextRuleList` takes
+  `onToggle` and `pendingKeys` from `AggregateApp` (the same
+  `handleToggle` and pending guard as any row), and its confirmation
+  (`fcontextConfirmation`, the `fcontext_include_ships` catalog entry,
+  its label the title) names each value with its hosts. Rendered with no
+  `onToggle` it is read-only. The SELinux section is sent when the fleet
+  has port labels or file-context rules.
+- The default target and the tuned row are value rows (spec § 9.2): the
+  view sends their values as `variants`, one option per value in the
+  merge's rank order, `hash` the SHA-256 of the stored value's JSON
+  (`variant_ops::value_option_hash`, a whole `TargetUnit` for the
+  default target, its fragment included) and `value` the display name.
+  `ItemId::TunedSelection` names no profile, as `DefaultTarget` names no
+  target, so the row keeps its id when another value is selected.
+  `VariantView` names their radio groups "Default target value" and
+  "Tuned profile", shows `value` where a content option shows its hash,
+  offers no diff, and while the switch is off shows the
+  `image_default_while_excluded` line and stays operable. The tuned
+  row's counts come from `kernel_boot.tuned_aggregate`, which the merge
+  writes as it writes a default target's prevalence and the fleet
+  tallies fill.
 - A content group with no `Selected` row still sends one row, its first,
   with `variants.selected` empty: the handler never assumes a selection,
   and neither may the UI. `VariantView` offers "Diff vs selected" and
