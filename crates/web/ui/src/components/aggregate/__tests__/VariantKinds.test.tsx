@@ -23,6 +23,7 @@ import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
 import {
   aggregate3View,
   fleetRowsView,
+  noSelectionView,
   recordedRow,
   repoFileDiff,
   rowsOf,
@@ -317,15 +318,9 @@ describe("the variant view's selection", () => {
   });
 
   it("says that nothing ships when no version is selected", () => {
-    const item = recordedRow(variantKindsView, "unmanaged_files", "/opt/tool/bin");
-    // A fleet path can hold no selected version (the recorded
-    // no-selected-variant fleet is a config); here the unmanaged path's.
-    item.variants = {
-      ...item.variants!,
-      selected: "",
-      options: item.variants!.options.map((o) => ({ ...o, selected: false })),
-    };
-    renderVariantView(item, "unmanaged_files");
+    const item = recordedRow(noSelectionView, "configs", "/etc/sysctl.d/90-x.conf");
+    expect(item.variants!.selected).toBe("");
+    renderVariantView(item, "configs");
     expect(screen.getByTestId("variant-selection-status")).toHaveTextContent(
       "No version is selected, so nothing at this path ships.",
     );
