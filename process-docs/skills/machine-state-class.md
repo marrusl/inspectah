@@ -1,6 +1,6 @@
 ---
 name: machine-state-class
-description: Files that belong to one machine (credentials, host identity) are a class with one rule table, one read gate every inspector reads through, one admission point in the config inspector, validation at every load and write, a fleet merge that withholds every class path, and provisioning notices on both export paths.
+description: Files that belong to one machine (credentials, host identity) are a class with one rule table, one read gate every inspector reads through, one admission point in the config inspector, validation at every load and write, a fleet merge that keeps carriable members with their variants and withholds every other class path, and provisioning notices on both export paths.
 ---
 
 # The machine-state class
@@ -477,11 +477,48 @@ process with an ordinary entry at a class path now fails to render; use
 
 ## Fleet
 
-`ClassPaths::from_hosts` is built from rows before any section merges.
-`merge_items` drops every observation whose `destination()` is a class
-path; `destination` is required on `AggregateMergeable`. Config class
-paths merge into one `WithheldConfigEntry` with every host's prevalence,
-whatever each host held, so no host's identity reaches an aggregate.
+`ClassPaths::from_hosts` is built from rows before any section merges,
+and splits the class paths in two (spec § 6.9):
+
+- **Carried.** A carriable rule's own path where every observation on
+  every host, in any section, is that member's own entry or that member's
+  `config.withheld` row (a failed read), with at least one entry. The
+  generic merge keeps it with its content, its variants and their hosts.
+  A failed read keeps no row: `merge_config_sections` lists its host in
+  `AggregatePrevalence::unread_hosts` and adds it to `aggregate_hosts`, so
+  the host is present and `ItemTally` counts it for `content_not_read`.
+  A path where every read failed has no entry and stays withheld.
+- **Withheld.** Every other class path: an alias, an inode twin, the
+  member's path withheld under another member, or held in another section
+  (an unmanaged withheld row, a drop-in) on any host. `ClassPaths::contains`
+  answers for these only; `merge_items` and the contribution recorder drop
+  every observation at them, and the config ones merge into one
+  `WithheldConfigEntry`. A config withheld row counts only the hosts that
+  hold the path in `config`.
+
+`decide_fleet` decides carried paths by path and variant count, never from
+a host's row, with the pure rules `fleet_machine_identity` (step 3) and
+`fleet_machine_state` (step 4) in `core/defaults/rules.rs`. A member that
+names the machine (`CarriableMember::names_machine`: hostname, iSCSI,
+salt, NVMe, IPA) with more than one content is `Locked { machine_identity }`
+on every variant; one content is `machine_state`, and a configuration
+member with more than one is `machine_state_varies`. Both decided reasons
+are written `edited: false` on every row: no host's include or edit
+includes one (decision 44). `Contribution::Final` still carries the row's
+include and edit, so `included_on` and `edited_on` count them.
+`Disposition::level(true)` puts `machine_state` on a member that names the
+machine at `warn`; a single host keeps the member's own level.
+
+`machine_state::validate` checks a fleet's carried rows: every file row at
+the path is a class row in `config` (one per variant), all locked or none,
+one disposition kind, reason and member, and at most one included, the
+selected variant. `check_locks` refuses a path locked at some variants
+(`MixedLockAtPath`), unlocked differing identity variants
+(`IdentityVariantsUnlocked`), and an identity lock the rule does not give
+(one variant, a configuration member, a single host). `class_rows` gives
+one row per path, so counts and notices name a path once whatever its
+variants. Reports, notices and warnings hold no member content; a refined
+fleet export's `aggregate/variants/` store does, as the snapshot does.
 
 ## Notices
 
@@ -549,7 +586,9 @@ The UI (`MachineStateGroup.tsx`) takes a row's control from `override`
 alone, never from its path, member or reason: `never` shows the text
 "Not carried" and no control, `plain` an Include button, `warn` an
 Include… button behind a confirm dialog. The block sits at the foot of
-Configuration in both modes; on a fleet every row is `never`. Single-host
+Configuration in both modes; on a fleet a withheld row is `never`, a
+carried one is at its disposition's fleet level, and an identity lock is
+`locked`. Single-host
 Configuration renders one tree in every state: the heading, the section
 search and the block keep their places, and an empty state ("all
 excluded", "no match") replaces only the decision list. A separate tree
