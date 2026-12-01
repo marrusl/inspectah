@@ -432,7 +432,7 @@ pub struct VariantFileMetadata {
 /// One SELinux file-context row of a fleet (spec § 6.8, § 9.2). Read-only
 /// here: no op names one yet.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AggregateFcontextRow {
     /// A `Label`, `Unlabel` or `Equivalence` rule key.
     Rule(AggregateFcontextRule),
@@ -2390,6 +2390,28 @@ mod tests {
             "flatpak prevalence count must come from aggregate data, not be zero"
         );
         assert_eq!(flatpak_item.prevalence.total, 3);
+    }
+
+    /// Both file-context row kinds refuse a field the server never sends.
+    #[test]
+    fn fcontext_rows_refuse_unknown_fields() {
+        let unparsed = json!({"kind": "unparsed", "raw": "/srv(/.*)? foo"});
+        assert!(serde_json::from_value::<AggregateFcontextRow>(unparsed.clone()).is_ok());
+        let mut extra = unparsed;
+        extra["hosts"] = json!(["a"]);
+        assert!(serde_json::from_value::<AggregateFcontextRow>(extra).is_err());
+
+        let rule = json!({
+            "kind": "rule", "subject": "/srv(/.*)?", "values": [],
+            "disposition": {"kind": "decided", "include": true, "edited": false},
+            "level": "plain", "advisories": [],
+            "prevalence": {"count": 1, "total": 1, "included_on": 1, "edited_on": 0,
+                           "no_decision": 0, "reasons": []}
+        });
+        assert!(serde_json::from_value::<AggregateFcontextRow>(rule.clone()).is_ok());
+        let mut extra = rule;
+        extra["raw"] = json!("x");
+        assert!(serde_json::from_value::<AggregateFcontextRow>(extra).is_err());
     }
 
     #[test]
