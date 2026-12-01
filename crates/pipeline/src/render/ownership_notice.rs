@@ -394,7 +394,7 @@ fn uncreatable_spans(why: &Uncreatable) -> Row {
         Uncreatable::PrimaryGroupLocal(group) => vec![
             text("its primary group "),
             code(group.as_str()),
-            text(" is a local group, created after the accounts block"),
+            text(" is a local group, created only with the local users"),
         ],
         Uncreatable::PrimaryGroupDirectory(group) => vec![
             text("its primary group "),

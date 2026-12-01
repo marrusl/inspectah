@@ -190,9 +190,10 @@ pub enum FallbackCause {
 pub enum Uncreatable {
     /// The host has no valid name for the primary gid.
     PrimaryGroupUnnamed,
-    /// The primary group is a local group. Provisioning creates it at
-    /// install and the users block after the accounts block, both too
-    /// late, and the accounts block never creates a local account.
+    /// The primary group is a local group. Only the local users' own
+    /// delivery creates it (provisioning at install, or the users' lines
+    /// under image delivery), and the system accounts never create a
+    /// local account.
     PrimaryGroupLocal(AccountName),
     /// The primary group is a directory group, never created.
     PrimaryGroupDirectory(AccountName),

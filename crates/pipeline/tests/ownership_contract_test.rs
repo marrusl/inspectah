@@ -1737,6 +1737,13 @@ fn t38(m: &Matrix) {
                 .contains(&format!("- user `{user}`: its primary group"))
         );
     }
+    assert!(
+        e.audit.contains(
+            "its primary group `localgrp` is a local group, created only with the local users"
+        ),
+        "{}",
+        e.audit
+    );
 }
 
 /// T39: a quadlet unit carries host bytes: it stages and packs at its
