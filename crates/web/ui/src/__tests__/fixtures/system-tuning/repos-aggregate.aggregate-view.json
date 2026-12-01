@@ -122,19 +122,7 @@
   ],
   "session_is_sensitive": false,
   "summary": {
-    "actionable_variant_items": [
-      {
-        "item_id": {
-          "key": {
-            "path": "/etc/hostname"
-          },
-          "kind": "Config"
-        },
-        "max_host_spread": 1,
-        "section_id": "configs",
-        "variant_count": 2
-      }
-    ],
+    "actionable_variant_items": [],
     "host_count": 2,
     "informational_variant_count": 0,
     "leaf_authority_hosts": 2,

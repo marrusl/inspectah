@@ -106,17 +106,6 @@
       {
         "item_id": {
           "key": {
-            "path": "/etc/hostname"
-          },
-          "kind": "Config"
-        },
-        "max_host_spread": 1,
-        "section_id": "configs",
-        "variant_count": 2
-      },
-      {
-        "item_id": {
-          "key": {
             "path": "/etc/sysctl.d/90-x.conf"
           },
           "kind": "Config"

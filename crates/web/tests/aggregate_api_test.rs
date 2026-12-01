@@ -1354,3 +1354,90 @@ async fn aggregate_diff_accepts_a_repo_file() {
     assert_eq!(json["target_hosts"], serde_json::json!(["web-03"]));
     assert_eq!(json["stats"]["total_changes"], 2);
 }
+
+/// A locked multi-variant path, such as `/etc/hostname` locked as machine
+/// identity, offers no choice, so the summary does not list it as an
+/// actionable variant item; an unlocked multi-variant path is listed.
+#[tokio::test]
+async fn summary_leaves_out_locked_variant_paths() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::machine_state::CarriableMember;
+
+    let row = |path: &str, content: &str, selection, disposition: Disposition, host: &str| {
+        ConfigFileEntry {
+            path: path.into(),
+            kind: ConfigFileKind::Unowned,
+            content: content.into(),
+            disposition,
+            variant_selection: selection,
+            aggregate: Some(AggregatePrevalence {
+                count: 1,
+                total: 2,
+                hosts: vec![host.into()],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    };
+    let locked = || Disposition::Locked {
+        reason: LockReason::MachineIdentity {
+            member: CarriableMember::Hostname,
+        },
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "web-tier".into(),
+        host_count: 2,
+        hostnames: vec!["web-01".into(), "web-02".into()],
+        merged_at: "2026-12-01T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: BTreeMap::new(),
+        hosts: Vec::new(),
+    });
+    snap.config = Some(ConfigSection {
+        withheld: Vec::new(),
+        files: vec![
+            row(
+                "/etc/hostname",
+                "web-01\n",
+                VariantSelection::Selected,
+                locked(),
+                "web-01",
+            ),
+            row(
+                "/etc/hostname",
+                "web-02\n",
+                VariantSelection::Alternative,
+                locked(),
+                "web-02",
+            ),
+            row(
+                "/etc/app.conf",
+                "workers=4\n",
+                VariantSelection::Selected,
+                Disposition::included(),
+                "web-01",
+            ),
+            row(
+                "/etc/app.conf",
+                "workers=8\n",
+                VariantSelection::Alternative,
+                Disposition::excluded(),
+                "web-02",
+            ),
+        ],
+    });
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snap))),
+    }));
+
+    let (status, json) = get_json(&app, "/api/aggregate/view").await;
+    assert_eq!(status, StatusCode::OK);
+    let listed: Vec<&str> = json["summary"]["actionable_variant_items"]
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|item| item["item_id"]["key"]["path"].as_str().expect("a path"))
+        .collect();
+    assert_eq!(listed, ["/etc/app.conf"]);
+}

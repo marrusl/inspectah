@@ -534,8 +534,20 @@ fn build_aggregate_summary(
 
     let mut actionable_variant_items = Vec::new();
 
+    // A locked path offers no choice of variant, so it is not actionable.
+    let locked_paths: std::collections::HashSet<&str> = snap
+        .config
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter(|e| e.disposition.is_locked())
+        .map(|e| e.path.as_str())
+        .collect();
+
     if let Some(ref vs) = variant_summary {
         for (path, info) in &vs.variant_distribution {
+            if locked_paths.contains(path.as_str()) {
+                continue;
+            }
             // Config variants are actionable (decision section)
             let max_host_spread = info.host_split.iter().copied().max().unwrap_or(0);
             actionable_variant_items.push(ActionableVariantItem {
