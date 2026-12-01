@@ -28,10 +28,8 @@ import type {
   AggregateViewResponse,
   AggregateHealthInfo,
   HealthResponse,
-  AggregateSection,
-  AggregateItem,
-  ActionableVariantItem,
 } from "../../../api/types";
+import { aggregate3View, fleetRowsView, recordedRow, twoHostView } from "./recordedRows";
 
 // ---------------------------------------------------------------------------
 // localStorage stub — jsdom may not expose localStorage
@@ -87,175 +85,31 @@ vi.mock("../../../api/client", () => ({
   applyOp: (...args: unknown[]) => mockApplyOp(...(args as [])),
   undo: (...args: unknown[]) => mockUndo(...(args as [])),
   redo: (...args: unknown[]) => mockRedo(...(args as [])),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 // ---------------------------------------------------------------------------
 // Fixture builders
 // ---------------------------------------------------------------------------
 
-function mockAggregateItem(overrides?: Partial<AggregateItem>): AggregateItem {
-  return {
-    item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "baseline" as const, reason: "context_item" },
-    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "appstream",
-    ...overrides,
-  };
-}
-
-function mockConfigItem(
-  path: string,
-  overrides?: Partial<AggregateItem>,
-): AggregateItem {
-  return mockAggregateItem({
-    item_id: { kind: "Config", key: { path } },
-    triage: { bucket: "investigate" as const, reason: "context_item" },
-    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    variants: {
-      count: 2,
-      selected: "aaa111",
-      options: [
-        {
-          hash: "aaa111",
-          hosts: ["host1", "host2"],
-          host_count: 2,
-          selected: true,
-        },
-        { hash: "bbb222", hosts: ["host3"], host_count: 1, selected: false },
-      ],
-    },
-    ...overrides,
-  });
-}
-
-function mockAggregateSection(
-  id: string,
-  overrides?: Partial<AggregateSection>,
-): AggregateSection {
-  return {
-    id,
-    display_name: id.charAt(0).toUpperCase() + id.slice(1),
-    items: [mockAggregateItem()],
-    ...overrides,
-  };
-}
-
+/**
+ * The recorded `aggregate-3` view (`e2e_fixtures_test`): three hosts, four
+ * packages, two configuration files of which `/etc/chrony.conf` has two
+ * versions, the `httpd.service` unit and the empty System Tuning section,
+ * as the real handler sends them, with the fields a case is about
+ * overridden.
+ */
 function mockAggregateViewResponse(
   overrides?: Partial<AggregateViewResponse>,
 ): AggregateViewResponse {
-  const configItem1 = mockConfigItem("/etc/httpd/conf/httpd.conf");
-  const configItem2 = mockConfigItem("/etc/sysconfig/network", {
-    item_id: { kind: "Config", key: { path: "/etc/sysconfig/network" } },
-    variants: {
-      count: 3,
-      selected: "ccc333",
-      options: [
-        { hash: "ccc333", hosts: ["host1"], host_count: 1, selected: true },
-        { hash: "ddd444", hosts: ["host2"], host_count: 1, selected: false },
-        { hash: "eee555", hosts: ["host3"], host_count: 1, selected: false },
-      ],
-    },
-  });
+  return { ...structuredClone(aggregate3View), ...overrides };
+}
 
-  const actionableVariants: ActionableVariantItem[] = [
-    {
-      item_id: configItem1.item_id,
-      section_id: "config_files",
-      variant_count: 2,
-      max_host_spread: 2,
-    },
-    {
-      item_id: configItem2.item_id,
-      section_id: "config_files",
-      variant_count: 3,
-      max_host_spread: 1,
-    },
-  ];
-
-  return {
-    generation: 1,
-    can_undo: false,
-    can_redo: false,
-    containerfile_preview: "FROM registry.redhat.io/rhel9/rhel-bootc:9.4",
-    session_is_sensitive: false,
-    stats: {},
-    fcontext_rules: [],
-    kernel_arguments: [],
-    repo_files: [],
-    summary: {
-      host_count: 3,
-      actionable_variant_items: actionableVariants,
-      variant_count_without_picker: 1,
-      leaf_authority_hosts: null,
-      leaf_total_hosts: null,
-    },
-    sections: [
-      mockAggregateSection("packages", {
-        display_name: "Packages",
-        items: [
-          mockAggregateItem({
-            item_id: {
-              kind: "Package",
-              key: { name: "httpd", arch: "x86_64" },
-            },
-            prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-          }),
-          mockAggregateItem({
-            item_id: {
-              kind: "Package",
-              key: { name: "nginx", arch: "x86_64" },
-            },
-            prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-            triage: { bucket: "site" as const, reason: "context_item" },
-          }),
-        ],
-      }),
-      mockAggregateSection("config_files", {
-        display_name: "Config Files",
-        zones: {
-          consensus: {
-            items: [configItem1],
-            count: 1,
-          },
-          near_consensus: {
-            items: [configItem2],
-            count: 1,
-          },
-          divergent: { items: [], count: 0 },
-        },
-      }),
-      mockAggregateSection("units", {
-        display_name: "Services",
-        items: [],
-      }),
-    ],
-    repo_groups: [
-      {
-        section_id: "appstream",
-        provenance: "verified" as const,
-        is_distro: true,
-        tier: "distro" as const,
-        package_count: 2,
-        effective_member_count: 2,
-        effective_included: 0,
-        effective_unlisted: 0,
-        control: "none",
-        kept: true,
-        carriage_count: 0,
-        carriage_included: 0,
-        owns: [],
-      },
-    ],
-    repo_conflict_count: 0,
-    machine_state: [],
-    machine_state_steps: [],
-    machine_state_notices: [],
-    sysctl: { state: "aggregate" },
-    ...overrides,
-  };
+/** The recorded view keeping only the sections `ids`, as a later view. */
+function withSections(ids: string[], generation: number): AggregateViewResponse {
+  const view = mockAggregateViewResponse({ generation });
+  view.sections = view.sections.filter((s) => ids.includes(s.id));
+  return view;
 }
 
 const MOCK_AGGREGATE: AggregateHealthInfo = {
@@ -296,9 +150,24 @@ function renderAggregateApp(overrides?: Partial<AggregateAppProps>) {
   return render(<AggregateApp {...props} />);
 }
 
+/**
+ * Wait for the content and for the sidebar's groups: the sidebar lists the
+ * sent sections flat until `/api/groups` answers, then regroups them, so a
+ * link found before that is replaced.
+ */
 async function waitForContent() {
   await waitFor(() => {
     expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("aggregate-sidebar").querySelector("section"),
+    ).not.toBeNull();
+  });
+}
+
+/** The sidebar's link for the section labelled `label`. */
+function sidebarLink(label: string): HTMLElement {
+  return within(screen.getByTestId("aggregate-sidebar")).getByRole("link", {
+    name: new RegExp(`^${label} `),
   });
 }
 
@@ -343,31 +212,35 @@ describe("AggregateApp integration", () => {
       renderAggregateApp();
       await waitForContent();
 
-      // Sidebar renders all three sections
-      const sidebar = screen.getByTestId("aggregate-sidebar");
-      expect(within(sidebar).getByText("Packages")).toBeInTheDocument();
-      expect(within(sidebar).getByText("Config Files")).toBeInTheDocument();
-      expect(within(sidebar).getByText("Services")).toBeInTheDocument();
+      // Sidebar renders every sent section
+      for (const label of ["Packages", "Configuration Files", "System Tuning", "Systemd units"]) {
+        expect(sidebarLink(label)).toBeInTheDocument();
+      }
 
       // Packages render via unified RepoBar + PackageList
       expect(screen.getByTestId("repo-bar")).toBeInTheDocument();
       expect(screen.getByTestId("package-list")).toBeInTheDocument();
-      // Aggregate banner is rendered (there are actionable variant items)
-      expect(screen.getByTestId("aggregate-banner")).toBeInTheDocument();
+      // The variant item is a Configuration File, so the banner shows there
+      // and not on Packages.
+      expect(screen.queryByTestId("aggregate-banner")).toBeNull();
+      await userEvent.click(sidebarLink("Configuration Files"));
+      expect(screen.getByTestId("aggregate-banner")).toHaveTextContent(
+        "1 config item has variants requiring review",
+      );
     });
 
-    it("shows include/total counts for the Review sections in sidebar", async () => {
+    it("shows the server's included and total counts in the sidebar", async () => {
       mockFetchAggregateView.mockResolvedValue(mockAggregateViewResponse());
       renderAggregateApp();
       await waitForContent();
 
-      const sidebar = screen.getByTestId("aggregate-sidebar");
-      // Packages: 2 included / 2 total (decided rows)
-      // Config Files: 2 included / 2 total (decided rows)
-      const decisionBadges = within(sidebar).getAllByText("2 / 2");
-      expect(decisionBadges.length).toBe(2);
-      // Services: no rows, so nothing makes it reference only
-      expect(within(sidebar).getByText("0 / 0")).toBeInTheDocument();
+      // The recording's stats: packages 2 of 4 (httpd and vim-enhanced
+      // are not on every host), configs 2 of 2, the unit 0 of 1, and
+      // System Tuning empty.
+      expect(sidebarLink("Packages")).toHaveTextContent("2 / 4");
+      expect(sidebarLink("Configuration Files")).toHaveTextContent("2 / 2");
+      expect(sidebarLink("Systemd units")).toHaveTextContent("0 / 1");
+      expect(sidebarLink("System Tuning")).toHaveTextContent("0 / 0");
     });
   });
 
@@ -378,15 +251,7 @@ describe("AggregateApp integration", () => {
   describe("undo/redo flow", () => {
     it("Ctrl+Z calls undo API and updates view on successful refetch", async () => {
       const initialView = mockAggregateViewResponse();
-      const updatedView = mockAggregateViewResponse({
-        generation: 2,
-        sections: [
-          mockAggregateSection("packages", {
-            display_name: "Packages",
-            items: [mockAggregateItem()],
-          }),
-        ],
-      });
+      const updatedView = withSections(["packages"], 2);
 
       mockFetchAggregateView
         .mockResolvedValueOnce(initialView) // initial load
@@ -395,9 +260,8 @@ describe("AggregateApp integration", () => {
       renderAggregateApp();
       await waitForContent();
 
-      // Verify initial state — sidebar shows 3 sections
-      const sidebar = screen.getByTestId("aggregate-sidebar");
-      expect(within(sidebar).getByText("Services")).toBeInTheDocument();
+      // Verify initial state — the sidebar lists the unit section
+      expect(sidebarLink("Systemd units")).toBeInTheDocument();
 
       // Ctrl+Z triggers useKeyboard → onUndo → useAggregateMutation.undo()
       await act(async () => {
@@ -411,7 +275,7 @@ describe("AggregateApp integration", () => {
 
       // After refetch, view should update — only Packages in sidebar now
       await waitFor(() => {
-        expect(screen.queryByText("Services")).not.toBeInTheDocument();
+        expect(screen.queryByText("Systemd units")).not.toBeInTheDocument();
       });
     });
 
@@ -516,42 +380,17 @@ describe("AggregateApp integration", () => {
   // -------------------------------------------------------------------------
   describe("aggregate-of-2 flat rendering", () => {
     it("renders with flat items when sections have no zones", async () => {
-      const flatView = mockAggregateViewResponse({
-        sections: [
-          mockAggregateSection("packages", {
-            display_name: "Packages",
-            items: [
-              mockAggregateItem({
-                item_id: {
-                  kind: "Package",
-                  key: { name: "vim", arch: "x86_64" },
-                },
-              }),
-              mockAggregateItem({
-                item_id: {
-                  kind: "Package",
-                  key: { name: "emacs", arch: "x86_64" },
-                },
-              }),
-            ],
-          }),
-          mockAggregateSection("config_files", {
-            display_name: "Config Files",
-            items: [mockConfigItem("/etc/hosts")],
-          }),
-        ],
-      });
-
-      mockFetchAggregateView.mockResolvedValue(flatView);
+      // The recorded two-host fleet: an aggregate of two sends flat lists.
+      expect(twoHostView.sections.every((s) => s.items && !s.zones)).toBe(true);
+      mockFetchAggregateView.mockResolvedValue(structuredClone(twoHostView));
       renderAggregateApp({
-        aggregate: { ...MOCK_AGGREGATE, zones_active: false },
+        aggregate: { ...MOCK_AGGREGATE, host_count: 2, zones_active: false },
       });
       await waitForContent();
 
       // Sidebar still renders sections
-      const sidebar = screen.getByTestId("aggregate-sidebar");
-      expect(within(sidebar).getByText("Packages")).toBeInTheDocument();
-      expect(within(sidebar).getByText("Config Files")).toBeInTheDocument();
+      expect(sidebarLink("Packages")).toBeInTheDocument();
+      expect(sidebarLink("Configuration Files")).toBeInTheDocument();
 
       // Packages render via unified PackageList
       expect(screen.getByTestId("package-list")).toBeInTheDocument();
@@ -570,15 +409,15 @@ describe("AggregateApp integration", () => {
       // Default is packages — verify package items render
       expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
 
-      // Click Config Files — packages items should disappear, config items appear
-      await userEvent.click(screen.getByText("Config Files"));
+      // Click Configuration Files — packages items disappear
+      await userEvent.click(sidebarLink("Configuration Files"));
       expect(screen.queryByText("httpd.x86_64")).not.toBeInTheDocument();
 
-      // Click Services — empty section
-      await userEvent.click(screen.getByText("Services"));
+      // Click System Tuning — no rows
+      await userEvent.click(sidebarLink("System Tuning"));
 
       // Click back to Packages — package items re-appear
-      await userEvent.click(screen.getByText("Packages"));
+      await userEvent.click(sidebarLink("Packages"));
       expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
     });
 
@@ -587,30 +426,22 @@ describe("AggregateApp integration", () => {
       renderAggregateApp();
       await waitForContent();
 
-      // Config Files should not be current initially
-      const configNav = screen
-        .getByText("Config Files")
-        .closest("[aria-current]");
-      expect(configNav).toBeNull();
+      // Configuration Files is not current initially
+      expect(sidebarLink("Configuration Files")).not.toHaveAttribute("aria-current");
 
-      // Click Config Files
-      await userEvent.click(screen.getByText("Config Files"));
+      await userEvent.click(sidebarLink("Configuration Files"));
 
-      // Now it should have aria-current
-      const activeConfig = screen
-        .getByText("Config Files")
-        .closest("[aria-current]");
-      expect(activeConfig).toHaveAttribute("aria-current", "page");
+      expect(sidebarLink("Configuration Files")).toHaveAttribute("aria-current", "page");
     });
   });
 
   // -------------------------------------------------------------------------
   // 7. Keyboard section switching (number keys via useKeyboard)
-  //    useKeyboard maps 1-9 to hardcoded SECTION_IDS in display order:
-  //    1=packages, 2=configs, 3=services, etc.
+  //    1-9 jump through the sections in the sidebar's order: packages,
+  //    config, system_tuning, units for this recording.
   // -------------------------------------------------------------------------
   describe("keyboard navigation", () => {
-    it("switches sections with number keys 1-3 (maps to SECTION_IDS)", async () => {
+    it("switches sections with number keys in the sidebar's order", async () => {
       mockFetchAggregateView.mockResolvedValue(mockAggregateViewResponse());
       const user = userEvent.setup();
       renderAggregateApp();
@@ -619,17 +450,18 @@ describe("AggregateApp integration", () => {
       // Default section is packages — package items visible
       expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
 
-      // Press 2 → jumps to "configs" (hardcoded SECTION_IDS[1])
-      // Verify via sidebar aria-current since section content may be empty
+      // Press 2 → Configuration Files
       await user.keyboard("2");
       await waitFor(() => {
         expect(screen.queryByText("httpd.x86_64")).not.toBeInTheDocument();
       });
+      expect(sidebarLink("Configuration Files")).toHaveAttribute("aria-current", "page");
 
-      // Press 3 → jumps to "units" (SECTION_IDS[2])
-      await user.keyboard("3");
+      // Press 4 → Systemd units, listed after System Tuning
+      await user.keyboard("4");
+      expect(sidebarLink("Systemd units")).toHaveAttribute("aria-current", "page");
 
-      // Press 1 → back to "packages" (SECTION_IDS[0])
+      // Press 1 → back to Packages
       await user.keyboard("1");
       await waitFor(() => {
         expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
@@ -662,35 +494,28 @@ describe("AggregateApp integration", () => {
   // -------------------------------------------------------------------------
   describe("view update propagation", () => {
     it("updates sidebar after Ctrl+Z triggers view refresh", async () => {
-      const threeSection = mockAggregateViewResponse();
-      const twoSection = mockAggregateViewResponse({
-        generation: 2,
-        sections: [
-          mockAggregateSection("packages", { display_name: "Packages" }),
-          mockAggregateSection("config_files", {
-            display_name: "Config Files",
-          }),
-        ],
-      });
+      const fourSection = mockAggregateViewResponse();
+      const twoSection = withSections(["packages", "config"], 2);
 
       mockFetchAggregateView
-        .mockResolvedValueOnce(threeSection)
+        .mockResolvedValueOnce(fourSection)
         .mockResolvedValueOnce(twoSection);
 
       renderAggregateApp();
       await waitForContent();
-      // Verify initial state — sidebar has Services
-      expect(screen.getByText("Services")).toBeInTheDocument();
+      // Verify initial state — sidebar has the unit section
+      expect(sidebarLink("Systemd units")).toBeInTheDocument();
 
       // Ctrl+Z triggers refetch with fewer sections
       await act(async () => {
         pressCtrlZ();
       });
 
-      // Sidebar should update — "Services" no longer present
+      // Sidebar should update — the unit section and its group are hidden
       await waitFor(() => {
-        expect(screen.queryByText("Services")).not.toBeInTheDocument();
+        expect(screen.queryByText("Systemd units")).not.toBeInTheDocument();
       });
+      expect(screen.queryByText("Services & Scheduling")).not.toBeInTheDocument();
     });
   });
 
@@ -717,41 +542,31 @@ describe("AggregateApp integration", () => {
   // U34, search half: the fleet view's units search is unchanged by the
   // single-host units index (spec § 6.12, § 6.15).
   // -------------------------------------------------------------------------
-  describe("fleet units search (§ 6.15)", () => {
-    const UNIT = "chronyd.service";
-    function viewWithUnit(): AggregateViewResponse {
-      const view = mockAggregateViewResponse();
-      view.sections = view.sections.map((s) =>
-        s.id === "units"
-          ? { ...s, items: [mockAggregateItem({ item_id: { kind: "Unit", key: { unit: UNIT } } })] }
-          : s,
-      );
-      return view;
-    }
+  describe("fleet units search", () => {
+    // The recording's one unit row.
+    const UNIT = "httpd.service";
 
-    it('labels the result "Services", navigates as before, and shows no "Systemd units"', async () => {
-      mockFetchAggregateView.mockResolvedValue(viewWithUnit());
+    it('labels the result "Systemd units", as the sidebar does, and navigates to the row', async () => {
+      mockFetchAggregateView.mockResolvedValue(mockAggregateViewResponse());
       renderAggregateApp();
       await waitForContent();
 
-      await userEvent.type(screen.getByLabelText("Search all sections"), "chronyd");
+      await userEvent.type(screen.getByLabelText("Search all sections"), "httpd.service");
       const results = within(screen.getByTestId("global-search-results")).getAllByRole("option");
       expect(results).toHaveLength(1);
       const [label, title] = Array.from(results[0].querySelectorAll("span")).map((s) => s.textContent);
-      expect(label).toBe("Services");
+      expect(label).toBe("Systemd units");
       expect(title).toBe(UNIT);
-      expect(screen.queryByText(/Systemd units/)).toBeNull();
 
       await userEvent.click(results[0]);
       await waitFor(() =>
-        expect(screen.getByText("Services").closest("[aria-current]")).toHaveAttribute("aria-current", "page"),
+        expect(sidebarLink("Systemd units")).toHaveAttribute("aria-current", "page"),
       );
-      const row = document.querySelector<HTMLElement>(
-        `[data-item-id='${JSON.stringify({ kind: "Unit", key: { unit: UNIT } })}']`,
-      );
+      // The row's id as the server sends it, key order included.
+      const itemId = JSON.stringify(recordedRow(aggregate3View, "units", UNIT).item_id);
+      const row = document.querySelector<HTMLElement>(`[data-item-id='${itemId}']`);
       expect(row).not.toBeNull();
       await waitFor(() => expect(row).toHaveFocus());
-      expect(screen.queryByText(/Systemd units/)).toBeNull();
     });
   });
 
@@ -776,80 +591,9 @@ describe("AggregateApp integration", () => {
   // 11. Aggregate conflict dismiss/restore flow (RepoBar ↔ PackageList)
   // -------------------------------------------------------------------------
   describe("aggregate conflict dismiss/restore flow", () => {
+    // The recorded twenty-host fleet: its hosts disagree on tmux's repo.
     function makeConflictView(): AggregateViewResponse {
-      return mockAggregateViewResponse({
-        repo_conflict_count: 1,
-        machine_state: [],
-        machine_state_steps: [],
-        machine_state_notices: [],
-        repo_groups: [
-          {
-            section_id: "baseos",
-            provenance: "verified" as const,
-            is_distro: true,
-            tier: "distro" as const,
-            package_count: 2,
-            effective_member_count: 2,
-            effective_included: 0,
-            effective_unlisted: 0,
-            control: "none",
-            kept: true,
-            carriage_count: 0,
-            carriage_included: 0,
-            owns: [],
-          },
-          {
-            section_id: "epel",
-            provenance: "incomplete" as const,
-            is_distro: false,
-            tier: "third_party" as const,
-            package_count: 1,
-            effective_member_count: 1,
-            effective_included: 0,
-            effective_unlisted: 0,
-            control: "full",
-            kept: true,
-            carriage_count: 0,
-            carriage_included: 0,
-            owns: [],
-          },
-        ],
-        sections: [
-          mockAggregateSection("packages", {
-            display_name: "Packages",
-            items: [
-              mockAggregateItem({
-                item_id: {
-                  kind: "Package",
-                  key: { name: "httpd", arch: "x86_64" },
-                },
-                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "baseos",
-                repo_conflict: [
-                  { repo: "baseos", host_count: 2 },
-                  { repo: "epel", host_count: 1 },
-                ],
-              }),
-              mockAggregateItem({
-                item_id: {
-                  kind: "Package",
-                  key: { name: "curl", arch: "x86_64" },
-                },
-                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "baseos",
-              }),
-            ],
-          }),
-          mockAggregateSection("config_files", {
-            display_name: "Config Files",
-            items: [],
-          }),
-          mockAggregateSection("units", {
-            display_name: "Services",
-            items: [],
-          }),
-        ],
-      });
+      return structuredClone(fleetRowsView);
     }
 
     it("conflict popover trigger appears on aggregate row, dismiss hides it, RepoBar restore brings it back", async () => {
@@ -857,15 +601,15 @@ describe("AggregateApp integration", () => {
       renderAggregateApp();
       await waitForContent();
 
-      // Conflict popover trigger should be present on httpd row
-      const httpdRow = screen.getByTestId("package-row-httpd.x86_64");
+      // Conflict popover trigger should be present on the tmux row
+      const httpdRow = screen.getByTestId("package-row-tmux.x86_64");
       const trigger = within(httpdRow).getByRole("button", {
         name: /repo conflict/i,
       });
       expect(trigger).toBeInTheDocument();
 
-      // curl should not have a conflict trigger
-      const curlRow = screen.getByTestId("package-row-curl.x86_64");
+      // jq should not have a conflict trigger
+      const curlRow = screen.getByTestId("package-row-jq.x86_64");
       expect(
         within(curlRow).queryByRole("button", { name: /repo conflict/i }),
       ).not.toBeInTheDocument();

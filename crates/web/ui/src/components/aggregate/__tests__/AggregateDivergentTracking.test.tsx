@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type {
@@ -22,6 +22,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 beforeEach(() => {
@@ -95,8 +96,8 @@ function makeAggregateViewWithDivergent(
         items: [],
       },
       {
-        id: "configs",
-        display_name: "Config Files",
+        id: "config",
+        display_name: "Configuration Files",
         zones: {
           consensus: { items: [], count: 0 },
           near_consensus: { items: [], count: 0 },
@@ -105,7 +106,7 @@ function makeAggregateViewWithDivergent(
       },
       {
         id: "units",
-        display_name: "Services",
+        display_name: "Systemd units",
         items: extraServiceItems,
       },
     ],
@@ -116,6 +117,17 @@ function makeAggregateViewWithDivergent(
     machine_state_notices: [],
     sysctl: { state: "aggregate" },
   };
+}
+
+/**
+ * The sidebar's link labelled `label`, once `/api/groups` has answered: the
+ * sidebar lists the sent sections flat until then and regroups them after,
+ * replacing every link.
+ */
+async function sidebarLink(label: string): Promise<HTMLElement> {
+  const sidebar = await screen.findByTestId("aggregate-sidebar");
+  await waitFor(() => expect(sidebar.querySelector("section")).not.toBeNull());
+  return within(sidebar).getByRole("link", { name: new RegExp(`^${label} `) });
 }
 
 describe("AggregateApp divergent review tracking", () => {
@@ -170,7 +182,7 @@ describe("AggregateApp divergent review tracking", () => {
     });
 
     // Navigate to configs section to interact with the divergent item
-    await userEvent.click(screen.getByText("Config Files"));
+    await userEvent.click(await sidebarLink("Configuration Files"));
 
     // Find the toggle for /etc/foo.conf — the AggregateItemRow renders a switch
     await waitFor(() => {
@@ -215,7 +227,7 @@ describe("AggregateApp divergent review tracking", () => {
     });
 
     // Navigate to services section (flat items, always visible)
-    await userEvent.click(screen.getByText("Services"));
+    await userEvent.click(await sidebarLink("Systemd units"));
 
     await waitFor(() => {
       expect(screen.getByText("httpd.service")).toBeInTheDocument();

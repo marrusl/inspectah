@@ -11,7 +11,7 @@ import { aggregate3View, noSelectionView, recordedRow, variantKindsView, repoFil
  * The recorded variant-kinds `/etc/app/tier.conf` row: three versions,
  * on `var-a` and `var-b` (selected), on `var-c`, and on `var-d`.
  */
-const TIER = recordedRow(variantKindsView, "configs", "/etc/app/tier.conf");
+const TIER = recordedRow(variantKindsView, "config", "/etc/app/tier.conf");
 const configItemId: ItemId = TIER.item_id;
 const [SELECTED, SECOND] = TIER.variants!.options.map((o) => o.hash);
 
@@ -189,7 +189,7 @@ describe("VariantView", () => {
   it("diffs a recorded row's other version against its selected one", async () => {
     const user = userEvent.setup();
     const fetchDiff = vi.fn();
-    const item = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+    const item = recordedRow(aggregate3View, "config", "/etc/chrony.conf");
     const selected = item.variants!.selected;
     const other = item.variants!.options.find((o) => o.hash !== selected)!.hash;
     expect(selected).not.toBe("");
@@ -209,7 +209,7 @@ describe("VariantView", () => {
 
   it("offers no comparison on a recorded group with no selected variant", () => {
     const fetchDiff = vi.fn();
-    const item = recordedRow(noSelectionView, "configs", "/etc/sysctl.d/90-x.conf");
+    const item = recordedRow(noSelectionView, "config", "/etc/sysctl.d/90-x.conf");
     expect(item.variants!.selected).toBe("");
     expect(item.variants!.options.every((o) => !o.selected)).toBe(true);
 
@@ -353,7 +353,7 @@ describe("VariantView", () => {
   });
 
   it("returns null for a recorded row without variants", () => {
-    const noVariantsItem = recordedRow(aggregate3View, "configs", "/etc/sysconfig/network");
+    const noVariantsItem = recordedRow(aggregate3View, "config", "/etc/sysconfig/network");
     expect(noVariantsItem.variants).toBeUndefined();
 
     const { container } = render(

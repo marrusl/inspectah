@@ -400,10 +400,10 @@ describe("GlobalSearch units scoping by mode (§ 6.12, § 6.15)", () => {
       .map((o) => Array.from(o.querySelectorAll("span")).map((s) => s.textContent));
   }
 
-  it("in aggregate mode indexes the units reference section under Services, and no unit row", async () => {
+  it("in aggregate mode indexes the units reference section under the sidebar's label, and no unit row", async () => {
     const onNavigate = vi.fn();
     const results = await resultsFor({ isAggregateMode: true, unitStates: [unitState], onNavigate }, "chronyd");
-    expect(results).toEqual([["Services", "chronyd.service"]]);
+    expect(results).toEqual([["Systemd units", "chronyd.service"]]);
     await userEvent.click(screen.getByTestId("global-search-result-0"));
     expect(onNavigate).toHaveBeenCalledWith("units", "svc:chronyd");
   });

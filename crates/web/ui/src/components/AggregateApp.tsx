@@ -35,6 +35,7 @@ import { fleetPackages } from "./aggregate/fleetPackages";
 import { useVariantAck } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
+import { useGroups } from "../hooks/useGroups";
 import { AppShell } from "./AppShell";
 import {
   MACHINE_STATE_ITEM_PREFIX,
@@ -44,7 +45,10 @@ import {
 
 /** The fleet's rows offer no control, so the block never sends an op. */
 const NO_MACHINE_STATE_OP = () => {};
-import { AggregateSidebar } from "./aggregate/AggregateSidebar";
+import {
+  AggregateSidebar,
+  sidebarSectionIds,
+} from "./aggregate/AggregateSidebar";
 import { AggregateBanner } from "./aggregate/AggregateBanner";
 import { AggregateSectionContent } from "./aggregate/AggregateSection";
 import { itemDisplayName } from "./aggregate/AggregateItemRow";
@@ -65,13 +69,12 @@ import { PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
 
 /**
- * The stats `kind` the toolbar and the Export dialog look up, for the two
- * fleet section ids that differ from it. The registry's `config` is its
+ * The stats `kind` the toolbar and the Export dialog look up, for the one
+ * fleet section id that differs from it. The registry's `config` is its
  * own kind already.
  */
 const STATS_KIND_OF_SECTION: Record<string, string> = {
   packages: "package",
-  configs: "config",
 };
 
 export interface AggregateAppProps {
@@ -329,6 +332,9 @@ export function AggregateApp({
     actionableIds,
   );
   const diffHook = useAggregateDiff();
+  // The sidebar's registry (spec § 9.3 item 3). Until it loads, or if it
+  // fails, the sidebar lists the sent sections in the server's order.
+  const groups = useGroups();
 
   // Restore focus to the last-focused aggregate item after view updates
   useAggregateFocusRecovery(view?.generation ?? null);
@@ -722,7 +728,7 @@ export function AggregateApp({
             needsReviewCount: ack.unackedCount,
           }}
           isAggregateMode
-          sectionIds={aggregateView.sections.map((s) => s.id)}
+          sectionIds={sidebarSectionIds(groups.data, aggregateView.sections)}
         >
           {({
             sectionSearchOpen,
@@ -742,6 +748,8 @@ export function AggregateApp({
                 <div className="inspectah-layout__sidebar">
                   <AggregateSidebar
                     sections={aggregateView.sections}
+                    stats={aggregateView.stats}
+                    groups={groups.data}
                     activeSection={activeSection}
                     onSelect={handleSelectSection}
                     ackState={ack}
@@ -875,8 +883,7 @@ export function AggregateApp({
                     {activeSection === "selinux" && (
                       <FcontextRuleList rows={aggregateView.fcontext_rules} />
                     )}
-                    {(activeSection === "configs" ||
-                      activeSection === "config_files") && (
+                    {activeSection === "config" && (
                       // A fleet row that holds content has an `item_id` and a
                       // switch, but its include is not wired here yet: the
                       // fleet machine-state operations (and the confirmation

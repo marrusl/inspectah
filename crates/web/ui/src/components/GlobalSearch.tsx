@@ -49,7 +49,8 @@ export interface GlobalSearchResult {
 const SECTION_LABELS: Record<string, string> = {
   packages: "Packages",
   configs: "Config Files",
-  units: "Services",
+  // The fleet sidebar's label, from the groups endpoint (spec § 9.3 item 3).
+  units: "Systemd units",
   containers: "Containers",
   compose: "Compose",
   users_groups: "Users & Groups",
@@ -67,7 +68,7 @@ const SECTION_LABELS: Record<string, string> = {
 /** The section whose rows single-host mode indexes from the view response. */
 const UNITS_SECTION_ID = "units";
 
-/** § 7 string 1: the label of single-host units results. The fleet view keeps "Services". */
+/** § 7 string 1: the label of single-host units results. */
 const SINGLE_HOST_UNITS_LABEL = "Systemd units";
 
 export interface GlobalSearchProps {
@@ -204,7 +205,8 @@ export const GlobalSearch = forwardRef<GlobalSearchHandle, GlobalSearchProps>(
 
       for (const row of machineStateRows ?? []) {
         results.push({
-          sectionId: "configs",
+          // The fleet's Configuration Files section has the registry's id.
+          sectionId: isAggregateMode ? "config" : "configs",
           sectionLabel: SECTION_LABELS.configs,
           title: row.path,
           itemId: machineStateItemId(row.path),

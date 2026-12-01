@@ -1281,7 +1281,7 @@ async fn aggregate_scheduled_section_offers_no_timer_include() {
             .find(|s| s["id"] == id)
             .unwrap_or_else(|| panic!("no {id} section in {:?}", section_ids(&json)))
     };
-    let kinds: Vec<&str> = section_items(section("scheduled"))
+    let kinds: Vec<&str> = section_items(section("scheduled_tasks"))
         .iter()
         .map(|i| i["item_id"]["kind"].as_str().expect("an item kind"))
         .collect();

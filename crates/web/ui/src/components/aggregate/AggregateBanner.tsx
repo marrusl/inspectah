@@ -17,7 +17,7 @@ export interface AggregateBannerProps {
 /** Convert a snake_case section_id to a readable tag label. */
 function sectionTag(sectionId: string): string {
   const labels: Record<string, string> = {
-    config_files: "Config",
+    config: "Config",
     packages: "Packages",
     repos: "Repos",
     users_groups: "Users",
@@ -56,6 +56,11 @@ export function AggregateBanner({
       )
     : [];
 
+  // On a section with no variant items there is nothing to review here, so
+  // the banner is hidden rather than saying every variant is reviewed
+  // (spec § 9.3 item 1).
+  if (activeSection && sectionItems.length === 0) return null;
+
   // Count unacked items within the visible set
   const unackedSectionItems = sectionItems.filter(
     (item) => !ackState.isAcked(item.item_id),
@@ -83,9 +88,12 @@ export function AggregateBanner({
     : "items";
   const unackedInSection = unackedSectionItems.length;
 
+  // The reviewed count is the section's when one is active, the fleet's
+  // otherwise, as the severity is.
+  const reviewedTotal = activeSection ? sectionItems.length : ackState.totalCount;
   const headline =
     severity === "success"
-      ? `All ${ackState.totalCount} variants reviewed`
+      ? `All ${reviewedTotal} variants reviewed`
       : activeSection
         ? `${unackedInSection} ${sectionLabel} ${unackedInSection === 1 ? "item has" : "items have"} variants requiring review`
         : `${ackState.unackedCount} items have variants requiring review`;

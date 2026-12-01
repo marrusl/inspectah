@@ -196,7 +196,7 @@
     },
     {
       "display_name": "Configuration Files",
-      "id": "configs",
+      "id": "config",
       "zones": {
         "consensus": {
           "count": 1,
@@ -296,7 +296,7 @@
       }
     },
     {
-      "display_name": "Services",
+      "display_name": "Systemd units",
       "id": "units",
       "zones": {
         "consensus": {
@@ -376,7 +376,7 @@
   ],
   "session_is_sensitive": false,
   "stats": {
-    "configs": {
+    "config": {
       "excluded": 0,
       "included": 2,
       "informational": 0,
@@ -411,7 +411,7 @@
           "kind": "Config"
         },
         "max_host_spread": 2,
-        "section_id": "configs",
+        "section_id": "config",
         "variant_count": 2
       }
     ],

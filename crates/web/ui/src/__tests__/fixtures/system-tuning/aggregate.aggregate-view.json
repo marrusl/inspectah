@@ -47,7 +47,7 @@
     },
     {
       "display_name": "Configuration Files",
-      "id": "configs",
+      "id": "config",
       "items": [
         {
           "advisories": [
@@ -120,7 +120,7 @@
   ],
   "session_is_sensitive": false,
   "stats": {
-    "configs": {
+    "config": {
       "excluded": 0,
       "included": 1,
       "informational": 0,
@@ -149,7 +149,7 @@
           "kind": "Config"
         },
         "max_host_spread": 1,
-        "section_id": "configs",
+        "section_id": "config",
         "variant_count": 2
       }
     ],

@@ -94,11 +94,18 @@ export function ExportDialog({
   const excludedConfigs =
     stats?.sections.find((s) => s.kind === "config")?.excluded ?? 0;
   // Informational rows are not exclusions, so they are not inside the two
-  // counts above. Summed across sections so every section's are said.
+  // counts above. Summed across the sections the stats carry, which the
+  // line names: a single host's stats count packages and configs only, a
+  // fleet's every section.
   const informationalRows = (stats?.sections ?? []).reduce(
     (sum, s) => sum + s.informational,
     0,
   );
+  const informationalScope = (stats?.sections ?? []).every(
+    (s) => s.kind === "package" || s.kind === "config",
+  )
+    ? "Informational package and configuration rows"
+    : "Informational rows in all sections";
 
   const handleExport = useCallback(async () => {
     setExporting(true);
@@ -253,7 +260,9 @@ export function ExportDialog({
             excluded
           </p>
           {informationalRows > 0 && (
-            <p>Informational rows ({informationalRows}) are listed in the audit report.</p>
+            <p>
+              {informationalScope} ({informationalRows}) are listed in the audit report.
+            </p>
           )}
           <p>
             <strong>Generation:</strong> {generation}

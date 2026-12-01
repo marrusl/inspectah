@@ -77,11 +77,15 @@ test.describe("Aggregate mode", () => {
   // 3. Aggregate banner
   // -----------------------------------------------------------------------
   test("aggregate banner shows variant review status", async ({ page }) => {
-    // The fixture has 1 actionable variant item (/etc/chrony.conf).
-    // useVariantAck may auto-ack from localStorage, so the banner can show
-    // either "N items have variants requiring review" (danger/warning) or
-    // "All N variants reviewed" (success). Both are valid banner states.
+    // The fixture has 1 actionable variant item (/etc/chrony.conf), in
+    // Configuration Files. Packages has none, so the banner is hidden there
+    // (spec § 9.3 item 1).
     const banner = page.getByTestId("aggregate-banner");
+    await expect(banner).toHaveCount(0);
+    await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Configuration Files / }).click();
+    // useVariantAck may auto-ack from localStorage, so the banner can show
+    // either "1 config item has variants requiring review" (danger) or
+    // "All 1 variants reviewed" (success). Both are valid banner states.
     await expect(banner).toBeVisible();
 
     // Banner has role="status" for accessibility
@@ -217,6 +221,37 @@ test.describe("Aggregate mode", () => {
   });
 
   // -----------------------------------------------------------------------
+  // 3b. Sidebar from the groups endpoint (spec § 9.3 item 3)
+  // -----------------------------------------------------------------------
+  test("the sidebar lists the sent sections under the registry's groups", async ({ page }) => {
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    await expect(sidebar.getByRole("heading")).toHaveText([
+      "Packages",
+      "System Configuration",
+      "Services & Scheduling",
+    ]);
+    await expect(sidebar.getByRole("link")).toHaveText([
+      /^Packages 2 \/ 4$/,
+      /^Configuration Files 2 \/ 2$/,
+      /^System Tuning 0 \/ 0$/,
+      /^Systemd units 0 \/ 1$/,
+    ]);
+    // Number keys follow the sidebar's order: 4 is Systemd units.
+    await page.keyboard.press("4");
+    await expect(sidebar.getByRole("link", { name: /^Systemd units / })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    const results = await new AxeBuilder({ page })
+      .include('[data-testid="aggregate-sidebar"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+      .analyze();
+    expect(
+      results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`),
+    ).toEqual([]);
+  });
+
+  // -----------------------------------------------------------------------
   // 7. Aggregate keyboard shortcuts
   // -----------------------------------------------------------------------
   test("? opens shortcut overlay with aggregate shortcuts", async ({ page }) => {
@@ -255,6 +290,7 @@ test.describe("Aggregate mode", () => {
   // 9. Aggregate banner ARIA
   // -----------------------------------------------------------------------
   test("aggregate banner has appropriate ARIA attributes", async ({ page }) => {
+    await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Configuration Files / }).click();
     const banner = page.getByTestId("aggregate-banner");
     await expect(banner).toBeVisible();
 
@@ -511,7 +547,8 @@ test.describe("Fleet row controls", () => {
   test("a compose file's versions open in its variant picker", async ({ page }) => {
     await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_ROWS });
     await page.goto("/");
-    await page.getByTestId("aggregate-sidebar").getByText("Compose Files").click();
+    // Compose files are sent in Containers, as on a single host.
+    await page.getByTestId("aggregate-sidebar").getByRole("link", { name: /^Containers / }).click();
     const row = page.getByTestId("aggregate-item-row").filter({ hasText: "/srv/app/compose.yaml" });
     await expect(row.getByRole("checkbox", { name: "/srv/app/compose.yaml" })).toBeChecked();
     await row.getByRole("button", { name: /2 variants/ }).click();
@@ -643,7 +680,7 @@ test.describe("Fleet variant kinds", () => {
     await expect(page.getByTestId("kernel-argument-hugepages")).toContainText("hugepages=2048");
     await expectClean(page, '[data-testid="fleet-kernel-arguments"]');
 
-    await sidebar.getByText("SELinux").click();
+    await sidebar.getByRole("link", { name: /^Security & Access Control / }).click();
     const rule = page.getByTestId("fcontext-rule");
     await expect(rule).toContainText("httpd_sys_rw_content_t");
     await expect(rule.getByRole("checkbox")).toHaveCount(0);

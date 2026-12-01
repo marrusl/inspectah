@@ -227,7 +227,7 @@
     },
     {
       "display_name": "Configuration Files",
-      "id": "configs",
+      "id": "config",
       "zones": {
         "consensus": {
           "count": 1,
@@ -273,26 +273,8 @@
       }
     },
     {
-      "display_name": "System Tuning",
-      "id": "system_tuning",
-      "zones": {
-        "consensus": {
-          "count": 0,
-          "items": []
-        },
-        "divergent": {
-          "count": 0,
-          "items": []
-        },
-        "near_consensus": {
-          "count": 0,
-          "items": []
-        }
-      }
-    },
-    {
-      "display_name": "Compose Files",
-      "id": "compose",
+      "display_name": "Containers",
+      "id": "containers",
       "zones": {
         "consensus": {
           "count": 0,
@@ -377,20 +359,38 @@
           ]
         }
       }
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
     }
   ],
   "session_is_sensitive": false,
   "stats": {
-    "compose": {
-      "excluded": 0,
-      "included": 1,
-      "informational": 0,
-      "total": 1
-    },
-    "configs": {
+    "config": {
       "excluded": 0,
       "included": 0,
       "informational": 1,
+      "total": 1
+    },
+    "containers": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
       "total": 1
     },
     "packages": {

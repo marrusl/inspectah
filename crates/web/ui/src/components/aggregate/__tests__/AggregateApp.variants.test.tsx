@@ -27,6 +27,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 beforeEach(() => {
@@ -74,7 +75,7 @@ describe("the fleet variant view", () => {
     renderApp(aggregate3View);
     const sidebar = await screen.findByTestId("aggregate-sidebar");
     await userEvent.click(within(sidebar).getByText("Configuration Files", { exact: false }));
-    const chrony = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+    const chrony = recordedRow(aggregate3View, "config", "/etc/chrony.conf");
     const other = chrony.variants!.options.find((o) => !o.selected)!;
 
     await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
@@ -152,7 +153,7 @@ describe("the fleet variant view", () => {
     expect(screen.getByTestId("kernel-argument-hugepages")).toHaveTextContent("hugepages=2048");
     expect(screen.queryByTestId("fleet-fcontext-rules")).toBeNull();
 
-    await userEvent.click(within(sidebar).getByText("SELinux", { exact: false }));
+    await userEvent.click(within(sidebar).getByRole("link", { name: /^Security & Access Control / }));
     expect(screen.getByTestId("fcontext-rule")).toHaveTextContent("/srv/www(/.*)?");
     expect(screen.queryByTestId("fleet-kernel-arguments")).toBeNull();
   });

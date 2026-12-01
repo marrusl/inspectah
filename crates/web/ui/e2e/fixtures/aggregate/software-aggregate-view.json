@@ -32,7 +32,7 @@
     },
     {
       "display_name": "Non-RPM Software",
-      "id": "nonrpm",
+      "id": "non_rpm_software",
       "zones": {
         "consensus": {
           "count": 2,
@@ -332,7 +332,7 @@
       "informational": 0,
       "total": 2
     },
-    "nonrpm": {
+    "non_rpm_software": {
       "excluded": 0,
       "included": 2,
       "informational": 0,

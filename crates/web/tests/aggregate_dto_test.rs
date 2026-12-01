@@ -189,7 +189,7 @@ async fn aggregate_row_carries_disposition_and_prevalence() {
         config_host("web2", PATH, "vm.swappiness = 20\n"),
     ]))
     .await;
-    let config = row(&view, "configs", "Config", json!({"path": PATH}));
+    let config = row(&view, "config", "Config", json!({"path": PATH}));
     assert_no_retired_fields(config);
     assert_eq!(config["disposition"]["kind"], "decided", "{config}");
     assert!(config["disposition"]["include"].is_boolean(), "{config}");
@@ -507,7 +507,7 @@ async fn a_config_path_with_no_selected_variant_keeps_its_row() {
         entry.disposition = Disposition::excluded();
     }
     let view = aggregate_view(merged).await;
-    let config = row(&view, "configs", "Config", json!({"path": PATH}));
+    let config = row(&view, "config", "Config", json!({"path": PATH}));
     assert_eq!(config["variants"]["selected"], "", "{config}");
     let options = config["variants"]["options"].as_array().expect("options");
     assert_eq!(options.len(), 2);

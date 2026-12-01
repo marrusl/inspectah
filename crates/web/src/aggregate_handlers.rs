@@ -926,7 +926,7 @@ fn build_aggregate_summary(
             let max_host_spread = info.host_split.iter().copied().max().unwrap_or(0);
             actionable_variant_items.push(ActionableVariantItem {
                 item_id: ItemId::Config { path: path.clone() },
-                section_id: "configs".to_string(),
+                section_id: "config".to_string(),
                 variant_count: info.variant_count,
                 max_host_spread,
             });
@@ -1102,7 +1102,7 @@ fn build_aggregate_sections(
             })
             .collect();
 
-        sections.push(build_section("packages", "Packages", &items, ctx));
+        sections.push(build_section("packages", &items, ctx));
     }
 
     // Configs
@@ -1206,7 +1206,7 @@ fn build_aggregate_sections(
             })
             .collect();
 
-        sections.push(build_section("configs", "Configuration Files", &items, ctx));
+        sections.push(build_section("config", &items, ctx));
     }
 
     // Services — classified as decision items with triage tags
@@ -1322,7 +1322,7 @@ fn build_aggregate_sections(
         }
 
         if !items.is_empty() {
-            sections.push(build_section("units", "Services", &items, ctx));
+            sections.push(build_section("units", &items, ctx));
         }
     }
 
@@ -1397,8 +1397,10 @@ fn build_aggregate_sections(
             });
         }
 
+        items.extend(compose_items(snap, ctx, &advisories));
+
         if !items.is_empty() {
-            sections.push(build_section("containers", "Containers", &items, ctx));
+            sections.push(build_section("containers", &items, ctx));
         }
     }
 
@@ -1430,7 +1432,7 @@ fn build_aggregate_sections(
 
         // Always present, so the System Tuning section and its sysctl
         // panel are reachable on a fleet with no tuned selection.
-        sections.push(build_section("system_tuning", "System Tuning", &items, ctx));
+        sections.push(build_section("system_tuning", &items, ctx));
     }
 
     // --- Reference sections ---
@@ -1440,13 +1442,23 @@ fn build_aggregate_sections(
     sections
 }
 
+/// The label the groups endpoint gives the registry section `id`
+/// (`SectionGroup::member_sections`). Every aggregate section takes its id
+/// from the registry, so the fleet sidebar joins the two by id (spec § 9.3
+/// item 3); an id outside it is a programming error.
+fn registry_label(id: &str) -> &'static str {
+    inspectah_pipeline::section_group::SectionGroup::all_in_order()
+        .iter()
+        .flat_map(|g| g.member_sections())
+        .find(|s| s.id == id)
+        .map(|s| s.label)
+        .unwrap_or_else(|| panic!("aggregate section {id:?} is not a registry section"))
+}
+
 /// Build a `AggregateSection` from items, zone-grouping when `zones_active`.
-fn build_section(
-    id: &str,
-    display_name: &str,
-    items: &[AggregateItem],
-    ctx: &AggregateContext,
-) -> AggregateSection {
+/// Its display name is the registry's label for `id`.
+fn build_section(id: &str, items: &[AggregateItem], ctx: &AggregateContext) -> AggregateSection {
+    let display_name = registry_label(id);
     if ctx.zones_active {
         // Group items by zone
         let mut consensus = Vec::new();
@@ -1576,56 +1588,59 @@ fn build_kernel_arguments(
 // Reference section builders (services, containers, etc.)
 // ---------------------------------------------------------------------------
 
+/// The compose files, one row per path with its versions as variants.
+/// They are sent in `containers`, where the single host shows them (spec
+/// § 9.3 item 3).
+fn compose_items(
+    snap: &InspectionSnapshot,
+    ctx: &AggregateContext,
+    advisories: &RowAdvisories<'_>,
+) -> Vec<AggregateItem> {
+    let mut items: Vec<AggregateItem> = Vec::new();
+    let Some(ref containers) = snap.containers else {
+        return items;
+    };
+    // Group compose files by path to detect variants.
+    let mut compose_groups: BTreeMap<&str, Vec<&inspectah_core::types::containers::ComposeFile>> =
+        BTreeMap::new();
+    for c in &containers.compose_files {
+        compose_groups.entry(c.path.as_str()).or_default().push(c);
+    }
+    for (path, group) in &compose_groups {
+        let representative = group
+            .iter()
+            .find(|c| is_selected(c.variant_selection))
+            .or_else(|| group.first());
+        if let Some(c) = representative {
+            let fp = c.aggregate.as_ref();
+            // Compose files don't have a single `content` field; hash
+            // the path + serialized images to produce a stable key.
+            let variants = (group.len() >= 2).then(|| build_compose_variants(group));
+            items.push(AggregateItem {
+                variants,
+                ..AggregateItem::new(
+                    ItemId::Compose {
+                        path: path.to_string(),
+                    },
+                    &c.disposition,
+                    advisories.row(Vec::new(), RowKind::ComposeFile, *c, Some(path)),
+                    default_context_triage(fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
+            });
+        }
+    }
+    items
+}
+
 fn build_reference_sections(
     sections: &mut Vec<AggregateSection>,
     snap: &InspectionSnapshot,
     ctx: &AggregateContext,
     advisories: &RowAdvisories<'_>,
 ) {
-    // NOTE: Services and containers (quadlets + flatpaks) moved to
-    // build_aggregate_sections() as decision items.
-
-    // Compose files — remain as context items.
-    if let Some(ref containers) = snap.containers {
-        let mut items: Vec<AggregateItem> = Vec::new();
-
-        // Group compose files by path to detect variants.
-        let mut compose_groups: BTreeMap<
-            &str,
-            Vec<&inspectah_core::types::containers::ComposeFile>,
-        > = BTreeMap::new();
-        for c in &containers.compose_files {
-            compose_groups.entry(c.path.as_str()).or_default().push(c);
-        }
-        for (path, group) in &compose_groups {
-            let representative = group
-                .iter()
-                .find(|c| is_selected(c.variant_selection))
-                .or_else(|| group.first());
-            if let Some(c) = representative {
-                let fp = c.aggregate.as_ref();
-                // Compose files don't have a single `content` field; hash
-                // the path + serialized images to produce a stable key.
-                let variants = (group.len() >= 2).then(|| build_compose_variants(group));
-                items.push(AggregateItem {
-                    variants,
-                    ..AggregateItem::new(
-                        ItemId::Compose {
-                            path: path.to_string(),
-                        },
-                        &c.disposition,
-                        advisories.row(Vec::new(), RowKind::ComposeFile, *c, Some(path)),
-                        default_context_triage(fp, ctx),
-                        aggregate_prevalence_dto(fp, ctx),
-                    )
-                });
-            }
-        }
-
-        if !items.is_empty() {
-            sections.push(build_section("compose", "Compose Files", &items, ctx));
-        }
-    }
+    // NOTE: Services and containers (quadlets, flatpaks and compose
+    // files) are built in build_aggregate_sections().
 
     // Network
     if let Some(ref net) = snap.network {
@@ -1655,7 +1670,7 @@ fn build_reference_sections(
             ));
         }
         if !items.is_empty() {
-            sections.push(build_section("network", "Network", &items, ctx));
+            sections.push(build_section("network", &items, ctx));
         }
     }
 
@@ -1678,7 +1693,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section("storage", "Storage", &items, ctx));
+            sections.push(build_section("storage", &items, ctx));
         }
     }
 
@@ -1704,7 +1719,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section("scheduled", "Scheduled Tasks", &items, ctx));
+            sections.push(build_section("scheduled_tasks", &items, ctx));
         }
     }
 
@@ -1732,7 +1747,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() || !selinux.fcontext_rules.is_empty() {
-            sections.push(build_section("selinux", "SELinux", &items, ctx));
+            sections.push(build_section("selinux", &items, ctx));
         }
     }
 
@@ -1776,7 +1791,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() {
-            sections.push(build_section("nonrpm", "Non-RPM Software", &items, ctx));
+            sections.push(build_section("non_rpm_software", &items, ctx));
         }
     }
 
@@ -1846,12 +1861,7 @@ fn build_reference_sections(
                 .collect();
 
             if !items.is_empty() {
-                sections.push(build_section(
-                    "language_packages",
-                    "Language Packages",
-                    &items,
-                    ctx,
-                ));
+                sections.push(build_section("language_packages", &items, ctx));
             }
         }
     }
@@ -1917,12 +1927,7 @@ fn build_reference_sections(
             .collect();
 
         if !items.is_empty() {
-            sections.push(build_section(
-                "unmanaged_files",
-                "Unmanaged Files",
-                &items,
-                ctx,
-            ));
+            sections.push(build_section("unmanaged_files", &items, ctx));
         }
     }
 
@@ -3319,7 +3324,7 @@ mod tests {
         let sections = build_aggregate_sections(&session, &snap, &ctx);
         let nonrpm_section = sections
             .iter()
-            .find(|s| s.id == "nonrpm")
+            .find(|s| s.id == "non_rpm_software")
             .expect("nonrpm section must exist");
         let items = nonrpm_section
             .items

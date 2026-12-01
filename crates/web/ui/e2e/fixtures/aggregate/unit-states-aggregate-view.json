@@ -79,7 +79,7 @@
       }
     },
     {
-      "display_name": "Services",
+      "display_name": "Systemd units",
       "id": "units",
       "zones": {
         "consensus": {

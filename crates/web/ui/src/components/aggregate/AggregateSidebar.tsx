@@ -1,73 +1,102 @@
-import { Nav, NavGroup, NavItem, Badge } from "@patternfly/react-core";
+import { Nav, NavGroup, NavItem, NavList, Badge } from "@patternfly/react-core";
 import { sectionHref } from "../sectionHref";
-import type { AggregateSection } from "../../api/types";
+import type {
+  AggregateSection,
+  AggregateSectionStats,
+  SectionGroupMeta,
+} from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
-import { isIncluded } from "../../api/disposition";
-import { sectionRows } from "./AggregateSection";
 
 export interface AggregateSidebarProps {
   sections: AggregateSection[];
+  /** The server's counts per section id (spec § 9.3 item 1). */
+  stats: Record<string, AggregateSectionStats>;
+  /** The groups endpoint's registry, or null until it has loaded. */
+  groups: SectionGroupMeta[] | null;
   activeSection: string;
   onSelect: (sectionId: string) => void;
   ackState: UseVariantAckResult;
   searchSlot?: React.ReactNode;
 }
 
-function sectionItemCount(section: AggregateSection): number {
-  if (section.zones) {
-    return (
-      section.zones.consensus.count +
-      section.zones.near_consensus.count +
-      section.zones.divergent.count
-    );
-  }
-  return section.items?.length ?? 0;
+interface SidebarEntry {
+  id: string;
+  label: string;
+}
+
+interface SidebarGroup {
+  slug: string;
+  label: string;
+  entries: SidebarEntry[];
 }
 
 /**
- * Whether the section is reference only: it has rows and none of them
- * offers a decision. The rows' dispositions say so, not the section
- * (spec § 9.3 item 2). Until the sidebar is fed from the groups endpoint
- * (§ 9.3 item 3), this sorts the sections into Review and Reference.
+ * The sidebar's groups: the registry's, in its order, each with the
+ * member sections the aggregate sent, joined by section id (spec § 9.3
+ * item 3). A registry section the aggregate does not send is hidden, and
+ * a group left with none is too.
  */
-function isReferenceOnly(section: AggregateSection): boolean {
-  const rows = sectionRows(section);
-  return rows.length > 0 && rows.every((item) => item.disposition.kind !== "decided");
+function sidebarGroups(
+  groups: SectionGroupMeta[],
+  sections: AggregateSection[],
+): SidebarGroup[] {
+  const sent = new Set(sections.map((s) => s.id));
+  return groups
+    .map((group) => ({
+      slug: group.slug,
+      label: group.label,
+      entries: group.sections
+        .filter((s) => sent.has(s.id))
+        .map((s) => ({ id: s.id, label: s.label })),
+    }))
+    .filter((group) => group.entries.length > 0);
 }
 
-/** Format badge text: "N included / M" for a Review section, "N" for a Reference one. */
-function badgeText(section: AggregateSection): string {
-  const total = sectionItemCount(section);
-  if (isReferenceOnly(section)) return String(total);
-  const included = sectionRows(section).filter((item) => isIncluded(item.disposition)).length;
+/**
+ * The section ids the sidebar lists, in its order: the order number keys
+ * jump in. The server's order until the groups have loaded.
+ */
+export function sidebarSectionIds(
+  groups: SectionGroupMeta[] | null,
+  sections: AggregateSection[],
+): string[] {
+  if (!groups) return sections.map((s) => s.id);
+  return sidebarGroups(groups, sections).flatMap((g) => g.entries.map((e) => e.id));
+}
+
+/**
+ * Badge text from the server's stats: the total alone for a section that
+ * has rows and all of them informational, "N / M" (included of all rows)
+ * for any other, an empty one included.
+ */
+function badgeText(stats: AggregateSectionStats | undefined): string {
+  const { total = 0, included = 0, informational = 0 } = stats ?? {};
+  if (total > 0 && informational === total) return String(total);
   return `${included} / ${total}`;
 }
 
 export function AggregateSidebar({
   sections,
+  stats,
+  groups,
   activeSection,
   onSelect,
   ackState: _ackState,
   searchSlot,
 }: AggregateSidebarProps) {
-  const reviewSections = sections.filter((s) => !isReferenceOnly(s));
-  const referenceSections = sections.filter(isReferenceOnly);
-
-  const renderItem = (section: AggregateSection) => {
-    return (
-      <NavItem
-        key={section.id}
-        itemId={section.id}
-        to={sectionHref(section.id)}
-        preventDefault
-        isActive={activeSection === section.id}
-        aria-current={activeSection === section.id ? "page" : undefined}
-        onClick={() => onSelect(section.id)}
-      >
-        {section.display_name} <Badge isRead>{badgeText(section)}</Badge>
-      </NavItem>
-    );
-  };
+  const renderItem = (entry: SidebarEntry) => (
+    <NavItem
+      key={entry.id}
+      itemId={entry.id}
+      to={sectionHref(entry.id)}
+      preventDefault
+      isActive={activeSection === entry.id}
+      aria-current={activeSection === entry.id ? "page" : undefined}
+      onClick={() => onSelect(entry.id)}
+    >
+      {entry.label} <Badge isRead>{badgeText(stats[entry.id])}</Badge>
+    </NavItem>
+  );
 
   return (
     <nav
@@ -77,12 +106,19 @@ export function AggregateSidebar({
     >
       {searchSlot}
       <Nav aria-label="Aggregate sections">
-        <NavGroup title="Review">{reviewSections.map(renderItem)}</NavGroup>
-        {referenceSections.length > 0 && (
-          <NavGroup title="Reference">
-            {referenceSections.map(renderItem)}
-          </NavGroup>
-        )}
+        {groups
+          ? sidebarGroups(groups, sections).map((group) => (
+              <NavGroup key={group.slug} title={group.label}>
+                {group.entries.map(renderItem)}
+              </NavGroup>
+            ))
+          : (
+            <NavList>
+              {sections
+                .map((s) => ({ id: s.id, label: s.display_name }))
+                .map(renderItem)}
+            </NavList>
+          )}
       </Nav>
     </nav>
   );

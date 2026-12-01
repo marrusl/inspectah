@@ -48,7 +48,7 @@ describe("ItemDetailPane", () => {
   it("leaves a recorded row's advisories to the row's control above it", () => {
     // The recorded two-host fleet: each host has its own version of the
     // file, so the row carries a tied-winner advisory.
-    const item = recordedRow(twoHostView, "configs", "/etc/sysctl.d/90-x.conf");
+    const item = recordedRow(twoHostView, "config", "/etc/sysctl.d/90-x.conf");
     expect(item.advisories.map((a) => a.key)).toEqual(["tied_winner"]);
 
     render(<ItemDetailPane item={item} />);

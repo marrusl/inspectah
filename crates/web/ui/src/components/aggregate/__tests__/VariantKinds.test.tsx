@@ -101,7 +101,7 @@ function renderVariantView(item: AggregateItem, diffHook = makeDiffHook()) {
 
 describe("§ 9.2 kinds with a picker", () => {
   it("Config: each version shows its own host count and hosts, and diffs against the selected", async () => {
-    const item = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+    const item = recordedRow(aggregate3View, "config", "/etc/chrony.conf");
     const { diffHook } = renderVariantView(item);
     const options = screen.getAllByTestId("variant-option");
     expect(options).toHaveLength(item.variants!.options.length);
@@ -121,7 +121,7 @@ describe("§ 9.2 kinds with a picker", () => {
   });
 
   it("Compose: the recorded versions are offered with their counts, a choice selects one, no diff", async () => {
-    const item = recordedRow(fleetRowsView, "compose", "/srv/app/compose.yaml");
+    const item = recordedRow(fleetRowsView, "containers", "/srv/app/compose.yaml");
     const { onSelect } = renderVariantView(item);
     const options = screen.getAllByTestId("variant-option");
     expect(options[0]).toHaveTextContent("12 hosts");
@@ -405,7 +405,7 @@ describe("the variant view's selection", () => {
   it("disables every option while a selection is in flight", () => {
     render(
       <VariantView
-        item={recordedRow(aggregate3View, "configs", "/etc/chrony.conf")}
+        item={recordedRow(aggregate3View, "config", "/etc/chrony.conf")}
         ack={makeAck()}
         onSelectVariant={vi.fn()}
         diffHook={makeDiffHook()}
@@ -416,7 +416,7 @@ describe("the variant view's selection", () => {
   });
 
   it("says, from the catalog, that nothing ships when no version is selected", () => {
-    const item = recordedRow(noSelectionView, "configs", "/etc/sysctl.d/90-x.conf");
+    const item = recordedRow(noSelectionView, "config", "/etc/sysctl.d/90-x.conf");
     expect(item.variants!.selected).toBe("");
     renderVariantView(item);
     expect(screen.getByTestId("variant-selection-status")).toHaveTextContent(
@@ -425,7 +425,7 @@ describe("the variant view's selection", () => {
   });
 
   it("names a selected version the options do not list", () => {
-    const item = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+    const item = recordedRow(aggregate3View, "config", "/etc/chrony.conf");
     // No fleet the merge builds sends this: the server takes `selected`
     // from its own options. The view still says what ships if one did.
     item.variants = { ...item.variants!, selected: "0123456789abcdef" };

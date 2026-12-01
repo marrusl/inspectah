@@ -46,6 +46,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 // ---------------------------------------------------------------------------
@@ -138,7 +139,7 @@ function makeAggregateViewWithVariants(): AggregateViewResponse {
   const actionable: ActionableVariantItem[] = [
     {
       item_id: item.item_id,
-      section_id: "config_files",
+      section_id: "config",
       variant_count: 2,
       max_host_spread: 2,
     },
@@ -168,8 +169,8 @@ function makeAggregateViewWithVariants(): AggregateViewResponse {
         items: [],
       },
       {
-        id: "config_files",
-        display_name: "Config Files",
+        id: "config",
+        display_name: "Configuration Files",
         items: [item],
       },
     ],
@@ -192,6 +193,17 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+/**
+ * The sidebar's link labelled `label`, once `/api/groups` has answered: the
+ * sidebar lists the sent sections flat until then and regroups them after,
+ * replacing every link.
+ */
+async function sidebarLink(label: string): Promise<HTMLElement> {
+  const sidebar = await screen.findByTestId("aggregate-sidebar");
+  await waitFor(() => expect(sidebar.querySelector("section")).not.toBeNull());
+  return within(sidebar).getByRole("link", { name: new RegExp(`^${label} `) });
+}
+
 describe("portal idempotency", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -209,8 +221,8 @@ describe("portal idempotency", () => {
       expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
     });
 
-    // Navigate to config_files section so the banner shows the config item
-    const configNav = screen.getByText("Config Files");
+    // Navigate to the config section so the banner shows the config item
+    const configNav = await sidebarLink("Configuration Files");
     await userEvent.click(configNav);
 
     // AggregateBanner should be visible with actionable variants for this section
@@ -299,8 +311,7 @@ describe("superseded portal target", () => {
     await waitFor(() => {
       expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
     });
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-    await user.click(within(sidebar).getByText("Config Files"));
+    await user.click(await sidebarLink("Configuration Files"));
 
     // Navigate from the banner, but hold the reveal frame so the user can
     // leave the section before it runs.
@@ -314,8 +325,8 @@ describe("superseded portal target", () => {
 
     // Leave for Packages, which unmounts the section and cancels the
     // reveal, then come back.
-    await user.click(within(sidebar).getByText("Packages"));
-    await user.click(within(sidebar).getByText("Config Files"));
+    await user.click(await sidebarLink("Packages"));
+    await user.click(await sidebarLink("Configuration Files"));
     frames.flush();
 
     // The returning section must not reveal the abandoned target.
@@ -355,8 +366,8 @@ describe("superseded portal target", () => {
       ...(configSection.items ?? []),
     ];
     view.sections.push({
-      id: "services",
-      display_name: "Services",
+      id: "units",
+      display_name: "Systemd units",
       items: [],
     });
     mockFetchAggregateView.mockResolvedValue(view);
@@ -368,8 +379,7 @@ describe("superseded portal target", () => {
     await waitFor(() => {
       expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
     });
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-    await user.click(within(sidebar).getByText("Config Files"));
+    await user.click(await sidebarLink("Configuration Files"));
     const sectionEl = screen.getByTestId("aggregate-section");
     const targetSelector = `[data-item-id='${JSON.stringify(configItemWithVariants().item_id)}']`;
 
@@ -383,11 +393,11 @@ describe("superseded portal target", () => {
     });
     expect(frames.pending).toBeGreaterThan(0);
 
-    // Leave for Services and come back. Neither move unmounts the section
+    // Leave for Systemd units and come back. Neither move unmounts the section
     // content, so nothing tears the queued reveal down.
-    await user.click(within(sidebar).getByText("Services"));
+    await user.click(await sidebarLink("Systemd units"));
     expect(screen.getByTestId("aggregate-section")).toBe(sectionEl);
-    await user.click(within(sidebar).getByText("Config Files"));
+    await user.click(await sidebarLink("Configuration Files"));
     expect(screen.getByTestId("aggregate-section")).toBe(sectionEl);
     // Let the section change's own first-row focus land before the frames.
     await waitFor(() => {

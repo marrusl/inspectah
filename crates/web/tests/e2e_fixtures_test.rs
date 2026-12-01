@@ -414,7 +414,7 @@ async fn aggregate_preset_and_its_package_include() {
     let initial = aggregate_view(&app).await;
     record("aggregate/aggregate-view.json", initial.clone(), None);
 
-    let chrony = aggregate_rows(&initial, "configs")
+    let chrony = aggregate_rows(&initial, "config")
         .into_iter()
         .find(|r| r["item_id"]["key"]["path"] == "/etc/chrony.conf")
         .expect("a chrony row");
@@ -495,12 +495,12 @@ async fn aggregate_fleet_rows_preset() {
         .find(|r| r["item_id"]["key"]["name"] == "tmux")
         .expect("a tmux row");
     assert!(tmux["repo_conflict"].is_array(), "{tmux}");
-    let compose = aggregate_rows(&view, "compose")
+    let compose = aggregate_rows(&view, "containers")
         .into_iter()
-        .next()
+        .find(|r| r["item_id"]["kind"] == "Compose")
         .expect("a compose row");
     assert_eq!(compose["variants"]["count"], 2, "{compose}");
-    let drop_in = aggregate_rows(&view, "configs")
+    let drop_in = aggregate_rows(&view, "config")
         .into_iter()
         .find(|r| r["shadowed_by"] == "units")
         .expect("a drop-in row the units section decides");
@@ -568,7 +568,7 @@ async fn aggregate_variant_kinds_preset() {
     // versions are one row, and the two binaries named `tool`, at two
     // paths, are two, each with its own id (the merge's identity, not the
     // name).
-    let nonrpm = aggregate_rows(&view, "nonrpm");
+    let nonrpm = aggregate_rows(&view, "non_rpm_software");
     let mut ids: Vec<&Value> = nonrpm.iter().map(|r| &r["item_id"]).collect();
     ids.sort_by_key(|id| id["key"]["path"].as_str().unwrap_or_default().to_owned());
     assert_eq!(
@@ -580,7 +580,11 @@ async fn aggregate_variant_kinds_preset() {
         ],
         "{nonrpm:?}"
     );
-    assert_eq!(view["stats"]["nonrpm"]["total"], 3, "{}", view["stats"]);
+    assert_eq!(
+        view["stats"]["non_rpm_software"]["total"], 3,
+        "{}",
+        view["stats"]
+    );
 
     // The carriable machine-state file whose hosts differ offers its
     // versions, each with its hosts.
@@ -714,6 +718,142 @@ async fn aggregate_unit_states_preset() {
     record("aggregate/unit-states-aggregate-view.json", view, None);
 }
 
+/// The section ids of the registry the groups endpoint serves.
+fn registry_section_ids() -> Vec<&'static str> {
+    use inspectah_pipeline::section_group::SectionGroup;
+    SectionGroup::all_in_order()
+        .iter()
+        .flat_map(|g| g.member_sections().iter().map(|s| s.id))
+        .collect()
+}
+
+/// Every section id the aggregate view sends, in `sections`, in `stats`
+/// and in the banner's `actionable_variant_items`, is one the groups
+/// endpoint names, so the fleet sidebar joins the two by id (spec § 9.3
+/// item 3). Each preset fleet, and a fleet given one row of every kind no
+/// preset holds (a quadlet, a network connection, an fstab entry, a cron
+/// job), is checked; the compose rows are sent in `containers`.
+#[tokio::test]
+async fn every_aggregate_section_id_is_a_registry_id() {
+    use inspectah_core::types::containers::{ComposeFile, ContainerSection, QuadletUnit};
+    use inspectah_core::types::network::{NMConnection, NetworkSection};
+    use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection};
+    use inspectah_core::types::storage::{FstabEntry, StorageSection};
+
+    let mut every_kind = fleet(e2e_presets::variant_kinds_hosts());
+    every_kind.containers = Some(ContainerSection {
+        quadlet_units: vec![QuadletUnit {
+            path: "/etc/containers/systemd/web.container".into(),
+            name: "web.container".into(),
+            ..Default::default()
+        }],
+        compose_files: vec![ComposeFile {
+            path: "/srv/web/compose.yaml".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    every_kind.network = Some(NetworkSection {
+        connections: vec![NMConnection {
+            path: "/etc/NetworkManager/system-connections/eth0.nmconnection".into(),
+            name: "eth0".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    every_kind.storage = Some(StorageSection {
+        fstab_entries: vec![FstabEntry {
+            device: "/dev/vdb1".into(),
+            mount_point: "/srv/data".into(),
+            fstype: "xfs".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    every_kind.scheduled_tasks = Some(ScheduledTaskSection {
+        cron_jobs: vec![CronJob {
+            path: "/etc/cron.d/backup".into(),
+            source: "0 2 * * * root /usr/local/bin/backup.sh".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+
+    let registry = registry_section_ids();
+    let fleets = [
+        fleet(e2e_presets::aggregate_hosts()),
+        fleet(e2e_presets::software_hosts()),
+        fleet(e2e_presets::fleet_rows_hosts()),
+        fleet(e2e_presets::unit_states_hosts()),
+        every_kind,
+    ];
+    let mut seen: Vec<String> = Vec::new();
+    for snap in fleets {
+        let view = aggregate_view(&app(snap)).await;
+        let sections: Vec<&str> = view["sections"]
+            .as_array()
+            .expect("sections")
+            .iter()
+            .map(|s| s["id"].as_str().expect("a section id"))
+            .collect();
+        let stats: Vec<&str> = view["stats"]
+            .as_object()
+            .expect("stats")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let banner: Vec<&str> = view["summary"]["actionable_variant_items"]
+            .as_array()
+            .expect("actionable items")
+            .iter()
+            .map(|i| i["section_id"].as_str().expect("a section id"))
+            .collect();
+        for id in sections.iter().chain(&stats).chain(&banner) {
+            assert!(
+                registry.contains(id),
+                "aggregate section id {id:?} is not a registry id {registry:?}"
+            );
+        }
+        let mut unique = sections.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            sections.len(),
+            "one section per id: {sections:?}"
+        );
+        seen.extend(sections.iter().map(|s| s.to_string()));
+    }
+    for id in [
+        "packages",
+        "config",
+        "units",
+        "containers",
+        "system_tuning",
+        "network",
+        "storage",
+        "scheduled_tasks",
+        "selinux",
+        "non_rpm_software",
+        "language_packages",
+        "unmanaged_files",
+    ] {
+        assert!(seen.iter().any(|s| s == id), "no fleet sent {id}: {seen:?}");
+    }
+}
+
+/// The compose rows are sent in `containers`, beside the quadlets, which
+/// is where the single host shows them (spec § 9.3 item 3).
+#[tokio::test]
+async fn aggregate_compose_rows_are_in_containers() {
+    let view = aggregate_view(&app(fleet(e2e_presets::fleet_rows_hosts()))).await;
+    let compose: Vec<&Value> = aggregate_rows(&view, "containers")
+        .into_iter()
+        .filter(|r| r["item_id"]["kind"] == "Compose")
+        .collect();
+    assert_eq!(compose.len(), 1, "{compose:?}");
+}
+
 /// A `SelectVariant` naming `hash`, as the variant picker sends it.
 fn select_variant(item_id: ItemId, hash: &Value) -> TimelineEntry {
     TimelineEntry::Op(RefinementOp::SelectVariant {
@@ -732,9 +872,9 @@ fn select_variant(item_id: ItemId, hash: &Value) -> TimelineEntry {
 async fn a_compose_option_the_view_offers_is_selectable() {
     let app = app(fleet(e2e_presets::fleet_rows_hosts()));
     let view = aggregate_view(&app).await;
-    let compose = aggregate_rows(&view, "compose")
+    let compose = aggregate_rows(&view, "containers")
         .into_iter()
-        .next()
+        .find(|r| r["item_id"]["kind"] == "Compose")
         .expect("a compose row")
         .clone();
     let other = compose["variants"]["options"]
@@ -747,9 +887,9 @@ async fn a_compose_option_the_view_offers_is_selectable() {
     let item_id: ItemId = serde_json::from_value(compose["item_id"].clone()).expect("an id");
     op(&app, select_variant(item_id, &other)).await;
     let after = aggregate_view(&app).await;
-    let compose = aggregate_rows(&after, "compose")
+    let compose = aggregate_rows(&after, "containers")
         .into_iter()
-        .next()
+        .find(|r| r["item_id"]["kind"] == "Compose")
         .expect("a compose row");
     assert_eq!(compose["variants"]["selected"], other, "{compose}");
 }

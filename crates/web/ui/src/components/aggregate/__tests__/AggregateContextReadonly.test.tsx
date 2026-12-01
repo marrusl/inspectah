@@ -30,6 +30,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 // ---------------------------------------------------------------------------

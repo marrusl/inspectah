@@ -52,7 +52,7 @@ describe("AggregateSectionContent", () => {
 
   it("renders flat items when zones are null", () => {
     // The recorded two-host repo fleet sends its rows flat.
-    renderSection(recordedSection(reposView, "configs"));
+    renderSection(recordedSection(reposView, "config"));
 
     expect(screen.queryByTestId("zone-consensus")).not.toBeInTheDocument();
     expect(screen.getByText("/etc/yum.repos.d/custom.repo")).toBeInTheDocument();
@@ -77,7 +77,7 @@ describe("AggregateSectionContent", () => {
   });
 
   it("renders AggregateItemRow for each item", () => {
-    renderSection(recordedSection(reposView, "configs"));
+    renderSection(recordedSection(reposView, "config"));
     expect(screen.getAllByTestId("aggregate-item-row")).toHaveLength(2);
   });
 
@@ -89,7 +89,7 @@ describe("AggregateSectionContent", () => {
   it("filters items within zone groups", () => {
     // The recorded aggregate-3 configuration files: network on every host
     // (consensus), chrony in two versions (divergent).
-    renderSection(recordedSection(aggregate3View, "configs"), "chrony");
+    renderSection(recordedSection(aggregate3View, "config"), "chrony");
 
     expect(screen.getByText("/etc/chrony.conf")).toBeInTheDocument();
     expect(screen.queryByText("/etc/sysconfig/network")).not.toBeInTheDocument();
@@ -130,14 +130,14 @@ describe("AggregateSectionContent", () => {
 
     it("opens a decided row's detail, whatever section it is listed in", () => {
       // Non-RPM Software was a reference section; its recorded rows are decided.
-      const { target, onForceExpandVariant } = renderTarget(softwareView, "nonrpm", "/opt/app/venv");
+      const { target, onForceExpandVariant } = renderTarget(softwareView, "non_rpm_software", "/opt/app/venv");
       expect(onForceExpandVariant).toHaveBeenCalledWith(target.item_id);
     });
 
     it("opens nothing on a row another section decides", () => {
       const { onForceExpandVariant } = renderTarget(
         reposView,
-        "configs",
+        "config",
         "/etc/yum.repos.d/custom.repo",
       );
       expect(onForceExpandVariant).not.toHaveBeenCalled();
@@ -166,8 +166,8 @@ describe("AggregateSectionContent", () => {
 
     function renderWithTarget(onNavTargetConsumed: () => void) {
       // The recorded two-host fleet's sysctl file, in a flat section.
-      const section = recordedSection(twoHostView, "configs");
-      const target = recordedRow(twoHostView, "configs", "/etc/sysctl.d/90-x.conf");
+      const section = recordedSection(twoHostView, "config");
+      const target = recordedRow(twoHostView, "config", "/etc/sysctl.d/90-x.conf");
       const result = render(
         <AggregateSectionContent
           section={section}
@@ -223,7 +223,7 @@ describe("AggregateSectionContent", () => {
   it("keeps two same-name Non-RPM binaries apart: two rows, distinct keys, independent toggles", () => {
     // The recorded variant-kinds fleet: binaries named `tool` at /opt/a
     // and /opt/b, two items to the merge and two ids.
-    const section = recordedSection(variantKindsView, "nonrpm");
+    const section = recordedSection(variantKindsView, "non_rpm_software");
     const onToggle = vi.fn();
     const keyWarning = vi.spyOn(console, "error").mockImplementation(() => {});
     render(

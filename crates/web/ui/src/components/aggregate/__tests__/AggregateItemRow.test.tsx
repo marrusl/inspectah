@@ -24,9 +24,9 @@ const defaultAck: UseVariantAckResult = {
 };
 
 /** The recorded `aggregate-3` row for `/etc/sysconfig/network`: included, on every host. */
-const network = () => recordedRow(aggregate3View, "configs", "/etc/sysconfig/network");
+const network = () => recordedRow(aggregate3View, "config", "/etc/sysconfig/network");
 /** The recorded `aggregate-3` row for `/etc/chrony.conf`: two versions. */
-const chrony = () => recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+const chrony = () => recordedRow(aggregate3View, "config", "/etc/chrony.conf");
 /** The recorded `aggregate-3` row for `httpd`: on two hosts of three, excluded. */
 const httpd = () => recordedRow(aggregate3View, "packages", "httpd");
 
@@ -93,9 +93,9 @@ describe("AggregateItemRow", () => {
 
   it("renders a switch by the disposition alone, in a section the old flag called non-decision", () => {
     // Non-RPM Software was a reference section; its recorded rows are decided.
-    const venv = recordedRow(softwareView, "nonrpm", "/opt/app/venv");
+    const venv = recordedRow(softwareView, "non_rpm_software", "/opt/app/venv");
     expect(venv.disposition.kind).toBe("decided");
-    renderRow(venv, { sectionId: "nonrpm" });
+    renderRow(venv, { sectionId: "non_rpm_software" });
     expect(screen.getByRole("checkbox", { name: "/opt/app/venv" })).toBeChecked();
   });
 
@@ -103,7 +103,7 @@ describe("AggregateItemRow", () => {
     // The recorded drop-in file the units section decides.
     const dropIn = recordedRow(
       fleetRowsView,
-      "configs",
+      "config",
       "/etc/systemd/system/httpd.service.d/override.conf",
     );
     expect(dropIn.disposition.kind).toBe("informational");
@@ -419,7 +419,7 @@ describe("AggregateItemRow", () => {
 
   describe("a row another section decides", () => {
     // The recorded two-host fleet's repo file, which the repo toggle decides.
-    const repoFile = () => recordedRow(reposView, "configs", "/etc/yum.repos.d/custom.repo");
+    const repoFile = () => recordedRow(reposView, "config", "/etc/yum.repos.d/custom.repo");
 
     it("offers no switch and does not open", async () => {
       const item = repoFile();
@@ -454,7 +454,7 @@ describe("AggregateItemRow", () => {
       // The recorded twenty-host fleet's drop-in for httpd.service.
       const item = recordedRow(
         fleetRowsView,
-        "configs",
+        "config",
         "/etc/systemd/system/httpd.service.d/override.conf",
       );
       expect(item.shadowed_by).toBe("units");

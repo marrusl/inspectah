@@ -48,6 +48,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: (...args: unknown[]) => mockApplyOp(...(args as [RefinementOp])),
   undo: () => mockUndo(),
   redo: () => mockRedo(),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 // --- Fixtures ---

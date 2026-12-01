@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { AggregateBanner } from "../AggregateBanner";
 import type { AggregateSummary, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import { aggregate3View, fleetRowsView, variantKindsView } from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
   isAcked: () => false,
@@ -15,207 +16,138 @@ const defaultAck: UseVariantAckResult = {
   totalCount: 0,
 };
 
-function makeSummary(
-  overrides: Partial<AggregateSummary> = {},
-): AggregateSummary {
-  return {
-    host_count: 3,
-    actionable_variant_items: [],
-    variant_count_without_picker: 0,
-    leaf_authority_hosts: null,
-    leaf_total_hosts: null,
-    ...overrides,
-  };
+/** The recorded summary of `view`, deep-copied so a case can change it. */
+function summaryOf(view: { summary: AggregateSummary }): AggregateSummary {
+  return structuredClone(view.summary);
 }
 
-const configItem = (path: string, sectionId: string, variantCount: number) => ({
-  item_id: { kind: "Config" as const, key: { path } },
-  section_id: sectionId,
-  variant_count: variantCount,
-  max_host_spread: 2,
-});
-
-const pkgItem = (nameArch: string, sectionId: string, variantCount: number) => {
-  const [name, arch] = nameArch.split(".");
-  return {
-    item_id: { kind: "Package" as const, key: { name, arch } },
-    section_id: sectionId,
-    variant_count: variantCount,
-    max_host_spread: 2,
-  };
-};
+/** Whether `id` is tier.conf, the first of the variant-kinds fleet's two config items. */
+const isTier = (id: ItemId) => id.kind === "Config" && id.key.path === "/etc/app/tier.conf";
 
 describe("AggregateBanner", () => {
-  it("does not render when no actionable variant items", () => {
-    const summary = makeSummary({ actionable_variant_items: [] });
+  it("does not render when the fleet has no actionable variant items", () => {
     const { container } = render(
       <AggregateBanner
-        summary={summary}
+        summary={summaryOf(fleetRowsView)}
         ackState={defaultAck}
         onNavigate={vi.fn()}
+        activeSection="config"
       />,
     );
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders danger state when no items reviewed", () => {
-    const summary = makeSummary({
-      actionable_variant_items: [
-        configItem("/etc/httpd/conf/httpd.conf", "config_files", 3),
-        pkgItem("httpd.x86_64", "packages", 2),
-      ],
-    });
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      unackedCount: 2,
-      totalCount: 2,
-    };
-
-    render(
-      <AggregateBanner summary={summary} ackState={ack} onNavigate={vi.fn()} />,
+  // Closes inspectah-aggregate-banner-says-all-reviewed-on-a-section-with-none
+  // (spec § 9.3 item 1): the banner on a section with no variant items is
+  // hidden, not a fleet-wide "All N variants reviewed".
+  it("is hidden on a section with no variant items", () => {
+    const summary = summaryOf(aggregate3View);
+    expect(summary.actionable_variant_items.map((i) => i.section_id)).toEqual(["config"]);
+    const { container } = render(
+      <AggregateBanner
+        summary={summary}
+        ackState={{ ...defaultAck, unackedCount: 1, totalCount: 1 }}
+        onNavigate={vi.fn()}
+        activeSection="packages"
+      />,
     );
+    expect(container.firstChild).toBeNull();
+  });
 
+  it("counts the active section's unreviewed items in its headline", () => {
+    render(
+      <AggregateBanner
+        summary={summaryOf(variantKindsView)}
+        ackState={{ ...defaultAck, unackedCount: 2, totalCount: 2 }}
+        onNavigate={vi.fn()}
+        activeSection="config"
+      />,
+    );
     const banner = screen.getByTestId("aggregate-banner");
     expect(banner).toHaveAttribute("data-severity", "danger");
-    expect(
-      screen.getByText("2 items have variants requiring review"),
-    ).toBeInTheDocument();
+    expect(banner).toHaveTextContent("2 config items have variants requiring review");
   });
 
-  it("renders warning state when some items reviewed", () => {
-    const items = [
-      configItem("/etc/httpd/conf/httpd.conf", "config_files", 3),
-      pkgItem("httpd.x86_64", "packages", 2),
-    ];
-    const summary = makeSummary({ actionable_variant_items: items });
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      isAcked: (id: ItemId) => id.kind === "Config",
-      unackedCount: 1,
-      totalCount: 2,
-    };
-
+  it("warns while some of the section's items are unreviewed", () => {
     render(
-      <AggregateBanner summary={summary} ackState={ack} onNavigate={vi.fn()} />,
+      <AggregateBanner
+        summary={summaryOf(variantKindsView)}
+        ackState={{
+          ...defaultAck,
+          isAcked: isTier,
+          unackedCount: 1,
+          totalCount: 2,
+        }}
+        onNavigate={vi.fn()}
+        activeSection="config"
+      />,
     );
-
     const banner = screen.getByTestId("aggregate-banner");
     expect(banner).toHaveAttribute("data-severity", "warning");
+    expect(banner).toHaveTextContent("1 config item has variants requiring review");
   });
 
-  it("renders success state when all items reviewed", () => {
-    const items = [configItem("/etc/httpd/conf/httpd.conf", "config_files", 3)];
-    const summary = makeSummary({ actionable_variant_items: items });
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      isAcked: () => true,
-      unackedCount: 0,
-      totalCount: 1,
-    };
-
+  it("says the section's own count once every item in it is reviewed", () => {
     render(
-      <AggregateBanner summary={summary} ackState={ack} onNavigate={vi.fn()} />,
+      <AggregateBanner
+        summary={summaryOf(variantKindsView)}
+        // The hook's fleet-wide total, which the headline must not print.
+        ackState={{ ...defaultAck, isAcked: () => true, unackedCount: 0, totalCount: 5 }}
+        onNavigate={vi.fn()}
+        activeSection="config"
+      />,
     );
-
     const banner = screen.getByTestId("aggregate-banner");
     expect(banner).toHaveAttribute("data-severity", "success");
-    expect(screen.getByText("All 1 variants reviewed")).toBeInTheDocument();
+    expect(banner).toHaveTextContent("All 2 variants reviewed");
   });
 
-  it("shows item names with section tags", () => {
-    const items = [
-      configItem("/etc/sysctl.conf", "config_files", 2),
-      pkgItem("nginx.x86_64", "packages", 3),
-    ];
-    const summary = makeSummary({ actionable_variant_items: items });
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      unackedCount: 2,
-      totalCount: 2,
-    };
-
+  it("lists each unreviewed item with its tag and variant count", () => {
     render(
-      <AggregateBanner summary={summary} ackState={ack} onNavigate={vi.fn()} />,
+      <AggregateBanner
+        summary={summaryOf(variantKindsView)}
+        ackState={{ ...defaultAck, unackedCount: 2, totalCount: 2 }}
+        onNavigate={vi.fn()}
+        activeSection="config"
+      />,
     );
-
-    expect(screen.getByText("[Config]")).toBeInTheDocument();
-    expect(screen.getByText("/etc/sysctl.conf")).toBeInTheDocument();
-    expect(screen.getByText("[Packages]")).toBeInTheDocument();
-    expect(screen.getByText("nginx.x86_64")).toBeInTheDocument();
+    expect(screen.getAllByText("[Config]")).toHaveLength(2);
+    expect(screen.getByText("/etc/app/tier.conf")).toBeInTheDocument();
+    expect(screen.getByText(/3 variants/)).toBeInTheDocument();
+    expect(screen.getByText(/2 variants/)).toBeInTheDocument();
   });
 
-  it("calls onNavigate when item clicked", async () => {
-    const user = userEvent.setup();
-    const items = [configItem("/etc/httpd/conf/httpd.conf", "config_files", 3)];
-    const summary = makeSummary({ actionable_variant_items: items });
+  it("navigates to an item by its registry section id", async () => {
     const onNavigate = vi.fn();
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      unackedCount: 1,
-      totalCount: 1,
-    };
+    render(
+      <AggregateBanner
+        summary={summaryOf(aggregate3View)}
+        ackState={{ ...defaultAck, unackedCount: 1, totalCount: 1 }}
+        onNavigate={onNavigate}
+        activeSection="config"
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: /\/etc\/chrony\.conf/ }));
+    expect(onNavigate).toHaveBeenCalledWith("config", {
+      kind: "Config",
+      key: { path: "/etc/chrony.conf" },
+    });
+  });
 
+  it("shows the count of items whose variants offer no picker", () => {
+    const summary = summaryOf(aggregate3View);
+    // Every recorded fleet sends 0 here; the line's wording is the case.
+    summary.variant_count_without_picker = 5;
     render(
       <AggregateBanner
         summary={summary}
-        ackState={ack}
-        onNavigate={onNavigate}
+        ackState={{ ...defaultAck, unackedCount: 1, totalCount: 1 }}
+        onNavigate={vi.fn()}
+        activeSection="config"
       />,
     );
-
-    const link = screen.getByRole("button", {
-      name: /\/etc\/httpd\/conf\/httpd\.conf/,
-    });
-    await user.click(link);
-
-    expect(onNavigate).toHaveBeenCalledWith("config_files", {
-      kind: "Config",
-      key: { path: "/etc/httpd/conf/httpd.conf" },
-    });
-  });
-
-  it("shows informational variant count when present", () => {
-    const items = [configItem("/etc/httpd/conf/httpd.conf", "config_files", 3)];
-    const summary = makeSummary({
-      actionable_variant_items: items,
-      variant_count_without_picker: 5,
-      leaf_authority_hosts: null,
-      leaf_total_hosts: null,
-    });
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      unackedCount: 1,
-      totalCount: 1,
-    };
-
-    render(
-      <AggregateBanner summary={summary} ackState={ack} onNavigate={vi.fn()} />,
-    );
-
     expect(
-      screen.getByText(
-        "5 additional items in other sections have variants (read-only)",
-      ),
+      screen.getByText("5 additional items in other sections have variants (read-only)"),
     ).toBeInTheDocument();
-  });
-
-  it("shows correct variant count per item", () => {
-    const items = [
-      configItem("/etc/sysctl.conf", "config_files", 4),
-      pkgItem("httpd.x86_64", "packages", 2),
-    ];
-    const summary = makeSummary({ actionable_variant_items: items });
-    const ack: UseVariantAckResult = {
-      ...defaultAck,
-      unackedCount: 2,
-      totalCount: 2,
-    };
-
-    render(
-      <AggregateBanner summary={summary} ackState={ack} onNavigate={vi.fn()} />,
-    );
-
-    expect(screen.getByText(/4 variants/)).toBeInTheDocument();
-    expect(screen.getByText(/2 variants/)).toBeInTheDocument();
   });
 });

@@ -3,7 +3,6 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
-import { AggregateSidebar } from "../AggregateSidebar";
 import {
   aggregate3View,
   fleetRowsView,
@@ -15,7 +14,6 @@ import {
   twoHostView,
 } from "./recordedRows";
 import { applyOp } from "../../../api/client";
-import { sectionHref } from "../../sectionHref";
 import type {
   AggregateViewResponse,
   AggregateHealthInfo,
@@ -35,6 +33,7 @@ vi.mock("../../../api/client", () => ({
   applyOp: vi.fn().mockResolvedValue({}),
   undo: vi.fn().mockResolvedValue({}),
   redo: vi.fn().mockResolvedValue({}),
+  fetchGroups: async () => (await import("./recordedRows")).recordedGroups,
 }));
 
 // Mock fetch for ExportDialog internals
@@ -77,6 +76,17 @@ function makeAggregateView(
   overrides: Partial<AggregateViewResponse> = {},
 ): AggregateViewResponse {
   return { ...structuredClone(aggregate3View), ...overrides };
+}
+
+/**
+ * The sidebar's link named `name`, once the groups endpoint has answered:
+ * the sidebar lists the sent sections flat until then and regroups them
+ * after, so a link found earlier is replaced.
+ */
+async function sidebarLink(name: RegExp): Promise<HTMLElement> {
+  const sidebar = await screen.findByTestId("aggregate-sidebar");
+  await waitFor(() => expect(sidebar.querySelector("section")).not.toBeNull());
+  return within(sidebar).getByRole("link", { name });
 }
 
 function renderAggregateApp(overrides: Partial<AggregateAppProps> = {}) {
@@ -185,12 +195,13 @@ describe("AggregateApp", () => {
 
   it("selects a recorded compose file's other version through its variant picker", async () => {
     // The recorded twenty-host fleet's compose file: app:1.0 on twelve
-    // hosts, app:2.0 on eight. Compose Files was a reference section.
+    // hosts, app:2.0 on eight. Compose Files was a reference section; its
+    // rows are now sent in Containers, where the single host shows them.
     vi.mocked(applyOp).mockClear();
     mockFetchAggregateView.mockResolvedValue(structuredClone(fleetRowsView));
     renderAggregateApp();
-    await userEvent.click(await screen.findByText("Compose Files", { exact: false }));
-    const compose = recordedRow(fleetRowsView, "compose", "/srv/app/compose.yaml");
+    await userEvent.click(await sidebarLink(/^Containers /));
+    const compose = recordedRow(fleetRowsView, "containers", "/srv/app/compose.yaml");
     const other = compose.variants!.options.find((o) => !o.selected)!;
 
     await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
@@ -235,7 +246,7 @@ describe("AggregateApp", () => {
       () => new Promise((resolve) => (answer = resolve)) as never,
     );
     renderAggregateApp();
-    await userEvent.click(await screen.findByText("Non-RPM Software", { exact: false }));
+    await userEvent.click(await sidebarLink(/^Non-RPM Software /));
     const toggle = screen.getByRole("checkbox", { name: "/opt/app/venv" });
 
     await userEvent.click(toggle);
@@ -270,18 +281,38 @@ describe("AggregateApp", () => {
     expect(jq).toHaveTextContent("on 20/20, included on 15, 3 by an edit");
   });
 
-  it("renders AggregateSidebar with sections", async () => {
+  it("feeds the sidebar from the groups endpoint, with the sent sections only", async () => {
     mockFetchAggregateView.mockResolvedValue(makeAggregateView());
     renderAggregateApp();
 
-    await waitFor(() => {
-      expect(screen.getByTestId("aggregate-sidebar")).toBeInTheDocument();
-    });
+    const sidebar = await screen.findByTestId("aggregate-sidebar");
+    expect(await within(sidebar).findByText("System Configuration")).toBeInTheDocument();
+    const links = within(sidebar)
+      .getAllByRole("link")
+      .map((a) => a.getAttribute("href"));
+    expect(links).toEqual(["#packages", "#config", "#system_tuning", "#units"]);
+    expect(within(sidebar).getByRole("link", { name: /^Systemd units / })).toBeInTheDocument();
+    expect(within(sidebar).queryByText("Network")).toBeNull();
+  });
 
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-    expect(within(sidebar).getByText("Packages")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Configuration Files")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Services")).toBeInTheDocument();
+  it("jumps by number key in the sidebar's order", async () => {
+    mockFetchAggregateView.mockResolvedValue(makeAggregateView());
+    renderAggregateApp();
+    const sidebar = await screen.findByTestId("aggregate-sidebar");
+    await within(sidebar).findByText("System Configuration");
+
+    // Sent as packages, config, units, system_tuning; listed with System
+    // Tuning beside Configuration Files, ahead of Systemd units.
+    await userEvent.keyboard("3");
+    expect(within(sidebar).getByRole("link", { name: /^System Tuning / })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await userEvent.keyboard("4");
+    expect(within(sidebar).getByRole("link", { name: /^Systemd units / })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
   });
 
   it("handles section navigation", async () => {
@@ -358,7 +389,7 @@ describe("AggregateApp", () => {
       const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
 
       const packages = recorded.stats.packages?.excluded ?? 0;
-      const configs = recorded.stats.configs?.excluded ?? 0;
+      const configs = recorded.stats.config?.excluded ?? 0;
       expect(dialog).toHaveTextContent(
         `${packages} ${packages === 1 ? "package" : "packages"} excluded, ` +
           `${configs} ${configs === 1 ? "config" : "configs"} excluded`,
@@ -369,10 +400,10 @@ describe("AggregateApp", () => {
       );
       if (informational > 0) {
         expect(dialog).toHaveTextContent(
-          `Informational rows (${informational}) are listed in the audit report.`,
+          `Informational rows in all sections (${informational}) are listed in the audit report.`,
         );
       } else {
-        expect(dialog).not.toHaveTextContent(/Informational rows/);
+        expect(dialog).not.toHaveTextContent(/Informational/);
       }
     },
   );
@@ -386,7 +417,7 @@ describe("AggregateApp", () => {
     await userEvent.click(screen.getByRole("button", { name: /^export$/i }));
     const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
     // The recording's one config is excluded: no version is selected.
-    expect(noSelectionView.stats.configs).toMatchObject({ excluded: 1, total: 1 });
+    expect(noSelectionView.stats.config).toMatchObject({ excluded: 1, total: 1 });
     expect(dialog).toHaveTextContent("0 packages excluded, 1 config excluded");
   });
 
@@ -405,7 +436,7 @@ describe("AggregateApp", () => {
     const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
     expect(dialog).toHaveTextContent("1 package excluded, 0 configs excluded");
     expect(dialog).toHaveTextContent(
-      "Informational rows (1) are listed in the audit report.",
+      "Informational rows in all sections (1) are listed in the audit report.",
     );
   });
 
@@ -435,136 +466,5 @@ describe("AggregateApp", () => {
 
     // Verify no refetch error initially
     expect(screen.queryByTestId("refetch-error")).not.toBeInTheDocument();
-  });
-});
-
-describe("AggregateSidebar", () => {
-  const defaultAck = {
-    isAcked: () => false,
-    getStatus: () => "unreviewed" as const,
-    confirm: vi.fn(),
-    unconfirm: vi.fn(),
-    markChanged: vi.fn(),
-    unackedCount: 2,
-    totalCount: 4,
-  };
-
-  // The recorded `aggregate-3` sections, and the recorded software fleet's
-  // (non-RPM software, language environments, unmanaged files).
-  const sections = structuredClone(aggregate3View.sections);
-  const softwareSections = structuredClone(softwareView.sections);
-
-  /** The badge text the nav item of section `id` shows. */
-  function badgeOf(id: string): string | null | undefined {
-    return screen
-      .getByTestId("aggregate-sidebar")
-      .querySelector(`a[href="${sectionHref(id)}"]`)
-      ?.querySelector(".pf-v6-c-badge")?.textContent;
-  }
-
-  it("renders all sections", () => {
-    render(
-      <AggregateSidebar
-        sections={sections}
-        activeSection="packages"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-    for (const section of sections) {
-      expect(screen.getByText(section.display_name, { exact: false })).toBeInTheDocument();
-    }
-  });
-
-  it("highlights active section", () => {
-    render(
-      <AggregateSidebar
-        sections={sections}
-        activeSection="configs"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-    // PF6 NavItem sets aria-current="page" on active item
-    const configItem = screen
-      .getByText("Configuration Files", { exact: false })
-      .closest("[aria-current]");
-    expect(configItem).toHaveAttribute("aria-current", "page");
-  });
-
-  it("calls onSelect when clicking a section", async () => {
-    const onSelect = vi.fn();
-    render(
-      <AggregateSidebar
-        sections={sections}
-        activeSection="packages"
-        onSelect={onSelect}
-        ackState={defaultAck}
-      />,
-    );
-    await userEvent.click(screen.getByText("Services", { exact: false }));
-    expect(onSelect).toHaveBeenCalledWith("units");
-  });
-
-  it("shows each section's included and total rows, as the server counts them", () => {
-    const all = [...sections, ...softwareSections];
-    render(
-      <AggregateSidebar
-        sections={all}
-        activeSection="packages"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-    const stats = { ...aggregate3View.stats, ...softwareView.stats };
-    for (const section of all) {
-      const counts = stats[section.id];
-      expect(counts, section.id).toBeDefined();
-      // A section shows its includes unless it has rows and none is
-      // decided; the rows' dispositions say so, not the section.
-      const rows = rowsOf(section);
-      const referenceOnly = rows.length > 0 && rows.every((r) => r.disposition.kind !== "decided");
-      const expected = referenceOnly ? String(counts.total) : `${counts.included} / ${counts.total}`;
-      expect(badgeOf(section.id), section.id).toBe(expected);
-    }
-    // The recordings hold a package excluded as not on every host and
-    // every software row included, so the counts are not all equal.
-    expect(badgeOf("packages")).toBe("2 / 4");
-    expect(badgeOf("language_packages")).toBe("2 / 2");
-    expect(badgeOf("unmanaged_files")).toBe("2 / 2");
-  });
-
-  it("puts every section with a decided row in the Review group, Non-RPM Software included", () => {
-    render(
-      <AggregateSidebar
-        sections={[...sections, ...softwareSections]}
-        activeSection="packages"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-    const review = within(sidebar).getByText("Review").closest("section")!;
-    for (const name of ["Language Packages", "Unmanaged Files", "Non-RPM Software"]) {
-      expect(within(review).getByText(name, { exact: false })).toBeInTheDocument();
-    }
-    expect(within(sidebar).queryByText("Reference")).toBeNull();
-  });
-
-  it("puts a section whose rows are all read-only in the Reference group", () => {
-    // The recorded two-host repo fleet: its Configuration rows are the repo
-    // file and key, which the repo toggle decides.
-    render(
-      <AggregateSidebar
-        sections={reposView.sections}
-        activeSection="packages"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-    const reference = within(sidebar).getByText("Reference").closest("section")!;
-    expect(within(reference).getByText("Configuration Files", { exact: false })).toBeInTheDocument();
-    expect(badgeOf("configs")).toBe("2");
   });
 });

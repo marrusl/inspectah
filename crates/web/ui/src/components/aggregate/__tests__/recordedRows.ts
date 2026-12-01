@@ -11,6 +11,7 @@ import type {
   AggregateItem,
   AggregateSection,
   AggregateViewResponse,
+  SectionGroupMeta,
 } from "../../../api/types";
 import aggregate3Json from "../../../../e2e/fixtures/aggregate/aggregate-view.json";
 import softwareJson from "../../../../e2e/fixtures/aggregate/software-aggregate-view.json";
@@ -21,6 +22,7 @@ import reposJson from "../../../__tests__/fixtures/system-tuning/repos-aggregate
 import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-aggregate-view.json";
 import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggregate-view.json";
 import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
+import groupsJson from "../../../__tests__/fixtures/system-tuning/aggregate.groups.json";
 
 /** The `aggregate-3` preset's view: three hosts, packages, configs, a unit. */
 export const aggregate3View = aggregate3Json as unknown as AggregateViewResponse;
@@ -56,6 +58,13 @@ export const variantKindsView = variantKindsJson as unknown as AggregateViewResp
 export const unitStatesView = unitStatesJson as unknown as AggregateViewResponse;
 /** The diff of the variant-kinds fleet's two `vendor.repo` versions. */
 export const repoFileDiff = repoFileDiffJson as unknown as AggregateDiffResponse;
+
+/**
+ * The groups endpoint's body (`/api/groups`), recorded from the real
+ * handler by `system_tuning_fixtures_test`: the registry the fleet sidebar
+ * is fed from.
+ */
+export const recordedGroups = groupsJson as SectionGroupMeta[];
 
 /** Every row of `section`, flat or by zone. */
 export function rowsOf(section: AggregateSection): AggregateItem[] {

@@ -66,7 +66,7 @@
     },
     {
       "display_name": "Configuration Files",
-      "id": "configs",
+      "id": "config",
       "items": [
         {
           "advisories": [],
@@ -134,7 +134,7 @@
   ],
   "session_is_sensitive": false,
   "stats": {
-    "configs": {
+    "config": {
       "excluded": 0,
       "included": 0,
       "informational": 2,
