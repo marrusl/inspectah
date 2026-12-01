@@ -434,13 +434,22 @@ an operator sees them.
   merge's `payload_hosts` and `other_payload_counts`). The merge keeps no
   host list per losing payload, so `other_hosts` is one list for all of
   them; naming each losing state's hosts needs the merge to keep them.
-  An unmanaged `unshipped` entry carries `selected`: on a path where no
-  entry is offered, the winner, which the UI marks as kept.
+  An unmanaged `unshipped` entry carries `selected` (on a path where no
+  entry is offered, the winner, which the UI marks as kept) and `entry`,
+  what it holds by spec § 6.2's compared field: `link_to { target }`,
+  `payload_withheld { cause }` or `payload_not_in_inputs`
+  (`observed_entry`). Each losing payload keeps its own count line
+  (`other_counts`), never one line for all of them.
+- **Sentences come from the catalog.** Every sentence these views show
+  (the selection status, "Held by N hosts.", the other-version and
+  other-state lines, the unshipped entries) is a core `VariantDetail`
+  message rendered with `catalogSentence`; host names are shown beside
+  it as data, never inside it, since a catalog list shows three.
 - **One row per item.** Every kind with variants sends one row per item
   key, the selected entry's, or the first where none is selected:
   configs, drop-ins, quadlets and compose files always did, and unmanaged
-  files (by path) and language environments (by ecosystem and path, the
-  included one) do too. Sending one row per entry gave the UI duplicate
+  files (by path), language environments (by ecosystem and path, the
+  included one) and Non-RPM items (by name) do too. Sending one row per entry gave the UI duplicate
   keys and the stats a count per entry.
 - **An option's `hash` is the key `SelectVariant` checks**, or the picker
   sends a selection the server refuses with 422. A compose file's is the
@@ -450,9 +459,20 @@ an operator sees them.
 - `repo_files` lists each repo file whose hosts hold more than one
   version, with its `RepoFile` id and `variants`. The UI offers it in the
   detail of each repo whose `owns` names the path (`RepoBar`'s
-  `renderRepoDetail`, `RepoFileVersions`), with the shared `VariantView`
-  and the diff, which accepts `RepoFile`. The file has no row: its include
+  `renderRepoDetail`), and a file no repo owns (the distro's default
+  repo file has no switch) under Repositories on its own
+  (`UnownedRepoFiles`, `unownedDetail`). The file has no row: its include
   is its repo's switch.
+- A fleet `MachineStateRowDto` whose reason is `machine_state_varies`
+  carries `variants`, from the path's config entries
+  (`fleet_machine_state_rows`); `MachineStateGroup.renderRowDetail` shows
+  them. The diff accepts its `Config` id. Its include and a choice while
+  included need the acknowledgement, which the fleet machine-state
+  wiring does not send yet.
+- A file with no row (repo file, machine-state file) is chosen through
+  `VersionsDisclosure`, which keeps its own `useAggregateDiff`, and every
+  `VariantView` names its radio group with `useId`, so two pickers open
+  at once never share a drawer or a group.
 - A selection goes through `usePendingGuard` under the row's key, as a
   toggle does, and `VariantView` disables its options while the key is
   held, so a second choice against the stale `selected` sends nothing.

@@ -24,9 +24,11 @@ Edit the core file, then copy it over the UI one:
 
 A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
 `CarryAdvisory`, `InputWarning`, `FleetNotice`
-(`crates/core/src/aggregate/notices.rs`) or `FleetCounts`
+(`crates/core/src/aggregate/notices.rs`), `FleetCounts`
 (`crates/core/src/types/aggregate.rs`, the fleet row's host counts or
-percents the UI builds from the row's prevalence), or a new value of an enum one of
+percents the UI builds from the row's prevalence) or `VariantDetail`
+(the same file, what the fleet views say of a row's versions and
+values), or a new value of an enum one of
 them holds, needs:
 
 1. Its name in the matching `variant_names!` or `every_unit_variant!` list
