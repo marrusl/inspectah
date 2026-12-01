@@ -206,10 +206,10 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     let render_dir = tempfile::tempdir().context("failed to create temp directory")?;
 
     let render_context = RenderContext { target: None };
+    // The tree is `render_all`'s alone, so the tarball equals an untouched
+    // refine export of it (spec § 12.2). The baseline and whether it is
+    // provisional are in the audit report's aggregate summary.
     render::render_all(&merged, &render_context, render_dir.path()).context("render failed")?;
-
-    // --- Step 6.5: Prepend Containerfile header ---
-    prepend_containerfile_header(&merged, render_dir.path(), &label)?;
 
     // --- Step 7: Create tarball ---
     let stamp = get_output_stamp(&format!("aggregate-{label}"));
@@ -386,55 +386,6 @@ fn load_snapshot_from_tarball(tarball_path: &Path) -> Result<InspectionSnapshot>
         "no inspection-snapshot.json found in {}",
         tarball_path.display()
     )
-}
-
-/// Prepend a draft header to the rendered Containerfile.
-fn prepend_containerfile_header(
-    merged: &InspectionSnapshot,
-    render_dir: &Path,
-    _label: &str,
-) -> Result<()> {
-    let containerfile_path = render_dir.join("Containerfile");
-
-    // Read existing Containerfile
-    let existing_content =
-        std::fs::read_to_string(&containerfile_path).context("failed to read Containerfile")?;
-
-    // Build header
-    let mut header = String::new();
-    header.push_str("# DRAFT — Aggregate Containerfile\n");
-    header.push_str("# Requires human review before use\n");
-
-    if let Some(aggregate_meta) = &merged.aggregate_meta {
-        header.push_str(&format!(
-            "# Merged from {} hosts\n",
-            aggregate_meta.host_count
-        ));
-    }
-
-    // Baseline image reference
-    if let Some(target_image) = &merged.target_image {
-        header.push_str(&format!("# Baseline: {}\n", target_image.image_ref));
-    }
-
-    // Provisionality note
-    if let Some(aggregate_meta) = &merged.aggregate_meta
-        && aggregate_meta.baseline_provisional
-    {
-        header
-            .push_str("# NOTE: Baseline selection is provisional — multiple target images were\n");
-        header
-            .push_str("#        detected across hosts. Verify the selected baseline is correct.\n");
-    }
-
-    header.push('\n');
-
-    // Write combined content
-    let combined = format!("{}{}", header, existing_content);
-    std::fs::write(&containerfile_path, combined)
-        .context("failed to write Containerfile with header")?;
-
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -993,11 +944,13 @@ mod tests {
         assert!(parsed.is_object(), "parsed JSON should be an object");
     }
 
-    /// Both output paths write exactly the snapshot `decide_fleet` returns
-    /// for the inputs: a package on one of two hosts comes out excluded, as
-    /// the fleet pass decides, and the merge's own rows are never written.
+    /// Every output writes exactly the snapshot `decide_fleet` returns for
+    /// the inputs, as a value (§ 4.2): the JSON and the tarball, each to a
+    /// named file and into an output directory. A package on one of two
+    /// hosts comes out excluded, as the fleet pass decides, and the merge's
+    /// own rows are never written.
     #[test]
-    fn both_output_paths_write_the_decided_snapshot() {
+    fn each_aggregate_output_writes_the_decided_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let host = |name: &str, packages: &[&str]| {
             serde_json::json!({
@@ -1053,9 +1006,35 @@ mod tests {
 
         let tarball_out = dir.path().join("fleet.tar.gz");
         let mut args = make_aggregate_args(Some(tarball_out.clone()), None, false);
-        args.inputs = inputs;
+        args.inputs = inputs.clone();
         run_aggregate(&args).expect("the tarball path");
         let written = load_snapshot_from_tarball(&tarball_out).unwrap();
+        assert_eq!(without_time(written), without_time(expected.clone()));
+
+        let json_dir = dir.path().join("json-dir");
+        let mut args = make_aggregate_args(None, Some(json_dir.clone()), true);
+        args.inputs = inputs.clone();
+        run_aggregate(&args).expect("the JSON directory path");
+        let written = InspectionSnapshot::load(
+            &std::fs::read_to_string(json_dir.join("inspection-snapshot.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(without_time(written), without_time(expected.clone()));
+
+        let tarball_dir = dir.path().join("tarball-dir");
+        let mut args = make_aggregate_args(None, Some(tarball_dir.clone()), false);
+        args.inputs = inputs;
+        run_aggregate(&args).expect("the tarball directory path");
+        let tarballs: Vec<_> = std::fs::read_dir(&tarball_dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(
+            tarballs.len(),
+            1,
+            "one tarball in the directory: {tarballs:?}"
+        );
+        let written = load_snapshot_from_tarball(&tarballs[0]).unwrap();
         assert_eq!(without_time(written), without_time(expected));
     }
 

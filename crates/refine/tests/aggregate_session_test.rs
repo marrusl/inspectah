@@ -222,7 +222,9 @@ fn variants_changed_net_zero_is_clean() {
             ConfigFileEntry {
                 path: "/etc/httpd/conf/httpd.conf".into(),
                 content: content_b.into(),
-                disposition: Disposition::included(),
+                // The fleet pass writes the path's one disposition on the
+                // selected variant and excludes every other (spec § 6.2).
+                disposition: Disposition::excluded(),
                 variant_selection: VariantSelection::Alternative,
                 aggregate: aggregate_prevalence(2, 5),
                 ..Default::default()

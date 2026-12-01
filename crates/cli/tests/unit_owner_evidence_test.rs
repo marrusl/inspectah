@@ -2238,10 +2238,6 @@ fn helper_host(app: bool, helper_leaf: bool, state: &str, preset: &str) -> UnitH
 /// that another host's package will not take its dependency's place, so
 /// the command runs only if the unit file is in the image.
 ///
-/// Refine still runs its fleet default passes on an aggregate, and
-/// `normalize_package_defaults` includes `helper`; the edit excludes it
-/// again, as the fleet pass decided, until that pass goes.
-///
 /// Both ways `helper` can be explicit on only some hosts: on none, and
 /// user-installed on `host-a`, where `app` needs it, but auto on `host-b`.
 /// With `helper.service` enabled instead, `helper` owns an enabled unit
@@ -2261,7 +2257,6 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
                 ]
             };
             let app_only = fleet_with(hosts(), |session| {
-                set_package(session, "helper", "x86_64", false);
                 set_package(session, "app", "x86_64", true);
             });
             let (label, app_alone) = &app_only.paths[1];
@@ -2271,7 +2266,6 @@ fn including_a_partial_fleet_leaf_keeps_its_dependencys_unit_command() {
                 app_alone.containerfile
             );
             let fleet = fleet_with(hosts(), |session| {
-                set_package(session, "helper", "x86_64", false);
                 set_package(session, "app", "x86_64", true);
                 session
                     .apply(RefinementOp::SetInclude {

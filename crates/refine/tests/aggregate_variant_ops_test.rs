@@ -1504,6 +1504,11 @@ const REPO_PATH: &str = "/etc/yum.repos.d/app.repo";
 fn repo_variant_snapshot(a: &str, b: &str) -> InspectionSnapshot {
     use inspectah_core::types::rpm::{RepoFile, RpmSection};
     let mut snap = make_variant_snapshot(REPO_PATH, a, 2, "other config", 1);
+    // The config rows at the path are excluded, so the repo file's
+    // selected version is what the export stages.
+    for file in &mut snap.config.as_mut().unwrap().files {
+        file.disposition = Disposition::excluded();
+    }
     let row = |content: &str, include: bool, selection, hosts: &[&str]| RepoFile {
         path: REPO_PATH.into(),
         content: content.into(),

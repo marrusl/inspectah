@@ -4412,3 +4412,48 @@ fn check_locks_path_wide_and_identity() {
     });
     assert_eq!(check_locks(&single), refused);
 }
+
+/// § 8: entries under `/usr` from the unmanaged-file walk survive the
+/// merge and the fleet pass, and a written fleet loads with them: one on
+/// every host is included, one on one host is kept, excluded.
+#[test]
+fn usr_entries_survive_the_merge() {
+    let section = |paths: &[&str]| {
+        Some(UnmanagedFileSection {
+            items: paths
+                .iter()
+                .map(|path| UnmanagedFile {
+                    path: (*path).to_string(),
+                    size: 10,
+                    content_hash: format!("{:0>64}", path.len()),
+                    disposition: Disposition::included(),
+                    ..Default::default()
+                })
+                .collect(),
+            total_count: paths.len(),
+            ..Default::default()
+        })
+    };
+    let merged = fleet_of(
+        &["host-a", "host-b"],
+        vec![
+            section(&["/usr/local/bin/tool", "/usr/lib/vendor/agent"]),
+            section(&["/usr/local/bin/tool"]),
+        ],
+        put_unmanaged,
+    );
+    let reloaded = InspectionSnapshot::load(&merged.to_validated_json().expect("writes"))
+        .expect("the fleet loads");
+    let items = reloaded
+        .unmanaged_files
+        .expect("the section survives")
+        .items;
+    let row = |path: &str| {
+        items
+            .iter()
+            .find(|f| f.path == path)
+            .unwrap_or_else(|| panic!("{path} survives the merge"))
+    };
+    assert!(row("/usr/local/bin/tool").disposition.is_included());
+    assert!(!row("/usr/lib/vendor/agent").disposition.is_included());
+}

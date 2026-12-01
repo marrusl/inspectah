@@ -26,10 +26,6 @@ use crate::aggregate::variant_ops::{self, VariantProjectionState, is_language_en
 use crate::baseline_summary::{BaselineSummary, derive_baseline_summary};
 use crate::classify::{classify_configs, classify_packages};
 use crate::group_state::{self, GroupEvalContext, derive_group_state};
-use crate::normalize::{
-    normalize_config_defaults, normalize_inspectah_repo_files, normalize_language_env_defaults,
-    normalize_package_defaults,
-};
 use crate::repo_index::RepoIndex;
 use crate::types::{
     AggregateContext, AnnotatedOp, AnnotatedTimelineEntry, ChangesSummary, ContentHash, ItemId,
@@ -723,7 +719,7 @@ pub struct OpOutcome {
 }
 
 impl RefineSession {
-    pub fn new(mut snapshot: InspectionSnapshot) -> Self {
+    pub fn new(snapshot: InspectionSnapshot) -> Self {
         let repo_index = RepoIndex::build(&snapshot);
         let base_repo_index = RepoIndex::build(&snapshot);
         let baseline_available = snapshot
@@ -732,34 +728,9 @@ impl RefineSession {
             .and_then(|r| r.baseline_package_names.as_ref())
             .is_some();
 
-        // Aggregate snapshots use prevalence-based intersection, not leaf
-        // filtering. Clear leaf_packages before normalization so
-        // normalize_package_defaults does not exclude non-leaf packages.
-        let is_aggregate_snapshot = snapshot.aggregate_meta.is_some();
-        if is_aggregate_snapshot && let Some(ref mut rpm) = snapshot.rpm {
-            rpm.leaf_packages = None;
-        }
-
-        // A fleet snapshot: classify then normalize, which materializes
-        // tier-aware defaults into the snapshot BEFORE the op stack
-        // begins, until the fleet pass decides a fleet's defaults. A
-        // single host's defaults are the scan's, and refine writes none.
-        //
-        // Config and repo-file defaults settle first: the package trust
-        // gate asks which repo files and keys the export stages
-        // (`InstallRepos`), and staging reads config and repo-file
-        // dispositions. Normalized after it, a config default that
-        // removes a staging conflict would ship a repo file the gate had
-        // already judged missing, and the package would never be
-        // reconsidered.
-        if is_aggregate_snapshot {
-            let pkgs = classify_packages(&snapshot);
-            let configs = classify_configs(&snapshot);
-            normalize_config_defaults(&mut snapshot, &configs);
-            normalize_inspectah_repo_files(&mut snapshot);
-            normalize_package_defaults(&mut snapshot, &pkgs);
-            normalize_language_env_defaults(&mut snapshot);
-        }
+        // Refine decides no default on any snapshot (spec § 4.2): the
+        // scan's and the aggregate command's default passes wrote every
+        // one, so a session opens on what the snapshot says.
 
         // Detect aggregate mode from snapshot metadata.
         let refine_mode = if let Some(ref aggregate_meta) = snapshot.aggregate_meta {
@@ -4718,80 +4689,20 @@ impl RefineSession {
     }
 }
 
-/// Write `aggregate/variants/<path>/<hash>.content` files for every Alternative
-/// config entry, drop-in, and quadlet unit in an aggregate snapshot.  Selected and
-/// Only variants are materialized in the normal config tree; alternatives are
-/// preserved here so the export tarball captures all variant content.
+/// Write a fleet's alternative variants under `aggregate/variants/`, as
+/// the aggregate command writes them. A path that would leave `out` is an
+/// untrusted snapshot.
 fn write_aggregate_variants(snap: &InspectionSnapshot, out: &Path) -> Result<(), RefineError> {
-    use inspectah_core::types::aggregate::VariantSelection;
-    use sha2::{Digest, Sha256};
-
-    let mut wrote_any = false;
-
-    // Each variant path is an absolute host path from a snapshot that
-    // arrived inside the same supplied tarball. One `strip_prefix('/')`
-    // leaves `..` in place and leaves a `//` path absolute, which
-    // `Path::join` lets replace `out`, so every path is confined first.
-    let variant_dir = |path: &str| -> Result<PathBuf, RefineError> {
-        let untrusted = |v: ArchiveViolation| {
-            RefineError::UntrustedSnapshot(format!(
-                "aggregate variant path: {}",
-                sanitize_path_for_log(&v.to_string())
-            ))
-        };
-        let rel = confined_rel(path.strip_prefix('/').unwrap_or(path)).map_err(untrusted)?;
-        let root = confined_rel(AGGREGATE_VARIANTS_DIR).map_err(untrusted)?;
-        let root = create_confined_dir(out, root)?;
-        Ok(create_confined_dir(&root, rel)?)
-    };
-
-    // Config file alternatives. A host whose copy could not be read has no
-    // content to preserve: an empty `.content` file here would claim one.
-    if let Some(ref cfg) = snap.config {
-        for entry in &cfg.files {
-            if entry.variant_selection == VariantSelection::Alternative && entry.content_captured()
-            {
-                let hash = format!("{:x}", Sha256::digest(entry.content.as_bytes()));
-                let short = &hash[..12];
-                let dir = variant_dir(&entry.path)?;
-                std::fs::write(dir.join(format!("{short}.content")), &entry.content)?;
-                wrote_any = true;
+    inspectah_pipeline::render::aggregate_variants::write_aggregate_variants(snap, out).map_err(
+        |e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                RefineError::UntrustedSnapshot(e.to_string())
+            } else {
+                e.into()
             }
-        }
-    }
-
-    // Drop-in alternatives
-    if let Some(ref svc) = snap.units {
-        for dropin in &svc.drop_ins {
-            if dropin.variant_selection == VariantSelection::Alternative {
-                let hash = format!("{:x}", Sha256::digest(dropin.content.as_bytes()));
-                let short = &hash[..12];
-                let dir = variant_dir(&dropin.path)?;
-                std::fs::write(dir.join(format!("{short}.content")), &dropin.content)?;
-                wrote_any = true;
-            }
-        }
-    }
-
-    // Quadlet alternatives
-    if let Some(ref ctr) = snap.containers {
-        for quadlet in &ctr.quadlet_units {
-            if quadlet.variant_selection == VariantSelection::Alternative {
-                let hash = format!("{:x}", Sha256::digest(quadlet.content.as_bytes()));
-                let short = &hash[..12];
-                let dir = variant_dir(&quadlet.path)?;
-                std::fs::write(dir.join(format!("{short}.content")), &quadlet.content)?;
-                wrote_any = true;
-            }
-        }
-    }
-
-    let _ = wrote_any; // suppress unused warning when no variants exist
-    Ok(())
+        },
+    )
 }
-
-/// Where aggregate alternatives are materialized in the export.
-const AGGREGATE_VARIANTS_DIR: &str = "aggregate/variants";
 
 /// The one directory in the export that carries RPM payload, named once
 /// because step 2e, step 2f and the top-level allowlist must agree on it.

@@ -24,7 +24,7 @@
         "diff_against_rpm": null,
         "disposition": {
           "edited": false,
-          "include": false,
+          "include": true,
           "kind": "decided"
         },
         "kind": "unowned",
@@ -122,7 +122,7 @@
       }
     }
   ],
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/sysctl.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
@@ -186,8 +186,8 @@
         "total": 0
       },
       {
-        "excluded": 2,
-        "included": 0,
+        "excluded": 1,
+        "included": 1,
         "informational": 0,
         "kind": "config",
         "total": 2

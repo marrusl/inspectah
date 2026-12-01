@@ -1432,11 +1432,8 @@ const FLEET_TARGET_IMAGE: &str = "registry.redhat.io/rhel9/rhel-bootc:9.4";
 /// not-carried notice, refine's export of the aggregate sends none, and
 /// both enable `rhcd.service`.
 ///
-/// The aggregate lists `dracut-config-rescue`, the auto package nothing
-/// needs, as not carried, as a single host's scan does. Refine's export
-/// lists nothing: refine still runs its fleet default passes on an
-/// aggregate, and `normalize_package_defaults` includes it (see
-/// [`fleet_not_carried_notice_parity`]).
+/// Both list `dracut-config-rescue`, the auto package nothing needs, as
+/// not carried, as a single host's scan does.
 #[test]
 fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1489,7 +1486,11 @@ fn a_fleet_of_identical_hosts_carries_its_unit_owners() {
 
     for (label, root, listed) in [
         ("inspectah aggregate", aggregate_root, EXPECTED_NOT_CARRIED),
-        ("refine export of the aggregate", refine_root, &[][..]),
+        (
+            "refine export of the aggregate",
+            refine_root,
+            EXPECTED_NOT_CARRIED,
+        ),
     ] {
         let fleet = Surfaces::read(&root);
         assert_eq!(
@@ -1586,16 +1587,9 @@ fn host_mock_without_partial_owner() -> MockExecutor {
 /// `host-b` lacks [`PARTIAL_OWNER`], so the fleet excludes it as not on
 /// every host and names it, as the owner of a unit enabled on a source
 /// host, in the notice `inspectah aggregate` prints, in refine's view of
-/// the aggregate, and first in refine's export warnings.
-///
-/// The lists behind the notice are not yet equal. Refine still runs its
-/// fleet default passes on an aggregate (`RefineSession::new` clears
-/// `leaf_packages` and runs `normalize_package_defaults`, which the fleet
-/// parity task removes), and that pass includes every auto package the
-/// fleet pass excludes, `dracut-config-rescue` among them. So the refine
-/// side lists the unit owner alone, and the aggregate also lists the auto
-/// package nothing needs. Both are asserted as they stand, so the
-/// difference shows when the pass goes.
+/// the aggregate, and first in refine's export warnings. Both list it and
+/// `dracut-config-rescue`, the auto package nothing needs, in the same
+/// order.
 #[test]
 fn fleet_not_carried_notice_parity() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1661,17 +1655,10 @@ fn fleet_not_carried_notice_parity() {
     std::fs::create_dir_all(&refine_dir).expect("mkdir");
     let refine_root = export_session(session, &refine_dir);
 
-    for (label, root, listed) in [
-        (
-            "inspectah aggregate",
-            &aggregate_root,
-            &[PARTIAL_OWNER, "dracut-config-rescue"][..],
-        ),
-        (
-            "refine export of the aggregate",
-            &refine_root,
-            &[PARTIAL_OWNER][..],
-        ),
+    let listed = &[PARTIAL_OWNER, "dracut-config-rescue"][..];
+    for (label, root) in [
+        ("inspectah aggregate", &aggregate_root),
+        ("refine export of the aggregate", &refine_root),
     ] {
         let fleet = Surfaces::read(root);
         assert_eq!(
@@ -2036,11 +2023,7 @@ fn capture_failure(entry: &ConfigFileEntry) -> Option<&str> {
 /// the empty copy is included and the aggregate tarball stages it. Run
 /// with the hosts swapped, since the first host of a variant is the one
 /// its merged entry is built from.
-///
-/// Only the aggregate tarball is checked: refine still runs its fleet
-/// normalizers on load, and `normalize_config_defaults` excludes a variant
-/// held by fewer hosts than the fleet, so the untouched export drops the
-/// copy. The parity check joins when those normalizers are removed.
+/// The aggregate tarball and its untouched refine export both stage it.
 #[test]
 fn a_fleet_config_one_host_could_not_read_ships_the_copy_read() {
     for (empty_host, unreadable_host) in [("host-a", "host-b"), ("host-b", "host-a")] {
@@ -2086,14 +2069,30 @@ fn a_fleet_config_one_host_could_not_read_ships_the_copy_read() {
         assert_eq!(prevalence.aggregate_count, Some(2), "{label}");
         assert_eq!(captured.disposition, Disposition::included(), "{label}");
 
-        let (export, root) = &run.roots[0];
-        let staged = Surfaces::read(root).etc_files;
-        assert!(
-            staged
+        for (export, root) in &run.roots {
+            let written = exported_snapshot(root);
+            let included: Vec<_> = written
+                .config
+                .as_ref()
+                .expect("config section")
+                .files
                 .iter()
-                .any(|f| f == FLEET_CONFIG.trim_start_matches('/')),
-            "{label}, {export}: the copy read is staged: {staged:?}"
-        );
+                .filter(|e| e.path == FLEET_CONFIG && e.disposition.is_included())
+                .map(|e| e.content.as_str())
+                .collect();
+            assert_eq!(
+                included,
+                [""],
+                "{label}, {export}: the copy read is included"
+            );
+            let staged = Surfaces::read(root).etc_files;
+            assert!(
+                staged
+                    .iter()
+                    .any(|f| f == FLEET_CONFIG.trim_start_matches('/')),
+                "{label}, {export}: the copy read is staged: {staged:?}"
+            );
+        }
     }
 }
 

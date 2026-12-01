@@ -146,8 +146,7 @@ pub enum AutoCarriage {
 /// Classify every `packages_added` entry, keyed by `name.arch`.
 ///
 /// `None` when the snapshot cannot support the judgement (see the module
-/// documentation's fallback). An aggregate needs no `leaf_packages`: its
-/// `auto_packages` already leaves its leaves out.
+/// documentation's fallback).
 ///
 /// An upload counts only when `uploads`, the uploads this export proved,
 /// holds it ([`PackageRoute::Upload`]); the scan and the fleet merge pass
@@ -159,14 +158,12 @@ pub fn classify_auto_carriage(
     uploads: &VerifiedUploads,
 ) -> Option<HashMap<String, AutoCarriage>> {
     let rpm = snap.rpm.as_ref()?;
-    // Refine clears an aggregate's leaf list when it opens one, until its
-    // fleet default passes are removed; the merge's `auto_packages` holds
-    // no fleet leaf, so the class needs no list of them.
-    let leaves: HashSet<&str> = match rpm.leaf_packages.as_ref() {
-        Some(leaves) => leaves.iter().map(String::as_str).collect(),
-        None if snap.aggregate_meta.is_some() => HashSet::new(),
-        None => return None,
-    };
+    let leaves: HashSet<&str> = rpm
+        .leaf_packages
+        .as_ref()?
+        .iter()
+        .map(String::as_str)
+        .collect();
     let auto: HashSet<&str> = rpm
         .auto_packages
         .as_ref()?
@@ -1676,8 +1673,7 @@ mod tests {
 
     /// A fleet lists the excluded unit owners nothing it installs may pull
     /// in, as a single host does, in the list and in the notice. `apr` is
-    /// excluded too, but the included `httpd` installs it. Refine opens an
-    /// aggregate with its leaf list cleared, and the list is the same.
+    /// excluded too, but the included `httpd` installs it.
     #[test]
     fn a_fleet_lists_its_excluded_unit_owners() {
         let names = |snap: &InspectionSnapshot| -> Vec<String> {
@@ -1695,14 +1691,6 @@ mod tests {
             "2 packages that own a unit enabled on the source host are not carried: \
              cronie, firewalld. See the Not carried table in audit-report.md \
              and the # Not carried block in the Containerfile."
-        );
-
-        let mut cleared = fleet();
-        cleared.rpm.as_mut().expect("rpm section").leaf_packages = None;
-        assert_eq!(
-            names(&cleared),
-            ["cronie", "firewalld"],
-            "leaf list cleared"
         );
 
         let mut single = fleet();

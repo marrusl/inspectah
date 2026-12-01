@@ -12,6 +12,7 @@
 //! 8. config/ tree — config files to COPY into the image
 
 pub mod advisory;
+pub mod aggregate_variants;
 pub mod audit;
 pub mod authselect;
 pub mod comment;
@@ -139,6 +140,10 @@ pub fn render_all(
     // 8c. tmpfiles.d — /var directory provisioning (staged before Containerfile
     //     rendering so the COPY line references an actual file)
     write_tmpfiles_conf(snap, output_dir, &no_uploads)?;
+
+    // 8c'. aggregate/variants/ — a fleet's alternative variants, which
+    //     refine's export writes too (spec § 12.2).
+    aggregate_variants::write_aggregate_variants(snap, output_dir)?;
 
     // 8d. language-packages/ — pip/npm/gem manifests the Containerfile's
     //     language sections COPY. Staged on the same condition the

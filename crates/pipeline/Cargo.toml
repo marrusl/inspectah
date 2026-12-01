@@ -21,6 +21,8 @@ dirs = "5"
 time = { version = "0.3", features = ["formatting"] }
 tempfile = "3"
 minijinja = { version = "2", features = ["builtins"] }
+# Names each alternative variant written under `aggregate/variants/`.
+sha2 = "0.10"
 
 [dev-dependencies]
 # Counts repo file parses, so routing tests can pin that each file is
