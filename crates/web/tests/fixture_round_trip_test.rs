@@ -1,5 +1,5 @@
-//! Every single-host fixture the frontend reads is a body the server's
-//! own types can produce (convergence spec § 9.4).
+//! Every single-host and aggregate fixture the frontend reads is a body
+//! the server's own types can produce (convergence spec § 9.4).
 //!
 //! Each fixture is deserialized into its response type, serialized
 //! again, and compared with the file. A fixture that lacks a field the
@@ -12,7 +12,10 @@
 //! the bodies recorded from the real router under
 //! `ui/src/__tests__/fixtures/system-tuning/` (views, sections and `/api/op`
 //! answers), and every e2e fixture `ui/e2e/fixtures/manifest.json` lists as
-//! a `ViewResponse`, `OpResponse` or `ContextSections` body or wrapper. After a deliberate DTO change, a
+//! a `ViewResponse`, `OpResponse` or `ContextSections` body or wrapper. The
+//! aggregate ones are the recorded `<session>.aggregate-view.json` bodies
+//! and the e2e `AggregateViewResponse` and `AggregateDiffResponse` fixtures.
+//! After a deliberate DTO change, a
 //! hand-maintained fixture can be rewritten as the type serializes it:
 //!
 //! ```text
@@ -23,6 +26,7 @@
 
 use std::path::{Path, PathBuf};
 
+use inspectah_web::aggregate_handlers::{AggregateDiffResponse, AggregateViewResponse};
 use inspectah_web::web_types::{OpResponse, ReferenceSection, ViewResponse};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -120,9 +124,16 @@ fn sections(body: Value) -> Result<Value, String> {
     round_trip::<Vec<ReferenceSection>>(body)
 }
 
-/// The e2e fixtures the manifest types as a single-host body, with the
-/// conversion for each.
-fn e2e_fixtures() -> Vec<(PathBuf, Convert)> {
+fn aggregate_view(body: Value) -> Result<Value, String> {
+    round_trip::<AggregateViewResponse>(body)
+}
+
+fn aggregate_diff(body: Value) -> Result<Value, String> {
+    round_trip::<AggregateDiffResponse>(body)
+}
+
+/// The e2e fixtures the manifest types as `schema`, each with `convert`.
+fn e2e_fixtures_of(schemas: &[(&str, Convert)]) -> Vec<(PathBuf, Convert)> {
     let dir = crate_dir().join(E2E_DIR);
     let manifest: Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("manifest.json")).expect("the manifest is read"),
@@ -133,15 +144,24 @@ fn e2e_fixtures() -> Vec<(PathBuf, Convert)> {
         .expect("the manifest lists fixtures");
     let mut found = Vec::new();
     for (name, entry) in entries {
-        let convert: Convert = match entry["schema"].as_str() {
-            Some("ViewResponse") => view,
-            Some("OpResponse") => op,
-            Some("ContextSections") => sections,
-            _ => continue,
-        };
-        found.push((dir.join(name), convert));
+        if let Some((_, convert)) = schemas
+            .iter()
+            .find(|(schema, _)| entry["schema"].as_str() == Some(schema))
+        {
+            found.push((dir.join(name), *convert));
+        }
     }
     found
+}
+
+/// The e2e fixtures the manifest types as a single-host body, with the
+/// conversion for each.
+fn e2e_fixtures() -> Vec<(PathBuf, Convert)> {
+    e2e_fixtures_of(&[
+        ("ViewResponse", view),
+        ("OpResponse", op),
+        ("ContextSections", sections),
+    ])
 }
 
 /// The recorded single-host bodies with their conversion: every
@@ -197,6 +217,100 @@ fn each_single_host_fixture_round_trips() {
          the diff:\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// The recorded aggregate views, every `<session>.aggregate-view.json`.
+fn recorded_aggregate_views() -> Vec<(PathBuf, Convert)> {
+    let dir = crate_dir().join(RECORDED_DIR);
+    let mut found: Vec<(PathBuf, Convert)> = std::fs::read_dir(&dir)
+        .expect("the recorded fixtures are listed")
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".aggregate-view.json"))
+        })
+        .map(|path| (path, aggregate_view as Convert))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Every aggregate body the frontend reads round-trips through the
+/// aggregate DTOs, which refuse unknown fields (spec § 9.4).
+#[test]
+fn each_aggregate_fixture_round_trips() {
+    let recorded = recorded_aggregate_views();
+    let e2e = e2e_fixtures_of(&[
+        ("AggregateViewResponse", aggregate_view),
+        ("AggregateDiffResponse", aggregate_diff),
+    ]);
+    // Both lists are read from disk; a path typo would make this vacuous.
+    assert!(
+        recorded.len() >= 2,
+        "recorded aggregate views: {}",
+        recorded.len()
+    );
+    assert!(e2e.len() >= 2, "e2e aggregate fixtures: {}", e2e.len());
+    let failures: Vec<String> = recorded
+        .iter()
+        .chain(&e2e)
+        .map(|(file, convert)| check(file, *convert))
+        .filter_map(Result::err)
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} aggregate fixtures do not round-trip; rewrite one with {UPDATE_VAR}=1 and \
+         review the diff:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// An aggregate row that still carries a retired field is refused.
+#[test]
+fn an_aggregate_row_with_a_retired_field_is_refused() {
+    let file = crate_dir()
+        .join(RECORDED_DIR)
+        .join("aggregate.aggregate-view.json");
+    let body: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("the recording is read"))
+            .expect("the recording is JSON");
+    let row_path = |body: &Value| -> Option<String> {
+        body["sections"]
+            .as_array()?
+            .iter()
+            .enumerate()
+            .find_map(|(i, s)| {
+                s["items"]
+                    .as_array()
+                    .filter(|items| !items.is_empty())
+                    .map(|_| format!("/sections/{i}/items/0"))
+            })
+    };
+    let at = row_path(&body).expect("the recording has a flat row");
+    for retired in ["include", "locked", "attention_reason"] {
+        let mut fixture = body.clone();
+        fixture
+            .pointer_mut(&at)
+            .and_then(Value::as_object_mut)
+            .expect("a row")
+            .insert(retired.to_string(), Value::Bool(false));
+        assert!(
+            aggregate_view(fixture).is_err(),
+            "a row with `{retired}` is refused"
+        );
+    }
+    let mut fixture = body;
+    fixture
+        .pointer_mut(&format!("{at}/triage"))
+        .and_then(Value::as_object_mut)
+        .expect("a triage")
+        .insert("prevalence".into(), Value::from(1));
+    assert!(
+        aggregate_view(fixture).is_err(),
+        "a triage with `prevalence` is refused"
     );
 }
 

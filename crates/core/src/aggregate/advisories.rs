@@ -371,31 +371,74 @@ struct EveryItem {
 
 impl RowVisitor for EveryItem {
     fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &[T]) {
-        let mut items: std::collections::BTreeMap<String, Vec<T>> =
-            std::collections::BTreeMap::new();
-        for row in rows {
-            items
-                .entry(row.identity_key().into_owned())
-                .or_default()
-                .push(row.clone());
-        }
-        for (key, rows) in items {
-            if !rows.iter().any(|row| prevalence(row).is_some()) {
-                continue;
-            }
-            let tally = ItemTally::of_rows(&rows);
-            let tally = if kind.shows_winner_advisories() {
-                tally
-            } else {
-                tally.without_competition()
-            };
+        tally_each_item(kind, rows, |key, rows, tally| {
             let subject = rows[0].destination().map_or(key, str::to_string);
             self.out
                 .extend(tally.advisories().into_iter().map(|advisory| ItemAdvisory {
                     subject: subject.clone(),
                     advisory,
                 }));
+        });
+    }
+}
+
+/// The carry advisories of every item of the lists [`visit_rows`] walks
+/// in a fleet snapshot, by item, each as [`item_advisories`] computes it,
+/// in one walk. An item with no advisory has no entry. Empty for a single
+/// host, whose rows carry no prevalence.
+pub fn advisories_by_item(
+    snapshot: &InspectionSnapshot,
+) -> std::collections::BTreeMap<ItemKey, Vec<CarryAdvisory>> {
+    let mut by_item = ByItem::default();
+    if snapshot.aggregate_meta.is_some() {
+        visit_rows(snapshot, &mut by_item);
+    }
+    by_item.out
+}
+
+/// Tallies every item of the lists [`visit_rows`] walks, keyed by item.
+#[derive(Default)]
+struct ByItem {
+    out: std::collections::BTreeMap<ItemKey, Vec<CarryAdvisory>>,
+}
+
+impl RowVisitor for ByItem {
+    fn rows<T: AggregateMergeable>(&mut self, kind: RowKind, rows: &[T]) {
+        tally_each_item(kind, rows, |key, _, tally| {
+            let advisories = tally.advisories();
+            if !advisories.is_empty() {
+                self.out.insert(ItemKey { kind, key }, advisories);
+            }
+        });
+    }
+}
+
+/// Groups `rows` by identity key and calls `each` with every item that
+/// has a prevalence: its key, its rows, and its tally, without
+/// competition where the kind shows no winner advisory.
+fn tally_each_item<T: AggregateMergeable>(
+    kind: RowKind,
+    rows: &[T],
+    mut each: impl FnMut(String, &[T], ItemTally),
+) {
+    let mut items: std::collections::BTreeMap<String, Vec<T>> = std::collections::BTreeMap::new();
+    for row in rows {
+        items
+            .entry(row.identity_key().into_owned())
+            .or_default()
+            .push(row.clone());
+    }
+    for (key, rows) in items {
+        if !rows.iter().any(|row| prevalence(row).is_some()) {
+            continue;
         }
+        let tally = ItemTally::of_rows(&rows);
+        let tally = if kind.shows_winner_advisories() {
+            tally
+        } else {
+            tally.without_competition()
+        };
+        each(key, &rows, tally);
     }
 }
 

@@ -135,6 +135,7 @@ impl Inspector for KernelbootInspector {
             timezone,
             alternatives: Vec::new(),
             tuned_values: None,
+            tuned_aggregate: None,
             argument_tallies: None,
         };
 

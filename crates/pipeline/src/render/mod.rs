@@ -643,7 +643,8 @@ mod tests {
             loaded_modules: _, // `lsmod`: names, sizes, users
             tuned_active: _,   // a profile name
             tuned_disposition: _,
-            tuned_values: _, // profile names and host names
+            tuned_values: _,    // profile names and host names
+            tuned_aggregate: _, // host names and counts
             // each host's scrubbed cmdline, parsed into names and values
             argument_tallies: _,
             locale: _,       // a locale name

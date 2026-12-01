@@ -60,6 +60,13 @@ pub struct KernelBootSection {
     /// selected one. Absent on a single host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tuned_values: Option<Vec<super::aggregate::ValueEntry<String>>>,
+    /// In a fleet, the active tuned profile's prevalence, as a default
+    /// target's: `count` and `hosts` are the hosts that hold the selected
+    /// profile, `aggregate_count` every host that holds one when hosts
+    /// differ, and the decision tallies (spec § 4.4) are the hosts'.
+    /// Absent on a single host and when no host has a profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tuned_aggregate: Option<AggregatePrevalence>,
     /// In a fleet, every operator kernel argument any host has, one tally
     /// per name, in the order the carried `cmdline` writes them (spec
     /// § 6.6). Each holds facts only; its advisories are computed
@@ -150,6 +157,7 @@ mod tests {
             timezone: Some("America/New_York".to_string()),
             alternatives: vec![],
             tuned_values: None,
+            tuned_aggregate: None,
             argument_tallies: None,
         };
 

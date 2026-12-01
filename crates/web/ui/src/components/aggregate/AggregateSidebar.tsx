@@ -2,6 +2,7 @@ import { Nav, NavGroup, NavItem, Badge } from "@patternfly/react-core";
 import { sectionHref } from "../sectionHref";
 import type { AggregateSection, AggregateItem } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
+import { isIncluded } from "../../api/disposition";
 
 export interface AggregateSidebarProps {
   sections: AggregateSection[];
@@ -38,7 +39,7 @@ function sectionItemCount(section: AggregateSection): number {
 function badgeText(section: AggregateSection): string {
   const total = sectionItemCount(section);
   if (!section.is_decision_section) return String(total);
-  const included = allItems(section).filter((item) => item.include).length;
+  const included = allItems(section).filter((item) => isIncluded(item.disposition)).length;
   return `${included} / ${total}`;
 }
 

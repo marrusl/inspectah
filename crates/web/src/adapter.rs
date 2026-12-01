@@ -748,7 +748,7 @@ fn generated_timer_dtos(views: &[GeneratedTimerView]) -> Vec<GeneratedTimerDto> 
 
 /// A drop-in row's carry advisories: `full_shadow` when the file replaces
 /// the vendor unit of the same name.
-fn drop_in_advisories(entry: &SystemdDropIn) -> Vec<CarryAdvisory> {
+pub(crate) fn drop_in_advisories(entry: &SystemdDropIn) -> Vec<CarryAdvisory> {
     match entry.shadow_type {
         Some(ShadowType::FullShadow) => vec![CarryAdvisory::FullShadow],
         Some(ShadowType::DropIn) | None => Vec::new(),

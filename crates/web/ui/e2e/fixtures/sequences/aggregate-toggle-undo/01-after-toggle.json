@@ -8,13 +8,20 @@
     "host_count": 3,
     "actionable_variant_items": [
       {
-        "item_id": { "kind": "Config", "key": { "path": "/etc/chrony.conf" } },
+        "item_id": {
+          "kind": "Config",
+          "key": {
+            "path": "/etc/chrony.conf"
+          }
+        },
         "section_id": "configs",
         "variant_count": 2,
         "max_host_spread": 2
       }
     ],
-    "informational_variant_count": 0
+    "variant_count_without_picker": 0,
+    "leaf_authority_hosts": null,
+    "leaf_total_hosts": null
   },
   "sections": [
     {
@@ -25,17 +32,65 @@
         "consensus": {
           "items": [
             {
-              "item_id": { "kind": "Package", "key": { "name": "bash", "arch": "x86_64" } },
-              "include": true,
-              "triage": { "bucket": "universal", "prevalence": { "count": 3, "total": 3 } },
-              "prevalence": { "count": 3, "total": 3 },
+              "item_id": {
+                "kind": "Package",
+                "key": {
+                  "name": "bash",
+                  "arch": "x86_64"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "package_user_added",
+                "zone": "Consensus"
+              },
+              "prevalence": {
+                "count": 3,
+                "total": 3,
+                "included_on": 3,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": [],
+                "explicit_on": 3
+              },
               "source_repo": "rhel-9-for-x86_64-baseos-rpms"
             },
             {
-              "item_id": { "kind": "Package", "key": { "name": "openssl", "arch": "x86_64" } },
-              "include": true,
-              "triage": { "bucket": "universal", "prevalence": { "count": 3, "total": 3 } },
-              "prevalence": { "count": 3, "total": 3 },
+              "item_id": {
+                "kind": "Package",
+                "key": {
+                  "name": "openssl",
+                  "arch": "x86_64"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "package_user_added",
+                "zone": "Consensus"
+              },
+              "prevalence": {
+                "count": 3,
+                "total": 3,
+                "included_on": 3,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": [],
+                "explicit_on": 3
+              },
               "source_repo": "rhel-9-for-x86_64-baseos-rpms"
             }
           ],
@@ -44,10 +99,34 @@
         "near_consensus": {
           "items": [
             {
-              "item_id": { "kind": "Package", "key": { "name": "httpd", "arch": "x86_64" } },
-              "include": true,
-              "triage": { "bucket": "partial", "prevalence": { "count": 2, "total": 3 } },
-              "prevalence": { "count": 2, "total": 3 },
+              "item_id": {
+                "kind": "Package",
+                "key": {
+                  "name": "httpd",
+                  "arch": "x86_64"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "package_user_added",
+                "zone": "NearConsensus"
+              },
+              "prevalence": {
+                "count": 2,
+                "total": 3,
+                "included_on": 2,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": [],
+                "explicit_on": 2
+              },
               "source_repo": "rhel-9-for-x86_64-appstream-rpms"
             }
           ],
@@ -56,10 +135,34 @@
         "divergent": {
           "items": [
             {
-              "item_id": { "kind": "Package", "key": { "name": "vim-enhanced", "arch": "x86_64" } },
-              "include": true,
-              "triage": { "bucket": "divergent", "prevalence": { "count": 1, "total": 3 } },
-              "prevalence": { "count": 1, "total": 3 },
+              "item_id": {
+                "kind": "Package",
+                "key": {
+                  "name": "vim-enhanced",
+                  "arch": "x86_64"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "package_user_added",
+                "zone": "Divergent"
+              },
+              "prevalence": {
+                "count": 1,
+                "total": 3,
+                "included_on": 1,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": [],
+                "explicit_on": 1
+              },
               "source_repo": "rhel-9-for-x86_64-appstream-rpms"
             }
           ],
@@ -75,10 +178,32 @@
         "consensus": {
           "items": [
             {
-              "item_id": { "kind": "Config", "key": { "path": "/etc/sysconfig/network" } },
-              "include": true,
-              "triage": { "bucket": "universal", "prevalence": { "count": 3, "total": 3 } },
-              "prevalence": { "count": 3, "total": 3 },
+              "item_id": {
+                "kind": "Config",
+                "key": {
+                  "path": "/etc/sysconfig/network"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "config_unowned",
+                "zone": "Consensus"
+              },
+              "prevalence": {
+                "count": 3,
+                "total": 3,
+                "included_on": 3,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": []
+              },
               "source_repo": ""
             }
           ],
@@ -91,23 +216,50 @@
         "divergent": {
           "items": [
             {
-              "item_id": { "kind": "Config", "key": { "path": "/etc/chrony.conf" } },
-              "include": true,
-              "triage": { "bucket": "divergent", "prevalence": { "count": 2, "total": 3 } },
-              "prevalence": { "count": 2, "total": 3 },
+              "item_id": {
+                "kind": "Config",
+                "key": {
+                  "path": "/etc/chrony.conf"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "config_unowned",
+                "zone": "Divergent"
+              },
+              "prevalence": {
+                "count": 2,
+                "total": 3,
+                "included_on": 2,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": []
+              },
               "variants": {
                 "count": 2,
                 "selected": "a1b2c3",
                 "options": [
                   {
                     "hash": "a1b2c3",
-                    "hosts": ["host-01.example.com", "host-02.example.com"],
+                    "hosts": [
+                      "host-01.example.com",
+                      "host-02.example.com"
+                    ],
                     "host_count": 2,
                     "selected": true
                   },
                   {
                     "hash": "d4e5f6",
-                    "hosts": ["host-03.example.com"],
+                    "hosts": [
+                      "host-03.example.com"
+                    ],
                     "host_count": 1,
                     "selected": false
                   }
@@ -128,10 +280,32 @@
         "consensus": {
           "items": [
             {
-              "item_id": { "kind": "Unit", "key": { "unit": "httpd.service" } },
-              "include": true,
-              "triage": { "bucket": "universal", "prevalence": { "count": 3, "total": 3 } },
-              "prevalence": { "count": 3, "total": 3 },
+              "item_id": {
+                "kind": "Unit",
+                "key": {
+                  "unit": "httpd.service"
+                }
+              },
+              "disposition": {
+                "kind": "decided",
+                "include": true,
+                "edited": false
+              },
+              "level": "plain",
+              "advisories": [],
+              "triage": {
+                "bucket": "site",
+                "reason": "servicenondefaultstate",
+                "zone": "Consensus"
+              },
+              "prevalence": {
+                "count": 3,
+                "total": 3,
+                "included_on": 3,
+                "edited_on": 0,
+                "no_decision": 0,
+                "reasons": []
+              },
               "source_repo": ""
             }
           ],
@@ -148,6 +322,28 @@
       }
     }
   ],
+  "stats": {
+    "packages": {
+      "total": 4,
+      "included": 4,
+      "excluded": 0,
+      "informational": 0
+    },
+    "configs": {
+      "total": 2,
+      "included": 2,
+      "excluded": 0,
+      "informational": 0
+    },
+    "units": {
+      "total": 1,
+      "included": 1,
+      "excluded": 0,
+      "informational": 0
+    }
+  },
+  "fcontext_rules": [],
+  "kernel_arguments": [],
   "repo_groups": [
     {
       "section_id": "rhel-9-for-x86_64-baseos-rpms",
@@ -155,6 +351,9 @@
       "is_distro": true,
       "tier": "distro",
       "package_count": 2,
+      "effective_member_count": 2,
+      "effective_included": 2,
+      "effective_unlisted": 0,
       "control": "none",
       "kept": true,
       "carriage_count": 0,
@@ -167,6 +366,9 @@
       "is_distro": true,
       "tier": "distro",
       "package_count": 2,
+      "effective_member_count": 2,
+      "effective_included": 2,
+      "effective_unlisted": 0,
       "control": "none",
       "kept": true,
       "carriage_count": 0,
@@ -178,5 +380,7 @@
   "machine_state_notices": [],
   "machine_state_steps": [],
   "repo_conflict_count": 0,
-  "sysctl": { "state": "aggregate" }
+  "sysctl": {
+    "state": "aggregate"
+  }
 }

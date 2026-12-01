@@ -96,13 +96,11 @@ vi.mock("../../../api/client", () => ({
 function mockAggregateItem(overrides?: Partial<AggregateItem>): AggregateItem {
   return {
     item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-    include: true,
-    locked: false,
-    triage: {
-      bucket: "universal" as const,
-      prevalence: { count: 3, total: 3 },
-    },
-    prevalence: { count: 3, total: 3 },
+    disposition: { kind: "decided" as const, include: true, edited: false },
+    level: "plain" as const,
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "appstream",
     ...overrides,
   };
@@ -114,11 +112,8 @@ function mockConfigItem(
 ): AggregateItem {
   return mockAggregateItem({
     item_id: { kind: "Config", key: { path } },
-    triage: {
-      bucket: "divergent" as const,
-      prevalence: { count: 2, total: 3 },
-    },
-    prevalence: { count: 2, total: 3 },
+    triage: { bucket: "investigate" as const, reason: "context_item" },
+    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     variants: {
       count: 2,
       selected: "aaa111",
@@ -187,10 +182,15 @@ function mockAggregateViewResponse(
     can_redo: false,
     containerfile_preview: "FROM registry.redhat.io/rhel9/rhel-bootc:9.4",
     session_is_sensitive: false,
+    stats: {},
+    fcontext_rules: [],
+    kernel_arguments: [],
     summary: {
       host_count: 3,
       actionable_variant_items: actionableVariants,
-      informational_variant_count: 1,
+      variant_count_without_picker: 1,
+      leaf_authority_hosts: null,
+      leaf_total_hosts: null,
     },
     sections: [
       mockAggregateSection("packages", {
@@ -201,18 +201,15 @@ function mockAggregateViewResponse(
               kind: "Package",
               key: { name: "httpd", arch: "x86_64" },
             },
-            prevalence: { count: 3, total: 3 },
+            prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
           }),
           mockAggregateItem({
             item_id: {
               kind: "Package",
               key: { name: "nginx", arch: "x86_64" },
             },
-            prevalence: { count: 2, total: 3 },
-            triage: {
-              bucket: "partial" as const,
-              prevalence: { count: 2, total: 3 },
-            },
+            prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
+            triage: { bucket: "site" as const, reason: "context_item" },
           }),
         ],
       }),
@@ -829,7 +826,7 @@ describe("AggregateApp integration", () => {
                   kind: "Package",
                   key: { name: "httpd", arch: "x86_64" },
                 },
-                prevalence: { count: 3, total: 3 },
+                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "baseos",
                 repo_conflict: [
                   { repo: "baseos", host_count: 2 },
@@ -841,7 +838,7 @@ describe("AggregateApp integration", () => {
                   kind: "Package",
                   key: { name: "curl", arch: "x86_64" },
                 },
-                prevalence: { count: 3, total: 3 },
+                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "baseos",
               }),
             ],

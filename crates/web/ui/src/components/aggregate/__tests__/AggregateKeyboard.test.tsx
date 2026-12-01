@@ -16,13 +16,11 @@ const configItemId: ItemId = {
 function makeItem(overrides?: Partial<AggregateItem>): AggregateItem {
   return {
     item_id: configItemId,
-    include: true,
-    locked: false,
-    triage: {
-      bucket: "universal" as const,
-      prevalence: { count: 3, total: 3 },
-    },
-    prevalence: { count: 3, total: 3 },
+    disposition: { kind: "decided" as const, include: true, edited: false },
+    level: "plain" as const,
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "",
     variants: {
       count: 3,

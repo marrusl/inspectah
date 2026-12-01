@@ -1629,6 +1629,54 @@ mod unit_advisories {
         ]
     }
 
+    /// § 3.4 rule 4 and § 9.2, the aggregate half: the fleet view's unit
+    /// row carries the same list, read through `unit_row_advisories`, for
+    /// each case of the single-host half below. No row of these carries a
+    /// prevalence, so no fleet winner advisory joins it.
+    #[tokio::test]
+    async fn aggregate_unit_rows_carry_unit_advisories() {
+        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+        for (case, snap, unit, want) in cases() {
+            let mut snap = crate::scanned(snap);
+            snap.aggregate_meta = Some(AggregateSnapshotMeta {
+                label: "fleet".into(),
+                host_count: 1,
+                hostnames: vec!["host-a".into()],
+                merged_at: "2026-11-11T00:00:00+00:00".into(),
+                baseline_provisional: false,
+                section_host_counts: Default::default(),
+                hosts: Vec::new(),
+            });
+            let app = app(Arc::new(AppState {
+                session: Arc::new(Mutex::new(RefineSession::new(snap))),
+            }));
+            let view = get_json(&app, "/api/aggregate/view").await;
+            let units = view["sections"]
+                .as_array()
+                .expect("sections")
+                .iter()
+                .find(|s| s["id"] == "units")
+                .unwrap_or_else(|| panic!("{case}: no units section"));
+            let rows: Vec<&Value> = units["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(
+                    ["consensus", "near_consensus", "divergent"]
+                        .into_iter()
+                        .flat_map(|z| units["zones"][z]["items"].as_array().into_iter().flatten()),
+                )
+                .filter(|r| r["item_id"]["kind"] == "Unit" && r["item_id"]["key"]["unit"] == unit)
+                .collect();
+            assert_eq!(rows.len(), 1, "{case}: one row for {unit}: {units}");
+            assert_eq!(
+                rows[0]["advisories"],
+                serde_json::to_value(&want).expect("advisories serialize"),
+                "{case}"
+            );
+        }
+    }
+
     /// § 3.4 rule 4 and § 9.2: the single-host projection puts each unit
     /// advisory, computed from its typed fact, in the row's `advisories`
     /// that `/api/view` serves, with its payload.

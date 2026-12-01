@@ -2,7 +2,9 @@
   "can_redo": false,
   "can_undo": false,
   "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Leaf classification: 0/2 hosts (partial authority)\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/sysctl.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
   "generation": 0,
+  "kernel_arguments": [],
   "machine_state": [
     {
       "advisories": [],
@@ -49,22 +51,40 @@
       "is_decision_section": true,
       "items": [
         {
-          "include": true,
+          "advisories": [
+            {
+              "key": "tied_winner",
+              "tied_count": 1,
+              "total": 2,
+              "winner_hosts": 1,
+              "winner_hosts_list": [
+                "host-b"
+              ]
+            }
+          ],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
           "item_id": {
             "key": {
               "path": "/etc/sysctl.d/90-x.conf"
             },
             "kind": "Config"
           },
-          "locked": false,
+          "level": "plain",
           "prevalence": {
-            "count": 1,
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
             "total": 2
           },
           "source_repo": "",
           "triage": {
             "bucket": "site",
-            "prevalence": 1,
             "reason": "config_unowned",
             "zone": "NearConsensus"
           },
@@ -101,6 +121,26 @@
     }
   ],
   "session_is_sensitive": false,
+  "stats": {
+    "configs": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
+      "total": 1
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
   "summary": {
     "actionable_variant_items": [
       {
@@ -116,9 +156,9 @@
       }
     ],
     "host_count": 2,
-    "informational_variant_count": 0,
     "leaf_authority_hosts": 0,
-    "leaf_total_hosts": 2
+    "leaf_total_hosts": 2,
+    "variant_count_without_picker": 0
   },
   "sysctl": {
     "state": "aggregate"

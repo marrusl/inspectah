@@ -1660,7 +1660,40 @@ export interface VariantPackageList {
 /** Variant payload for unmanaged files — metadata comparison inputs. */
 export interface UnmanagedFileVariantPayload {
   variant_metadata: VariantFileMetadata[];
+  /** The observations at the path whose export ships no bytes. */
+  unshipped?: UnshippedFileObservation[];
 }
+
+/** An unmanaged file observation that ships no bytes, with its hosts. */
+export interface UnshippedFileObservation {
+  file_type: string;
+  hosts: string[];
+  host_count: number;
+}
+
+/** One value a fleet's hosts hold for a row that keeps one value. */
+export interface ValueEntry<V> {
+  value: V;
+  hosts: string[];
+}
+
+/**
+ * Rust: SectionMetadata, tagged on `kind`. A row's section-specific
+ * metadata.
+ */
+export type SectionMetadata =
+  | ({ kind: "language_env" } & LanguagePackageMetadata)
+  | ({ kind: "unmanaged_file" } & UnmanagedFileMetadata);
+
+/**
+ * Rust: VariantPayload, tagged on `kind`. What a row's variants or values
+ * are compared by; `values` lists each value of a row that keeps one
+ * (the default target, the tuned profile) by its display text.
+ */
+export type VariantPayload =
+  | ({ kind: "language_env" } & LanguagePackageVariantPayload)
+  | ({ kind: "unmanaged_file" } & UnmanagedFileVariantPayload)
+  | { kind: "values"; values: ValueEntry<string>[] };
 
 export interface VariantFileMetadata {
   content_hash: string;
@@ -1719,7 +1752,10 @@ export interface ActionableVariantItem {
 export interface AggregateSummary {
   host_count: number;
   actionable_variant_items: ActionableVariantItem[];
-  informational_variant_count: number;
+  /** Rows with variants on a kind with no variant picker. */
+  variant_count_without_picker: number;
+  leaf_authority_hosts: number | null;
+  leaf_total_hosts: number | null;
 }
 
 /** @deprecated Use AggregateTriageDto instead. */
@@ -1730,10 +1766,17 @@ export interface AggregateAttention {
   prevalence: number;
 }
 
-/** Aggregate triage classification from the backend. */
+/** Rust: PrevalenceZone, by variant name. */
+export type PrevalenceZone = "Consensus" | "NearConsensus" | "Divergent";
+
+/**
+ * Aggregate triage classification from the backend: a triage key, not the
+ * row's exclusion reason, which is `disposition.reason`.
+ */
 export interface AggregateTriageDto {
-  bucket: AggregateBucket;
-  prevalence: Prevalence;
+  bucket: TriageBucket;
+  reason: string;
+  zone?: PrevalenceZone;
 }
 
 export interface AggregateVariantOption {
@@ -1749,36 +1792,46 @@ export interface AggregateVariants {
   options: AggregateVariantOption[];
 }
 
+/** The hosts that excluded a fleet item for one reason. */
+export interface ReasonHosts {
+  reason: DispositionReason;
+  hosts: string[];
+}
+
+/**
+ * The prevalence contract (spec § 9.2): `count` hosts of `total` have the
+ * item; how many included it, how many of those by an edit, how many made
+ * no decision; for a package, how many hold it explicitly; and the hosts
+ * per exclusion reason.
+ */
 export interface AggregateItemPrevalence {
   count: number;
   total: number;
+  included_on: number;
+  edited_on: number;
+  no_decision: number;
+  explicit_on?: number;
+  reasons: ReasonHosts[];
 }
 
 export interface AggregateItem {
   item_id: ItemId;
-  include: boolean;
-  locked: boolean;
-  attention_reason?: string | null;
+  /** The row's decision, as the server sends it (spec § 9.2). */
+  disposition: Disposition;
+  /** How an include is offered, read for a fleet. */
+  level: OverrideLevel;
+  /** The row's carry advisories, rendered by catalog key. */
+  advisories: CarryAdvisory[];
   triage: AggregateTriageDto;
-  /** @deprecated Use triage.prevalence instead. */
+  /** The one home for the row's host counts. */
   prevalence: AggregateItemPrevalence;
   variants?: AggregateVariants;
   source_repo: string;
   repo_conflict?: RepoSourceEntry[];
-  /**
-   * Section-specific per-item metadata, serialized as JSON.
-   * Language packages: LanguagePackageMetadata.
-   * Unmanaged files: UnmanagedFileMetadata.
-   */
-  section_metadata?: Record<string, unknown>;
-  /**
-   * Section-specific variant payload, serialized as JSON.
-   * Only present when the item has variants across hosts.
-   * Language packages: LanguagePackageVariantPayload.
-   * Unmanaged files: UnmanagedFileVariantPayload.
-   * Track C T12 reads this to render variant diff views.
-   */
-  variant_payload?: Record<string, unknown>;
+  /** Section-specific per-item metadata, tagged by its kind. */
+  section_metadata?: SectionMetadata;
+  /** What the row's variants or values are compared by, tagged. */
+  variant_payload?: VariantPayload;
   /**
    * Set on a Configuration row another section decides, as the single-host
    * config row carries it; absent on every other row. The server refuses
@@ -1806,6 +1859,43 @@ export interface AggregateSection {
   items?: AggregateItem[];
 }
 
+/** One section's rows by bucket, counted by the server. */
+export interface AggregateSectionStats {
+  total: number;
+  included: number;
+  excluded: number;
+  informational: number;
+}
+
+/** Rust: FcontextValue, tagged on `kind`. */
+export type FcontextValue =
+  | { kind: "label"; context: { user: string; role: string; type_: string; level: string | null } }
+  | { kind: "unlabel" }
+  | { kind: "equivalence"; labeled_like: string };
+
+/** A fleet's SELinux file-context row, read-only. */
+export type AggregateFcontextRow =
+  | {
+      kind: "rule";
+      subject: string;
+      file_type?: string;
+      values: ValueEntry<FcontextValue>[];
+      disposition: Disposition;
+      level: OverrideLevel;
+      advisories: CarryAdvisory[];
+      prevalence: AggregateItemPrevalence;
+    }
+  | { kind: "unparsed"; raw: string };
+
+/** One kernel argument across a fleet, read-only. */
+export interface AggregateKernelArgument {
+  name: string;
+  carried: boolean;
+  reason?: DispositionReason;
+  values: { value: (string | null)[]; hosts: string[]; winner: boolean }[];
+  advisories: CarryAdvisory[];
+}
+
 export interface AggregateViewResponse {
   generation: number;
   can_undo: boolean;
@@ -1814,11 +1904,15 @@ export interface AggregateViewResponse {
   session_is_sensitive: boolean;
   summary: AggregateSummary;
   sections: AggregateSection[];
+  /** Each section's rows by bucket, keyed by section id. */
+  stats: Record<string, AggregateSectionStats>;
+  fcontext_rules: AggregateFcontextRow[];
+  kernel_arguments: AggregateKernelArgument[];
   repo_groups: RepoGroupInfo[];
   repo_conflict_count: number;
   /** The read-only sysctl panel; always `aggregate` on a fleet. */
   sysctl: SysctlViewDto;
-  /** Every row is withheld on a fleet: `override: "never"`, no `item_id`. */
+  /** One row per class path. */
   machine_state: MachineStateRowDto[];
   machine_state_steps: ProvisioningStepDto[];
   machine_state_notices: ExportWarning[];

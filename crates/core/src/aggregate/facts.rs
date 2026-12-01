@@ -787,6 +787,9 @@ pub(super) fn write_tallies(
     {
         tallier.tally(&ItemKey::default_target(), target.aggregate.as_mut());
     }
+    if let Some(kernel) = merged.kernel_boot.as_mut() {
+        tallier.tally(&ItemKey::tuned_profile(), kernel.tuned_aggregate.as_mut());
+    }
     for rule in merged
         .selinux
         .iter_mut()

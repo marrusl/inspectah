@@ -16,6 +16,9 @@ const mockAggregateView: AggregateViewResponse = {
   containerfile_preview:
     "FROM registry.access.redhat.com/ubi9/ubi:latest\nRUN dnf install -y httpd",
   session_is_sensitive: false,
+  stats: {},
+  fcontext_rules: [],
+  kernel_arguments: [],
   summary: {
     host_count: 5,
     actionable_variant_items: [
@@ -26,7 +29,9 @@ const mockAggregateView: AggregateViewResponse = {
         max_host_spread: 3,
       },
     ],
-    informational_variant_count: 10,
+    variant_count_without_picker: 10,
+    leaf_authority_hosts: null,
+    leaf_total_hosts: null,
   },
   sections: [
     {
@@ -41,17 +46,12 @@ const mockAggregateView: AggregateViewResponse = {
                 kind: "Package",
                 key: { name: "httpd", arch: "x86_64" },
               },
-              include: true,
-              locked: false,
-              triage: {
-                bucket: "investigate" as const,
-                prevalence: { count: 4, total: 5 },
-              },
+              disposition: { kind: "decided" as const, include: true, edited: false },
+              level: "plain" as const,
+              advisories: [],
+              triage: { bucket: "investigate" as const, reason: "context_item" },
               source_repo: "appstream",
-              prevalence: {
-                count: 4,
-                total: 5,
-              },
+              prevalence: { count: 4, total: 5, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
               variants: {
                 count: 2,
                 selected: "abc123",

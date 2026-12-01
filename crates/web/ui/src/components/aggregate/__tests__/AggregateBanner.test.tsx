@@ -21,7 +21,9 @@ function makeSummary(
   return {
     host_count: 3,
     actionable_variant_items: [],
-    informational_variant_count: 0,
+    variant_count_without_picker: 0,
+    leaf_authority_hosts: null,
+    leaf_total_hosts: null,
     ...overrides,
   };
 }
@@ -176,7 +178,9 @@ describe("AggregateBanner", () => {
     const items = [configItem("/etc/httpd/conf/httpd.conf", "config_files", 3)];
     const summary = makeSummary({
       actionable_variant_items: items,
-      informational_variant_count: 5,
+      variant_count_without_picker: 5,
+      leaf_authority_hosts: null,
+      leaf_total_hosts: null,
     });
     const ack: UseVariantAckResult = {
       ...defaultAck,

@@ -4328,7 +4328,14 @@ impl RefineSession {
                         {
                             return false;
                         }
-                        true
+                        // Nor a fleet package some host installed
+                        // explicitly: its row shows how many hosts did, and
+                        // why the others did not (spec § 6.3, § 9.2).
+                        !(is_aggregate
+                            && p.aggregate
+                                .as_ref()
+                                .and_then(|fp| fp.explicit_on)
+                                .is_some_and(|n| n > 0))
                     })
                     .map(|p| (p.name.as_str(), p.arch.as_str()))
                     .collect()

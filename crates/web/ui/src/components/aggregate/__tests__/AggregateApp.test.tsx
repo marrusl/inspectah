@@ -5,6 +5,7 @@ import { AggregateApp } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import { AggregateSidebar } from "../AggregateSidebar";
 import type {
+  AggregateItem,
   AggregateViewResponse,
   AggregateHealthInfo,
   HealthResponse,
@@ -65,10 +66,15 @@ function makeAggregateView(
     can_redo: false,
     containerfile_preview: "FROM ubi9",
     session_is_sensitive: false,
+    stats: {},
+    fcontext_rules: [],
+    kernel_arguments: [],
     summary: {
       host_count: 3,
       actionable_variant_items: [],
-      informational_variant_count: 0,
+      variant_count_without_picker: 0,
+      leaf_authority_hosts: null,
+      leaf_total_hosts: null,
     },
     sections: [
       {
@@ -81,10 +87,11 @@ function makeAggregateView(
               kind: "Package",
               key: { name: "httpd", arch: "x86_64" },
             },
-            include: true,
-            locked: false,
-            triage: { bucket: "divergent", prevalence: { count: 2, total: 3 } },
-            prevalence: { count: 2, total: 3 },
+            disposition: { kind: "decided" as const, include: true, edited: false },
+            level: "plain" as const,
+            advisories: [],
+            triage: { bucket: "investigate" as const, reason: "context_item" },
+            prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
             source_repo: "appstream",
           },
         ],
@@ -208,6 +215,43 @@ describe("AggregateApp", () => {
     expect(screen.queryByText("httpd.x86_64")).not.toBeInTheDocument();
   });
 
+  it("gives the fleet package list each row's own disposition", async () => {
+    const view = makeAggregateView();
+    const row = (name: string, include: boolean): AggregateItem => ({
+      item_id: { kind: "Package", key: { name, arch: "x86_64" } },
+      disposition: {
+        kind: "decided",
+        include,
+        reason: include
+          ? undefined
+          : { kind: "installed_with", parents: ["ansible-core.x86_64"] },
+        edited: include,
+      },
+      level: "plain",
+      advisories: [],
+      triage: { bucket: "site", reason: "package_user_added" },
+      prevalence: {
+        count: 20,
+        total: 20,
+        included_on: 5,
+        edited_on: include ? 1 : 0,
+        no_decision: 0,
+        explicit_on: 5,
+        reasons: [],
+      },
+      source_repo: "appstream",
+    });
+    view.sections[0].items = [row("jq", false), row("yq", true)];
+    mockFetchAggregateView.mockResolvedValue(view);
+    renderAggregateApp();
+
+    await waitFor(() => {
+      expect(screen.getByText("jq.x86_64")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("checkbox", { name: "jq.x86_64" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "yq.x86_64" })).toBeChecked();
+  });
+
   it("wires undo/redo to mutation hook", async () => {
     const aggregateView = makeAggregateView({ can_undo: true, can_redo: true });
     mockFetchAggregateView.mockResolvedValue(aggregateView);
@@ -261,13 +305,11 @@ describe("AggregateSidebar", () => {
             kind: "Package" as const,
             key: { name: "httpd", arch: "x86_64" },
           },
-          include: true,
-          locked: false,
-          triage: {
-            bucket: "divergent" as const,
-            prevalence: { count: 2, total: 3 },
-          },
-          prevalence: { count: 2, total: 3 },
+          disposition: { kind: "decided" as const, include: true, edited: false },
+          level: "plain" as const,
+          advisories: [],
+          triage: { bucket: "investigate" as const, reason: "context_item" },
+          prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
           source_repo: "appstream",
         },
       ],
@@ -366,13 +408,11 @@ describe("AggregateSidebar", () => {
                   kind: "LanguageEnv" as const,
                   key: { ecosystem: "pip", path: "/usr/lib/python3/requirements.txt" },
                 },
-                include: true,
-                locked: false,
-                triage: {
-                  bucket: "universal" as const,
-                  prevalence: { count: 3, total: 3 },
-                },
-                prevalence: { count: 3, total: 3 },
+                disposition: { kind: "decided" as const, include: true, edited: false },
+                level: "plain" as const,
+                advisories: [],
+                triage: { bucket: "baseline" as const, reason: "context_item" },
+                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "",
               },
             ],
@@ -386,13 +426,11 @@ describe("AggregateSidebar", () => {
                   kind: "LanguageEnv" as const,
                   key: { ecosystem: "npm", path: "/opt/app/package.json" },
                 },
-                include: false,
-                locked: false,
-                triage: {
-                  bucket: "divergent" as const,
-                  prevalence: { count: 1, total: 3 },
-                },
-                prevalence: { count: 1, total: 3 },
+                disposition: { kind: "decided" as const, include: false, edited: false },
+                level: "plain" as const,
+                advisories: [],
+                triage: { bucket: "investigate" as const, reason: "context_item" },
+                prevalence: { count: 1, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "",
               },
             ],
@@ -441,13 +479,11 @@ describe("AggregateSidebar", () => {
                   kind: "UnmanagedFile" as const,
                   key: { path: "/opt/app/data.db" },
                 },
-                include: true,
-                locked: false,
-                triage: {
-                  bucket: "universal" as const,
-                  prevalence: { count: 3, total: 3 },
-                },
-                prevalence: { count: 3, total: 3 },
+                disposition: { kind: "decided" as const, include: true, edited: false },
+                level: "plain" as const,
+                advisories: [],
+                triage: { bucket: "baseline" as const, reason: "context_item" },
+                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "",
               },
               {
@@ -455,13 +491,11 @@ describe("AggregateSidebar", () => {
                   kind: "UnmanagedFile" as const,
                   key: { path: "/var/log/custom.log" },
                 },
-                include: false,
-                locked: false,
-                triage: {
-                  bucket: "universal" as const,
-                  prevalence: { count: 3, total: 3 },
-                },
-                prevalence: { count: 3, total: 3 },
+                disposition: { kind: "decided" as const, include: false, edited: false },
+                level: "plain" as const,
+                advisories: [],
+                triage: { bucket: "baseline" as const, reason: "context_item" },
+                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "",
               },
             ],
@@ -475,13 +509,11 @@ describe("AggregateSidebar", () => {
                   kind: "UnmanagedFile" as const,
                   key: { path: "/etc/custom.conf" },
                 },
-                include: true,
-                locked: false,
-                triage: {
-                  bucket: "divergent" as const,
-                  prevalence: { count: 1, total: 3 },
-                },
-                prevalence: { count: 1, total: 3 },
+                disposition: { kind: "decided" as const, include: true, edited: false },
+                level: "plain" as const,
+                advisories: [],
+                triage: { bucket: "investigate" as const, reason: "context_item" },
+                prevalence: { count: 1, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
                 source_repo: "",
               },
             ],

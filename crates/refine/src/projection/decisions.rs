@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::VersionChange;
@@ -337,18 +337,6 @@ fn unit_state_views(
             }
         })
         .collect()
-}
-
-/// The slug the web UI labels a locked unit state row with, read from the
-/// row's lock reason. A key the UI maps to its words, never a sentence.
-pub fn unit_lock_slug(disposition: &Disposition) -> Option<&'static str> {
-    matches!(
-        disposition,
-        Disposition::Locked {
-            reason: LockReason::IncompatibleService
-        }
-    )
-    .then_some("service-image-mode-incompatible")
 }
 
 /// The stager's withheld and refused offers, keyed as a row finds its own:

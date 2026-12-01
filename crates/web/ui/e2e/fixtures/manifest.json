@@ -55,6 +55,8 @@
     "sequences/repo-disagree/10-disabled-all-included.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/repo-disagree/11-after-include.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/repo-disagree/12-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" },
-    "sequences/repo-disagree/13-after-redo.json": { "category": "body", "schema": "AggregateViewResponse" }
+    "sequences/repo-disagree/13-after-redo.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/aggregate-toggle-undo/01-after-toggle.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/aggregate-toggle-undo/02-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" }
   }
 }

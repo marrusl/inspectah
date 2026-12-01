@@ -2667,24 +2667,36 @@ fn merge_default_target(
         Some((idx, target.target.clone(), target))
     }));
     let values = value_entries(&ranked, hostnames);
-    let every: Vec<String> = values.iter().flat_map(|v| v.hosts.clone()).collect();
-    let differs = ranked.len() > 1;
-    let (_, hosts, first) = ranked.into_iter().next()?;
+    let (_, _, first) = ranked.into_iter().next()?;
     let mut target = first.clone();
-    let mut hosts: Vec<String> = hosts.iter().map(|&i| hostnames[i].clone()).collect();
+    target.aggregate = value_prevalence(&values, total_hosts);
+    target.values = Some(values);
+    Some(target)
+}
+
+/// The prevalence of an item whose payloads are a ranked value list, the
+/// selected value first: the hosts that hold the selected value in
+/// `count` and `hosts`, and, when hosts hold different values, every
+/// host that holds one in `aggregate_count` and `aggregate_hosts`, each
+/// list sorted. `None` for an empty list.
+fn value_prevalence<V>(
+    values: &[ValueEntry<V>],
+    total_hosts: usize,
+) -> Option<AggregatePrevalence> {
+    let first = values.first()?;
+    let mut hosts = first.hosts.clone();
     hosts.sort();
-    let mut every = every;
+    let differs = values.len() > 1;
+    let mut every: Vec<String> = values.iter().flat_map(|v| v.hosts.clone()).collect();
     every.sort();
-    target.aggregate = Some(AggregatePrevalence {
+    Some(AggregatePrevalence {
         count: hosts.len() as i32,
         total: total_hosts as i32,
         hosts,
         aggregate_count: differs.then_some(every.len() as i32),
         aggregate_hosts: differs.then_some(every),
         ..Default::default()
-    });
-    target.values = Some(values);
-    Some(target)
+    })
 }
 
 /// Gives the merged `change` the union of the list fields of every row
@@ -3289,6 +3301,9 @@ pub fn merge_kernelboot_sections(
         (!profile.is_empty()).then(|| (idx, profile.clone(), ()))
     }));
     let tuned_values = (!tuned_ranked.is_empty()).then(|| value_entries(&tuned_ranked, hostnames));
+    let tuned_aggregate = tuned_values
+        .as_deref()
+        .and_then(|values| value_prevalence(values, total_hosts));
     let tuned_active = tuned_ranked
         .into_iter()
         .next()
@@ -3315,6 +3330,7 @@ pub fn merge_kernelboot_sections(
         timezone,
         alternatives,
         tuned_values,
+        tuned_aggregate,
         // The fleet pass tallies the arguments from each host's command
         // line, which `MergedFacts` records.
         argument_tallies: None,

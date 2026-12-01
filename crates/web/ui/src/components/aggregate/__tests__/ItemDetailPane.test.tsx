@@ -7,13 +7,11 @@ function makeItem(
   overrides: Partial<AggregateItem> & { item_id: ItemId },
 ): AggregateItem {
   return {
-    include: true,
-    locked: false,
-    triage: {
-      bucket: "universal" as const,
-      prevalence: { count: 1, total: 1 },
-    },
-    prevalence: { count: 2, total: 3 },
+    disposition: { kind: "decided" as const, include: true, edited: false },
+    level: "plain" as const,
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "",
     ...overrides,
   };
@@ -32,6 +30,33 @@ describe("ItemDetailPane", () => {
     expect(packageTexts.length).toBe(2);
     expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
     expect(screen.getByText("2/3 hosts")).toBeInTheDocument();
+  });
+
+  it("lists the row's fleet advisories by their catalog label and sentence", () => {
+    const item = makeItem({
+      item_id: { kind: "Config", key: { path: "/etc/sysctl.d/99-driftify.conf" } },
+      advisories: [
+        { key: "tied_winner", winner_hosts_list: ["web1"], winner_hosts: 1, total: 2, tied_count: 1 },
+      ],
+    });
+
+    render(<ItemDetailPane item={item} />);
+
+    const list = screen.getByTestId("item-detail-advisories");
+    expect(within(list).getByText("Advisories")).toBeInTheDocument();
+    expect(within(list).getByText("Tied winner")).toBeInTheDocument();
+    expect(list).toHaveTextContent(
+      "The variant on web1 is selected by rule, tied 1/2 with 1 other variant.",
+    );
+  });
+
+  it("lists no advisories on a row that has none", () => {
+    render(
+      <ItemDetailPane
+        item={makeItem({ item_id: { kind: "Config", key: { path: "/etc/a.conf" } } })}
+      />,
+    );
+    expect(screen.queryByTestId("item-detail-advisories")).not.toBeInTheDocument();
   });
 
   it("names a unit item by its unit and shows its kind", () => {
@@ -66,6 +91,7 @@ describe("ItemDetailPane", () => {
         key: { ecosystem: "pip", path: "/opt/app/venv" },
       },
       section_metadata: {
+        kind: "language_env" as const,
         ecosystem: "pip",
         confidence: "high",
         package_count: 2,
@@ -116,6 +142,7 @@ describe("ItemDetailPane", () => {
           key: { ecosystem: "pip", path: "/opt/app/venv" },
         },
         section_metadata: {
+          kind: "language_env" as const,
           ecosystem: "pip",
           confidence: "medium",
           package_count: 0,
@@ -143,6 +170,7 @@ describe("ItemDetailPane", () => {
         key: { path: "/opt/app/server" },
       },
       section_metadata: {
+        kind: "unmanaged_file" as const,
         file_type: "elf_binary",
         size: 1048576,
         under_var: false,
@@ -245,6 +273,7 @@ describe("ItemDetailPane", () => {
           key: { path: "/var/lib/splunk/data" },
         },
         section_metadata: {
+          kind: "unmanaged_file" as const,
           file_type: "elf_binary",
           size: 52000000,
           under_var: true,

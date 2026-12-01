@@ -22,13 +22,11 @@ function makeItem(
   overrides: Partial<AggregateItem> & { item_id: ItemId },
 ): AggregateItem {
   return {
-    include: true,
-    locked: false,
-    triage: {
-      bucket: "universal" as const,
-      prevalence: { count: 2, total: 3 },
-    },
-    prevalence: { count: 2, total: 3 },
+    disposition: { kind: "decided" as const, include: true, edited: false },
+    level: "plain" as const,
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "",
     ...overrides,
   };
@@ -236,6 +234,7 @@ describe("AggregateSectionContent", () => {
     const langItem = makeItem({
       item_id: { kind: "LanguageEnv", key: { ecosystem: "pip", path: "/opt/app/venv" } },
       section_metadata: {
+        kind: "language_env" as const,
         ecosystem: "pip",
         confidence: "high",
         package_count: 2,
@@ -249,6 +248,7 @@ describe("AggregateSectionContent", () => {
     const otherItem = makeItem({
       item_id: { kind: "LanguageEnv", key: { ecosystem: "npm", path: "/opt/other" } },
       section_metadata: {
+        kind: "language_env" as const,
         ecosystem: "npm",
         confidence: "high",
         package_count: 1,
@@ -283,6 +283,7 @@ describe("AggregateSectionContent", () => {
     const elfItem = makeItem({
       item_id: { kind: "UnmanagedFile", key: { path: "/opt/app/server" } },
       section_metadata: {
+        kind: "unmanaged_file" as const,
         file_type: "elf_binary",
         size: 1048576,
         under_var: false,
@@ -299,6 +300,7 @@ describe("AggregateSectionContent", () => {
     const jarItem = makeItem({
       item_id: { kind: "UnmanagedFile", key: { path: "/opt/app/lib.jar" } },
       section_metadata: {
+        kind: "unmanaged_file" as const,
         file_type: "jar",
         size: 2048,
         under_var: false,

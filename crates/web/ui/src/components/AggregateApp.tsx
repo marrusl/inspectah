@@ -24,6 +24,7 @@ import type {
   UnmanagedFileMetadata,
 } from "../api/types";
 import { fetchAggregateView } from "../api/aggregate-client";
+import { isIncluded } from "../api/disposition";
 import "../aggregate.css";
 import { useAggregateMutation } from "../hooks/useAggregateMutation";
 import { useVariantAck } from "../hooks/useVariantAck";
@@ -509,12 +510,10 @@ export function AggregateApp({
     return items.map((item) => ({
       name: itemDisplayName(item.item_id),
       source_repo: item.source_repo,
-      // The aggregate row still sends `include` alone; the fleet list reads
-      // only that until the row sends its disposition (convergence spec
-      // § 9.2), so it is carried here as a decided row with no reason.
-      disposition: { kind: "decided" as const, include: item.include, edited: false },
-      level: "plain" as const,
-      advisories: [],
+      // The row's decision fields, as the server sends them (spec § 9.2).
+      disposition: item.disposition,
+      level: item.level,
+      advisories: item.advisories,
       prevalence: {
         count: item.prevalence.count,
         total: item.prevalence.total,
@@ -533,7 +532,7 @@ export function AggregateApp({
       const item = items.find((i) => itemDisplayName(i.item_id) === nameArch);
       if (!item) return;
       // handleToggle already calls confirmDivergent
-      handleToggle(item.item_id, !item.include);
+      handleToggle(item.item_id, !isIncluded(item.disposition));
     },
     [view, handleToggle],
   );
@@ -614,7 +613,7 @@ export function AggregateApp({
   const aggregateSectionCounts = aggregateView.sections.reduce(
     (acc, section) => {
       const items = sectionItems(section);
-      const included = items.filter((i) => i.include).length;
+      const included = items.filter((i) => isIncluded(i.disposition)).length;
       const excluded = items.length - included;
       if (section.id === "packages") {
         acc.totalPkg = items.length;

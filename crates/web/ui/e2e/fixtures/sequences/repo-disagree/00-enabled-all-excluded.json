@@ -82,7 +82,9 @@
   "summary": {
     "host_count": 3,
     "actionable_variant_items": [],
-    "informational_variant_count": 0
+    "variant_count_without_picker": 0,
+    "leaf_authority_hosts": null,
+    "leaf_total_hosts": null
   },
   "sections": [
     {
@@ -98,17 +100,25 @@
               "arch": "x86_64"
             }
           },
-          "include": false,
+          "disposition": {
+            "kind": "decided",
+            "include": false,
+            "edited": false
+          },
+          "level": "plain",
+          "advisories": [],
           "triage": {
-            "bucket": "universal",
-            "prevalence": {
-              "count": 3,
-              "total": 3
-            }
+            "bucket": "site",
+            "reason": "package_user_added"
           },
           "prevalence": {
             "count": 3,
-            "total": 3
+            "total": 3,
+            "included_on": 0,
+            "edited_on": 0,
+            "no_decision": 0,
+            "reasons": [],
+            "explicit_on": 0
           },
           "source_repo": "vendor"
         },
@@ -120,23 +130,41 @@
               "arch": "x86_64"
             }
           },
-          "include": false,
+          "disposition": {
+            "kind": "decided",
+            "include": false,
+            "edited": false
+          },
+          "level": "plain",
+          "advisories": [],
           "triage": {
-            "bucket": "universal",
-            "prevalence": {
-              "count": 3,
-              "total": 3
-            }
+            "bucket": "site",
+            "reason": "package_user_added"
           },
           "prevalence": {
             "count": 3,
-            "total": 3
+            "total": 3,
+            "included_on": 0,
+            "edited_on": 0,
+            "no_decision": 0,
+            "reasons": [],
+            "explicit_on": 0
           },
           "source_repo": "vendor"
         }
       ]
     }
   ],
+  "stats": {
+    "packages": {
+      "total": 2,
+      "included": 0,
+      "excluded": 2,
+      "informational": 0
+    }
+  },
+  "fcontext_rules": [],
+  "kernel_arguments": [],
   "repo_conflict_count": 0,
   "generation": 1,
   "containerfile_preview": "",

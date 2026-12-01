@@ -39,7 +39,7 @@ export function AggregateBanner({
   onNavigate,
   activeSection,
 }: AggregateBannerProps) {
-  const { actionable_variant_items, informational_variant_count } = summary;
+  const { actionable_variant_items, variant_count_without_picker } = summary;
 
   if (actionable_variant_items.length === 0) return null;
 
@@ -123,9 +123,9 @@ export function AggregateBanner({
         </div>
       )}
 
-      {informational_variant_count > 0 && (
+      {variant_count_without_picker > 0 && (
         <div className="aggregate-banner__info">
-          {informational_variant_count} additional items in other sections have
+          {variant_count_without_picker} additional items in other sections have
           variants (read-only)
         </div>
       )}

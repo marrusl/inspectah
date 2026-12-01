@@ -7,6 +7,7 @@ import type {
   UnmanagedFileMetadata,
 } from "../../api/types";
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
+import { isIncluded, isLocked, lockLabelOf } from "../../api/disposition";
 import { PrevalenceBadge } from "../PrevalenceBadge";
 import {
   CONTROLLED_IN_SYSTEMD_UNITS,
@@ -163,7 +164,8 @@ export function AggregateItemRow({
   const name = itemDisplayName(item.item_id);
   const { count, total } = item.prevalence;
   const hasVariants = item.variants != null && item.variants.count > 1;
-  const locked = item.locked === true;
+  const locked = isLocked(item.disposition);
+  const included = isIncluded(item.disposition);
   const decides = decidesHere(item, isDecisionSection);
   const shadow = item.shadowed_by;
   const owningRepo =
@@ -173,7 +175,7 @@ export function AggregateItemRow({
 
   const handleToggle = () => {
     if (locked) return;
-    onToggle(item.item_id, !item.include);
+    onToggle(item.item_id, !included);
   };
 
   const handleVariantClick = (e: React.MouseEvent) => {
@@ -289,7 +291,7 @@ export function AggregateItemRow({
         >
           <Switch
             id={`aggregate-switch-${name}`}
-            isChecked={item.include}
+            isChecked={included}
             onChange={handleToggle}
             isDisabled={locked}
             aria-label={locked ? `${name} (locked)` : `Toggle ${name}`}
@@ -308,7 +310,7 @@ export function AggregateItemRow({
           data-testid={`locked-badge-aggregate-${name}`}
           className="aggregate-item-row__locked-badge"
         >
-          {item.attention_reason ?? "LOCKED"}
+          {lockLabelOf(item.disposition) ?? "LOCKED"}
         </Label>
       )}
 

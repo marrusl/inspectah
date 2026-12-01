@@ -19,13 +19,11 @@ function makeItem(
   overrides: Partial<AggregateItem> & { item_id: ItemId },
 ): AggregateItem {
   return {
-    include: true,
-    locked: false,
-    triage: {
-      bucket: "universal" as const,
-      prevalence: { count: 1, total: 1 },
-    },
-    prevalence: { count: 2, total: 3 },
+    disposition: { kind: "decided" as const, include: true, edited: false },
+    level: "plain" as const,
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "",
     ...overrides,
   };
@@ -69,7 +67,7 @@ describe("AggregateItemRow", () => {
   it("renders prevalence chip", () => {
     const item = makeItem({
       item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      prevalence: { count: 8, total: 12 },
+      prevalence: { count: 8, total: 12, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     });
 
     render(
@@ -186,7 +184,7 @@ describe("AggregateItemRow", () => {
     const onToggle = vi.fn();
     const item = makeItem({
       item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      include: true,
+      disposition: { kind: "decided", include: true, edited: false },
     });
 
     render(
@@ -250,10 +248,7 @@ describe("AggregateItemRow", () => {
           kind: "Package",
           key: { name: `test-${level}`, arch: "x86_64" },
         },
-        triage: {
-          bucket: "universal" as const,
-          prevalence: { count: 1, total: 1 },
-        },
+        triage: { bucket: "baseline" as const, reason: "context_item" },
       });
 
       const { unmount } = render(
@@ -273,10 +268,7 @@ describe("AggregateItemRow", () => {
   it("does not render attention badge for none level", () => {
     const item = makeItem({
       item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-      triage: {
-        bucket: "universal" as const,
-        prevalence: { count: 1, total: 1 },
-      },
+      triage: { bucket: "baseline" as const, reason: "context_item" },
     });
 
     render(
@@ -300,13 +292,14 @@ describe("AggregateItemRow", () => {
         key: { ecosystem: "pip", path: "/app/requirements.txt" },
       },
       section_metadata: {
+        kind: "language_env" as const,
         ecosystem: "pip",
         confidence: "high",
         package_count: 12,
         manifest_basis: "requirements.txt",
         packages: [
-          { name: "flask", version: "2.3.0" },
-          { name: "requests", version: "2.31.0" },
+          { name: "flask", detected_version: "2.3.0", pinned: false },
+          { name: "requests", detected_version: "2.31.0", pinned: false },
         ],
       },
     });
@@ -350,6 +343,7 @@ describe("AggregateItemRow", () => {
           key: { ecosystem: "npm", path: "/app/package.json" },
         },
         section_metadata: {
+          kind: "language_env" as const,
           ecosystem: "npm",
           confidence: "medium",
           package_count: 5,
@@ -412,6 +406,7 @@ describe("AggregateItemRow", () => {
           key: { ecosystem: "gem", path: "/app/Gemfile" },
         },
         section_metadata: {
+          kind: "language_env" as const,
           ecosystem: "gem",
           confidence: "low",
           package_count: 3,
@@ -459,6 +454,7 @@ describe("AggregateItemRow", () => {
         key: { path: "/var/lib/myapp/data.bin" },
       },
       section_metadata: {
+        kind: "unmanaged_file" as const,
         file_type: "elf_binary",
         size: 2400000,
         under_var: true,
@@ -529,6 +525,7 @@ describe("AggregateItemRow", () => {
           key: { path: "/opt/myapp/data.bin" },
         },
         section_metadata: {
+          kind: "unmanaged_file" as const,
           file_type: "data",
           size: 500,
           under_var: false,

@@ -14,13 +14,11 @@ const configItemId: ItemId = {
 function makeItem(overrides?: Partial<AggregateItem>): AggregateItem {
   return {
     item_id: configItemId,
-    include: true,
-    locked: false,
-    triage: {
-      bucket: "universal" as const,
-      prevalence: { count: 3, total: 3 },
-    },
-    prevalence: { count: 3, total: 3 },
+    disposition: { kind: "decided" as const, include: true, edited: false },
+    level: "plain" as const,
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "",
     variants: {
       count: 3,
@@ -392,6 +390,7 @@ describe("VariantView", () => {
         ],
       },
       variant_payload: {
+        kind: "language_env" as const,
         variant_packages: [
           {
             content_hash: "hash_a",
@@ -445,6 +444,7 @@ describe("VariantView", () => {
   it("does not render package comparison when sectionId is not language_packages", () => {
     const item = makeItem({
       variant_payload: {
+        kind: "language_env" as const,
         variant_packages: [
           {
             content_hash: "aaa111",
@@ -489,6 +489,7 @@ describe("VariantView", () => {
         ],
       },
       variant_payload: {
+        kind: "unmanaged_file" as const,
         variant_metadata: [
           {
             content_hash: "hash_x",
@@ -537,6 +538,7 @@ describe("VariantView", () => {
   it("does not render metadata comparison when sectionId is not unmanaged_files", () => {
     const item = makeItem({
       variant_payload: {
+        kind: "unmanaged_file" as const,
         variant_metadata: [
           {
             content_hash: "aaa111",

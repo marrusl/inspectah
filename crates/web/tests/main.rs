@@ -16,6 +16,7 @@ mod sysctl_hosts;
 mod unit_hosts;
 
 mod aggregate_api_test;
+mod aggregate_dto_test;
 mod api_test;
 mod config_advisory_resume_test;
 mod contract_snapshots;

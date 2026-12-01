@@ -32,6 +32,7 @@ import type {
   RepoGroupInfo,
 } from "../../../api/types";
 import { ApiError } from "../../../api/types";
+import { isIncluded } from "../../../api/disposition";
 
 const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
 vi.mock("../../../api/aggregate-client", () => ({
@@ -98,10 +99,11 @@ function makeVendorRepo(overrides: Partial<RepoGroupInfo> = {}): RepoGroupInfo {
 function makeMemberItem(name: string, include: boolean): AggregateItem {
   return {
     item_id: { kind: "Package", key: { name, arch: "x86_64" } },
-    include,
-    locked: false,
-    triage: { bucket: "universal", prevalence: { count: 3, total: 3 } },
-    prevalence: { count: 3, total: 3 },
+    disposition: { kind: "decided", include, edited: false },
+    level: "plain",
+    advisories: [],
+    triage: { bucket: "baseline" as const, reason: "context_item" },
+    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "vendor",
   };
 }
@@ -119,10 +121,15 @@ function makeView(repo: RepoGroupInfo): AggregateViewResponse {
     can_redo: false,
     containerfile_preview: "FROM ubi9",
     session_is_sensitive: false,
+    stats: {},
+    fcontext_rules: [],
+    kernel_arguments: [],
     summary: {
       host_count: 3,
       actionable_variant_items: [],
-      informational_variant_count: 0,
+      variant_count_without_picker: 0,
+      leaf_authority_hosts: null,
+      leaf_total_hosts: null,
     },
     sections: [packagesSection],
     repo_groups: [repo],
@@ -171,8 +178,8 @@ function makeFakeApi(initialView: AggregateViewResponse) {
         });
       }
       for (const item of packageItems()) {
-        if (item.source_repo === repo.section_id && !item.locked) {
-          item.include = include;
+        if (item.source_repo === repo.section_id && item.disposition.kind === "decided") {
+          item.disposition = { ...item.disposition, include, edited: true };
         }
       }
       repo.effective_included = include ? repo.effective_member_count : 0;
@@ -185,8 +192,8 @@ function makeFakeApi(initialView: AggregateViewResponse) {
           i.item_id.key.arch === item_id.key.arch,
       );
       if (!item) throw new Error(`unknown package: ${item_id.key.name}`);
-      const wasIncluded = item.include;
-      item.include = include;
+      const wasIncluded = isIncluded(item.disposition);
+      item.disposition = { kind: "decided", include, edited: true };
       const repo = findRepo(item.source_repo);
       if (repo && wasIncluded !== include) {
         repo.effective_included += include ? 1 : -1;

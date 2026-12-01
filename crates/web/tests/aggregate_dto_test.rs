@@ -1,0 +1,516 @@
+//! The aggregate view's row contract (convergence spec § 9.2, § 3.3):
+//! every row sends its disposition, its fleet level, its carry advisories
+//! and the prevalence contract, built from a real merge and the fleet
+//! pass, and the view counts each section's rows by core's `bucket`.
+
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use inspectah_core::aggregate::merge_snapshots;
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
+use inspectah_core::types::config::{ConfigFileEntry, ConfigFileKind, ConfigSection};
+use inspectah_core::types::kernelboot::KernelBootSection;
+use inspectah_core::types::network::{NMConnection, NetworkSection};
+use inspectah_core::types::os::OsRelease;
+use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
+use inspectah_core::types::selinux::{
+    FcontextFileType, FcontextRule, SelinuxContext, SelinuxSection,
+};
+use inspectah_core::types::units::{
+    DefaultTarget, TargetUnit, UnitFragment, UnitName, UnitSection, UnitSubject,
+};
+use inspectah_refine::session::RefineSession;
+use inspectah_web::handlers::AppState;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+/// The fields § 7 removes from every aggregate row.
+const RETIRED_ROW_FIELDS: [&str; 3] = ["include", "locked", "attention_reason"];
+
+/// A host snapshot that passes aggregate validation.
+fn host(name: &str) -> InspectionSnapshot {
+    let mut snapshot = InspectionSnapshot::new();
+    snapshot
+        .meta
+        .insert("hostname".into(), serde_json::json!(name));
+    snapshot.os_release = Some(OsRelease {
+        version_id: "9.4".into(),
+        ..Default::default()
+    });
+    snapshot
+}
+
+/// A snapshot written and read back, as a tarball carries it.
+fn written_and_read(snapshot: &InspectionSnapshot) -> InspectionSnapshot {
+    let json = snapshot.to_validated_json().expect("the snapshot writes");
+    InspectionSnapshot::load(&json).expect("the snapshot reads back")
+}
+
+/// The aggregate of `hosts`, merged, decided, written and read back, as
+/// `inspectah aggregate` writes it.
+fn fleet(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
+    let hosts = hosts.iter().map(written_and_read).collect();
+    let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    written_and_read(&inspectah_pipeline::defaults::decide_fleet(facts))
+}
+
+/// `/api/aggregate/view` served from `snapshot`.
+async fn aggregate_view(snapshot: InspectionSnapshot) -> Value {
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(snapshot))),
+    });
+    let app = inspectah_web::router(state, "http://localhost:8642");
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/aggregate/view")
+                .header("host", "localhost:8642")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    serde_json::from_slice(&body).expect("the view is JSON")
+}
+
+/// Every row of a section, flat or by zone.
+fn rows(section: &Value) -> Vec<&Value> {
+    let flat = section["items"].as_array().into_iter().flatten();
+    let zoned = ["consensus", "near_consensus", "divergent"]
+        .into_iter()
+        .flat_map(|z| {
+            section["zones"][z]["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        });
+    flat.chain(zoned).collect()
+}
+
+/// The section `id` of `view`.
+fn section<'a>(view: &'a Value, id: &str) -> &'a Value {
+    view["sections"]
+        .as_array()
+        .expect("sections")
+        .iter()
+        .find(|s| s["id"] == id)
+        .unwrap_or_else(|| panic!("no {id} section: {}", view["sections"]))
+}
+
+/// The one row of section `id` whose `item_id.kind` is `kind` and whose
+/// key matches `key`.
+fn row<'a>(view: &'a Value, id: &str, kind: &str, key: Value) -> &'a Value {
+    let found: Vec<&Value> = rows(section(view, id))
+        .into_iter()
+        .filter(|r| r["item_id"]["kind"] == kind && (key.is_null() || r["item_id"]["key"] == key))
+        .collect();
+    assert_eq!(found.len(), 1, "one {kind} row {key} in {id}: {found:?}");
+    found[0]
+}
+
+fn assert_no_retired_fields(row: &Value) {
+    for field in RETIRED_ROW_FIELDS {
+        assert!(row.get(field).is_none(), "a row sends no `{field}`: {row}");
+    }
+    assert!(
+        row["triage"].get("prevalence").is_none(),
+        "the triage sends no `prevalence`: {row}"
+    );
+}
+
+fn config_host(name: &str, path: &str, content: &str) -> InspectionSnapshot {
+    let mut snapshot = host(name);
+    snapshot.config = Some(ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: path.into(),
+            kind: ConfigFileKind::Unowned,
+            content: content.into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snapshot
+}
+
+/// An added `x86_64` package, included as the collector records it.
+fn added(name: &str) -> PackageEntry {
+    PackageEntry {
+        name: name.into(),
+        arch: "x86_64".into(),
+        state: PackageState::Added,
+        source_repo: "baseos".into(),
+        disposition: Disposition::included(),
+        ..Default::default()
+    }
+}
+
+/// A host's package section with leaf data: `pkgs` added, `leaves` the
+/// explicit ones, `tree` each leaf's recorded auto dependencies.
+fn leaf_rpm(pkgs: &[&str], leaves: &[&str], tree: &[(&str, &[&str])]) -> RpmSection {
+    let id = |name: &str| format!("{name}.x86_64");
+    RpmSection {
+        packages_added: pkgs.iter().map(|p| added(p)).collect(),
+        leaf_packages: Some(leaves.iter().map(|p| id(p)).collect()),
+        auto_packages: Some(
+            pkgs.iter()
+                .filter(|p| !leaves.contains(p))
+                .map(|p| id(p))
+                .collect(),
+        ),
+        leaf_dep_tree: Value::Object(
+            tree.iter()
+                .map(|(leaf, deps)| {
+                    (
+                        id(leaf),
+                        json!(deps.iter().map(|d| id(d)).collect::<Vec<_>>()),
+                    )
+                })
+                .collect(),
+        ),
+        ..Default::default()
+    }
+}
+
+/// § 9.2's two aggregate row examples, as assertions: a configuration
+/// file two hosts hold differently, tied 1/1, and a package explicit on 5
+/// of 20 hosts that the other 15 installed with `ansible-core`.
+#[tokio::test]
+async fn aggregate_row_carries_disposition_and_prevalence() {
+    const PATH: &str = "/etc/sysctl.d/99-driftify.conf";
+    let view = aggregate_view(fleet(vec![
+        config_host("web1", PATH, "vm.swappiness = 10\n"),
+        config_host("web2", PATH, "vm.swappiness = 20\n"),
+    ]))
+    .await;
+    let config = row(&view, "configs", "Config", json!({"path": PATH}));
+    assert_no_retired_fields(config);
+    assert_eq!(config["disposition"]["kind"], "decided", "{config}");
+    assert!(config["disposition"]["include"].is_boolean(), "{config}");
+    assert_eq!(config["disposition"]["edited"], false, "{config}");
+    assert_eq!(config["level"], "plain", "{config}");
+    let selected = config["variants"]["selected"].as_str().expect("a hash");
+    let winner = config["variants"]["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|o| o["hash"] == selected)
+        .expect("the selected option");
+    assert_eq!(winner["selected"], true);
+    assert_eq!(winner["host_count"], 1);
+    assert_eq!(
+        config["advisories"],
+        json!([{"key": "tied_winner", "winner_hosts_list": winner["hosts"],
+                "winner_hosts": 1, "total": 2, "tied_count": 1}]),
+        "{config}"
+    );
+    assert_eq!(config["prevalence"]["count"], 2, "present on both hosts");
+    assert_eq!(config["prevalence"]["total"], 2);
+    for field in ["included_on", "edited_on", "no_decision", "reasons"] {
+        assert!(
+            config["prevalence"].get(field).is_some(),
+            "{field}: {config}"
+        );
+    }
+    assert!(
+        config["prevalence"].get("explicit_on").is_none(),
+        "only a package says where it is explicit: {config}"
+    );
+    assert!(config["triage"]["bucket"].is_string() && config["triage"]["reason"].is_string());
+
+    let hosts: Vec<InspectionSnapshot> = (1..=20)
+        .map(|i| {
+            let mut h = host(&format!("h{i:02}"));
+            h.rpm = Some(if i <= 5 {
+                leaf_rpm(&["jq"], &["jq"], &[("jq", &[])])
+            } else {
+                leaf_rpm(
+                    &["jq", "ansible-core"],
+                    &["ansible-core"],
+                    &[("ansible-core", &["jq"])],
+                )
+            });
+            h
+        })
+        .collect();
+    let view = aggregate_view(fleet(hosts)).await;
+    let jq = row(
+        &view,
+        "packages",
+        "Package",
+        json!({"name": "jq", "arch": "x86_64"}),
+    );
+    assert_no_retired_fields(jq);
+    let reason = json!({"kind": "installed_with", "parents": ["ansible-core.x86_64"]});
+    assert_eq!(
+        jq["disposition"],
+        json!({"kind": "decided", "include": false, "reason": reason, "edited": false})
+    );
+    assert_eq!(jq["level"], "plain");
+    assert_eq!(jq["advisories"], json!([]));
+    let others: Vec<String> = (6..=20).map(|i| format!("h{i:02}")).collect();
+    assert_eq!(
+        jq["prevalence"],
+        json!({"count": 20, "total": 20, "included_on": 5, "edited_on": 0,
+               "no_decision": 0, "explicit_on": 5,
+               "reasons": [{"reason": reason, "hosts": others}]})
+    );
+}
+
+fn unit_name(name: &str) -> UnitName {
+    name.to_owned().try_into().expect("a unit name")
+}
+
+fn vendor_target(name: &str) -> TargetUnit {
+    TargetUnit::try_from(
+        UnitSubject::new(
+            unit_name(name),
+            UnitFragment::Vendor {
+                file: unit_name(name),
+                owning_package: Some("systemd".into()),
+            },
+        )
+        .expect("a subject"),
+    )
+    .expect("a target")
+}
+
+fn label(type_: &str) -> FcontextRule {
+    FcontextRule::Label {
+        spec: "/srv/www(/.*)?".into(),
+        file_type: FcontextFileType::All,
+        context: SelinuxContext {
+            user: "system_u".into(),
+            role: "object_r".into(),
+            type_: type_.into(),
+            level: Some("s0".into()),
+        },
+        disposition: Disposition::included(),
+        aggregate: None,
+        values: None,
+    }
+}
+
+/// A host with the default target `target`, the tuned profile `tuned`
+/// (none when empty), the file-context label `context` and the kernel
+/// command line `cmdline`.
+fn value_host(
+    name: &str,
+    target: &str,
+    tuned: &str,
+    context: &str,
+    cmdline: &str,
+) -> InspectionSnapshot {
+    let mut h = host(name);
+    h.units = Some(UnitSection {
+        default_target: Some(DefaultTarget {
+            target: vendor_target(target),
+            disposition: Disposition::included(),
+            aggregate: None,
+            values: None,
+        }),
+        ..Default::default()
+    });
+    h.kernel_boot = Some(KernelBootSection {
+        tuned_active: tuned.into(),
+        tuned_disposition: Disposition::from_bool(!tuned.is_empty()),
+        cmdline: cmdline.into(),
+        ..Default::default()
+    });
+    h.selinux = Some(SelinuxSection {
+        fcontext_rules: vec![label(context)],
+        ..Default::default()
+    });
+    h
+}
+
+/// The value rows carry their counts from the merged facts (spec § 6.8,
+/// § 9.2): a tuned profile on 2 of 3 hosts reads 2/3, the default target
+/// and the file-context rule list each value with its hosts, and the
+/// kernel arguments are a read-only list with their advisories.
+#[tokio::test]
+async fn fleet_tuned_default_target_fcontext_rows_carry_counts() {
+    let view = aggregate_view(fleet(vec![
+        value_host(
+            "host-a",
+            "graphical.target",
+            "web-tuned",
+            "httpd_sys_content_t",
+            "quiet audit=1",
+        ),
+        value_host(
+            "host-b",
+            "graphical.target",
+            "web-tuned",
+            "httpd_sys_content_t",
+            "quiet audit=1",
+        ),
+        value_host("host-c", "multi-user.target", "", "var_t", "quiet audit=0"),
+    ]))
+    .await;
+
+    let tuned = row(&view, "system_tuning", "TunedSelection", Value::Null);
+    assert_no_retired_fields(tuned);
+    assert_eq!(tuned["prevalence"]["count"], 2, "on 2 hosts: {tuned}");
+    assert_eq!(tuned["prevalence"]["total"], 3, "of 3: {tuned}");
+    assert_eq!(tuned["prevalence"]["included_on"], 2, "{tuned}");
+    assert_eq!(
+        tuned["variant_payload"],
+        json!({"kind": "values", "values": [{"value": "web-tuned", "hosts": ["host-a", "host-b"]}]})
+    );
+    assert_eq!(tuned["level"], "plain");
+
+    let target = row(&view, "units", "DefaultTarget", Value::Null);
+    assert_no_retired_fields(target);
+    assert_eq!(
+        target["prevalence"]["count"], 3,
+        "every host sets one: {target}"
+    );
+    assert_eq!(target["prevalence"]["total"], 3);
+    assert_eq!(
+        target["variant_payload"],
+        json!({"kind": "values", "values": [
+            {"value": "graphical.target", "hosts": ["host-a", "host-b"]},
+            {"value": "multi-user.target", "hosts": ["host-c"]},
+        ]})
+    );
+    assert_eq!(
+        target["advisories"],
+        json!([{"key": "payload_differs", "winner_hosts": 2, "total": 3}]),
+        "{target}"
+    );
+
+    let fcontext = view["fcontext_rules"].as_array().expect("fcontext_rules");
+    assert_eq!(fcontext.len(), 1, "{fcontext:?}");
+    let rule = &fcontext[0];
+    assert_eq!(rule["kind"], "rule");
+    assert_eq!(rule["subject"], "/srv/www(/.*)?");
+    assert_eq!(rule["prevalence"]["count"], 3, "{rule}");
+    assert_eq!(rule["prevalence"]["total"], 3);
+    assert_eq!(
+        rule["disposition"]["reason"]["kind"], "value_differs_across_hosts",
+        "{rule}"
+    );
+    assert_eq!(rule["level"], "warn", "{rule}");
+    let values = rule["values"].as_array().expect("values");
+    assert_eq!(values.len(), 2, "{rule}");
+    assert_eq!(values[0]["hosts"], json!(["host-a", "host-b"]));
+    assert_eq!(values[1]["hosts"], json!(["host-c"]));
+
+    let arguments = view["kernel_arguments"]
+        .as_array()
+        .expect("kernel_arguments");
+    let audit = arguments
+        .iter()
+        .find(|a| a["name"] == "audit")
+        .unwrap_or_else(|| panic!("an audit argument: {arguments:?}"));
+    assert_eq!(audit["values"][0]["value"], json!(["1"]));
+    assert_eq!(audit["values"][0]["hosts"], json!(["host-a", "host-b"]));
+    assert_eq!(audit["values"][0]["winner"], true);
+    assert_eq!(audit["values"][1]["winner"], false);
+    assert!(
+        audit["advisories"]
+            .as_array()
+            .expect("advisories")
+            .iter()
+            .any(|a| a["key"] == "payload_differs"),
+        "{audit}"
+    );
+}
+
+/// A host with `/etc/a.conf`, the packages `pkgs` and one network
+/// connection, which is informational.
+fn stats_host(name: &str, pkgs: &[&str]) -> InspectionSnapshot {
+    let mut h = config_host(name, "/etc/a.conf", "a\n");
+    h.rpm = Some(RpmSection {
+        packages_added: pkgs.iter().map(|p| added(p)).collect(),
+        ..Default::default()
+    });
+    h.network = Some(NetworkSection {
+        connections: vec![NMConnection {
+            path: "/etc/NetworkManager/system-connections/eth0.nmconnection".into(),
+            name: "eth0".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    h
+}
+
+/// Each section's `stats` are its rows counted by core's `bucket` (spec
+/// § 3.3): an excluded row and an informational one each count in their
+/// own bucket, and the buckets add up to the rows sent.
+#[tokio::test]
+async fn aggregate_view_carries_stats_from_bucket() {
+    let view = aggregate_view(fleet(vec![
+        stats_host("host-a", &["jq", "grub2-pc"]),
+        stats_host("host-b", &["jq", "vim"]),
+    ]))
+    .await;
+    let stats = &view["stats"];
+    let sections = view["sections"].as_array().expect("sections");
+    assert!(!sections.is_empty());
+    for s in sections {
+        let id = s["id"].as_str().expect("an id");
+        let rows = rows(s);
+        let count = |bucket: &str| {
+            rows.iter()
+                .filter(|r| {
+                    let d = &r["disposition"];
+                    match bucket {
+                        "included" => d["kind"] == "decided" && d["include"] == true,
+                        "excluded" => {
+                            (d["kind"] == "decided" && d["include"] == false)
+                                || d["kind"] == "locked"
+                        }
+                        _ => d["kind"] == "informational",
+                    }
+                })
+                .count()
+        };
+        assert_eq!(
+            stats[id],
+            json!({"total": rows.len(), "included": count("included"),
+                   "excluded": count("excluded"), "informational": count("informational")}),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        stats["packages"],
+        json!({"total": 3, "included": 1, "excluded": 2, "informational": 0}),
+        "vim and grub2-pc are on one host each"
+    );
+    assert_eq!(
+        stats["network"],
+        json!({"total": 1, "included": 0, "excluded": 0, "informational": 1})
+    );
+}
+
+/// A fleet content group with no selected variant still has its row, with
+/// its options and no selection (carried from Task 29b: the web view must
+/// not assume a `Selected` row).
+#[tokio::test]
+async fn a_config_path_with_no_selected_variant_keeps_its_row() {
+    const PATH: &str = "/etc/app.conf";
+    let mut merged = fleet(vec![
+        config_host("host-a", PATH, "a\n"),
+        config_host("host-b", PATH, "b\n"),
+    ]);
+    for entry in &mut merged.config.as_mut().expect("config").files {
+        entry.variant_selection = inspectah_core::types::aggregate::VariantSelection::Alternative;
+        entry.disposition = Disposition::excluded();
+    }
+    let view = aggregate_view(merged).await;
+    let config = row(&view, "configs", "Config", json!({"path": PATH}));
+    assert_eq!(config["variants"]["selected"], "", "{config}");
+    let options = config["variants"]["options"].as_array().expect("options");
+    assert_eq!(options.len(), 2);
+    assert!(options.iter().all(|o| o["selected"] == false), "{config}");
+    assert_eq!(config["disposition"]["include"], false);
+}

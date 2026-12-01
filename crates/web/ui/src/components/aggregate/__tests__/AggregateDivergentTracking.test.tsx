@@ -58,10 +58,11 @@ const MOCK_HEALTH: HealthResponse = {
 function makeDivergentItem(path: string, include = true): AggregateItem {
   return {
     item_id: { kind: "Config", key: { path } },
-    include,
-    locked: false,
-    triage: { bucket: "divergent", prevalence: { count: 1, total: 3 } },
-    prevalence: { count: 1, total: 3 },
+    disposition: { kind: "decided", include, edited: false },
+    level: "plain",
+    advisories: [],
+    triage: { bucket: "investigate" as const, reason: "context_item" },
+    prevalence: { count: 1, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
     source_repo: "",
   };
 }
@@ -76,10 +77,15 @@ function makeAggregateViewWithDivergent(
     can_redo: false,
     containerfile_preview: "FROM ubi9",
     session_is_sensitive: false,
+    stats: {},
+    fcontext_rules: [],
+    kernel_arguments: [],
     summary: {
       host_count: 3,
       actionable_variant_items: [],
-      informational_variant_count: 0,
+      variant_count_without_picker: 0,
+      leaf_authority_hosts: null,
+      leaf_total_hosts: null,
     },
     sections: [
       {
@@ -189,10 +195,11 @@ describe("AggregateApp divergent review tracking", () => {
     // Put a non-divergent service item in a flat section (no zones)
     const serviceItem: AggregateItem = {
       item_id: { kind: "Unit", key: { unit: "httpd.service" } },
-      include: true,
-      locked: false,
-      triage: { bucket: "universal", prevalence: { count: 3, total: 3 } },
-      prevalence: { count: 3, total: 3 },
+      disposition: { kind: "decided" as const, include: true, edited: false },
+      level: "plain" as const,
+      advisories: [],
+      triage: { bucket: "baseline" as const, reason: "context_item" },
+      prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
       source_repo: "",
     };
     const view = makeAggregateViewWithDivergent(

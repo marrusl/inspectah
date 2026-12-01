@@ -1,6 +1,5 @@
 ---
 source: crates/web/tests/fixture_structure_test.rs
-assertion_line: 22
 expression: value
 ---
 {
@@ -58,6 +57,14 @@ expression: value
     },
     "post-responses/viewed/success.json": {
       "category": "excluded"
+    },
+    "sequences/aggregate-toggle-undo/01-after-toggle.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/aggregate-toggle-undo/02-after-undo.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
     },
     "sequences/config-exclude/01-after-exclude.json": {
       "category": "body",

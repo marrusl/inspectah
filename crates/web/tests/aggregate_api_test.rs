@@ -267,13 +267,13 @@ async fn aggregate_view_returns_zone_grouped_sections() {
         );
     }
 
-    // Assert: summary.informational_variant_count is a number
+    // Assert: summary.variant_count_without_picker is a number
     let informational = summary
-        .get("informational_variant_count")
-        .expect("informational_variant_count should be present");
+        .get("variant_count_without_picker")
+        .expect("variant_count_without_picker should be present");
     assert!(
         informational.is_number(),
-        "informational_variant_count should be a number"
+        "variant_count_without_picker should be a number"
     );
 }
 
@@ -702,16 +702,16 @@ async fn aggregate_view_informational_variants_from_quadlets_and_dropins() {
     assert_eq!(status, StatusCode::OK);
 
     let summary = json.get("summary").expect("summary should be present");
-    let informational = summary["informational_variant_count"]
+    let informational = summary["variant_count_without_picker"]
         .as_u64()
-        .expect("informational_variant_count should be a number");
+        .expect("variant_count_without_picker should be a number");
     // Containers and services are decision sections, so their variants
-    // do NOT count toward informational_variant_count (which only tracks
+    // do NOT count toward variant_count_without_picker (which only tracks
     // non-decision sections). The test verifies the variants exist on
     // the items themselves below.
     assert_eq!(
         informational, 0,
-        "informational_variant_count should be 0 — quadlets and drop-ins are in decision sections"
+        "variant_count_without_picker should be 0 — quadlets and drop-ins are in decision sections"
     );
 
     // Verify the containers section has a quadlet item with variants
@@ -1003,7 +1003,7 @@ async fn aggregate_exclude_repo_round_trip() {
     assert!(!epel_items.is_empty(), "should have epel packages");
     for item in &epel_items {
         assert_eq!(
-            item["include"], true,
+            item["disposition"]["include"], true,
             "epel packages should be included initially"
         );
     }
@@ -1036,7 +1036,7 @@ async fn aggregate_exclude_repo_round_trip() {
     let epel_items = aggregate_items_by_repo(&after_exclude, "epel");
     for item in &epel_items {
         assert_eq!(
-            item["include"], false,
+            item["disposition"]["include"], false,
             "epel packages should be excluded after SetInclude exclude"
         );
     }
@@ -1072,7 +1072,7 @@ async fn aggregate_exclude_repo_round_trip() {
     let epel_items = aggregate_items_by_repo(&after_include, "epel");
     for item in &epel_items {
         assert_eq!(
-            item["include"], true,
+            item["disposition"]["include"], true,
             "epel packages should be re-included after SetInclude include"
         );
     }
@@ -1295,7 +1295,7 @@ async fn aggregate_scheduled_section_offers_no_timer_include() {
         .into_iter()
         .find(|i| i["item_id"]["kind"] == "Unit" && i["item_id"]["key"]["unit"] == "backup.timer")
         .unwrap_or_else(|| panic!("no unit row for backup.timer"));
-    assert_eq!(unit_row["include"], true, "{unit_row}");
+    assert_eq!(unit_row["disposition"]["include"], true, "{unit_row}");
 }
 
 /// A repo file is a variant kind with a diff (spec § 9.2): the diff

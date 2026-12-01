@@ -24,11 +24,11 @@ function makeSection(
       item_id: i.item_id as unknown as ItemId,
       include: true,
       triage: {
-        prevalence: { count: 1, total: 1 },
+        prevalence: { count: 1, total: 1, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
         primary_reason: null,
         annotations: [],
       },
-      prevalence: { count: 1, total: 1 },
+      prevalence: { count: 1, total: 1, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
       source_repo: "",
       section_metadata: i.section_metadata,
     })),

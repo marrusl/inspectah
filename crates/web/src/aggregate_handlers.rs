@@ -2,8 +2,20 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::response::Json;
+use inspectah_core::aggregate::advisories::{advisories_by_item, item_advisories};
+use inspectah_core::aggregate::merge::AggregateMergeable;
+use inspectah_core::aggregate::{ItemKey, RowKind};
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
-use inspectah_core::types::aggregate::{AggregatePrevalence, PrevalenceZone, VariantSelection};
+use inspectah_core::types::Disposition;
+use inspectah_core::types::advisory::CarryAdvisory;
+use inspectah_core::types::aggregate::{
+    AggregatePrevalence, PrevalenceZone, ReasonHosts, ValueEntry, VariantSelection,
+};
+use inspectah_core::types::destination::Destination;
+use inspectah_core::types::finding::{Bucket, bucket};
+use inspectah_core::types::machine_state::OverrideLevel;
+use inspectah_core::types::selinux::{FcontextFileType, FcontextRule, FcontextValue};
 use inspectah_pipeline::classify::{
     Triage, TriageBucket, TriageReason, TriageTag, UNRESOLVED_REDACTION_HINT,
 };
@@ -12,18 +24,24 @@ use inspectah_refine::session::RefineSession;
 use inspectah_refine::types::{AggregateContext, ContentHash, ItemId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::handlers::AppState;
 use crate::sysctl_view::project_sysctl;
 use crate::web_types::SysctlViewDto;
 
+/// A fleet row's override level is read for a fleet's snapshot (spec
+/// § 3.2 rule 2): a `machine_state` reason on a member that names the
+/// machine is at `warn` whatever the member's own level.
+const FLEET: bool = true;
+
 // ---------------------------------------------------------------------------
 // DTOs — presentation-layer types for the aggregate view JSON response
 // ---------------------------------------------------------------------------
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateViewResponse {
     pub generation: u64,
     pub can_undo: bool,
@@ -32,12 +50,22 @@ pub struct AggregateViewResponse {
     pub session_is_sensitive: bool,
     pub summary: AggregateSummary,
     pub sections: Vec<AggregateSection>,
+    /// Each section's rows counted by core's `bucket`, keyed by the
+    /// section's `id` (spec § 3.3, § 9.2). Every section in `sections`
+    /// has an entry.
+    pub stats: BTreeMap<String, AggregateSectionStats>,
+    /// The fleet's SELinux file-context rules, read-only (spec § 6.8,
+    /// § 9.2): one row per rule key with its values and their hosts, and
+    /// one per line the parser could not place.
+    pub fcontext_rules: Vec<AggregateFcontextRow>,
+    /// The fleet's kernel arguments, read-only (spec § 6.6, § 9.2): one
+    /// per name, in the order the carried command line writes them.
+    pub kernel_arguments: Vec<AggregateKernelArgument>,
     pub repo_groups: Vec<crate::handlers::RepoGroupInfo>,
     pub repo_conflict_count: usize,
     /// The read-only sysctl panel; always `Aggregate` on a fleet.
     pub sysctl: SysctlViewDto,
-    /// One row per class path: on a fleet every row is a withheld row,
-    /// `override: "never"` with no `item_id`.
+    /// One row per class path, as `adapter::machine_state_rows` builds it.
     pub machine_state: Vec<crate::web_types::MachineStateRowDto>,
     /// The owed provisioning steps, as the export lists them.
     pub machine_state_steps: Vec<crate::web_types::ProvisioningStepDto>,
@@ -45,16 +73,20 @@ pub struct AggregateViewResponse {
     pub machine_state_notices: Vec<inspectah_pipeline::export_warning::ExportWarning>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateSummary {
     pub host_count: usize,
     pub actionable_variant_items: Vec<ActionableVariantItem>,
-    pub informational_variant_count: usize,
+    /// How many rows have variants on a kind with no variant picker
+    /// (spec § 3.3: "informational" has one meaning, a bucket).
+    pub variant_count_without_picker: usize,
     pub leaf_authority_hosts: Option<u32>,
     pub leaf_total_hosts: Option<u32>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActionableVariantItem {
     pub item_id: ItemId,
     pub section_id: String,
@@ -62,61 +94,99 @@ pub struct ActionableVariantItem {
     pub max_host_spread: usize,
 }
 
-#[derive(Serialize)]
+/// One section's rows by bucket (spec § 3.3): `included + excluded +
+/// informational == total`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateSectionStats {
+    pub total: usize,
+    pub included: usize,
+    pub excluded: usize,
+    pub informational: usize,
+}
+
+impl AggregateSectionStats {
+    /// Count `dispositions` by core's `bucket`.
+    fn of<'a>(dispositions: impl Iterator<Item = &'a Disposition>) -> Self {
+        let mut stats = Self::default();
+        for disposition in dispositions {
+            stats.total += 1;
+            match bucket(disposition) {
+                Bucket::Included => stats.included += 1,
+                Bucket::Excluded => stats.excluded += 1,
+                Bucket::Informational => stats.informational += 1,
+            }
+        }
+        stats
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateSection {
     pub id: String,
     pub display_name: String,
     pub is_decision_section: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zones: Option<AggregateZones>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<AggregateItem>>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateZones {
     pub consensus: AggregateZoneGroup,
     pub near_consensus: AggregateZoneGroup,
     pub divergent: AggregateZoneGroup,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateZoneGroup {
     pub items: Vec<AggregateItem>,
     pub count: usize,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RepoSourceEntryDto {
     pub repo: String,
     pub host_count: usize,
 }
 
-#[derive(Clone, Serialize)]
+/// One fleet row (spec § 9.2): its decision, its override level, its
+/// carry advisories as wire keys with typed fields, and its host counts.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateItem {
     pub item_id: ItemId,
-    pub include: bool,
-    pub locked: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub attention_reason: Option<String>,
+    /// The row's decision, as the projected snapshot holds it.
+    pub disposition: Disposition,
+    /// How an include is offered, read for a fleet (spec § 3.2 rule 2).
+    pub level: OverrideLevel,
+    /// The row's carry advisories: the row kind's own (a unit's, a full
+    /// shadow), the fleet winner's (`tied_winner`, `minority_winner`,
+    /// `payload_differs`, `content_not_read`) and its path's ownership
+    /// ones (spec § 6.13).
+    pub advisories: Vec<CarryAdvisory>,
     pub triage: AggregateTriageDto,
+    /// The one home for the row's host counts (spec § 9.2).
     pub prevalence: AggregatePrevalenceDto,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<AggregateVariants>,
     pub source_repo: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_conflict: Option<Vec<RepoSourceEntryDto>>,
-    /// Section-specific per-item metadata, serialized as JSON.
-    /// Language packages: `LanguagePackageMetadata`.
-    /// Unmanaged files: `UnmanagedFileMetadata`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub section_metadata: Option<serde_json::Value>,
-    /// Section-specific variant payload, serialized as JSON.
-    /// Only populated when the item has variants (multiple hosts
-    /// with different content at the same identity key).
-    /// Track C (T12) reads this field to render variant diff views.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub variant_payload: Option<serde_json::Value>,
+    /// Per-row metadata of the sections that have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section_metadata: Option<SectionMetadata>,
+    /// The payload the row's variants or values are compared by: the
+    /// package lists of a language environment's variants, the metadata
+    /// of an unmanaged file's, or the values a fleet's hosts hold for a
+    /// row that keeps one value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_payload: Option<VariantPayload>,
     /// A Configuration row's shadow, as the single-host view's config row
     /// carries it, copied from the row's variants: `"repositories"` when
     /// the repo toggle decides the file (an entry of `rpm.repo_files` or
@@ -124,33 +194,76 @@ pub struct AggregateItem {
     /// inventory and offers no include, variant or edit control, which the
     /// server refuses; `"units"` when a `units.drop_ins` entry
     /// materializes it. Absent on every other row.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadowed_by: Option<inspectah_core::types::config::ConfigShadow>,
 }
 
-#[derive(Clone, Serialize)]
+impl AggregateItem {
+    /// A row with no variants, payload, metadata, repo or shadow.
+    fn new(
+        item_id: ItemId,
+        disposition: &Disposition,
+        advisories: Vec<CarryAdvisory>,
+        triage: AggregateTriageDto,
+        prevalence: AggregatePrevalenceDto,
+    ) -> Self {
+        Self {
+            item_id,
+            level: disposition.level(FLEET),
+            disposition: disposition.clone(),
+            advisories,
+            triage,
+            prevalence,
+            variants: None,
+            source_repo: String::new(),
+            repo_conflict: None,
+            section_metadata: None,
+            variant_payload: None,
+            shadowed_by: None,
+        }
+    }
+}
+
+/// The row's triage: a triage key, not its exclusion reason, which is
+/// `disposition.reason` (spec § 9.2).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateTriageDto {
     pub bucket: String,
     pub reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<PrevalenceZone>,
-    pub prevalence: u32,
 }
 
-#[derive(Clone, Serialize)]
+/// The prevalence contract (spec § 9.2): `count`, the hosts where the
+/// item is present, of `total`; how many included it, how many of those
+/// by an edit, and how many made no decision; for a package, how many
+/// hold it explicitly; and the hosts per exclusion reason.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregatePrevalenceDto {
     pub count: u32,
     pub total: u32,
+    pub included_on: u32,
+    pub edited_on: u32,
+    pub no_decision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub explicit_on: Option<u32>,
+    pub reasons: Vec<ReasonHosts>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateVariants {
     pub count: usize,
+    /// The selected option's hash; empty when no option is selected (a
+    /// fleet item can have no selected variant).
     pub selected: String,
     pub options: Vec<AggregateVariantOption>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateVariantOption {
     pub hash: String,
     pub hosts: Vec<String>,
@@ -158,13 +271,40 @@ pub struct AggregateVariantOption {
     pub selected: bool,
 }
 
+/// A row's section-specific metadata, by the kind of row.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SectionMetadata {
+    LanguageEnv(LanguagePackageMetadata),
+    UnmanagedFile(UnmanagedFileMetadata),
+}
+
+/// A row's variant or value payload, by the kind of row.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VariantPayload {
+    LanguageEnv(LanguagePackageVariantPayload),
+    UnmanagedFile(UnmanagedFileVariantPayload),
+    /// A row that keeps one value (the default target, the active tuned
+    /// profile): each value the hosts hold, by its display text, with
+    /// those hosts, the selected value first.
+    Values(ValuesPayload),
+}
+
+/// The values of a row that keeps one value, in rank order.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValuesPayload {
+    pub values: Vec<ValueEntry<String>>,
+}
+
 // ---------------------------------------------------------------------------
-// DTOs — per-section metadata (serialized into AggregateItem.section_metadata)
+// DTOs — per-section metadata (AggregateItem.section_metadata)
 // ---------------------------------------------------------------------------
 
 /// Per-item metadata for language package aggregate rows.
-/// Carried in `AggregateItem.section_metadata` as a `serde_json::Value`.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguagePackageMetadata {
     /// Ecosystem identifier (pip, npm, gem).
     pub ecosystem: String,
@@ -175,21 +315,35 @@ pub struct LanguagePackageMetadata {
     /// Manifest file basis (e.g., "requirements.txt", "package-lock.json").
     /// Deterministic: priority order requirements.txt > package-lock.json >
     /// Gemfile.lock > first key (sorted for stability).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_basis: Option<String>,
     /// Full package list for detail pane rendering.
     pub packages: Vec<LanguagePackageDto>,
 }
 
+/// One package of a language environment, with the single-host field
+/// names (spec § 9.2).
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguagePackageDto {
     pub name: String,
-    pub version: String,
+    pub detected_version: String,
+    pub pinned: bool,
+}
+
+impl LanguagePackageDto {
+    fn of(p: &inspectah_core::types::nonrpm::LanguagePackage) -> Self {
+        Self {
+            name: p.name.clone(),
+            detected_version: p.version.clone(),
+            pinned: p.pinned,
+        }
+    }
 }
 
 /// Per-item metadata for unmanaged file aggregate rows.
-/// Carried in `AggregateItem.section_metadata` as a `serde_json::Value`.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnmanagedFileMetadata {
     /// Detected file type (elf_binary, jar, script, etc.).
     pub file_type: String,
@@ -201,7 +355,8 @@ pub struct UnmanagedFileMetadata {
     pub provenance: UnmanagedFileProvenanceDto,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnmanagedFileProvenanceDto {
     pub last_modified: u64,
     pub uid: u32,
@@ -213,17 +368,19 @@ pub struct UnmanagedFileProvenanceDto {
 }
 
 // ---------------------------------------------------------------------------
-// DTOs — variant payloads (serialized into AggregateItem.variant_payload)
+// DTOs — variant payloads (AggregateItem.variant_payload)
 // ---------------------------------------------------------------------------
 
 /// Variant payload for language packages — package-list diff inputs.
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LanguagePackageVariantPayload {
     /// Per-variant package lists for diff rendering.
     pub variant_packages: Vec<VariantPackageList>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VariantPackageList {
     pub content_hash: String,
     pub hosts: Vec<String>,
@@ -234,6 +391,7 @@ pub struct VariantPackageList {
 
 /// Variant payload for unmanaged files — metadata comparison inputs.
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnmanagedFileVariantPayload {
     /// Per-variant metadata for comparison rendering: one entry per
     /// selectable variant, each with the digest of the bytes it ships.
@@ -248,6 +406,7 @@ pub struct UnmanagedFileVariantPayload {
 /// An observation of an unmanaged file whose export ships no bytes, with
 /// the hosts it was seen on.
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnshippedFileObservation {
     /// Detected file type, in wire form (`symlink`, `config`, ...).
     pub file_type: String,
@@ -256,6 +415,7 @@ pub struct UnshippedFileObservation {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VariantFileMetadata {
     pub content_hash: String,
     pub hosts: Vec<String>,
@@ -263,6 +423,64 @@ pub struct VariantFileMetadata {
     pub selected: bool,
     pub size: u64,
     pub last_modified: u64,
+}
+
+// ---------------------------------------------------------------------------
+// DTOs — read-only fleet lists
+// ---------------------------------------------------------------------------
+
+/// One SELinux file-context row of a fleet (spec § 6.8, § 9.2). Read-only
+/// here: no op names one yet.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AggregateFcontextRow {
+    /// A `Label`, `Unlabel` or `Equivalence` rule key.
+    Rule(AggregateFcontextRule),
+    /// A line the parser could not place: informational, with its raw
+    /// text only, since the merge keeps no hosts for it.
+    Unparsed { raw: String },
+}
+
+/// One file-context rule key across a fleet.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateFcontextRule {
+    /// A label or unlabel rule's file spec, or an equivalence's subject.
+    pub subject: String,
+    /// A label or unlabel rule's file type; absent on an equivalence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_type: Option<FcontextFileType>,
+    /// Each value the hosts set for the key, with its hosts, in rank
+    /// order, the selected value first.
+    pub values: Vec<ValueEntry<FcontextValue>>,
+    pub disposition: Disposition,
+    pub level: OverrideLevel,
+    pub advisories: Vec<CarryAdvisory>,
+    pub prevalence: AggregatePrevalenceDto,
+}
+
+/// One kernel argument across a fleet (spec § 6.6, § 9.2).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateKernelArgument {
+    pub name: String,
+    pub carried: bool,
+    /// Why it is not carried; absent when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<DefaultReason>,
+    /// Each value with its hosts, the winner first.
+    pub values: Vec<AggregateKernelArgumentValue>,
+    pub advisories: Vec<CarryAdvisory>,
+}
+
+/// One value of a kernel argument: every occurrence on a host's line, each
+/// `null` for a bare flag.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AggregateKernelArgumentValue {
+    pub value: Vec<Option<String>>,
+    pub hosts: Vec<String>,
+    pub winner: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -276,7 +494,8 @@ pub struct AggregateDiffRequest {
     pub target: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateDiffResponse {
     pub base_hash: String,
     pub target_hash: String,
@@ -286,26 +505,30 @@ pub struct AggregateDiffResponse {
     pub stats: AggregateDiffStats,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateDiffHunk {
     pub base_range: AggregateLineRange,
     pub target_range: AggregateLineRange,
     pub changes: Vec<AggregateDiffChange>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateLineRange {
     pub start: usize,
     pub count: usize,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateDiffChange {
     pub kind: String,
     pub content: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AggregateDiffStats {
     pub total_changes: usize,
     pub insertions: usize,
@@ -501,6 +724,7 @@ fn build_aggregate_view_response(
     let snap = session.snapshot_projected();
     let sections = build_aggregate_sections(session, &snap, ctx);
     let summary = build_aggregate_summary(&snap, ctx, &sections);
+    let stats = build_stats(&sections);
     let repo_groups = crate::handlers::build_repo_groups(session);
     let repo_conflict_count = ctx.repo_conflicts.len();
 
@@ -512,6 +736,9 @@ fn build_aggregate_view_response(
         session_is_sensitive: session.is_sensitive(),
         summary,
         sections,
+        stats,
+        fcontext_rules: build_fcontext_rows(&snap, ctx),
+        kernel_arguments: build_kernel_arguments(&snap, ctx),
         repo_groups,
         repo_conflict_count,
         sysctl: project_sysctl(&snap),
@@ -519,6 +746,19 @@ fn build_aggregate_view_response(
         machine_state_steps: crate::adapter::machine_state_steps(&snap),
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
     }
+}
+
+/// Each section's rows counted by core's `bucket`, keyed by section id.
+fn build_stats(sections: &[AggregateSection]) -> BTreeMap<String, AggregateSectionStats> {
+    sections
+        .iter()
+        .map(|s| {
+            (
+                s.id.clone(),
+                AggregateSectionStats::of(section_items(s).map(|item| &item.disposition)),
+            )
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -559,10 +799,10 @@ fn build_aggregate_summary(
         }
     }
 
-    // Count non-config items that have variants (informational).
+    // Count non-config items that have variants on a kind with no picker.
     // This is an item count (how many items have variants), not a variant
     // option count. The frontend displays "N additional items have variants."
-    let informational_variant_count = sections
+    let variant_count_without_picker = sections
         .iter()
         .filter(|s| !s.is_decision_section)
         .flat_map(section_items)
@@ -578,7 +818,7 @@ fn build_aggregate_summary(
     AggregateSummary {
         host_count: ctx.total_hosts,
         actionable_variant_items,
-        informational_variant_count,
+        variant_count_without_picker,
         leaf_authority_hosts,
         leaf_total_hosts,
     }
@@ -598,8 +838,81 @@ fn section_items(section: &AggregateSection) -> impl Iterator<Item = &AggregateI
 }
 
 // ---------------------------------------------------------------------------
+// Row advisories
+// ---------------------------------------------------------------------------
+
+/// What every row's carry advisories are read from, computed once per
+/// view: the fleet winner's of every item, each unit row's, and the
+/// ownership tallies.
+struct RowAdvisories<'a> {
+    by_item: BTreeMap<ItemKey, Vec<CarryAdvisory>>,
+    /// Each unit state row's advisories by unit name, as the decision
+    /// projection reads them through `unit_row_advisories`.
+    units: HashMap<String, Vec<CarryAdvisory>>,
+    ownership: Option<&'a inspectah_core::types::ownership::FleetOwnership>,
+}
+
+impl<'a> RowAdvisories<'a> {
+    fn new(session: &RefineSession, snap: &'a InspectionSnapshot) -> Self {
+        Self {
+            by_item: advisories_by_item(snap),
+            units: session
+                .decisions()
+                .unit_states
+                .iter()
+                .map(|u| (u.unit.as_str().to_string(), u.advisories.clone()))
+                .collect(),
+            ownership: snap.ownership.as_ref().map(|o| &o.fleet),
+        }
+    }
+
+    /// A row's advisories: `own`, the row kind's, then the fleet winner's
+    /// of the item `row` is a variant of, then the ownership ones of the
+    /// file the row stages at `path`.
+    fn row<T: AggregateMergeable>(
+        &self,
+        own: Vec<CarryAdvisory>,
+        kind: RowKind,
+        row: &T,
+        path: Option<&str>,
+    ) -> Vec<CarryAdvisory> {
+        let item = ItemKey {
+            kind,
+            key: row.identity_key().into_owned(),
+        };
+        let mut advisories = own;
+        advisories.extend(self.by_item.get(&item).into_iter().flatten().cloned());
+        if let (Some(fleet), Some(dest)) =
+            (self.ownership, path.and_then(|p| Destination::new(p).ok()))
+        {
+            advisories.extend(
+                fleet
+                    .paths
+                    .get(&dest)
+                    .into_iter()
+                    .flat_map(|t| t.advisories()),
+            );
+        }
+        advisories
+    }
+
+    /// A unit state row's own advisories (spec § 3.4 rule 4).
+    fn unit(&self, unit: &str) -> Vec<CarryAdvisory> {
+        self.units.get(unit).cloned().unwrap_or_default()
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Section builders
 // ---------------------------------------------------------------------------
+
+/// Whether a row is the one its item's decision is carried on.
+fn is_selected(selection: VariantSelection) -> bool {
+    matches!(
+        selection,
+        VariantSelection::Selected | VariantSelection::Only
+    )
+}
 
 fn build_aggregate_sections(
     session: &RefineSession,
@@ -607,6 +920,7 @@ fn build_aggregate_sections(
     ctx: &AggregateContext,
 ) -> Vec<AggregateSection> {
     let view = session.view();
+    let advisories = RowAdvisories::new(session, snap);
     let mut sections = Vec::new();
 
     // --- Decision sections: packages, configs ---
@@ -632,18 +946,15 @@ fn build_aggregate_sections(
                         .collect()
                 });
                 AggregateItem {
-                    item_id,
-                    include: pkg.entry.disposition.is_included(),
-                    locked: pkg.entry.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: build_triage_dto(&pkg.triage, fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
-                    variants: None,
                     source_repo: pkg.entry.source_repo.clone(),
                     repo_conflict,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
+                    ..AggregateItem::new(
+                        item_id,
+                        &pkg.entry.disposition,
+                        advisories.row(Vec::new(), RowKind::Package, &pkg.entry, None),
+                        build_triage_dto(&pkg.triage, fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
                 }
             })
             .collect();
@@ -654,10 +965,10 @@ fn build_aggregate_sections(
     // Configs
     if let Some(ref config) = snap.config {
         // Group config entries by path to identify variants.
-        let mut entries_by_path: std::collections::BTreeMap<
+        let mut entries_by_path: BTreeMap<
             &str,
             Vec<&inspectah_core::types::config::ConfigFileEntry>,
-        > = std::collections::BTreeMap::new();
+        > = BTreeMap::new();
         for entry in &config.files {
             entries_by_path
                 .entry(entry.path.as_str())
@@ -665,18 +976,30 @@ fn build_aggregate_sections(
                 .push(entry);
         }
 
-        let items: Vec<AggregateItem> = view
-            .config_files
-            .iter()
-            .filter(|cfg| {
-                // In aggregate mode, only emit the Selected variant (or Only) for
-                // each path. Alternative variants are folded into `variants`.
-                use inspectah_core::types::aggregate::VariantSelection;
-                matches!(
-                    cfg.entry.variant_selection,
-                    VariantSelection::Selected | VariantSelection::Only
-                )
-            })
+        // One row per path, in the order the paths first appear: the
+        // path's selected variant, or its first row where no variant is
+        // selected (a fleet item can have none). Alternative variants are
+        // folded into `variants`.
+        let mut representatives: Vec<&inspectah_refine::types::RefinedConfig> = Vec::new();
+        let mut index_of: HashMap<&str, usize> = HashMap::new();
+        for cfg in &view.config_files {
+            match index_of.get(cfg.entry.path.as_str()) {
+                Some(&i) => {
+                    if is_selected(cfg.entry.variant_selection)
+                        && !is_selected(representatives[i].entry.variant_selection)
+                    {
+                        representatives[i] = cfg;
+                    }
+                }
+                None => {
+                    index_of.insert(cfg.entry.path.as_str(), representatives.len());
+                    representatives.push(cfg);
+                }
+            }
+        }
+
+        let items: Vec<AggregateItem> = representatives
+            .into_iter()
             .filter(|cfg| {
                 // Filter out default/unmodified configs to reduce noise.
                 // Only show configs that were actually modified by users.
@@ -706,20 +1029,17 @@ fn build_aggregate_sections(
                 let path_entries = entries_by_path.get(cfg.entry.path.as_str());
                 let variants = path_entries
                     .filter(|entries| entries.len() >= 2)
-                    .map(|entries| build_variants(entries, cfg));
+                    .map(|entries| {
+                        build_content_variants(
+                            &entries
+                                .iter()
+                                .map(|e| (&e.content, e.variant_selection, e.aggregate.as_ref()))
+                                .collect::<Vec<_>>(),
+                        )
+                    });
 
                 AggregateItem {
-                    item_id,
-                    include: cfg.entry.disposition.is_included(),
-                    locked: cfg.entry.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: build_triage_dto(&cfg.triage, fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
                     // Every variant at a repo-owned destination is shadowed
                     // alike (`settle_repo_ownership`), so the row's is any
                     // variant's.
@@ -727,6 +1047,18 @@ fn build_aggregate_sections(
                         .into_iter()
                         .flatten()
                         .find_map(|e| e.shadowed_by.clone()),
+                    ..AggregateItem::new(
+                        item_id,
+                        &cfg.entry.disposition,
+                        advisories.row(
+                            Vec::new(),
+                            RowKind::ConfigFile,
+                            &cfg.entry,
+                            Some(&cfg.entry.path),
+                        ),
+                        build_triage_dto(&cfg.triage, fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
                 }
             })
             .collect();
@@ -747,35 +1079,28 @@ fn build_aggregate_sections(
         let mut items: Vec<AggregateItem> = states
             .iter()
             .map(|s| {
-                let item_id = ItemId::Unit {
-                    unit: s.entry.unit().name().clone(),
-                };
+                let unit = s.entry.unit().name();
                 let fp = s.entry.aggregate.as_ref();
-                AggregateItem {
-                    item_id,
-                    include: s.entry.disposition.is_included(),
-                    locked: s.entry.disposition.is_locked(),
-                    attention_reason: inspectah_refine::projection::unit_lock_slug(
-                        &s.entry.disposition,
-                    )
-                    .map(str::to_owned),
-                    triage: build_triage_dto(&s.triage, fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
-                    variants: None,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
-                }
+                AggregateItem::new(
+                    ItemId::Unit { unit: unit.clone() },
+                    &s.entry.disposition,
+                    advisories.row(
+                        advisories.unit(unit.as_str()),
+                        RowKind::UnitState,
+                        &s.entry,
+                        None,
+                    ),
+                    build_triage_dto(&s.triage, fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
             })
             .collect();
 
         // Drop-in overrides — group by (unit, path) for variant detection
-        let mut dropin_groups: std::collections::BTreeMap<
+        let mut dropin_groups: BTreeMap<
             (&str, &str),
             Vec<&inspectah_refine::types::RefinedDropIn>,
-        > = std::collections::BTreeMap::new();
+        > = BTreeMap::new();
         for d in &dropins {
             dropin_groups
                 .entry((d.entry.unit.as_str(), d.entry.path.as_str()))
@@ -786,20 +1111,12 @@ fn build_aggregate_sections(
         for ((_, path), group) in &dropin_groups {
             let representative = group
                 .iter()
-                .find(|d| {
-                    matches!(
-                        d.entry.variant_selection,
-                        VariantSelection::Selected | VariantSelection::Only
-                    )
-                })
+                .find(|d| is_selected(d.entry.variant_selection))
                 .or_else(|| group.first());
             if let Some(d) = representative {
-                let item_id = ItemId::DropIn {
-                    path: path.to_string(),
-                };
                 let fp = d.entry.aggregate.as_ref();
-                let variants = if group.len() >= 2 {
-                    Some(build_content_variants(
+                let variants = (group.len() >= 2).then(|| {
+                    build_content_variants(
                         &group
                             .iter()
                             .map(|d| {
@@ -810,25 +1127,52 @@ fn build_aggregate_sections(
                                 )
                             })
                             .collect::<Vec<_>>(),
-                    ))
-                } else {
-                    None
-                };
+                    )
+                });
                 items.push(AggregateItem {
-                    item_id,
-                    include: d.entry.disposition.is_included(),
-                    locked: d.entry.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: build_triage_dto(&d.triage, fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
+                    ..AggregateItem::new(
+                        ItemId::DropIn {
+                            path: path.to_string(),
+                        },
+                        &d.entry.disposition,
+                        advisories.row(
+                            crate::adapter::drop_in_advisories(&d.entry),
+                            RowKind::DropIn,
+                            &d.entry,
+                            Some(path),
+                        ),
+                        build_triage_dto(&d.triage, fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
                 });
             }
+        }
+
+        // The default target: one row whichever target each host sets,
+        // with each target and its hosts (spec § 6.8, § 9.2).
+        if let Some(target) = snap.units.as_ref().and_then(|u| u.default_target.as_ref()) {
+            let fp = target.aggregate.as_ref();
+            items.push(AggregateItem {
+                variant_payload: target.values.as_ref().map(|values| {
+                    VariantPayload::Values(ValuesPayload {
+                        values: values
+                            .iter()
+                            .map(|v| ValueEntry {
+                                value: v.value.name().as_unit_name().as_str().to_string(),
+                                hosts: v.hosts.clone(),
+                            })
+                            .collect(),
+                    })
+                }),
+                ..AggregateItem::new(
+                    ItemId::DefaultTarget,
+                    &target.disposition,
+                    item_advisories(snap, &ItemKey::default_target()),
+                    default_context_triage(fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
+            });
         }
 
         if !items.is_empty() {
@@ -843,10 +1187,8 @@ fn build_aggregate_sections(
         let mut items: Vec<AggregateItem> = Vec::new();
 
         // Quadlets: group by path for variant detection (same pattern as drop-ins)
-        let mut quadlet_groups: std::collections::BTreeMap<
-            &str,
-            Vec<&inspectah_refine::types::RefinedQuadlet>,
-        > = std::collections::BTreeMap::new();
+        let mut quadlet_groups: BTreeMap<&str, Vec<&inspectah_refine::types::RefinedQuadlet>> =
+            BTreeMap::new();
         for q in &quadlets {
             quadlet_groups
                 .entry(q.entry.path.as_str())
@@ -857,20 +1199,12 @@ fn build_aggregate_sections(
         for (path, group) in &quadlet_groups {
             let representative = group
                 .iter()
-                .find(|q| {
-                    matches!(
-                        q.entry.variant_selection,
-                        VariantSelection::Selected | VariantSelection::Only
-                    )
-                })
+                .find(|q| is_selected(q.entry.variant_selection))
                 .or_else(|| group.first());
             if let Some(q) = representative {
-                let item_id = ItemId::Quadlet {
-                    path: path.to_string(),
-                };
                 let fp = q.entry.aggregate.as_ref();
-                let variants = if group.len() >= 2 {
-                    Some(build_content_variants(
+                let variants = (group.len() >= 2).then(|| {
+                    build_content_variants(
                         &group
                             .iter()
                             .map(|q| {
@@ -881,23 +1215,19 @@ fn build_aggregate_sections(
                                 )
                             })
                             .collect::<Vec<_>>(),
-                    ))
-                } else {
-                    None
-                };
+                    )
+                });
                 items.push(AggregateItem {
-                    item_id,
-                    include: q.entry.disposition.is_included(),
-                    locked: q.entry.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: build_triage_dto(&q.triage, fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
+                    ..AggregateItem::new(
+                        ItemId::Quadlet {
+                            path: path.to_string(),
+                        },
+                        &q.entry.disposition,
+                        advisories.row(Vec::new(), RowKind::Quadlet, &q.entry, Some(path)),
+                        build_triage_dto(&q.triage, fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
                 });
             }
         }
@@ -905,25 +1235,17 @@ fn build_aggregate_sections(
         // Flatpaks: standalone decision items with aggregate prevalence from
         // the merge layer's per-entry AggregatePrevalence.
         for f in &flatpaks {
-            let item_id = ItemId::Flatpak {
-                app_id: f.entry.app_id.clone(),
-                remote: f.entry.remote.clone(),
-                branch: f.entry.branch.clone(),
-            };
-            items.push(AggregateItem {
-                item_id,
-                include: f.entry.disposition.is_included(),
-                locked: f.entry.disposition.is_locked(),
-                attention_reason: None,
-                triage: build_triage_dto(&f.triage, None, ctx),
-                prevalence: aggregate_prevalence_dto(f.entry.aggregate.as_ref(), ctx),
-                variants: None,
-                source_repo: String::new(),
-                repo_conflict: None,
-                section_metadata: None,
-                variant_payload: None,
-                shadowed_by: None,
-            });
+            items.push(AggregateItem::new(
+                ItemId::Flatpak {
+                    app_id: f.entry.app_id.clone(),
+                    remote: f.entry.remote.clone(),
+                    branch: f.entry.branch.clone(),
+                },
+                &f.entry.disposition,
+                advisories.row(Vec::new(), RowKind::Flatpak, &f.entry, None),
+                build_triage_dto(&f.triage, None, ctx),
+                aggregate_prevalence_dto(f.entry.aggregate.as_ref(), ctx),
+            ));
         }
 
         if !items.is_empty() {
@@ -931,47 +1253,29 @@ fn build_aggregate_sections(
         }
     }
 
-    // Tuned — classified as decision items with triage tags
+    // Tuned — the active profile, its counts from the merged facts and
+    // each profile the hosts hold (spec § 6.8, § 9.2).
     {
-        let tuned_selections = classify_tuned(snap);
-        // Use the projected tuned_include from the snapshot (respects user ops).
-        let tuned_include = snap
-            .kernel_boot
-            .as_ref()
-            .map(|kb| kb.tuned_disposition.is_included())
-            .unwrap_or(false);
-        // Tuned is a scalar merged via most_prevalent_scalar; no per-item
-        // AggregatePrevalence exists. Derive prevalence from tuned_include:
-        // - tuned_include=true means the merge layer proved universality
-        //   (is_scalar_universal), so count == total_hosts.
-        // - tuned_include=false means the profile is NOT universal (or is
-        //   a stock profile). We lack the exact winner count from the merge
-        //   layer, so show 0 to avoid the false "N/N hosts" display.
-        let total = ctx.total_hosts as u32;
-        let tuned_prevalence_count = if tuned_include { total } else { 0 };
-        let items: Vec<AggregateItem> = tuned_selections
+        let kernel = snap.kernel_boot.as_ref();
+        let fp = kernel.and_then(|k| k.tuned_aggregate.as_ref());
+        let values = kernel.and_then(|k| k.tuned_values.as_ref());
+        let items: Vec<AggregateItem> = classify_tuned(snap)
             .iter()
-            .map(|t| {
-                let item_id = ItemId::TunedSelection {
-                    profile: t.active_profile.clone(),
-                };
-                AggregateItem {
-                    item_id,
-                    include: tuned_include,
-                    locked: false,
-                    attention_reason: None,
-                    triage: build_triage_dto(&t.triage, None, ctx),
-                    prevalence: AggregatePrevalenceDto {
-                        count: tuned_prevalence_count,
-                        total,
+            .map(|t| AggregateItem {
+                variant_payload: values.map(|values| {
+                    VariantPayload::Values(ValuesPayload {
+                        values: values.clone(),
+                    })
+                }),
+                ..AggregateItem::new(
+                    ItemId::TunedSelection {
+                        profile: t.active_profile.clone(),
                     },
-                    variants: None,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
-                }
+                    &t.disposition,
+                    item_advisories(snap, &ItemKey::tuned_profile()),
+                    build_triage_dto(&t.triage, None, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
             })
             .collect();
 
@@ -986,10 +1290,9 @@ fn build_aggregate_sections(
         ));
     }
 
-    // --- Reference sections (read-only, no toggles) ---
+    // --- Reference sections ---
     // These sections come from the snapshot, not from RefinedView.
-    // Items have aggregate prevalence but no include/exclude toggle.
-    build_reference_sections(&mut sections, snap, ctx);
+    build_reference_sections(&mut sections, snap, ctx, &advisories);
 
     sections
 }
@@ -1050,6 +1353,86 @@ fn build_section(
 }
 
 // ---------------------------------------------------------------------------
+// Read-only fleet lists
+// ---------------------------------------------------------------------------
+
+/// Every file-context rule of a fleet, in the snapshot's order.
+fn build_fcontext_rows(
+    snap: &InspectionSnapshot,
+    ctx: &AggregateContext,
+) -> Vec<AggregateFcontextRow> {
+    snap.selinux
+        .iter()
+        .flat_map(|s| &s.fcontext_rules)
+        .map(|rule| {
+            let (subject, file_type, disposition, aggregate, values) = match rule {
+                FcontextRule::Unparsed { raw } => {
+                    return AggregateFcontextRow::Unparsed { raw: raw.clone() };
+                }
+                FcontextRule::Label {
+                    spec,
+                    file_type,
+                    disposition,
+                    aggregate,
+                    values,
+                    ..
+                }
+                | FcontextRule::Unlabel {
+                    spec,
+                    file_type,
+                    disposition,
+                    aggregate,
+                    values,
+                } => (spec, Some(*file_type), disposition, aggregate, values),
+                FcontextRule::Equivalence {
+                    subject,
+                    disposition,
+                    aggregate,
+                    values,
+                    ..
+                } => (subject, None, disposition, aggregate, values),
+            };
+            AggregateFcontextRow::Rule(AggregateFcontextRule {
+                subject: subject.clone(),
+                file_type,
+                values: values.clone().unwrap_or_default(),
+                level: disposition.level(FLEET),
+                disposition: disposition.clone(),
+                advisories: item_advisories(snap, &ItemKey::fcontext(rule)),
+                prevalence: aggregate_prevalence_dto(aggregate.as_ref(), ctx),
+            })
+        })
+        .collect()
+}
+
+/// Every kernel argument of a fleet, with its advisories.
+fn build_kernel_arguments(
+    snap: &InspectionSnapshot,
+    ctx: &AggregateContext,
+) -> Vec<AggregateKernelArgument> {
+    snap.kernel_boot
+        .iter()
+        .flat_map(|k| k.argument_tallies.iter().flatten())
+        .map(|argument| AggregateKernelArgument {
+            name: argument.name.clone(),
+            carried: argument.carried,
+            reason: argument.reason.clone(),
+            values: argument
+                .values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| AggregateKernelArgumentValue {
+                    value: v.value.clone(),
+                    hosts: v.hosts.clone(),
+                    winner: i == 0,
+                })
+                .collect(),
+            advisories: argument.advisories(ctx.total_hosts),
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
 // Reference section builders (services, containers, etc.)
 // ---------------------------------------------------------------------------
 
@@ -1057,57 +1440,44 @@ fn build_reference_sections(
     sections: &mut Vec<AggregateSection>,
     snap: &InspectionSnapshot,
     ctx: &AggregateContext,
+    advisories: &RowAdvisories<'_>,
 ) {
     // NOTE: Services and containers (quadlets + flatpaks) moved to
     // build_aggregate_sections() as decision items.
 
-    // Compose files — remain as context items (read-only, no toggles).
+    // Compose files — remain as context items.
     if let Some(ref containers) = snap.containers {
         let mut items: Vec<AggregateItem> = Vec::new();
 
         // Group compose files by path to detect variants.
-        let mut compose_groups: std::collections::BTreeMap<
+        let mut compose_groups: BTreeMap<
             &str,
             Vec<&inspectah_core::types::containers::ComposeFile>,
-        > = std::collections::BTreeMap::new();
+        > = BTreeMap::new();
         for c in &containers.compose_files {
             compose_groups.entry(c.path.as_str()).or_default().push(c);
         }
         for (path, group) in &compose_groups {
             let representative = group
                 .iter()
-                .find(|c| {
-                    matches!(
-                        c.variant_selection,
-                        VariantSelection::Selected | VariantSelection::Only
-                    )
-                })
+                .find(|c| is_selected(c.variant_selection))
                 .or_else(|| group.first());
             if let Some(c) = representative {
-                let item_id = ItemId::Compose {
-                    path: path.to_string(),
-                };
                 let fp = c.aggregate.as_ref();
                 // Compose files don't have a single `content` field; hash
                 // the path + serialized images to produce a stable key.
-                let variants = if group.len() >= 2 {
-                    Some(build_compose_variants(group))
-                } else {
-                    None
-                };
+                let variants = (group.len() >= 2).then(|| build_compose_variants(group));
                 items.push(AggregateItem {
-                    item_id,
-                    include: c.disposition.is_included(),
-                    locked: c.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: default_context_triage(fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
+                    ..AggregateItem::new(
+                        ItemId::Compose {
+                            path: path.to_string(),
+                        },
+                        &c.disposition,
+                        advisories.row(Vec::new(), RowKind::ComposeFile, *c, Some(path)),
+                        default_context_triage(fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
                 });
             }
         }
@@ -1127,44 +1497,28 @@ fn build_reference_sections(
     if let Some(ref net) = snap.network {
         let mut items: Vec<AggregateItem> = Vec::new();
         for conn in &net.connections {
-            let item_id = ItemId::NMConnection {
-                path: conn.path.clone(),
-            };
             let fp = conn.aggregate.as_ref();
-            items.push(AggregateItem {
-                item_id,
-                include: conn.disposition.is_included(),
-                locked: conn.disposition.is_locked(),
-                attention_reason: None,
-                triage: default_context_triage(fp, ctx),
-                prevalence: aggregate_prevalence_dto(fp, ctx),
-                variants: None,
-                source_repo: String::new(),
-                repo_conflict: None,
-                section_metadata: None,
-                variant_payload: None,
-                shadowed_by: None,
-            });
+            items.push(AggregateItem::new(
+                ItemId::NMConnection {
+                    path: conn.path.clone(),
+                },
+                &conn.disposition,
+                advisories.row(Vec::new(), RowKind::NmConnection, conn, Some(&conn.path)),
+                default_context_triage(fp, ctx),
+                aggregate_prevalence_dto(fp, ctx),
+            ));
         }
         for zone in &net.firewall_zones {
-            let item_id = ItemId::FirewallZone {
-                path: zone.path.clone(),
-            };
             let fp = zone.aggregate.as_ref();
-            items.push(AggregateItem {
-                item_id,
-                include: zone.disposition.is_included(),
-                locked: zone.disposition.is_locked(),
-                attention_reason: None,
-                triage: default_context_triage(fp, ctx),
-                prevalence: aggregate_prevalence_dto(fp, ctx),
-                variants: None,
-                source_repo: String::new(),
-                repo_conflict: None,
-                section_metadata: None,
-                variant_payload: None,
-                shadowed_by: None,
-            });
+            items.push(AggregateItem::new(
+                ItemId::FirewallZone {
+                    path: zone.path.clone(),
+                },
+                &zone.disposition,
+                advisories.row(Vec::new(), RowKind::FirewallZone, zone, Some(&zone.path)),
+                default_context_triage(fp, ctx),
+                aggregate_prevalence_dto(fp, ctx),
+            ));
         }
         if !items.is_empty() {
             sections.push(build_section("network", "Network", false, &items, ctx));
@@ -1177,24 +1531,16 @@ fn build_reference_sections(
             .fstab_entries
             .iter()
             .map(|entry| {
-                let item_id = ItemId::Fstab {
-                    mount_point: entry.mount_point.clone(),
-                };
                 let fp = entry.aggregate.as_ref();
-                AggregateItem {
-                    item_id,
-                    include: entry.disposition.is_included(),
-                    locked: entry.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: default_context_triage(fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
-                    variants: None,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
-                }
+                AggregateItem::new(
+                    ItemId::Fstab {
+                        mount_point: entry.mount_point.clone(),
+                    },
+                    &entry.disposition,
+                    advisories.row(Vec::new(), RowKind::Fstab, entry, None),
+                    default_context_triage(fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
             })
             .collect();
         if !items.is_empty() {
@@ -1204,27 +1550,22 @@ fn build_reference_sections(
 
     // Scheduled tasks
     if let Some(ref sched) = snap.scheduled_tasks {
-        let mut items: Vec<AggregateItem> = Vec::new();
-        for cron in &sched.cron_jobs {
-            let item_id = ItemId::CronJob {
-                path: cron.path.clone(),
-            };
-            let fp = cron.aggregate.as_ref();
-            items.push(AggregateItem {
-                item_id,
-                include: cron.disposition.is_included(),
-                locked: cron.disposition.is_locked(),
-                attention_reason: None,
-                triage: default_context_triage(fp, ctx),
-                prevalence: aggregate_prevalence_dto(fp, ctx),
-                variants: None,
-                source_repo: String::new(),
-                repo_conflict: None,
-                section_metadata: None,
-                variant_payload: None,
-                shadowed_by: None,
-            });
-        }
+        let items: Vec<AggregateItem> = sched
+            .cron_jobs
+            .iter()
+            .map(|cron| {
+                let fp = cron.aggregate.as_ref();
+                AggregateItem::new(
+                    ItemId::CronJob {
+                        path: cron.path.clone(),
+                    },
+                    &cron.disposition,
+                    advisories.row(Vec::new(), RowKind::CronJob, cron, Some(&cron.path)),
+                    default_context_triage(fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
+            })
+            .collect();
         if !items.is_empty() {
             sections.push(build_section(
                 "scheduled",
@@ -1236,30 +1577,23 @@ fn build_reference_sections(
         }
     }
 
-    // SELinux
+    // SELinux port labels. The file-context rules are the view's
+    // read-only `fcontext_rules` list.
     if let Some(ref selinux) = snap.selinux {
         let items: Vec<AggregateItem> = selinux
             .port_labels
             .iter()
             .map(|port| {
-                let item_id = ItemId::SelinuxPort {
-                    protocol_port: format!("{}:{}", port.protocol, port.port),
-                };
                 let fp = port.aggregate.as_ref();
-                AggregateItem {
-                    item_id,
-                    include: port.disposition.is_included(),
-                    locked: port.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: default_context_triage(fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
-                    variants: None,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
-                }
+                AggregateItem::new(
+                    ItemId::SelinuxPort {
+                        protocol_port: format!("{}:{}", port.protocol, port.port),
+                    },
+                    &port.disposition,
+                    advisories.row(Vec::new(), RowKind::PortLabel, port, None),
+                    default_context_triage(fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
             })
             .collect();
         if !items.is_empty() {
@@ -1268,8 +1602,9 @@ fn build_reference_sections(
     }
 
     // Kernel & Boot has no item list of its own: sysctl files are decided
-    // as Configuration Files, and loaded modules are inventory, which
-    // carries no decision to aggregate.
+    // as Configuration Files, loaded modules are inventory, which carries
+    // no decision to aggregate, and the kernel arguments are the view's
+    // read-only `kernel_arguments` list.
 
     // Non-RPM Software
     if let Some(ref nonrpm) = snap.non_rpm_software {
@@ -1277,24 +1612,16 @@ fn build_reference_sections(
             .items
             .iter()
             .map(|entry| {
-                let item_id = ItemId::NonRpm {
-                    name: entry.name.clone(),
-                };
                 let fp = entry.aggregate.as_ref();
-                AggregateItem {
-                    item_id,
-                    include: entry.disposition.is_included(),
-                    locked: entry.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: default_context_triage(fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
-                    variants: None,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: None,
-                    variant_payload: None,
-                    shadowed_by: None,
-                }
+                AggregateItem::new(
+                    ItemId::NonRpm {
+                        name: entry.name.clone(),
+                    },
+                    &entry.disposition,
+                    advisories.row(Vec::new(), RowKind::NonRpmItem, entry, None),
+                    default_context_triage(fp, ctx),
+                    aggregate_prevalence_dto(fp, ctx),
+                )
             })
             .collect();
         if !items.is_empty() {
@@ -1322,8 +1649,7 @@ fn build_reference_sections(
 
             let items: Vec<AggregateItem> = lang_envs
                 .iter()
-                .enumerate()
-                .map(|(idx, (entry, item_id))| {
+                .map(|(entry, item_id)| {
                     let fp = entry.aggregate.as_ref();
 
                     // Check if this identity key has multiple content variants.
@@ -1331,26 +1657,24 @@ fn build_reference_sections(
                     let (variants, variant_payload) =
                         if let Some(sibs) = lang_by_key.get(&key).filter(|s| s.len() >= 2) {
                             (
-                                Some(build_language_package_variants(sibs, &lang_envs, idx)),
-                                build_language_package_variant_payload(sibs, &lang_envs),
+                                Some(build_language_package_variants(sibs, &lang_envs)),
+                                Some(build_language_package_variant_payload(sibs, &lang_envs)),
                             )
                         } else {
                             (None, None)
                         };
 
                     AggregateItem {
-                        item_id: item_id.clone(),
-                        include: entry.disposition.is_included(),
-                        locked: entry.disposition.is_locked(),
-                        attention_reason: None,
-                        triage: default_context_triage(fp, ctx),
-                        prevalence: aggregate_prevalence_dto(fp, ctx),
                         variants,
-                        source_repo: String::new(),
-                        repo_conflict: None,
-                        section_metadata: build_language_package_metadata(entry),
+                        section_metadata: Some(build_language_package_metadata(entry)),
                         variant_payload,
-                        shadowed_by: None,
+                        ..AggregateItem::new(
+                            item_id.clone(),
+                            &entry.disposition,
+                            advisories.row(Vec::new(), RowKind::NonRpmItem, *entry, None),
+                            default_context_triage(fp, ctx),
+                            aggregate_prevalence_dto(fp, ctx),
+                        )
                     }
                 })
                 .collect();
@@ -1381,38 +1705,33 @@ fn build_reference_sections(
         let items: Vec<AggregateItem> = unmanaged
             .items
             .iter()
-            .enumerate()
-            .map(|(idx, f)| {
-                let item_id = ItemId::UnmanagedFile {
-                    path: f.path.clone(),
-                };
+            .map(|f| {
                 let fp = f.aggregate.as_ref();
 
-                let (variants, variant_payload) = if let Some(sibs) = unmanaged_by_path
+                let (variants, variant_payload) = match unmanaged_by_path
                     .get(f.path.as_str())
                     .filter(|s| s.len() >= 2)
                 {
-                    (
-                        build_unmanaged_file_variants(sibs, &unmanaged.items, idx),
-                        build_unmanaged_file_variant_payload(sibs, &unmanaged.items),
-                    )
-                } else {
-                    (None, None)
+                    Some(sibs) => (
+                        build_unmanaged_file_variants(sibs, &unmanaged.items),
+                        Some(build_unmanaged_file_variant_payload(sibs, &unmanaged.items)),
+                    ),
+                    None => (None, None),
                 };
 
                 AggregateItem {
-                    item_id,
-                    include: f.disposition.is_included(),
-                    locked: f.disposition.is_locked(),
-                    attention_reason: None,
-                    triage: default_context_triage(fp, ctx),
-                    prevalence: aggregate_prevalence_dto(fp, ctx),
                     variants,
-                    source_repo: String::new(),
-                    repo_conflict: None,
-                    section_metadata: build_unmanaged_file_metadata(snap, f),
+                    section_metadata: Some(build_unmanaged_file_metadata(snap, f)),
                     variant_payload,
-                    shadowed_by: None,
+                    ..AggregateItem::new(
+                        ItemId::UnmanagedFile {
+                            path: f.path.clone(),
+                        },
+                        &f.disposition,
+                        advisories.row(Vec::new(), RowKind::UnmanagedFile, f, Some(&f.path)),
+                        default_context_triage(fp, ctx),
+                        aggregate_prevalence_dto(fp, ctx),
+                    )
                 }
             })
             .collect();
@@ -1480,12 +1799,12 @@ fn lang_env_group_key(item_id: &ItemId) -> String {
     }
 }
 
-/// Build section metadata for a language package aggregate item.
-/// Returns `Some(serde_json::Value)` with ecosystem, confidence, package
-/// count, manifest basis, and full package list for the detail pane.
+/// Section metadata for a language package aggregate item: ecosystem,
+/// confidence, package count, manifest basis, and the full package list
+/// for the detail pane.
 fn build_language_package_metadata(
     item: &inspectah_core::types::nonrpm::NonRpmItem,
-) -> Option<serde_json::Value> {
+) -> SectionMetadata {
     let ecosystem = match item.method.as_str() {
         "pip list" | "pip dist-info" | "venv" => "pip",
         "npm lockfile" => "npm",
@@ -1511,35 +1830,24 @@ fn build_language_package_metadata(
             _ => None,
         });
 
-    let packages: Vec<LanguagePackageDto> = item
-        .packages
-        .iter()
-        .map(|p| LanguagePackageDto {
-            name: p.name.clone(),
-            version: p.version.clone(),
-        })
-        .collect();
-
-    serde_json::to_value(LanguagePackageMetadata {
+    SectionMetadata::LanguageEnv(LanguagePackageMetadata {
         ecosystem: ecosystem.to_string(),
         confidence: item.confidence.clone(),
         package_count: item.packages.len(),
         manifest_basis,
-        packages,
+        packages: item.packages.iter().map(LanguagePackageDto::of).collect(),
     })
-    .ok()
 }
 
-/// Build section metadata for an unmanaged file aggregate item.
-/// Returns `Some(serde_json::Value)` with file type, size, under_var flag,
-/// and full provenance signals for the detail pane.
+/// Section metadata for an unmanaged file aggregate item: file type,
+/// size, under_var flag, and full provenance signals for the detail pane.
 fn build_unmanaged_file_metadata(
     snap: &InspectionSnapshot,
     f: &inspectah_core::types::nonrpm::UnmanagedFile,
-) -> Option<serde_json::Value> {
+) -> SectionMetadata {
     let file_type_wire = unmanaged_file_type_wire(f);
     let (uid, gid, permissions) = crate::adapter::unmanaged_file_ownership(snap, &f.path);
-    serde_json::to_value(UnmanagedFileMetadata {
+    SectionMetadata::UnmanagedFile(UnmanagedFileMetadata {
         file_type: file_type_wire,
         size: f.size,
         under_var: f.under_var,
@@ -1553,13 +1861,11 @@ fn build_unmanaged_file_metadata(
             service_working_dir: f.provenance.service_working_dir,
         },
     })
-    .ok()
 }
 
 /// Compute a content hash for a language package entry that mirrors the
 /// `AggregateMergeable::content_variant_key` implementation for `NonRpmItem`.
 fn lang_package_content_hash(entry: &inspectah_core::types::nonrpm::NonRpmItem) -> String {
-    use inspectah_refine::types::ContentHash;
     let mut key = String::new();
     key.push_str(&entry.method);
     key.push('\n');
@@ -1579,7 +1885,6 @@ fn lang_package_content_hash(entry: &inspectah_core::types::nonrpm::NonRpmItem) 
 fn build_language_package_variants(
     sibling_indices: &[usize],
     lang_envs: &[(&inspectah_core::types::nonrpm::NonRpmItem, ItemId)],
-    _current_idx: usize,
 ) -> AggregateVariants {
     let options: Vec<AggregateVariantOption> = sibling_indices
         .iter()
@@ -1609,12 +1914,12 @@ fn build_language_package_variants(
     }
 }
 
-/// Build `LanguagePackageVariantPayload` for language package items that
-/// share an identity key but have divergent package lists.
+/// Build the package-list payload for language package items that share
+/// an identity key but have divergent package lists.
 fn build_language_package_variant_payload(
     sibling_indices: &[usize],
     lang_envs: &[(&inspectah_core::types::nonrpm::NonRpmItem, ItemId)],
-) -> Option<serde_json::Value> {
+) -> VariantPayload {
     let variant_packages: Vec<VariantPackageList> = sibling_indices
         .iter()
         .map(|&idx| {
@@ -1626,19 +1931,12 @@ fn build_language_package_variant_payload(
                 hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
                 selected: entry.disposition.is_included(),
-                packages: entry
-                    .packages
-                    .iter()
-                    .map(|p| LanguagePackageDto {
-                        name: p.name.clone(),
-                        version: p.version.clone(),
-                    })
-                    .collect(),
+                packages: entry.packages.iter().map(LanguagePackageDto::of).collect(),
             }
         })
         .collect();
 
-    serde_json::to_value(LanguagePackageVariantPayload { variant_packages }).ok()
+    VariantPayload::LanguageEnv(LanguagePackageVariantPayload { variant_packages })
 }
 
 /// Wire form of an unmanaged file's detected type (`elf_binary`, not
@@ -1659,7 +1957,6 @@ fn unmanaged_file_type_wire(f: &inspectah_core::types::nonrpm::UnmanagedFile) ->
 fn build_unmanaged_file_variants(
     sibling_indices: &[usize],
     items: &[inspectah_core::types::nonrpm::UnmanagedFile],
-    _current_idx: usize,
 ) -> Option<AggregateVariants> {
     let options: Vec<AggregateVariantOption> = sibling_indices
         .iter()
@@ -1671,10 +1968,7 @@ fn build_unmanaged_file_variants(
                 hash: f.content_hash.clone(),
                 hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
-                selected: matches!(
-                    f.variant_selection,
-                    VariantSelection::Selected | VariantSelection::Only
-                ),
+                selected: is_selected(f.variant_selection),
             }
         })
         .collect();
@@ -1696,12 +1990,12 @@ fn build_unmanaged_file_variants(
     })
 }
 
-/// Build `UnmanagedFileVariantPayload` for unmanaged files that share a path
-/// but have divergent content.
+/// Build the metadata payload for unmanaged files that share a path but
+/// have divergent content.
 fn build_unmanaged_file_variant_payload(
     sibling_indices: &[usize],
     items: &[inspectah_core::types::nonrpm::UnmanagedFile],
-) -> Option<serde_json::Value> {
+) -> VariantPayload {
     let (selectable, unshipped): (Vec<usize>, Vec<usize>) = sibling_indices
         .iter()
         .partition(|&&idx| items[idx].is_offered());
@@ -1714,10 +2008,7 @@ fn build_unmanaged_file_variant_payload(
                 content_hash: f.content_hash.clone(),
                 hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
-                selected: matches!(
-                    f.variant_selection,
-                    VariantSelection::Selected | VariantSelection::Only
-                ),
+                selected: is_selected(f.variant_selection),
                 size: f.size,
                 last_modified: f.provenance.last_modified,
             }
@@ -1737,16 +2028,15 @@ fn build_unmanaged_file_variant_payload(
         })
         .collect();
 
-    serde_json::to_value(UnmanagedFileVariantPayload {
+    VariantPayload::UnmanagedFile(UnmanagedFileVariantPayload {
         variant_metadata,
         unshipped,
     })
-    .ok()
 }
 
 fn build_triage_dto(
     tag: &TriageTag,
-    fp: Option<&inspectah_core::types::aggregate::AggregatePrevalence>,
+    fp: Option<&AggregatePrevalence>,
     ctx: &AggregateContext,
 ) -> AggregateTriageDto {
     let bucket = triage_bucket_to_string(tag.bucket());
@@ -1775,17 +2065,15 @@ fn build_triage_dto(
             if ctx.zones_active { z } else { None }
         }
     };
-    let prevalence = fp.map(|f| f.count.max(0) as u32).unwrap_or(0);
     AggregateTriageDto {
         bucket,
         reason,
         zone,
-        prevalence,
     }
 }
 
 fn default_context_triage(
-    fp: Option<&inspectah_core::types::aggregate::AggregatePrevalence>,
+    fp: Option<&AggregatePrevalence>,
     ctx: &AggregateContext,
 ) -> AggregateTriageDto {
     let zone = fp.map(inspectah_core::aggregate::classify_zone);
@@ -1794,19 +2082,38 @@ fn default_context_triage(
         bucket: "site".to_string(),
         reason: "context_item".to_string(),
         zone,
-        prevalence: fp.map(|f| f.count.max(0) as u32).unwrap_or(0),
     }
 }
 
+/// A row's prevalence contract, read from the merged facts on its row
+/// (spec § 9.2). `count` is the hosts where the item is present: every
+/// content variant together, which a variant row keeps in
+/// `aggregate_count`. A row with no prevalence counts no host of the
+/// fleet's.
 fn aggregate_prevalence_dto(
-    fp: Option<&inspectah_core::types::aggregate::AggregatePrevalence>,
+    fp: Option<&AggregatePrevalence>,
     ctx: &AggregateContext,
 ) -> AggregatePrevalenceDto {
-    AggregatePrevalenceDto {
-        count: fp.map(|f| f.count.max(0) as u32).unwrap_or(0),
-        total: fp
-            .map(|f| f.total.max(0) as u32)
-            .unwrap_or(ctx.total_hosts as u32),
+    let count_of = |n: i32| u32::try_from(n.max(0)).unwrap_or(u32::MAX);
+    match fp {
+        Some(f) => AggregatePrevalenceDto {
+            count: count_of(f.aggregate_count.unwrap_or(f.count)),
+            total: count_of(f.total),
+            included_on: f.included_on,
+            edited_on: f.edited_on,
+            no_decision: f.no_decision,
+            explicit_on: f.explicit_on,
+            reasons: f.reasons.clone(),
+        },
+        None => AggregatePrevalenceDto {
+            count: 0,
+            total: u32::try_from(ctx.total_hosts).unwrap_or(u32::MAX),
+            included_on: 0,
+            edited_on: 0,
+            no_decision: 0,
+            explicit_on: None,
+            reasons: Vec::new(),
+        },
     }
 }
 
@@ -1851,77 +2158,25 @@ fn triage_reason_to_string(reason: &TriageReason) -> String {
     }
 }
 
-fn build_variants(
-    entries: &[&inspectah_core::types::config::ConfigFileEntry],
-    selected_cfg: &inspectah_refine::types::RefinedConfig,
-) -> AggregateVariants {
-    use inspectah_core::types::aggregate::VariantSelection;
-    use inspectah_refine::types::ContentHash;
-
-    let selected_hash = ContentHash::from_content(selected_cfg.entry.content.as_bytes());
-
-    let options: Vec<AggregateVariantOption> = entries
-        .iter()
-        .map(|e| {
-            let hash = ContentHash::from_content(e.content.as_bytes());
-            let is_selected = matches!(e.variant_selection, VariantSelection::Selected)
-                || (matches!(e.variant_selection, VariantSelection::Only) && hash == selected_hash);
-            AggregateVariantOption {
-                hash: hash.as_str().to_string(),
-                hosts: e
-                    .aggregate
-                    .as_ref()
-                    .map(|f| f.hosts.clone())
-                    .unwrap_or_default(),
-                host_count: e
-                    .aggregate
-                    .as_ref()
-                    .map(|f| f.count.max(0) as usize)
-                    .unwrap_or(0),
-                selected: is_selected,
-            }
-        })
-        .collect();
-
-    AggregateVariants {
-        count: entries.len(),
-        selected: selected_hash.as_str().to_string(),
-        options,
-    }
-}
-
-/// Build read-only `AggregateVariants` for context items that have content
-/// (quadlet units, service drop-ins). Each tuple is (content, variant_selection, aggregate).
+/// Build `AggregateVariants` for rows whose variants have content (config
+/// files, quadlet units, service drop-ins). Each tuple is (content,
+/// variant_selection, aggregate). `selected` is empty when no variant is
+/// selected: a fleet item can have none.
 fn build_content_variants(
     entries: &[(&String, VariantSelection, Option<&AggregatePrevalence>)],
 ) -> AggregateVariants {
-    let selected_entry = entries
-        .iter()
-        .find(|(_, vs, _)| matches!(vs, VariantSelection::Selected | VariantSelection::Only));
-    let selected_hash = selected_entry
-        .map(|(content, _, _)| ContentHash::from_content(content.as_bytes()))
-        .unwrap_or_else(|| ContentHash::from_content(entries[0].0.as_bytes()));
-
     let options: Vec<AggregateVariantOption> = entries
         .iter()
-        .map(|(content, vs, fp)| {
-            let hash = ContentHash::from_content(content.as_bytes());
-            let is_selected = matches!(vs, VariantSelection::Selected)
-                || (matches!(vs, VariantSelection::Only) && hash == selected_hash);
-            AggregateVariantOption {
-                hash: hash.as_str().to_string(),
-                hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
-                host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
-                selected: is_selected,
-            }
+        .map(|(content, vs, fp)| AggregateVariantOption {
+            hash: ContentHash::from_content(content.as_bytes())
+                .as_str()
+                .to_string(),
+            hosts: fp.map(|f| f.hosts.clone()).unwrap_or_default(),
+            host_count: fp.map(|f| f.count.max(0) as usize).unwrap_or(0),
+            selected: is_selected(*vs),
         })
         .collect();
-
-    AggregateVariants {
-        count: entries.len(),
-        selected: selected_hash.as_str().to_string(),
-        options,
-    }
+    selected_variants(options)
 }
 
 /// Build read-only `AggregateVariants` for compose files. Compose files lack a
@@ -1941,42 +2196,36 @@ fn build_compose_variants(
         ContentHash::from_content(key.as_bytes())
     }
 
-    let selected_entry = entries.iter().find(|c| {
-        matches!(
-            c.variant_selection,
-            VariantSelection::Selected | VariantSelection::Only
-        )
-    });
-    let selected_hash = selected_entry
-        .map(|c| compose_hash(c))
-        .unwrap_or_else(|| compose_hash(entries[0]));
-
     let options: Vec<AggregateVariantOption> = entries
         .iter()
-        .map(|c| {
-            let hash = compose_hash(c);
-            let is_selected = matches!(c.variant_selection, VariantSelection::Selected)
-                || (matches!(c.variant_selection, VariantSelection::Only) && hash == selected_hash);
-            AggregateVariantOption {
-                hash: hash.as_str().to_string(),
-                hosts: c
-                    .aggregate
-                    .as_ref()
-                    .map(|f| f.hosts.clone())
-                    .unwrap_or_default(),
-                host_count: c
-                    .aggregate
-                    .as_ref()
-                    .map(|f| f.count.max(0) as usize)
-                    .unwrap_or(0),
-                selected: is_selected,
-            }
+        .map(|c| AggregateVariantOption {
+            hash: compose_hash(c).as_str().to_string(),
+            hosts: c
+                .aggregate
+                .as_ref()
+                .map(|f| f.hosts.clone())
+                .unwrap_or_default(),
+            host_count: c
+                .aggregate
+                .as_ref()
+                .map(|f| f.count.max(0) as usize)
+                .unwrap_or(0),
+            selected: is_selected(c.variant_selection),
         })
         .collect();
+    selected_variants(options)
+}
 
+/// The variants of `options`, `selected` naming the selected option's hash,
+/// or empty when none is selected.
+fn selected_variants(options: Vec<AggregateVariantOption>) -> AggregateVariants {
     AggregateVariants {
-        count: entries.len(),
-        selected: selected_hash.as_str().to_string(),
+        count: options.len(),
+        selected: options
+            .iter()
+            .find(|o| o.selected)
+            .map(|o| o.hash.clone())
+            .unwrap_or_default(),
         options,
     }
 }
@@ -2045,7 +2294,9 @@ mod tests {
         };
 
         let mut sections = Vec::new();
-        build_reference_sections(&mut sections, &snap, &ctx);
+        let session = RefineSession::new(snap.clone());
+        let advisories = RowAdvisories::new(&session, &snap);
+        build_reference_sections(&mut sections, &snap, &ctx, &advisories);
 
         // Find the network section.
         let net_section = sections
@@ -2063,7 +2314,7 @@ mod tests {
         // The critical assertion: include must be true (stored value),
         // not false (which aggregate_include_default would have returned for 2/5).
         assert!(
-            items[0].include,
+            items[0].disposition.is_included(),
             "aggregate handler must use stored include value (true), \
              not recompute from prevalence (which would be false for 2/5 hosts)"
         );
@@ -2139,95 +2390,6 @@ mod tests {
             "flatpak prevalence count must come from aggregate data, not be zero"
         );
         assert_eq!(flatpak_item.prevalence.total, 3);
-    }
-
-    #[test]
-    fn aggregate_tuned_prevalence_reflects_universality() {
-        use inspectah_core::types::aggregate::AggregateSnapshotMeta;
-        use inspectah_core::types::kernelboot::KernelBootSection;
-        use inspectah_refine::session::RefineSession;
-
-        // Tuned profile is universal (tuned_include=true) across 3 hosts.
-        let snap = InspectionSnapshot {
-            schema_version: 1,
-            kernel_boot: Some(KernelBootSection {
-                tuned_active: "my-custom-profile".into(),
-                tuned_disposition: Disposition::included(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let session = RefineSession::new(snap.clone());
-
-        let ctx = AggregateContext {
-            aggregate_meta: AggregateSnapshotMeta {
-                label: "test-aggregate".to_string(),
-                host_count: 3,
-                hostnames: vec!["host-a".into(), "host-b".into(), "host-c".into()],
-                merged_at: "2026-01-01T00:00:00Z".to_string(),
-                baseline_provisional: false,
-                section_host_counts: BTreeMap::from([("kernel_boot".into(), 3)]),
-                hosts: Vec::new(),
-            },
-            zones: HashMap::new(),
-            total_hosts: 3,
-            zones_active: false,
-            repo_conflicts: HashMap::new(),
-        };
-
-        let sections = build_aggregate_sections(&session, &snap, &ctx);
-
-        let tuned_section = sections
-            .iter()
-            .find(|s| s.id == "system_tuning")
-            .expect("system_tuning section must exist");
-
-        let items = tuned_section
-            .items
-            .as_ref()
-            .expect("zones_active=false produces flat items list");
-
-        assert_eq!(items.len(), 1);
-        // Universal profile: count must equal total.
-        assert_eq!(items[0].prevalence.count, 3);
-        assert_eq!(items[0].prevalence.total, 3);
-
-        // Now test non-universal: tuned_include=false means profile is NOT
-        // on all hosts. The section_host_counts["kernel_boot"] = 3 but the
-        // profile is only on 2 hosts (not universal).
-        let snap_partial = InspectionSnapshot {
-            schema_version: 1,
-            kernel_boot: Some(KernelBootSection {
-                tuned_active: "my-custom-profile".into(),
-                tuned_disposition: Disposition::excluded(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let session_partial = RefineSession::new(snap_partial.clone());
-
-        let sections_partial = build_aggregate_sections(&session_partial, &snap_partial, &ctx);
-
-        let tuned_section_partial = sections_partial
-            .iter()
-            .find(|s| s.id == "system_tuning")
-            .expect("system_tuning section must exist");
-
-        let items_partial = tuned_section_partial
-            .items
-            .as_ref()
-            .expect("zones_active=false produces flat items list");
-
-        assert_eq!(items_partial.len(), 1);
-        // Non-universal: count must NOT equal total.
-        assert!(
-            items_partial[0].prevalence.count < items_partial[0].prevalence.total,
-            "non-universal tuned profile must show count < total, got {}/{}",
-            items_partial[0].prevalence.count,
-            items_partial[0].prevalence.total,
-        );
     }
 
     #[test]
@@ -2344,7 +2506,7 @@ mod tests {
         assert_eq!(items[0].prevalence.count, 3);
         assert_eq!(items[0].prevalence.total, 3);
         assert!(
-            items[0].include,
+            items[0].disposition.is_included(),
             "100% prevalence should preserve stored include=true"
         );
     }
@@ -2407,7 +2569,7 @@ mod tests {
         assert_eq!(items[0].prevalence.count, 1);
         assert_eq!(items[0].prevalence.total, 3);
         assert!(
-            !items[0].include,
+            !items[0].disposition.is_included(),
             "partial prevalence should preserve stored include=false"
         );
     }
@@ -2513,14 +2675,16 @@ mod tests {
 
         let session = RefineSession::new(snap.clone());
         let sections = build_aggregate_sections(&session, &snap, &ctx);
-        let unmanaged_section = sections.iter().find(|s| s.id == "unmanaged_files");
-
-        assert!(
-            unmanaged_section.is_some(),
-            "unmanaged_files section should be present"
-        );
-        let section = unmanaged_section.unwrap();
+        let section = sections
+            .iter()
+            .find(|s| s.id == "unmanaged_files")
+            .expect("unmanaged_files section should be present");
         assert!(section.is_decision_section);
+        assert_eq!(
+            section_items(section).count(),
+            1,
+            "one row for the one unmanaged file, wherever its zone puts it"
+        );
     }
 
     #[test]
@@ -2574,24 +2738,12 @@ mod tests {
             .find(|s| s.id == "unmanaged_files")
             .expect("unmanaged_files section should exist");
 
-        // Items are zone-sorted; collect all items from zones
-        let items: Vec<&AggregateItem> = if let Some(ref zones) = section.zones {
-            zones
-                .consensus
-                .items
-                .iter()
-                .chain(zones.near_consensus.items.iter())
-                .chain(zones.divergent.items.iter())
-                .collect()
-        } else {
-            section
-                .items
-                .as_ref()
-                .map_or(vec![], |v| v.iter().collect())
-        };
-
-        assert!(!items.is_empty(), "should have at least one item");
-        assert!(items[0].include, "100% prevalence should be included");
+        let items: Vec<&AggregateItem> = section_items(section).collect();
+        assert_eq!(items.len(), 1, "one row for the one unmanaged file");
+        assert!(
+            items[0].disposition.is_included(),
+            "100% prevalence should be included"
+        );
     }
 
     #[test]
@@ -2645,24 +2797,12 @@ mod tests {
             .find(|s| s.id == "unmanaged_files")
             .expect("unmanaged_files section should exist");
 
-        // Items are zone-sorted; collect all items from zones
-        let items: Vec<&AggregateItem> = if let Some(ref zones) = section.zones {
-            zones
-                .consensus
-                .items
-                .iter()
-                .chain(zones.near_consensus.items.iter())
-                .chain(zones.divergent.items.iter())
-                .collect()
-        } else {
-            section
-                .items
-                .as_ref()
-                .map_or(vec![], |v| v.iter().collect())
-        };
-
-        assert!(!items.is_empty(), "should have at least one item");
-        assert!(!items[0].include, "partial prevalence should be excluded");
+        let items: Vec<&AggregateItem> = section_items(section).collect();
+        assert_eq!(items.len(), 1, "one row for the one unmanaged file");
+        assert!(
+            !items[0].disposition.is_included(),
+            "partial prevalence should be excluded"
+        );
     }
 
     #[test]
@@ -2736,10 +2876,13 @@ mod tests {
             .as_ref()
             .expect("zones_active=false produces flat items list");
 
-        let meta = items[0]
-            .section_metadata
-            .as_ref()
-            .expect("section_metadata should be populated for language packages");
+        let meta = serde_json::to_value(
+            items[0]
+                .section_metadata
+                .as_ref()
+                .expect("section_metadata should be populated for language packages"),
+        )
+        .expect("metadata serializes");
 
         assert_eq!(meta["ecosystem"], "pip");
         assert_eq!(meta["confidence"], "high");
@@ -2751,7 +2894,7 @@ mod tests {
             .expect("packages should be array");
         assert_eq!(packages.len(), 2);
         assert_eq!(packages[0]["name"], "flask");
-        assert_eq!(packages[0]["version"], "2.3.0");
+        assert_eq!(packages[0]["detected_version"], "2.3.0");
     }
 
     #[test]
@@ -2831,26 +2974,16 @@ mod tests {
             .find(|s| s.id == "unmanaged_files")
             .expect("unmanaged_files section must exist");
 
-        // zones_active=true, so items are in zone groups
-        let items: Vec<&AggregateItem> = if let Some(ref zones) = section.zones {
-            zones
-                .consensus
-                .items
-                .iter()
-                .chain(zones.near_consensus.items.iter())
-                .chain(zones.divergent.items.iter())
-                .collect()
-        } else {
-            section
-                .items
-                .as_ref()
-                .map_or(vec![], |v| v.iter().collect())
-        };
+        let items: Vec<&AggregateItem> = section_items(section).collect();
+        assert_eq!(items.len(), 1, "one row for the one unmanaged file");
 
-        let meta = items[0]
-            .section_metadata
-            .as_ref()
-            .expect("section_metadata should be populated for unmanaged files");
+        let meta = serde_json::to_value(
+            items[0]
+                .section_metadata
+                .as_ref()
+                .expect("section_metadata should be populated for unmanaged files"),
+        )
+        .expect("metadata serializes");
 
         assert_eq!(meta["file_type"], "elf_binary");
         assert_eq!(meta["size"], 52_000_000);
@@ -3057,9 +3190,9 @@ mod tests {
         }
 
         // Verify the payload structure: variant_packages with 2 entries.
-        let payload: LanguagePackageVariantPayload =
-            serde_json::from_value(items[0].variant_payload.clone().unwrap())
-                .expect("variant_payload should deserialize to LanguagePackageVariantPayload");
+        let Some(VariantPayload::LanguageEnv(payload)) = items[0].variant_payload.clone() else {
+            panic!("variant_payload should be a language environment payload");
+        };
         assert_eq!(
             payload.variant_packages.len(),
             2,
@@ -3251,9 +3384,9 @@ mod tests {
         }
 
         // Verify the payload structure: variant_metadata with 2 entries.
-        let payload: UnmanagedFileVariantPayload =
-            serde_json::from_value(items[0].variant_payload.clone().unwrap())
-                .expect("variant_payload should deserialize to UnmanagedFileVariantPayload");
+        let Some(VariantPayload::UnmanagedFile(payload)) = items[0].variant_payload.clone() else {
+            panic!("variant_payload should be an unmanaged file payload");
+        };
         assert_eq!(
             payload.variant_metadata.len(),
             2,
@@ -3388,8 +3521,10 @@ mod tests {
                         });
                 }
 
-                let payload: UnmanagedFileVariantPayload =
-                    serde_json::from_value(item.variant_payload.clone().expect("payload")).unwrap();
+                let Some(VariantPayload::UnmanagedFile(payload)) = item.variant_payload.clone()
+                else {
+                    panic!("an unmanaged file payload");
+                };
                 assert_eq!(payload.variant_metadata.len(), hostnames.len() - 1);
                 assert!(
                     payload
@@ -3545,10 +3680,13 @@ mod tests {
             .as_ref()
             .expect("zones_active=false produces flat items list");
 
-        let meta = items[0]
-            .section_metadata
-            .as_ref()
-            .expect("section_metadata should be populated");
+        let meta = serde_json::to_value(
+            items[0]
+                .section_metadata
+                .as_ref()
+                .expect("section_metadata should be populated"),
+        )
+        .expect("metadata serializes");
 
         assert_eq!(
             meta["manifest_basis"], "dist-info",

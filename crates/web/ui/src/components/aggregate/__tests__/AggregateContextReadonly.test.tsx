@@ -98,10 +98,15 @@ function makeViewWithReferenceSection(): AggregateViewResponse {
     can_redo: false,
     containerfile_preview: "FROM ubi9",
     session_is_sensitive: false,
+    stats: {},
+    fcontext_rules: [],
+    kernel_arguments: [],
     summary: {
       host_count: 3,
       actionable_variant_items: [],
-      informational_variant_count: 0,
+      variant_count_without_picker: 0,
+      leaf_authority_hosts: null,
+      leaf_total_hosts: null,
     },
     sections: [
       {
@@ -117,13 +122,11 @@ function makeViewWithReferenceSection(): AggregateViewResponse {
         items: [
           {
             item_id: { kind: "Unit", key: { unit: "httpd.service" } },
-            include: true,
-            locked: false,
-            triage: {
-              bucket: "universal" as const,
-              prevalence: { count: 3, total: 3 },
-            },
-            prevalence: { count: 3, total: 3 },
+            disposition: { kind: "decided" as const, include: true, edited: false },
+            level: "plain" as const,
+            advisories: [],
+            triage: { bucket: "baseline" as const, reason: "context_item" },
+            prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
             source_repo: "",
             variants: {
               count: 2,

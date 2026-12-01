@@ -4,6 +4,8 @@ import type {
   UnmanagedFileMetadata,
 } from "../../api/types";
 import { itemDisplayName } from "./AggregateItemRow";
+import { catalogLabel, catalogSentence } from "../../catalog/catalog";
+import { ADVISORIES_HEADING } from "../DispositionControl";
 
 export interface ItemDetailPaneProps {
   item: AggregateItem;
@@ -163,7 +165,7 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
             {count}/{total} hosts
           </dd>
         </div>
-        {item.triage && item.triage.bucket !== "universal" && (
+        {item.triage && (
           <div className="item-detail-pane__field">
             <dt>Triage</dt>
             <dd>
@@ -185,6 +187,20 @@ export function ItemDetailPane({ item, sectionId }: ItemDetailPaneProps) {
         )}
         {sectionId === "unmanaged_files" && item.section_metadata && (
           <UnmanagedFileDetail item={item} />
+        )}
+        {item.advisories.length > 0 && (
+          <div className="item-detail-pane__field" data-testid="item-detail-advisories">
+            <dt>{ADVISORIES_HEADING}</dt>
+            <dd>
+              <ul className="item-detail-pane__advisories">
+                {item.advisories.map((advisory, i) => (
+                  <li key={`${advisory.key}-${i}`}>
+                    <strong>{catalogLabel(advisory.key)}</strong>: {catalogSentence(advisory)}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
         )}
       </dl>
     </div>

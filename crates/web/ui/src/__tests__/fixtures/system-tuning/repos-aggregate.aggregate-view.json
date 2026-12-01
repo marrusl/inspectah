@@ -2,7 +2,9 @@
   "can_redo": false,
   "can_undo": false,
   "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Carried file ownership: getfacl is not installed on 2 hosts, so ACLs were not checked there; getcap is not installed on 2 hosts, so capabilities were not checked there; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
   "generation": 0,
+  "kernel_arguments": [],
   "machine_state": [
     {
       "advisories": [],
@@ -68,45 +70,57 @@
       "is_decision_section": true,
       "items": [
         {
-          "include": false,
+          "advisories": [],
+          "disposition": {
+            "kind": "informational"
+          },
           "item_id": {
             "key": {
               "path": "/etc/pki/rpm-gpg/RPM-GPG-KEY-custom"
             },
             "kind": "Config"
           },
-          "locked": false,
+          "level": "locked",
           "prevalence": {
             "count": 1,
+            "edited_on": 0,
+            "included_on": 0,
+            "no_decision": 1,
+            "reasons": [],
             "total": 2
           },
           "shadowed_by": "repositories",
           "source_repo": "",
           "triage": {
             "bucket": "site",
-            "prevalence": 1,
             "reason": "config_unowned",
             "zone": "NearConsensus"
           }
         },
         {
-          "include": false,
+          "advisories": [],
+          "disposition": {
+            "kind": "informational"
+          },
           "item_id": {
             "key": {
               "path": "/etc/yum.repos.d/custom.repo"
             },
             "kind": "Config"
           },
-          "locked": false,
+          "level": "locked",
           "prevalence": {
             "count": 1,
+            "edited_on": 0,
+            "included_on": 0,
+            "no_decision": 1,
+            "reasons": [],
             "total": 2
           },
           "shadowed_by": "repositories",
           "source_repo": "",
           "triage": {
             "bucket": "site",
-            "prevalence": 1,
             "reason": "config_unowned",
             "zone": "NearConsensus"
           }
@@ -121,12 +135,32 @@
     }
   ],
   "session_is_sensitive": false,
+  "stats": {
+    "configs": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 2,
+      "total": 2
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
   "summary": {
     "actionable_variant_items": [],
     "host_count": 2,
-    "informational_variant_count": 0,
     "leaf_authority_hosts": 2,
-    "leaf_total_hosts": 2
+    "leaf_total_hosts": 2,
+    "variant_count_without_picker": 0
   },
   "sysctl": {
     "state": "aggregate"
