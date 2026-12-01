@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Nav, NavGroup, NavItem, NavList, Badge } from "@patternfly/react-core";
 import { sectionHref } from "../sectionHref";
 import type {
@@ -84,6 +85,40 @@ export function AggregateSidebar({
   ackState: _ackState,
   searchSlot,
 }: AggregateSidebarProps) {
+  // The flat list shown until the groups answer is replaced by the grouped
+  // one, which unmounts every link. The section whose link has keyboard
+  // focus is kept here, and its new link takes the focus back, unless the
+  // focus has gone somewhere else meanwhile.
+  const navRef = useRef<HTMLElement>(null);
+  const focusedSection = useRef<string | null>(null);
+  const grouped = groups !== null;
+  useLayoutEffect(() => {
+    const sectionId = focusedSection.current;
+    if (sectionId === null) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    const href = sectionHref(sectionId);
+    for (const link of navRef.current?.querySelectorAll<HTMLElement>("a[href]") ?? []) {
+      if (link.getAttribute("href") === href) {
+        link.focus();
+        return;
+      }
+    }
+  }, [grouped]);
+
+  const handleFocus = (e: React.FocusEvent<HTMLElement>) => {
+    const href = (e.target as HTMLElement).closest("a[href]")?.getAttribute("href");
+    focusedSection.current = href?.startsWith("#") ? href.slice(1) : null;
+  };
+  // Focus that moves to another element outside the sidebar ends the
+  // carry-over. A link removed with the focus on it gives no element.
+  const handleBlur = (e: React.FocusEvent<HTMLElement>) => {
+    const next = e.relatedTarget;
+    if (next instanceof Node && !e.currentTarget.contains(next)) {
+      focusedSection.current = null;
+    }
+  };
+
   const renderItem = (entry: SidebarEntry) => (
     <NavItem
       key={entry.id}
@@ -103,6 +138,9 @@ export function AggregateSidebar({
       className="inspectah-sidebar"
       aria-label="Aggregate section navigation"
       data-testid="aggregate-sidebar"
+      ref={navRef}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
     >
       {searchSlot}
       <Nav aria-label="Aggregate sections">

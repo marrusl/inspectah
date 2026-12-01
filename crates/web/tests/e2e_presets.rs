@@ -698,6 +698,67 @@ pub fn fleet_rows_hosts() -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// The banner preset's two hosts, and the content of the one file they
+/// hold differently, by host.
+const BANNER_HOSTS: [(&str, &str); 2] = [
+    ("ban-a.example.com", "tier=gold\n"),
+    ("ban-b.example.com", "tier=silver\n"),
+];
+
+/// The banner preset's hosts: two, so the aggregate's sections are flat.
+/// Both hold `bash`, the same `/etc/app/a.conf`, and a drop-in for
+/// `httpd.service` that the units section materializes; `/etc/app/z.conf`
+/// and the drop-in differ between them. So Configuration Files lists
+/// `a.conf` ahead of `z.conf`, the one actionable variant item, and the
+/// drop-in is a row with versions and no picker, another section deciding
+/// it.
+pub fn banner_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
+    const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/override.conf";
+    BANNER_HOSTS
+        .iter()
+        .enumerate()
+        .map(|(i, (name, tier))| {
+            let mut snap = fleet_host(name);
+            snap.rpm = Some(RpmSection {
+                packages_added: vec![package("bash", "5.1.8", "9.el9", BASEOS)],
+                leaf_packages: Some(vec!["bash.x86_64".into()]),
+                auto_packages: Some(Vec::new()),
+                ..Default::default()
+            });
+            let config = |path: &str, kind: ConfigFileKind, content: String| ConfigFileEntry {
+                path: path.into(),
+                kind,
+                category: ConfigCategory::Other,
+                content,
+                disposition: Disposition::included(),
+                ..Default::default()
+            };
+            snap.config = Some(ConfigSection {
+                withheld: Vec::new(),
+                files: vec![
+                    config(
+                        "/etc/app/a.conf",
+                        ConfigFileKind::Unowned,
+                        "mode=on\n".into(),
+                    ),
+                    config("/etc/app/z.conf", ConfigFileKind::Unowned, (*tier).into()),
+                    config(
+                        DROP_IN,
+                        ConfigFileKind::Unowned,
+                        format!("[Service]\nNice={}\n", i + 5),
+                    ),
+                ],
+            });
+            let owners = std::collections::BTreeSet::from([
+                Destination::new(DROP_IN).expect("a destination")
+            ]);
+            shadow_matching_config_entries(snap.config.as_mut(), &owners, ConfigShadow::Units);
+            snap
+        })
+        .collect()
+}
+
 /// The variant-kinds preset's hosts, by name.
 const VARIANT_HOSTS: [&str; 4] = [
     "var-a.example.com",

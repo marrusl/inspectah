@@ -19,6 +19,7 @@ import type {
   ViewResponse,
 } from "../api/types";
 import { exportTarball, fetchView } from "../api/client";
+import { catalogSentence } from "../catalog/catalog";
 import { ApiError } from "../api/types";
 import { withoutShownNotice } from "../api/exportWarnings";
 import type { ExportWarning } from "../api/exportWarnings";
@@ -101,11 +102,15 @@ export function ExportDialog({
     (sum, s) => sum + s.informational,
     0,
   );
-  const informationalScope = (stats?.sections ?? []).every(
-    (s) => s.kind === "package" || s.kind === "config",
-  )
-    ? "Informational package and configuration rows"
-    : "Informational rows in all sections";
+  // Core `InformationalRows`: the catalog message naming the scope summed.
+  const informationalLine = catalogSentence({
+    kind: (stats?.sections ?? []).every(
+      (s) => s.kind === "package" || s.kind === "config",
+    )
+      ? "informational_package_and_config_rows"
+      : "informational_rows_in_all_sections",
+    count: informationalRows,
+  });
 
   const handleExport = useCallback(async () => {
     setExporting(true);
@@ -260,9 +265,7 @@ export function ExportDialog({
             excluded
           </p>
           {informationalRows > 0 && (
-            <p>
-              {informationalScope} ({informationalRows}) are listed in the audit report.
-            </p>
+            <p>{informationalLine}</p>
           )}
           <p>
             <strong>Generation:</strong> {generation}

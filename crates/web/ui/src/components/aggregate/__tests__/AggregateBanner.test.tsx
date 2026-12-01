@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { AggregateBanner } from "../AggregateBanner";
 import type { AggregateSummary, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
-import { aggregate3View, fleetRowsView, variantKindsView } from "./recordedRows";
+import { aggregate3View, bannerView, fleetRowsView, variantKindsView } from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
   isAcked: () => false,
@@ -135,9 +135,13 @@ describe("AggregateBanner", () => {
   });
 
   it("shows the count of items whose variants offer no picker", () => {
-    const summary = summaryOf(aggregate3View);
-    // Every recorded fleet sends 0 here; the line's wording is the case.
-    summary.variant_count_without_picker = 5;
+    // The banner fleet's drop-in has two versions and the units section
+    // decides it, so it offers no picker and is not an actionable item.
+    const summary = summaryOf(bannerView);
+    expect(summary.variant_count_without_picker).toBe(1);
+    expect(summary.actionable_variant_items.map((i) => i.item_id)).toEqual([
+      { key: { path: "/etc/app/z.conf" }, kind: "Config" },
+    ]);
     render(
       <AggregateBanner
         summary={summary}
@@ -147,7 +151,7 @@ describe("AggregateBanner", () => {
       />,
     );
     expect(
-      screen.getByText("5 additional items in other sections have variants (read-only)"),
+      screen.getByText("1 additional items in other sections have variants (read-only)"),
     ).toBeInTheDocument();
   });
 });

@@ -1,0 +1,273 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Packages (1) ===\nRUN dnf install -y \\\n    bash \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# === Configuration Files ===\n# 2 config file(s) captured\n\nRUN for p in /etc/app; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 2 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [],
+  "machine_state": [],
+  "machine_state_notices": [],
+  "machine_state_steps": [],
+  "repo_conflict_count": 0,
+  "repo_files": [],
+  "repo_groups": [
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 1,
+      "effective_member_count": 1,
+      "effective_unlisted": 0,
+      "is_distro": true,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "stale",
+      "section_id": "rhel-9-for-x86_64-baseos-rpms",
+      "tier": "distro"
+    }
+  ],
+  "sections": [
+    {
+      "display_name": "Packages",
+      "id": "packages",
+      "items": [
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "arch": "x86_64",
+              "name": "bash"
+            },
+            "kind": "Package"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "explicit_on": 2,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "rhel-9-for-x86_64-baseos-rpms",
+          "triage": {
+            "bucket": "baseline",
+            "reason": "package_provenance_unavailable",
+            "zone": "Consensus"
+          }
+        }
+      ]
+    },
+    {
+      "display_name": "Configuration Files",
+      "id": "config",
+      "items": [
+        {
+          "advisories": [],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "path": "/etc/app/a.conf"
+            },
+            "kind": "Config"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "baseline",
+            "reason": "config_unowned",
+            "zone": "Consensus"
+          }
+        },
+        {
+          "advisories": [
+            {
+              "key": "tied_winner",
+              "tied_count": 1,
+              "total": 2,
+              "winner_hosts": 1,
+              "winner_hosts_list": [
+                "ban-b.example.com"
+              ]
+            }
+          ],
+          "disposition": {
+            "edited": false,
+            "include": true,
+            "kind": "decided"
+          },
+          "item_id": {
+            "key": {
+              "path": "/etc/app/z.conf"
+            },
+            "kind": "Config"
+          },
+          "level": "plain",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 2,
+            "no_decision": 0,
+            "reasons": [],
+            "total": 2
+          },
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "config_unowned",
+            "zone": "NearConsensus"
+          },
+          "variants": {
+            "count": 2,
+            "options": [
+              {
+                "hash": "398e49a0e995976b11ff6609ceec3eb51570efc477c11f7abbc802f5d2bd6e69",
+                "host_count": 1,
+                "hosts": [
+                  "ban-b.example.com"
+                ],
+                "selected": true
+              },
+              {
+                "hash": "634326581f788677df843569c3b14daacd84a5e909c2986bedd0190993da71f3",
+                "host_count": 1,
+                "hosts": [
+                  "ban-a.example.com"
+                ],
+                "selected": false
+              }
+            ],
+            "selected": "398e49a0e995976b11ff6609ceec3eb51570efc477c11f7abbc802f5d2bd6e69"
+          }
+        },
+        {
+          "advisories": [
+            {
+              "key": "tied_winner",
+              "tied_count": 1,
+              "total": 2,
+              "winner_hosts": 1,
+              "winner_hosts_list": [
+                "ban-a.example.com"
+              ]
+            }
+          ],
+          "disposition": {
+            "kind": "informational"
+          },
+          "item_id": {
+            "key": {
+              "path": "/etc/systemd/system/httpd.service.d/override.conf"
+            },
+            "kind": "Config"
+          },
+          "level": "locked",
+          "prevalence": {
+            "count": 2,
+            "edited_on": 0,
+            "included_on": 0,
+            "no_decision": 2,
+            "reasons": [],
+            "total": 2
+          },
+          "shadowed_by": "units",
+          "source_repo": "",
+          "triage": {
+            "bucket": "site",
+            "reason": "config_unowned",
+            "zone": "NearConsensus"
+          },
+          "variants": {
+            "count": 2,
+            "options": [
+              {
+                "hash": "2cfd947f5bfeff00d6444f3ba38f1a0730bf7bebab7e975b52a922d97a14fbed",
+                "host_count": 1,
+                "hosts": [
+                  "ban-a.example.com"
+                ],
+                "selected": true
+              },
+              {
+                "hash": "966d9ab662c2567fed04ff9f22e81b8216f72c92aab21f474183492729cd76b6",
+                "host_count": 1,
+                "hosts": [
+                  "ban-b.example.com"
+                ],
+                "selected": false
+              }
+            ],
+            "selected": "2cfd947f5bfeff00d6444f3ba38f1a0730bf7bebab7e975b52a922d97a14fbed"
+          }
+        }
+      ]
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "items": []
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "config": {
+      "excluded": 0,
+      "included": 2,
+      "informational": 1,
+      "total": 3
+    },
+    "packages": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
+      "total": 1
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/app/z.conf"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 1,
+        "section_id": "config",
+        "variant_count": 2
+      }
+    ],
+    "host_count": 2,
+    "leaf_authority_hosts": 2,
+    "leaf_total_hosts": 2,
+    "variant_count_without_picker": 1
+  },
+  "sysctl": {
+    "state": "aggregate"
+  }
+}

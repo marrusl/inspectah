@@ -854,6 +854,46 @@ async fn aggregate_compose_rows_are_in_containers() {
     assert_eq!(compose.len(), 1, "{compose:?}");
 }
 
+/// The banner preset: two hosts, flat, whose one actionable variant item
+/// (`/etc/app/z.conf`) is listed after another file, and whose drop-in has
+/// versions and no picker (`variant_count_without_picker`).
+#[tokio::test]
+async fn aggregate_banner_preset() {
+    let view = aggregate_view(&app(fleet(e2e_presets::banner_hosts()))).await;
+    let config: Vec<&Value> = aggregate_rows(&view, "config");
+    let paths: Vec<&Value> = config
+        .iter()
+        .map(|r| &r["item_id"]["key"]["path"])
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            &json!("/etc/app/a.conf"),
+            &json!("/etc/app/z.conf"),
+            &json!("/etc/systemd/system/httpd.service.d/override.conf")
+        ],
+        "{config:?}"
+    );
+    let actionable: Vec<&Value> = view["summary"]["actionable_variant_items"]
+        .as_array()
+        .expect("actionable items")
+        .iter()
+        .map(|i| &i["item_id"]["key"]["path"])
+        .collect();
+    assert_eq!(
+        actionable,
+        [&json!("/etc/app/z.conf")],
+        "{}",
+        view["summary"]
+    );
+    assert_eq!(
+        view["summary"]["variant_count_without_picker"], 1,
+        "{}",
+        view["summary"]
+    );
+    record("aggregate/banner-aggregate-view.json", view, None);
+}
+
 /// A `SelectVariant` naming `hash`, as the variant picker sends it.
 fn select_variant(item_id: ItemId, hash: &Value) -> TimelineEntry {
     TimelineEntry::Op(RefinementOp::SelectVariant {

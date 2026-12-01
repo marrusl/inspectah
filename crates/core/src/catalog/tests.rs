@@ -19,6 +19,7 @@ use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
 use crate::types::aggregate::{FleetCounts, VariantDetail, WithheldCause};
+use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
 use crate::types::units::UnitAction;
@@ -363,6 +364,29 @@ fn fleet_counts_variant(c: &FleetCounts) -> (&'static str, &'static [&'static st
     )
 }
 
+fn informational_rows_variant(r: &InformationalRows) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        r,
+        InformationalRows {
+            InformationalPackageAndConfigRows,
+            InformationalRowsInAllSections
+        }
+    )
+}
+
+/// Each scope of the Export dialog's informational line, at 1 and above.
+fn informational_rows_examples() -> Vec<InformationalRows> {
+    [1, 4]
+        .into_iter()
+        .flat_map(|count| {
+            [
+                InformationalRows::InformationalPackageAndConfigRows { count },
+                InformationalRows::InformationalRowsInAllSections { count },
+            ]
+        })
+        .collect()
+}
+
 fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'static str]) {
     variant_names!(
         d,
@@ -620,6 +644,7 @@ fn every_message() -> Vec<Value> {
     out.extend(fleet_notice_examples().iter().map(json));
     out.extend(fleet_counts_examples().iter().map(json));
     out.extend(variant_detail_examples().iter().map(json));
+    out.extend(informational_rows_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -699,6 +724,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = variant_detail_variant(&d);
         seen.insert(("VariantDetail", variant, all));
         names.push(wire_name(&d));
+    }
+    for r in informational_rows_examples() {
+        let (variant, all) = informational_rows_variant(&r);
+        seen.insert(("InformationalRows", variant, all));
+        names.push(wire_name(&r));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -938,6 +968,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
+            || serde_json::from_value::<InformationalRows>(message.clone()).is_ok()
             || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }

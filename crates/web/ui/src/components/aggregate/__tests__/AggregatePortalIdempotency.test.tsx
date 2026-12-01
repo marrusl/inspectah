@@ -20,9 +20,8 @@ import type {
   AggregateViewResponse,
   AggregateHealthInfo,
   HealthResponse,
-  AggregateItem,
-  ActionableVariantItem,
 } from "../../../api/types";
+import { bannerView, recordedRow } from "./recordedRows";
 
 // ---------------------------------------------------------------------------
 // Module mocks
@@ -32,14 +31,9 @@ const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
 vi.mock("../../../api/aggregate-client", () => ({
   fetchAggregateView: (...args: unknown[]) =>
     mockFetchAggregateView(...(args as [])),
-  fetchAggregateDiff: vi.fn().mockResolvedValue({
-    base_hash: "aaa",
-    target_hash: "bbb",
-    base_hosts: ["host1"],
-    target_hosts: ["host2"],
-    hunks: [],
-    stats: { total_changes: 0, insertions: 0, deletions: 0 },
-  }),
+  // A recorded diff body (`e2e_fixtures_test`); no case here reads it.
+  fetchAggregateDiff: async () =>
+    (await import("../../../../e2e/fixtures/post-responses/aggregate-diff/success.json")).default,
 }));
 
 vi.mock("../../../api/client", () => ({
@@ -84,11 +78,12 @@ if (typeof globalThis.localStorage === "undefined") {
 // Fixtures
 // ---------------------------------------------------------------------------
 
+// The banner fleet's hosts: two, so no zones.
 const MOCK_AGGREGATE: AggregateHealthInfo = {
-  host_count: 3,
-  hostnames: ["host1", "host2", "host3"],
-  zones_active: true,
-  variant_count: 2,
+  host_count: 2,
+  hostnames: ["ban-a.example.com", "ban-b.example.com"],
+  zones_active: false,
+  variant_count: 1,
   label: "test-aggregate",
   merged_at: "2025-01-01T00:00:00Z",
 };
@@ -109,79 +104,24 @@ const MOCK_HEALTH: HealthResponse = {
   session_is_sensitive: false,
 };
 
-function configItemWithVariants(): AggregateItem {
-  return {
-    item_id: { kind: "Config", key: { path: "/etc/httpd/conf/httpd.conf" } },
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "investigate" as const, reason: "context_item" },
-    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "",
-    variants: {
-      count: 2,
-      selected: "aaa111",
-      options: [
-        {
-          hash: "aaa111",
-          hosts: ["host1", "host2"],
-          host_count: 2,
-          selected: true,
-        },
-        { hash: "bbb222", hosts: ["host3"], host_count: 1, selected: false },
-      ],
-    },
-  };
-}
-
+/**
+ * The recorded banner view (`e2e_fixtures_test`): two hosts, flat. Its one
+ * actionable variant item is `/etc/app/z.conf`, listed in Configuration
+ * Files after `/etc/app/a.conf`; System Tuning renders through the same
+ * section content.
+ */
 function makeAggregateViewWithVariants(): AggregateViewResponse {
-  const item = configItemWithVariants();
-  const actionable: ActionableVariantItem[] = [
-    {
-      item_id: item.item_id,
-      section_id: "config",
-      variant_count: 2,
-      max_host_spread: 2,
-    },
-  ];
-
-  return {
-    generation: 1,
-    can_undo: false,
-    can_redo: false,
-    containerfile_preview: "FROM ubi9",
-    session_is_sensitive: false,
-    stats: {},
-    fcontext_rules: [],
-    kernel_arguments: [],
-    repo_files: [],
-    summary: {
-      host_count: 3,
-      actionable_variant_items: actionable,
-      variant_count_without_picker: 0,
-      leaf_authority_hosts: null,
-      leaf_total_hosts: null,
-    },
-    sections: [
-      {
-        id: "packages",
-        display_name: "Packages",
-        items: [],
-      },
-      {
-        id: "config",
-        display_name: "Configuration Files",
-        items: [item],
-      },
-    ],
-    repo_groups: [],
-    repo_conflict_count: 0,
-    machine_state: [],
-    machine_state_steps: [],
-    machine_state_notices: [],
-    sysctl: { state: "aggregate" },
-  };
+  return structuredClone(bannerView);
 }
+
+/** The target's `data-item-id`, as the server sends its id. */
+const TARGET_ID = JSON.stringify(
+  recordedRow(bannerView, "config", "/etc/app/z.conf").item_id,
+);
+const TARGET_SELECTOR = `[data-item-id='${TARGET_ID}']`;
+
+/** The banner's link to the target. */
+const NAVIGATE = /navigate to \/etc\/app\/z\.conf/i;
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -231,7 +171,7 @@ describe("portal idempotency", () => {
 
     // Find the banner navigate button by its aria-label (config path)
     const navButton = screen.getByRole("button", {
-      name: /navigate to \/etc\/httpd/i,
+      name: NAVIGATE,
     });
     expect(navButton).toBeInTheDocument();
 
@@ -318,7 +258,7 @@ describe("superseded portal target", () => {
     const frames = holdAnimationFrames();
     await act(async () => {
       screen
-        .getByRole("button", { name: /navigate to \/etc\/httpd/i })
+        .getByRole("button", { name: NAVIGATE })
         .click();
     });
     expect(frames.pending).toBeGreaterThan(0);
@@ -337,12 +277,10 @@ describe("superseded portal target", () => {
     frames.release();
     await act(async () => {
       screen
-        .getByRole("button", { name: /navigate to \/etc\/httpd/i })
+        .getByRole("button", { name: NAVIGATE })
         .click();
     });
-    const target = document.querySelector(
-      `[data-item-id='${JSON.stringify(configItemWithVariants().item_id)}']`,
-    );
+    const target = document.querySelector(TARGET_SELECTOR);
     expect(target).not.toBeNull();
     await waitFor(() => {
       expect(scroll).toHaveBeenCalledTimes(1);
@@ -352,25 +290,10 @@ describe("superseded portal target", () => {
   });
 
   it("does not reveal a left target when the section content stayed mounted", async () => {
-    // A second section that renders through the same section content, and
-    // an item ahead of the target so the focus a section change gives its
-    // first row never lands on the target.
-    const view = makeAggregateViewWithVariants();
-    const configSection = view.sections[1];
-    configSection.items = [
-      {
-        ...configItemWithVariants(),
-        item_id: { kind: "Config", key: { path: "/etc/aaa.conf" } },
-        variants: undefined,
-      },
-      ...(configSection.items ?? []),
-    ];
-    view.sections.push({
-      id: "units",
-      display_name: "Systemd units",
-      items: [],
-    });
-    mockFetchAggregateView.mockResolvedValue(view);
+    // System Tuning renders through the same section content, and the
+    // section's first row is another file, so the focus a section change
+    // gives its first row never lands on the target.
+    mockFetchAggregateView.mockResolvedValue(makeAggregateViewWithVariants());
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     const user = userEvent.setup();
@@ -381,30 +304,32 @@ describe("superseded portal target", () => {
     });
     await user.click(await sidebarLink("Configuration Files"));
     const sectionEl = screen.getByTestId("aggregate-section");
-    const targetSelector = `[data-item-id='${JSON.stringify(configItemWithVariants().item_id)}']`;
+    const targetSelector = TARGET_SELECTOR;
 
     // Navigate from the banner, but hold the reveal frame so the user can
     // leave the section before it runs.
     const frames = holdAnimationFrames();
     await act(async () => {
       screen
-        .getByRole("button", { name: /navigate to \/etc\/httpd/i })
+        .getByRole("button", { name: NAVIGATE })
         .click();
     });
     expect(frames.pending).toBeGreaterThan(0);
 
-    // Leave for Systemd units and come back. Neither move unmounts the section
+    // Leave for System Tuning and come back. Neither move unmounts the section
     // content, so nothing tears the queued reveal down.
-    await user.click(await sidebarLink("Systemd units"));
+    await user.click(await sidebarLink("System Tuning"));
     expect(screen.getByTestId("aggregate-section")).toBe(sectionEl);
     await user.click(await sidebarLink("Configuration Files"));
     expect(screen.getByTestId("aggregate-section")).toBe(sectionEl);
     // Let the section change's own first-row focus land before the frames.
     await waitFor(() => {
-      expect(document.activeElement).toHaveAttribute(
-        "data-item-id",
-        JSON.stringify({ kind: "Config", key: { path: "/etc/aaa.conf" } }),
+      const first = document.querySelector(
+        '[data-testid="aggregate-content"] [data-testid="aggregate-item-row"]',
       );
+      expect(first).not.toBeNull();
+      expect(first).not.toHaveAttribute("data-item-id", TARGET_ID);
+      expect(document.activeElement).toBe(first);
     });
     const target = document.querySelector(targetSelector);
     expect(target).not.toBeNull();
@@ -420,7 +345,7 @@ describe("superseded portal target", () => {
     frames.release();
     await act(async () => {
       screen
-        .getByRole("button", { name: /navigate to \/etc\/httpd/i })
+        .getByRole("button", { name: NAVIGATE })
         .click();
     });
     await waitFor(() => {

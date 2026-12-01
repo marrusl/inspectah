@@ -1072,6 +1072,34 @@
         "cause": "not_written"
       },
       "sentence": "A file the export leaves out: the scan did not write its payload."
+    },
+    {
+      "message": {
+        "kind": "informational_package_and_config_rows",
+        "count": 1
+      },
+      "sentence": "1 informational package or configuration row is listed in the audit report."
+    },
+    {
+      "message": {
+        "kind": "informational_rows_in_all_sections",
+        "count": 1
+      },
+      "sentence": "1 informational row, from any section, is listed in the audit report."
+    },
+    {
+      "message": {
+        "kind": "informational_package_and_config_rows",
+        "count": 4
+      },
+      "sentence": "4 informational package and configuration rows are listed in the audit report."
+    },
+    {
+      "message": {
+        "kind": "informational_rows_in_all_sections",
+        "count": 4
+      },
+      "sentence": "4 informational rows, from all sections, are listed in the audit report."
     }
   ],
   "lists": [

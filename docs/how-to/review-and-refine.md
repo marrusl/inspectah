@@ -199,9 +199,8 @@ exclude it. The groups and rows work as follows:
   a link, "Go to owner" or a search result opens a collapsed group and
   clears a filter that would hide the row it lands on.
 
-The sidebar and the section heading say "Systemd units", and the fleet
-(aggregate) refine view still calls its section "Services" and does not
-yet show unit kinds, groups, the outcome filter, the reason a command is
+The sidebar and the section heading say "Systemd units", in the fleet
+(aggregate) refine view too. The fleet view does not yet show unit kinds, groups, the outcome filter, the reason a command is
 declined, withheld files or mount findings: they appear in the
 single-host view and in the Containerfile preview.
 

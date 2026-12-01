@@ -973,7 +973,7 @@ describe("ExportDialog", () => {
     expect(screen.getByText(/1 package excluded, 0 configs excluded/)).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Informational package and configuration rows (2) are listed in the audit report.",
+        "2 informational package and configuration rows are listed in the audit report.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/not copied/)).not.toBeInTheDocument();
@@ -992,7 +992,7 @@ describe("ExportDialog", () => {
       />,
     );
 
-    expect(screen.queryByText(/Informational/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/informational/i)).not.toBeInTheDocument();
   });
 
   describe("not-carried notice before download", () => {

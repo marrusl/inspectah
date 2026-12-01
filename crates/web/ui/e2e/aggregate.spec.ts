@@ -251,6 +251,27 @@ test.describe("Aggregate mode", () => {
     ).toEqual([]);
   });
 
+  test("a sidebar link focused before the groups answer keeps the focus", async ({ page }) => {
+    // Hold /api/groups so the sidebar lists the sections flat, focus a link
+    // there, then let the groups answer and regroup the sidebar.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/groups", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.reload();
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    const link = sidebar.getByRole("link", { name: /^Configuration Files / });
+    await link.focus();
+    await expect(link).toBeFocused();
+    await expect(sidebar.getByRole("heading")).toHaveCount(0);
+
+    release();
+    await expect(sidebar.getByRole("heading")).toHaveCount(3);
+    await expect(sidebar.getByRole("link", { name: /^Configuration Files / })).toBeFocused();
+  });
+
   // -----------------------------------------------------------------------
   // 7. Aggregate keyboard shortcuts
   // -----------------------------------------------------------------------
@@ -504,6 +525,24 @@ test.describe("Fleet row controls", () => {
     expect(blocking.map((v) => v.id)).toEqual([]);
   }
 
+  /**
+   * No violation of any impact inside `selector`, colour contrast included.
+   * Only the two structure rules every fleet row fails (above) are off.
+   */
+  async function expectStrict(page: import("@playwright/test").Page, selector: string) {
+    await page.evaluate(() =>
+      Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+    );
+    const results = await new AxeBuilder({ page })
+      .include(selector)
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+      .disableRules(["aria-required-parent", "aria-required-children"])
+      .analyze();
+    expect(
+      results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`),
+    ).toEqual([]);
+  }
+
   test("a fleet package shows its reason and its host counts", async ({ page }) => {
     await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_ROWS });
     await page.goto("/");
@@ -553,7 +592,7 @@ test.describe("Fleet row controls", () => {
     await expect(row.getByRole("checkbox", { name: "/srv/app/compose.yaml" })).toBeChecked();
     await row.getByRole("button", { name: /2 variants/ }).click();
     await expect(page.getByTestId("variant-view").getByRole("radio")).toHaveCount(2);
-    await expectClean(page, '[data-testid="aggregate-section"]');
+    await expectStrict(page, '[data-testid="aggregate-section"]');
   });
 
   test("a decided configuration row has its switch and counts", async ({ page }) => {

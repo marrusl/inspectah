@@ -188,6 +188,20 @@ pub enum Bucket {
     Informational,
 }
 
+/// The Export dialog's line for the informational rows its stats count
+/// (spec § 9.3 item 1): a catalog message, tagged `kind`, built by the UI
+/// from the stats it is given, so the sentence is never written in code.
+/// The variant names what was summed: a single host's stats count
+/// packages and configs only, a fleet's every section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InformationalRows {
+    /// Informational package and configuration rows.
+    InformationalPackageAndConfigRows { count: u32 },
+    /// Informational rows of every section.
+    InformationalRowsInAllSections { count: u32 },
+}
+
 /// The bucket a disposition counts in. Every count is built with this.
 pub fn bucket(d: &Disposition) -> Bucket {
     match d {

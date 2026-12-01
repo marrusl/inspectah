@@ -156,4 +156,53 @@ describe("AggregateSidebar", () => {
     expect(softwareView.stats.system_tuning).toMatchObject({ total: 0 });
     expect(badgeOf("system_tuning")).toBe("0 / 0");
   });
+
+  // The sidebar lists the sent sections flat until `/api/groups` answers,
+  // then regroups them, which replaces every link. A link focused from the
+  // keyboard before the groups answer keeps the focus.
+  it("keeps keyboard focus on a link when the groups arrive", () => {
+    const props = {
+      sections: aggregate3View.sections,
+      stats: aggregate3View.stats,
+      activeSection: "packages",
+      onSelect: vi.fn(),
+      ackState: ack,
+    };
+    const { rerender } = render(<AggregateSidebar {...props} groups={null} />);
+    const nav = screen.getByRole("navigation", { name: "Aggregate sections" });
+    const flat = within(nav).getByRole("link", { name: /^Configuration Files / });
+    flat.focus();
+    expect(flat).toHaveFocus();
+
+    rerender(<AggregateSidebar {...props} groups={recordedGroups} />);
+
+    const grouped = within(nav).getByRole("link", { name: /^Configuration Files / });
+    expect(grouped).not.toBe(flat);
+    expect(grouped).toHaveFocus();
+  });
+
+  it("does not take the focus when no sidebar link had it", () => {
+    const props = {
+      sections: aggregate3View.sections,
+      stats: aggregate3View.stats,
+      activeSection: "packages",
+      onSelect: vi.fn(),
+      ackState: ack,
+    };
+    const { rerender } = render(
+      <>
+        <button type="button">elsewhere</button>
+        <AggregateSidebar {...props} groups={null} />
+      </>,
+    );
+    const elsewhere = screen.getByRole("button", { name: "elsewhere" });
+    elsewhere.focus();
+    rerender(
+      <>
+        <button type="button">elsewhere</button>
+        <AggregateSidebar {...props} groups={recordedGroups} />
+      </>,
+    );
+    expect(elsewhere).toHaveFocus();
+  });
 });

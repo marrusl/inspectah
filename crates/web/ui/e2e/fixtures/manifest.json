@@ -17,6 +17,7 @@
     "aggregate/fleet-rows-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/variant-kinds-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/unit-states-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "aggregate/banner-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
     "aggregate/sections.json": { "category": "body", "schema": "ContextSections" },
     "post-responses/op/success.json": { "category": "wrapper", "schema": "OpResponse" },
     "post-responses/undo/success.json": { "category": "wrapper", "schema": "ViewResponse" },

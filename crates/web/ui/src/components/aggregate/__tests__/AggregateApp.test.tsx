@@ -400,10 +400,12 @@ describe("AggregateApp", () => {
       );
       if (informational > 0) {
         expect(dialog).toHaveTextContent(
-          `Informational rows in all sections (${informational}) are listed in the audit report.`,
+          informational === 1
+            ? "1 informational row, from any section, is listed in the audit report."
+            : `${informational} informational rows, from all sections, are listed in the audit report.`,
         );
       } else {
-        expect(dialog).not.toHaveTextContent(/Informational/);
+        expect(dialog).not.toHaveTextContent(/informational/i);
       }
     },
   );
@@ -436,7 +438,7 @@ describe("AggregateApp", () => {
     const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
     expect(dialog).toHaveTextContent("1 package excluded, 0 configs excluded");
     expect(dialog).toHaveTextContent(
-      "Informational rows in all sections (1) are listed in the audit report.",
+      "1 informational row, from any section, is listed in the audit report.",
     );
   });
 

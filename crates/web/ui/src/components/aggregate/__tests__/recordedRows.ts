@@ -21,6 +21,7 @@ import noSelectionJson from "../../../__tests__/fixtures/system-tuning/no-select
 import reposJson from "../../../__tests__/fixtures/system-tuning/repos-aggregate.aggregate-view.json";
 import variantKindsJson from "../../../../e2e/fixtures/aggregate/variant-kinds-aggregate-view.json";
 import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggregate-view.json";
+import bannerJson from "../../../../e2e/fixtures/aggregate/banner-aggregate-view.json";
 import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
 import groupsJson from "../../../__tests__/fixtures/system-tuning/aggregate.groups.json";
 
@@ -56,6 +57,13 @@ export const variantKindsView = variantKindsJson as unknown as AggregateViewResp
  * row keeps the enabled host and names each other state with its host.
  */
 export const unitStatesView = unitStatesJson as unknown as AggregateViewResponse;
+/**
+ * Two hosts, flat: Configuration Files lists `/etc/app/a.conf` ahead of
+ * `/etc/app/z.conf`, the one actionable variant item, and a drop-in with
+ * two versions that the units section decides, the one row with versions
+ * and no picker (`variant_count_without_picker` 1).
+ */
+export const bannerView = bannerJson as unknown as AggregateViewResponse;
 /** The diff of the variant-kinds fleet's two `vendor.repo` versions. */
 export const repoFileDiff = repoFileDiffJson as unknown as AggregateDiffResponse;
 

@@ -908,12 +908,14 @@ fn build_aggregate_summary(
 
     let mut actionable_variant_items = Vec::new();
 
-    // A locked path offers no choice of variant, so it is not actionable.
+    // A locked path offers no choice of variant, and neither does one
+    // another section decides (`shadowed_by`), whose variant ops the server
+    // refuses, so neither is actionable.
     let locked_paths: std::collections::HashSet<&str> = snap
         .config
         .iter()
         .flat_map(|c| &c.files)
-        .filter(|e| e.disposition.is_locked())
+        .filter(|e| e.disposition.is_locked() || e.shadowed_by.is_some())
         .map(|e| e.path.as_str())
         .collect();
 
