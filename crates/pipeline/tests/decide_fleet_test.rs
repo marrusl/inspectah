@@ -223,8 +223,9 @@ fn reason_hosts(reason: DefaultReason, hosts: &[&str]) -> ReasonHosts {
     }
 }
 
-/// A locked row and a machine-state row are decided before host agreement:
-/// they contribute neither an include nor a reason.
+/// A locked row and a machine-state row are decided before host agreement,
+/// so host agreement reads neither. An untouched machine-state exclusion
+/// keeps its reason, which the fleet row counts with its hosts (spec § 9.2).
 #[test]
 fn locked_and_machine_state_rows_are_final() {
     use inspectah_core::defaults::reasons::LockReason;
@@ -234,7 +235,8 @@ fn locked_and_machine_state_rows_are_final() {
         }),
         Contribution::Final {
             included: false,
-            edited: false
+            edited: false,
+            reason: None,
         }
     );
     let member = inspectah_core::types::machine_state::CarriableMember::Hostname;
@@ -246,8 +248,29 @@ fn locked_and_machine_state_rows_are_final() {
         }),
         Contribution::Final {
             included: true,
-            edited: true
+            edited: true,
+            reason: None,
         }
+    );
+    let untouched = DefaultReason::MachineState { member };
+    assert_eq!(
+        Contribution::of(&Disposition::decided(false, Some(untouched.clone()))),
+        Contribution::Final {
+            included: false,
+            edited: false,
+            reason: Some(untouched),
+        }
+    );
+    assert_eq!(
+        inspectah_core::defaults::rules::host_agreement(&[HostContribution {
+            host: "a".into(),
+            contribution: Contribution::of(&Disposition::decided(
+                false,
+                Some(DefaultReason::MachineState { member }),
+            )),
+        }]),
+        Disposition::included(),
+        "host agreement never reads a final row's reason"
     );
 }
 

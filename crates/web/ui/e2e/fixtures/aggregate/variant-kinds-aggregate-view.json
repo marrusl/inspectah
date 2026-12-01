@@ -142,7 +142,20 @@
         "edited_on": 0,
         "included_on": 0,
         "no_decision": 0,
-        "reasons": [],
+        "reasons": [
+          {
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com",
+              "var-d.example.com"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "syspurpose"
+            }
+          }
+        ],
         "total": 4
       },
       "reason": "host_identity",

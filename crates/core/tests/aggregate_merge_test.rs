@@ -5991,4 +5991,45 @@ mod machine_state_carve_out {
             names(&["alpha", "bravo"])
         );
     }
+
+    /// Each host's own decision on a carried path is counted on the fleet
+    /// row (spec § 9.2): an untouched exclusion with its machine-state
+    /// reason and hosts, an edited include as included and edited, an
+    /// edited exclusion as neither, and an unread copy as present only.
+    #[test]
+    fn carried_path_counts_each_hosts_decision() {
+        let mut edited_include = host("bravo", &[(HOSTNAME, Held::Member("node\n"))]);
+        let mut edited_exclude = host("delta", &[(HOSTNAME, Held::Member("node\n"))]);
+        let reason = DefaultReason::MachineState {
+            member: CarriableMember::Hostname,
+        };
+        for (snapshot, include) in [(&mut edited_include, true), (&mut edited_exclude, false)] {
+            snapshot.config.as_mut().unwrap().files[0].disposition = Disposition::Decided {
+                include,
+                reason: Some(reason.clone()),
+                edited: true,
+            };
+        }
+        let merged = merge(vec![
+            host("alpha", &[(HOSTNAME, Held::Member("node\n"))]),
+            edited_include,
+            host("charlie", &[(HOSTNAME, Held::Withheld(HOST))]),
+            edited_exclude,
+        ]);
+        let config = merged.config.as_ref().unwrap();
+        let row = config.files.iter().find(|f| f.path == HOSTNAME).unwrap();
+        let p = row.aggregate.as_ref().unwrap();
+        assert_eq!(p.included_on, 1, "{p:?}");
+        assert_eq!(p.edited_on, 1, "{p:?}");
+        assert_eq!(p.no_decision, 0, "{p:?}");
+        assert_eq!(
+            p.reasons,
+            vec![inspectah_core::types::aggregate::ReasonHosts {
+                reason,
+                hosts: names(&["alpha"]),
+            }],
+            "only the untouched exclusion gives a reason"
+        );
+        assert_eq!(p.unread_hosts, names(&["charlie"]));
+    }
 }

@@ -1082,6 +1082,8 @@ pub const MACHINE_STATE_HOSTS: [&str; 3] =
 ///   each host's value shown read-only.
 /// - `syspurpose.json` is one version on `ms-a` and `ms-b` and another on
 ///   `ms-c`: configuration whose hosts differ, `machine_state_varies`.
+///   `ms-b`'s operator included it, so the fleet counts one edited
+///   include beside two untouched exclusions.
 /// - `appsvc` is uid 1001 on `ms-a` and `ms-b` and 2001 on `ms-c`, its
 ///   home under `/var/lib/appsvc`: an account whose ids differ.
 pub fn machine_state_hosts() -> Vec<InspectionSnapshot> {
@@ -1124,6 +1126,18 @@ pub fn machine_state_hosts() -> Vec<InspectionSnapshot> {
                 ),
                 CarriableMember::Syspurpose,
             ));
+            if i == 1 {
+                // The operator included this host's copy in its own
+                // refine session: an edited include the fleet counts.
+                let syspurpose = config.files.last_mut().expect("the entry just pushed");
+                syspurpose.disposition = Disposition::Decided {
+                    include: true,
+                    reason: Some(DefaultReason::MachineState {
+                        member: CarriableMember::Syspurpose,
+                    }),
+                    edited: true,
+                };
+            }
             match i {
                 0 => config.files.push(member_entry(
                     ISCSI,

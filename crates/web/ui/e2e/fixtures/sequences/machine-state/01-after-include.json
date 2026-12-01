@@ -36,7 +36,19 @@
         "edited_on": 0,
         "included_on": 0,
         "no_decision": 0,
-        "reasons": [],
+        "reasons": [
+          {
+            "hosts": [
+              "ms-a.example.com",
+              "ms-b.example.com",
+              "ms-c.example.com"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "hostname"
+            }
+          }
+        ],
         "total": 3
       },
       "reason": "host_identity",
@@ -107,7 +119,17 @@
         "edited_on": 0,
         "included_on": 0,
         "no_decision": 0,
-        "reasons": [],
+        "reasons": [
+          {
+            "hosts": [
+              "ms-a.example.com"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "iscsi_initiator_name"
+            }
+          }
+        ],
         "total": 3
       },
       "reason": "host_identity",
@@ -152,10 +174,21 @@
       "path": "/etc/rhsm/syspurpose/syspurpose.json",
       "prevalence": {
         "count": 3,
-        "edited_on": 0,
-        "included_on": 0,
+        "edited_on": 1,
+        "included_on": 1,
         "no_decision": 0,
-        "reasons": [],
+        "reasons": [
+          {
+            "hosts": [
+              "ms-a.example.com",
+              "ms-c.example.com"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "syspurpose"
+            }
+          }
+        ],
         "total": 3
       },
       "reason": "host_identity",

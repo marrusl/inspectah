@@ -948,6 +948,13 @@ async fn aggregate_machine_state_preset() {
     );
     assert_eq!(iscsi["prevalence"]["count"], 2, "{iscsi}");
     assert_eq!(iscsi["prevalence"]["total"], 3, "{iscsi}");
+    // The captured copy's untouched exclusion, with its host; the unread
+    // copy records no decision.
+    assert_eq!(
+        iscsi["prevalence"]["reasons"],
+        json!([{"reason": {"kind": "machine_state", "member": "iscsi_initiator_name"}, "hosts": [a]}]),
+        "{iscsi}"
+    );
     let advisories: Vec<&Value> = iscsi["advisories"]
         .as_array()
         .expect("advisories")
@@ -1025,6 +1032,15 @@ async fn aggregate_machine_state_preset() {
         "{syspurpose}"
     );
     assert!(syspurpose.get("values").is_none(), "{syspurpose}");
+    // Each host's own decision is counted (spec § 9.2): `ms-b`'s edited
+    // include, and the untouched exclusions with their reason.
+    assert_eq!(syspurpose["prevalence"]["included_on"], 1, "{syspurpose}");
+    assert_eq!(syspurpose["prevalence"]["edited_on"], 1, "{syspurpose}");
+    assert_eq!(
+        syspurpose["prevalence"]["reasons"],
+        json!([{"reason": {"kind": "machine_state", "member": "syspurpose"}, "hosts": [a, c]}]),
+        "{syspurpose}"
+    );
     assert_eq!(syspurpose["variants"]["count"], 2, "{syspurpose}");
     let include = TimelineEntry::Op(RefinementOp::SetInclude {
         item_id: ItemId::Config {

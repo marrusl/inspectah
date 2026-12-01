@@ -316,8 +316,15 @@ pub enum Contribution {
     /// `Locked`, or a machine-state reason, whatever its edit: decided
     /// before host agreement, and final. It changes no default; the row's
     /// include and edit are only counted on the fleet row (spec § 6.9:
-    /// "the edited count is shown on the row").
-    Final { included: bool, edited: bool },
+    /// "the edited count is shown on the row"). `reason` is the
+    /// untouched exclusion's machine-state reason, counted with its hosts
+    /// on the fleet row as any exclusion reason is (§ 9.2); `None` on a
+    /// lock, an include or an edit.
+    Final {
+        included: bool,
+        edited: bool,
+        reason: Option<DefaultReason>,
+    },
     /// An informational row: the host made no decision.
     NoDecision,
     /// An operator's edit: its include.
@@ -337,12 +344,21 @@ impl Contribution {
             return Self::Final {
                 included: disposition.is_included(),
                 edited: matches!(disposition, Disposition::Decided { edited: true, .. }),
+                reason: match disposition {
+                    Disposition::Decided {
+                        include: false,
+                        edited: false,
+                        reason,
+                    } => reason.clone(),
+                    _ => None,
+                },
             };
         }
         match disposition {
             Disposition::Locked { .. } => Self::Final {
                 included: false,
                 edited: false,
+                reason: None,
             },
             Disposition::Informational { .. } => Self::NoDecision,
             Disposition::Decided {
@@ -717,6 +733,7 @@ fn write_tally(prevalence: &mut AggregatePrevalence, contributions: &[HostContri
             | Contribution::Final {
                 included: true,
                 edited: true,
+                ..
             } => {
                 included_on += 1;
                 edited_on += 1;
@@ -724,20 +741,26 @@ fn write_tally(prevalence: &mut AggregatePrevalence, contributions: &[HostContri
             Contribution::Final {
                 included: true,
                 edited: false,
+                ..
             } => included_on += 1,
             Contribution::NoDecision => no_decision += 1,
-            Contribution::Excluded { reason } => {
-                match reasons.iter_mut().find(|r| &r.reason == reason) {
-                    Some(r) => r.hosts.push(c.host.clone()),
-                    None => reasons.push(ReasonHosts {
-                        reason: reason.clone(),
-                        hosts: vec![c.host.clone()],
-                    }),
-                }
-            }
+            Contribution::Excluded { reason }
+            | Contribution::Final {
+                included: false,
+                reason: Some(reason),
+                ..
+            } => match reasons.iter_mut().find(|r| &r.reason == reason) {
+                Some(r) => r.hosts.push(c.host.clone()),
+                None => reasons.push(ReasonHosts {
+                    reason: reason.clone(),
+                    hosts: vec![c.host.clone()],
+                }),
+            },
             Contribution::Edited { include: false }
             | Contribution::Final {
-                included: false, ..
+                included: false,
+                reason: None,
+                ..
             } => {}
         }
     }

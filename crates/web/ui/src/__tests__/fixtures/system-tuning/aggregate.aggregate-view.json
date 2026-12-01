@@ -35,7 +35,18 @@
         "edited_on": 0,
         "included_on": 0,
         "no_decision": 0,
-        "reasons": [],
+        "reasons": [
+          {
+            "hosts": [
+              "host-a",
+              "host-b"
+            ],
+            "reason": {
+              "kind": "machine_state",
+              "member": "hostname"
+            }
+          }
+        ],
         "total": 2
       },
       "reason": "host_identity",
