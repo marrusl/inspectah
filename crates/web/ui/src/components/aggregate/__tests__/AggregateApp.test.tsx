@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import { AggregateSidebar } from "../AggregateSidebar";
-import { aggregate3View } from "./recordedRows";
+import { aggregate3View, softwareView } from "./recordedRows";
+import { sectionHref } from "../../sectionHref";
 import type {
   AggregateViewResponse,
   AggregateHealthInfo,
@@ -57,86 +58,15 @@ const MOCK_HEALTH: HealthResponse = {
   session_is_sensitive: false,
 };
 
+/**
+ * The recorded `aggregate-3` view (`e2e_fixtures_test`): three hosts with
+ * packages, configuration files and a unit, as the real handler sends
+ * them, with the fields a case is about overridden.
+ */
 function makeAggregateView(
   overrides: Partial<AggregateViewResponse> = {},
 ): AggregateViewResponse {
-  return {
-    generation: 1,
-    can_undo: false,
-    can_redo: false,
-    containerfile_preview: "FROM ubi9",
-    session_is_sensitive: false,
-    stats: {},
-    fcontext_rules: [],
-    kernel_arguments: [],
-    summary: {
-      host_count: 3,
-      actionable_variant_items: [],
-      variant_count_without_picker: 0,
-      leaf_authority_hosts: null,
-      leaf_total_hosts: null,
-    },
-    sections: [
-      {
-        id: "packages",
-        display_name: "Packages",
-        is_decision_section: true,
-        items: [
-          {
-            item_id: {
-              kind: "Package",
-              key: { name: "httpd", arch: "x86_64" },
-            },
-            disposition: { kind: "decided" as const, include: true, edited: false },
-            level: "plain" as const,
-            advisories: [],
-            triage: { bucket: "investigate" as const, reason: "context_item" },
-            prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-            source_repo: "appstream",
-          },
-        ],
-      },
-      {
-        id: "configs",
-        display_name: "Config Files",
-        is_decision_section: true,
-        zones: {
-          consensus: { items: [], count: 5 },
-          near_consensus: { items: [], count: 2 },
-          divergent: { items: [], count: 1 },
-        },
-      },
-      {
-        id: "units",
-        display_name: "Services",
-        is_decision_section: false,
-        items: [],
-      },
-    ],
-    repo_groups: [
-      {
-        section_id: "appstream",
-        provenance: "verified",
-        is_distro: true,
-        tier: "distro",
-        package_count: 1,
-        effective_member_count: 1,
-        effective_included: 0,
-        effective_unlisted: 0,
-        control: "none",
-        kept: true,
-        carriage_count: 0,
-        carriage_included: 0,
-        owns: [],
-      },
-    ],
-    repo_conflict_count: 0,
-    machine_state: [],
-    machine_state_steps: [],
-    machine_state_notices: [],
-    sysctl: { state: "aggregate" },
-    ...overrides,
-  };
+  return { ...structuredClone(aggregate3View), ...overrides };
 }
 
 function renderAggregateApp(overrides: Partial<AggregateAppProps> = {}) {
@@ -191,7 +121,7 @@ describe("AggregateApp", () => {
 
     const sidebar = screen.getByTestId("aggregate-sidebar");
     expect(within(sidebar).getByText("Packages")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Config Files")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Configuration Files")).toBeInTheDocument();
     expect(within(sidebar).getByText("Services")).toBeInTheDocument();
   });
 
@@ -207,8 +137,8 @@ describe("AggregateApp", () => {
     expect(screen.getByTestId("package-list")).toBeInTheDocument();
     expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
 
-    // Click on Config Files
-    const configNav = screen.getByText("Config Files");
+    // Click on Configuration Files
+    const configNav = screen.getByText("Configuration Files");
     await userEvent.click(configNav);
 
     // Config section renders via AggregateSectionContent (non-package section)
@@ -270,43 +200,18 @@ describe("AggregateSidebar", () => {
     totalCount: 4,
   };
 
-  const sections = [
-    {
-      id: "packages",
-      display_name: "Packages",
-      is_decision_section: true,
-      items: [
-        {
-          item_id: {
-            kind: "Package" as const,
-            key: { name: "httpd", arch: "x86_64" },
-          },
-          disposition: { kind: "decided" as const, include: true, edited: false },
-          level: "plain" as const,
-          advisories: [],
-          triage: { bucket: "investigate" as const, reason: "context_item" },
-          prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-          source_repo: "appstream",
-        },
-      ],
-    },
-    {
-      id: "configs",
-      display_name: "Config Files",
-      is_decision_section: true,
-      zones: {
-        consensus: { items: [], count: 5 },
-        near_consensus: { items: [], count: 2 },
-        divergent: { items: [], count: 1 },
-      },
-    },
-    {
-      id: "units",
-      display_name: "Services",
-      is_decision_section: false,
-      items: [],
-    },
-  ];
+  // The recorded `aggregate-3` sections, and the recorded software fleet's
+  // (non-RPM software, language environments, unmanaged files).
+  const sections = structuredClone(aggregate3View.sections);
+  const softwareSections = structuredClone(softwareView.sections);
+
+  /** The badge text the nav item of section `id` shows. */
+  function badgeOf(id: string): string | null | undefined {
+    return screen
+      .getByTestId("aggregate-sidebar")
+      .querySelector(`a[href="${sectionHref(id)}"]`)
+      ?.querySelector(".pf-v6-c-badge")?.textContent;
+  }
 
   it("renders all sections", () => {
     render(
@@ -317,9 +222,9 @@ describe("AggregateSidebar", () => {
         ackState={defaultAck}
       />,
     );
-    expect(screen.getByText("Packages")).toBeInTheDocument();
-    expect(screen.getByText("Config Files")).toBeInTheDocument();
-    expect(screen.getByText("Services")).toBeInTheDocument();
+    for (const section of sections) {
+      expect(screen.getByText(section.display_name, { exact: false })).toBeInTheDocument();
+    }
   });
 
   it("highlights active section", () => {
@@ -333,7 +238,7 @@ describe("AggregateSidebar", () => {
     );
     // PF6 NavItem sets aria-current="page" on active item
     const configItem = screen
-      .getByText("Config Files")
+      .getByText("Configuration Files", { exact: false })
       .closest("[aria-current]");
     expect(configItem).toHaveAttribute("aria-current", "page");
   });
@@ -348,234 +253,50 @@ describe("AggregateSidebar", () => {
         ackState={defaultAck}
       />,
     );
-    await userEvent.click(screen.getByText("Services"));
+    await userEvent.click(screen.getByText("Services", { exact: false }));
     expect(onSelect).toHaveBeenCalledWith("units");
   });
 
-  it("shows include/total counts for decision sections, total for reference", () => {
+  it("shows each decision section's included and total rows, as the server counts them", () => {
+    const all = [...sections, ...softwareSections];
     render(
       <AggregateSidebar
-        sections={sections}
+        sections={all}
         activeSection="packages"
         onSelect={vi.fn()}
         ackState={defaultAck}
       />,
     );
-    // Packages: 1 included / 1 total (decision section)
-    expect(screen.getByText("1 / 1")).toBeInTheDocument();
-    // Config Files: 0 included / 8 total (decision section, zone items empty in fixture)
-    expect(screen.getByText("0 / 8")).toBeInTheDocument();
-    // Services: plain count (reference section)
-    expect(screen.getByText("0")).toBeInTheDocument();
+    const stats = { ...aggregate3View.stats, ...softwareView.stats };
+    for (const section of all) {
+      const counts = stats[section.id];
+      expect(counts, section.id).toBeDefined();
+      const expected = section.is_decision_section
+        ? `${counts.included} / ${counts.total}`
+        : String(counts.total);
+      expect(badgeOf(section.id), section.id).toBe(expected);
+    }
+    // The recordings hold a package excluded as not on every host and
+    // every software row included, so the counts are not all equal.
+    expect(badgeOf("packages")).toBe("2 / 4");
+    expect(badgeOf("language_packages")).toBe("2 / 2");
+    expect(badgeOf("unmanaged_files")).toBe("2 / 2");
   });
 
-  it("shows language_packages section in Review group with zone-based counts", () => {
-    const sectionsWithLangPkgs = [
-      ...sections,
-      {
-        id: "language_packages",
-        display_name: "Language Packages",
-        is_decision_section: true,
-        zones: {
-          consensus: {
-            items: [
-              {
-                item_id: {
-                  kind: "LanguageEnv" as const,
-                  key: { ecosystem: "pip", path: "/usr/lib/python3/requirements.txt" },
-                },
-                disposition: { kind: "decided" as const, include: true, edited: false },
-                level: "plain" as const,
-                advisories: [],
-                triage: { bucket: "baseline" as const, reason: "context_item" },
-                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "",
-              },
-            ],
-            count: 1,
-          },
-          near_consensus: { items: [], count: 2 },
-          divergent: {
-            items: [
-              {
-                item_id: {
-                  kind: "LanguageEnv" as const,
-                  key: { ecosystem: "npm", path: "/opt/app/package.json" },
-                },
-                disposition: { kind: "decided" as const, include: false, edited: false },
-                level: "plain" as const,
-                advisories: [],
-                triage: { bucket: "investigate" as const, reason: "context_item" },
-                prevalence: { count: 1, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "",
-              },
-            ],
-            count: 1,
-          },
-        },
-      },
-    ];
-
+  it("puts the recorded language and unmanaged sections in the Review group", () => {
     render(
       <AggregateSidebar
-        sections={sectionsWithLangPkgs}
+        sections={[...sections, ...softwareSections]}
         activeSection="packages"
         onSelect={vi.fn()}
         ackState={defaultAck}
       />,
     );
-
-    // Language Packages appears in the sidebar
-    expect(screen.getByText("Language Packages")).toBeInTheDocument();
-
-    // Decision section badge: 1 included / 4 total (1 consensus + 2 near_consensus + 1 divergent)
-    expect(screen.getByText("1 / 4")).toBeInTheDocument();
-
-    // Verify it's in the Review group (is_decision_section: true),
-    // not the Reference group
-    expect(screen.getByText("Review")).toBeInTheDocument();
     const sidebar = screen.getByTestId("aggregate-sidebar");
-    expect(
-      within(sidebar).getByText("Language Packages"),
-    ).toBeInTheDocument();
-  });
-
-  it("shows unmanaged_files section in Review group with zone-based counts", () => {
-    const sectionsWithUnmanaged = [
-      ...sections,
-      {
-        id: "unmanaged_files",
-        display_name: "Unmanaged Files",
-        is_decision_section: true,
-        zones: {
-          consensus: {
-            items: [
-              {
-                item_id: {
-                  kind: "UnmanagedFile" as const,
-                  key: { path: "/opt/app/data.db" },
-                },
-                disposition: { kind: "decided" as const, include: true, edited: false },
-                level: "plain" as const,
-                advisories: [],
-                triage: { bucket: "baseline" as const, reason: "context_item" },
-                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "",
-              },
-              {
-                item_id: {
-                  kind: "UnmanagedFile" as const,
-                  key: { path: "/var/log/custom.log" },
-                },
-                disposition: { kind: "decided" as const, include: false, edited: false },
-                level: "plain" as const,
-                advisories: [],
-                triage: { bucket: "baseline" as const, reason: "context_item" },
-                prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "",
-              },
-            ],
-            count: 2,
-          },
-          near_consensus: { items: [], count: 0 },
-          divergent: {
-            items: [
-              {
-                item_id: {
-                  kind: "UnmanagedFile" as const,
-                  key: { path: "/etc/custom.conf" },
-                },
-                disposition: { kind: "decided" as const, include: true, edited: false },
-                level: "plain" as const,
-                advisories: [],
-                triage: { bucket: "investigate" as const, reason: "context_item" },
-                prevalence: { count: 1, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-                source_repo: "",
-              },
-            ],
-            count: 1,
-          },
-        },
-      },
-    ];
-
-    render(
-      <AggregateSidebar
-        sections={sectionsWithUnmanaged}
-        activeSection="packages"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-
-    // Unmanaged Files appears in the sidebar
-    expect(screen.getByText("Unmanaged Files")).toBeInTheDocument();
-
-    // Decision section badge: 2 included / 3 total (2 consensus + 0 near_consensus + 1 divergent)
-    expect(screen.getByText("2 / 3")).toBeInTheDocument();
-
-    // Verify it's in the Review group, not Reference
-    expect(screen.getByText("Review")).toBeInTheDocument();
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-    expect(
-      within(sidebar).getByText("Unmanaged Files"),
-    ).toBeInTheDocument();
-  });
-
-  it("shows both new sections together with existing sections", () => {
-    const allSections = [
-      ...sections,
-      {
-        id: "language_packages",
-        display_name: "Language Packages",
-        is_decision_section: true,
-        zones: {
-          consensus: { items: [], count: 3 },
-          near_consensus: { items: [], count: 1 },
-          divergent: { items: [], count: 0 },
-        },
-      },
-      {
-        id: "unmanaged_files",
-        display_name: "Unmanaged Files",
-        is_decision_section: true,
-        zones: {
-          consensus: { items: [], count: 5 },
-          near_consensus: { items: [], count: 2 },
-          divergent: { items: [], count: 1 },
-        },
-      },
-    ];
-
-    render(
-      <AggregateSidebar
-        sections={allSections}
-        activeSection="packages"
-        onSelect={vi.fn()}
-        ackState={defaultAck}
-      />,
-    );
-
-    const sidebar = screen.getByTestId("aggregate-sidebar");
-
-    // All decision sections present in sidebar
-    expect(within(sidebar).getByText("Packages")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Config Files")).toBeInTheDocument();
-    expect(
-      within(sidebar).getByText("Language Packages"),
-    ).toBeInTheDocument();
-    expect(
-      within(sidebar).getByText("Unmanaged Files"),
-    ).toBeInTheDocument();
-
-    // Reference section still rendered
-    expect(within(sidebar).getByText("Services")).toBeInTheDocument();
-
-    // Badge counts for new sections (zone count totals, 0 items included)
-    // Language Packages: 0 / 4 (3+1+0, no items in zones)
-    expect(screen.getByText("0 / 4")).toBeInTheDocument();
-    // Unmanaged Files: 0 / 8 matches Config Files badge — verify both exist
-    const zeroOfEight = screen.getAllByText("0 / 8");
-    expect(zeroOfEight.length).toBe(2); // Config Files + Unmanaged Files
+    expect(within(sidebar).getByText("Review")).toBeInTheDocument();
+    expect(within(sidebar).getByText("Reference")).toBeInTheDocument();
+    for (const name of ["Language Packages", "Unmanaged Files"]) {
+      expect(within(sidebar).getByText(name, { exact: false })).toBeInTheDocument();
+    }
   });
 });
