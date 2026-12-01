@@ -505,7 +505,10 @@ an operator sees them.
 - A fleet `MachineStateRowDto` (`fleet_machine_state_rows`, levels read
   with `FLEET`) that holds content also sends `hosts` (presence, an
   unread copy included), `unread_hosts`, `absent_hosts` (the fleet's
-  hosts not in `hosts`), `prevalence` and the fleet's `advisories`; a
+  hosts not in `hosts`), `prevalence` (each host's own decision counted:
+  the recorder keeps an untouched machine-state exclusion's reason on
+  `Contribution::Final`, which host agreement never reads) and the
+  fleet's `advisories`; a
   locked row sends no advisory, since a carry advisory warns about a row
   with a decision. A `machine_state_varies` row also sends `variants`,
   which `MachineStateGroup.renderRowDetail` shows and the diff accepts by
@@ -516,9 +519,11 @@ an operator sees them.
   `names_machine` is on every row (the Export dialog's identity warning
   reads it, not the level). `AggregateApp` sends a row's include through
   `handleToggle`, pending under its JSON `item_id`, and a version chosen
-  on an included `warn` row through `WarnConfirmDialog` with the row's
-  `machineStateConfirmation`, then `SelectVariant` with
-  `acknowledged: true`; on an excluded row the choice ships nothing and
+  on an included `warn` row through `WarnConfirmDialog` with
+  `versionChoiceConfirmation` (the `version_change_ships` catalog entry,
+  its label the title, and the chosen version's hosts: only a
+  configuration member offers versions, so it never speaks of an
+  identity), then `SelectVariant` with `acknowledged: true`; on an excluded row the choice ships nothing and
   is sent at once. The confirmation of a row that names the machine
   lists `hosts` minus `unread_hosts` as sharing the value, the unread
   hosts apart and `absent_hosts`, each a `VariantDetail` catalog sentence

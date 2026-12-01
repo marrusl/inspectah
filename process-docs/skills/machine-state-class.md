@@ -589,8 +589,9 @@ whether a row is in the image through `rowIncluded`.
 
 The UI (`MachineStateGroup.tsx`) takes a row's control from `override`
 alone, never from its path, member or reason: `never` shows the text
-"Not carried" and no control, `plain` an Include button, `warn` an
-Include… button behind a confirm dialog. The block sits at the foot of
+"Not carried" and no control, `plain` an include switch, `warn` the same
+switch, whose include waits on a confirm dialog, and `locked` the lock
+with its reason and no switch. The block sits at the foot of
 Configuration in both modes; on a fleet a withheld row is `never`, a
 carried one is at its disposition's fleet level, and an identity lock is
 `locked`, its hosts' values behind a read-only disclosure; the fleet
