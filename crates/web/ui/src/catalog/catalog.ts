@@ -12,7 +12,10 @@
 // otherwise, an object tagged `kind` through its `variants` template, and a
 // list through `formatList`, each object item through the entry's `items`
 // template for the field. A message that omits a field named in the
-// entry's `without` map takes that sentence in place of `sentence`.
+// entry's `without` map takes that sentence in place of `sentence`. A
+// `without` key may name several fields joined by `+`: it applies when the
+// message omits every one, and the applying key naming the most fields
+// wins (the Rust tests rule out a tie).
 
 import raw from "./en.json";
 
@@ -123,6 +126,21 @@ function renderValue(entry: CatalogEntry, field: string, value: unknown): string
   return JSON.stringify(value);
 }
 
+/** The `without` entry a message takes: of the keys whose every field the
+ * message omits, the one naming the most fields. */
+function withoutSentence(
+  entry: CatalogEntry,
+  message: CatalogMessage,
+): [string, string] | undefined {
+  let best: [string, string] | undefined;
+  for (const [key, text] of Object.entries(entry.without ?? {})) {
+    const fields = key.split("+");
+    if (fields.some((field) => Object.prototype.hasOwnProperty.call(message, field))) continue;
+    if (best === undefined || fields.length > best[0].split("+").length) best = [key, text];
+  }
+  return best;
+}
+
 /**
  * The sentence for a serialized reason or advisory. Its tag picks the
  * entry and its fields fill the placeholders. An unknown key returns the
@@ -138,9 +156,7 @@ export function catalogSentence(message: CatalogMessage): string {
     logUnknown(key ?? "(untagged)");
     return FALLBACK_LABEL[set];
   }
-  const omitted = Object.entries(entry.without ?? {}).find(
-    ([field]) => !Object.prototype.hasOwnProperty.call(message, field),
-  );
+  const omitted = withoutSentence(entry, message);
   let template: string;
   if (omitted !== undefined) {
     template = omitted[1];

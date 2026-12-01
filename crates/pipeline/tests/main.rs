@@ -19,6 +19,7 @@ mod failure_policy;
 mod failure_policy_2b;
 mod fleet_host_provenance_test;
 mod fleet_kernel_arguments_test;
+mod fleet_notices_test;
 mod fleet_payload_groups_test;
 mod instruction_injection_test;
 mod landing2_render_unchanged;

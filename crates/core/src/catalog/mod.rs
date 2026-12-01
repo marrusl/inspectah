@@ -24,7 +24,10 @@
 //!   string or `one` and `other` forms chosen by the count field
 //!   `plural_on` being 1.
 //! - `without` (optional): per optional field, the sentence used when the
-//!   message omits that field, in place of `sentence`.
+//!   message omits that field, in place of `sentence`. A key may name
+//!   several fields joined by `+` (`directories+pinned_id`): it applies
+//!   when the message omits every one, and the applying key that names
+//!   the most fields wins.
 //! - `variants` (optional): per field, the text for each value of an enum
 //!   field, or, for a field holding an object tagged `kind`, a template
 //!   rendered with that object's fields.
@@ -114,10 +117,7 @@ pub fn sentence_with<T: Serialize>(message: &T, escape: &dyn Fn(&str) -> String)
     let Some(entry) = catalog().get(key) else {
         return key.to_string();
     };
-    let omitted = entry
-        .without
-        .iter()
-        .find(|(field, _)| !fields.contains_key(field.as_str()));
+    let omitted = without_sentence(entry, |field| fields.contains_key(field));
     let template = match (omitted, &entry.sentence) {
         (Some((_, text)), _) => text,
         (None, Sentence::Plain(text)) => text,
@@ -131,6 +131,24 @@ pub fn sentence_with<T: Serialize>(message: &T, escape: &dyn Fn(&str) -> String)
         }
     };
     render(entry, template, &fields, escape)
+}
+
+/// The `without` sentence a message takes, with its key: of the keys
+/// whose every field the message omits (`has` is false for each), the
+/// one naming the most fields; the first of those in key order on a tie,
+/// which the catalog tests rule out. `None` when no key applies.
+fn without_sentence(entry: &Entry, has: impl Fn(&str) -> bool) -> Option<(&String, &String)> {
+    let mut best: Option<(&String, &String)> = None;
+    for (key, text) in &entry.without {
+        let fields = key.split('+').count();
+        if key.split('+').any(&has) {
+            continue;
+        }
+        if best.is_none_or(|(b, _)| fields > b.split('+').count()) {
+            best = Some((key, text));
+        }
+    }
+    best
 }
 
 /// Up to three items, then "and N more": `a`, `a and b`, `a, b and c`,

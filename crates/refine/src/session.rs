@@ -5491,11 +5491,20 @@ pub fn render_refine_export(
     // ownership lines and the staged modes come from, follows it: its
     // counts and the after-deployment text, two entries at most.
     let plan = inspectah_pipeline::render::ownership::OwnershipPlan::from_snapshot(snap, &verified);
-    for (i, notice) in inspectah_pipeline::render::ownership_notice::export_warnings(&plan)
+    let ownership = inspectah_pipeline::render::ownership_notice::export_warnings(&plan);
+    let after_ownership = after_redaction + ownership.len();
+    for (i, notice) in ownership.into_iter().enumerate() {
+        warnings.insert(after_redaction + i, notice);
+    }
+    // A fleet's notices (convergence spec § 10), the lines the aggregate
+    // command prints, follow: the host changes left out, then the accounts
+    // whose ids differ. They are bounded (one, then at most four), so they
+    // go ahead of the unbounded machine-state and repo notices.
+    for (i, notice) in inspectah_pipeline::render::fleet_notices::export_warnings(snap)
         .into_iter()
         .enumerate()
     {
-        warnings.insert(after_redaction + i, notice);
+        warnings.insert(after_ownership + i, notice);
     }
 
     // 2e. Extract payload files from source tarball for unmanaged files

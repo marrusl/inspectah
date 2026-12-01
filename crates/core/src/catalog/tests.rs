@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Entry, Sentence, catalog, format_list, label, placeholders, sentence};
+use super::{
+    Entry, Sentence, catalog, format_list, label, placeholders, sentence, without_sentence,
+};
+use crate::aggregate::notices::{AccountNamespace, FleetNotice, ReasonCounts};
 use crate::aggregate::validate::InputWarning;
 use crate::defaults::reasons::{
     DefaultReason, LockReason, NeedsReviewCause, OwnerHold, RepoOwnershipCause,
@@ -290,6 +293,51 @@ fn input_warning_examples() -> Vec<InputWarning> {
     }]
 }
 
+fn fleet_notice_variant(n: &FleetNotice) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        n,
+        FleetNotice {
+            AccountIdsDiffer,
+            HostChangesNotCarried
+        }
+    )
+}
+
+/// Every `FleetNotice` variant: an account pinned and not, with and
+/// without directories, and both namespaces.
+fn fleet_notice_examples() -> Vec<FleetNotice> {
+    let ids = |list: &[(u32, &[&str])]| -> Vec<IdHosts> {
+        list.iter()
+            .map(|(id, on)| IdHosts {
+                id: *id,
+                hosts: hosts(on),
+            })
+            .collect()
+    };
+    let account = |namespace, pinned_id, directories: &[&str]| FleetNotice::AccountIdsDiffer {
+        namespace,
+        name: name("appsvc"),
+        pinned_id,
+        other_ids: ids(&[(2001, &["db-3"])]),
+        directories: hosts(directories),
+    };
+    vec![
+        account(AccountNamespace::User, Some(1001), &["/var/lib/appsvc"]),
+        account(AccountNamespace::Group, Some(1001), &[]),
+        account(AccountNamespace::User, None, &["/var/lib/appsvc"]),
+        account(AccountNamespace::Group, None, &[]),
+        FleetNotice::HostChangesNotCarried {
+            counts_by_reason: ReasonCounts {
+                per_host_content: 1,
+                not_on_every_host: 2,
+                not_included_on_every_host: 0,
+                other_variant_selected: 3,
+            },
+            first_paths: hosts(&["/etc/a.conf", "/etc/b.conf", "/etc/c.conf"]),
+        },
+    ]
+}
+
 fn carry_advisory_examples() -> Vec<CarryAdvisory> {
     let root = AccountRef::Named {
         name: name("root"),
@@ -449,6 +497,7 @@ fn every_message() -> Vec<Value> {
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
+    out.extend(fleet_notice_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -514,6 +563,11 @@ fn every_wire_name() -> BTreeSet<String> {
         seen.insert(("InputWarning", variant, all));
         names.push(wire_name(&w));
     }
+    for n in fleet_notice_examples() {
+        let (variant, all) = fleet_notice_variant(&n);
+        seen.insert(("FleetNotice", variant, all));
+        names.push(wire_name(&n));
+    }
     for (set, _, all) in &seen {
         for variant in *all {
             assert!(
@@ -578,8 +632,28 @@ fn catalog_placeholders_equal_fields() {
         let (key, fields) = split(&message);
         let entry = entry_for(&key);
         let field_names: BTreeSet<String> = fields.keys().cloned().collect();
-        let omitted = entry.without.iter().find(|(f, _)| !fields.contains_key(*f));
-        for field in entry.without.keys().filter(|f| fields.contains_key(*f)) {
+        let omitted = without_sentence(entry, |f| fields.contains_key(f));
+        // Two keys that both apply and name as many fields would make the
+        // choice depend on key order, which the TypeScript lookup does not
+        // share.
+        let applying: Vec<usize> = entry
+            .without
+            .keys()
+            .filter(|k| !k.split('+').any(|f| fields.contains_key(f)))
+            .map(|k| k.split('+').count())
+            .collect();
+        if let Some(most) = applying.iter().max() {
+            assert_eq!(
+                applying.iter().filter(|n| *n == most).count(),
+                1,
+                "{key}: two `without` keys apply to {fields:?}"
+            );
+        }
+        for field in entry
+            .without
+            .keys()
+            .filter(|k| k.split('+').all(|f| fields.contains_key(f)))
+        {
             without_present.insert((key.clone(), field.clone()));
         }
         let forms = match omitted {
@@ -729,6 +803,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }

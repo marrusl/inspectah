@@ -18,6 +18,7 @@ pub mod authselect;
 pub mod comment;
 pub mod configtree;
 pub mod containerfile;
+pub mod fleet_notices;
 pub mod kickstart;
 pub mod machine_state;
 pub mod md_literal;

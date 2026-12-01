@@ -22,8 +22,10 @@ Edit the core file, then copy it over the UI one:
 
 ## Adding a key
 
-A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType` or
-`CarryAdvisory`, or a new value of an enum one of them holds, needs:
+A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
+`CarryAdvisory`, `InputWarning` or `FleetNotice`
+(`crates/core/src/aggregate/notices.rs`), or a new value of an enum one
+of them holds, needs:
 
 1. Its name in the matching `variant_names!` or `every_unit_variant!` list
    in `crates/core/src/catalog/tests.rs`. The match there is exhaustive, so
@@ -59,6 +61,16 @@ together, and the fixture will tell you if they drift.
 
 - A placeholder is `{field}`, and the placeholders of every sentence form
   equal the message's fields (`catalog_placeholders_equal_fields`).
+- A message that omits an optional field takes the entry's `without`
+  sentence for it. A `without` key may name several fields joined by `+`
+  (`directories+pinned_id`): it applies when every one is omitted, and the
+  applying key naming the most fields wins. Give each combination its own
+  key: `catalog_placeholders_equal_fields` fails when two keys of equal
+  size apply to one example, since the choice would then depend on key
+  order, which the Rust map and the TypeScript object do not share.
+- A list renders at most three items (`format_list`), so a value with
+  more parts that must all show, such as `host_changes_not_carried`'s four
+  counts, is one field per part, not a list.
 - A number prints as is. A string prints as is, unless the entry has a
   `variants` map for the field: then each enum value maps to its text, and
   every value must be mapped.

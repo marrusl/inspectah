@@ -112,6 +112,31 @@ pub fn sanitize_bounded(id: &str, max: usize) -> String {
     id
 }
 
+/// A host value bound for the warnings header that may be a path or a
+/// host name: a control character (a newline would be header injection)
+/// or a non-ASCII one becomes `?`, which `HeaderValue` would otherwise
+/// refuse, and it is cut to at most `max` bytes, ending in `...` when cut.
+/// Unlike [`sanitize_bounded`] it keeps `/` and spaces, so a path still
+/// reads as one.
+pub fn header_value(value: &str, max: usize) -> String {
+    const ELLIPSIS: &str = "...";
+    let clean: String = value
+        .chars()
+        .map(|c| {
+            if c.is_control() || !c.is_ascii() {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if clean.len() <= max {
+        return clean;
+    }
+    // ASCII by construction, so any byte index is a char boundary.
+    format!("{}{ELLIPSIS}", &clean[..max - ELLIPSIS.len()])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +150,21 @@ mod tests {
             ExportWarning::failure("Notice: b").to_string(),
             "Failure: Notice: b"
         );
+    }
+
+    /// A path keeps its slashes; control and non-ASCII characters become
+    /// `?`; a long value is cut and marked.
+    #[test]
+    fn header_value_table() {
+        let cases: &[(&str, &str)] = &[
+            ("/etc/app.conf", "/etc/app.conf"),
+            ("/etc/a\r\nX-Evil: 1", "/etc/a??X-Evil: 1"),
+            ("/etc/\u{7f}\u{e9}", "/etc/??"),
+            ("/etc/abcdefghijklmnopqrstu", "/etc/abcdefghijkl..."),
+        ];
+        for (input, want) in cases {
+            assert_eq!(header_value(input, 20), *want, "{input:?}");
+        }
     }
 
     /// Every byte class the export's warnings can carry.

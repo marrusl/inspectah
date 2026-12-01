@@ -18,6 +18,7 @@
 //!     directories whose ownership the scan could not read)
 //! 13. Epilogue (tmpfiles, RUN bootc container lint)
 
+use inspectah_core::aggregate::notices::AccountNamespace;
 use inspectah_core::ownership_recorder::CARRIED_ROOTS;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::completeness::{Completeness, InspectorId};
@@ -37,6 +38,7 @@ use super::configtree::{
     Destination, ETC_UNIT_DIR, KARGS_PATH, StagedFileKind, StagedWrites, UnstagedWhy, is_staged,
     staged_count, staged_unit_file, staged_writes, unstaged_files, validate_path,
 };
+use super::fleet_notices::AccountComment;
 use super::language_packages;
 use super::not_carried::{NOT_CARRIED_REASON, named_unit_owners, not_carried_packages};
 use super::ownership::{
@@ -179,7 +181,10 @@ fn render_containerfile_inner(
     //    declarations of those accounts (spec § 5.3).
     let ownership = OwnershipPlan::from_snapshot(snap, uploads);
     lines.extend(from_lines(base.as_deref()));
-    lines.extend(accounts_section_lines(&ownership));
+    lines.extend(accounts_section_lines(
+        &ownership,
+        &super::fleet_notices::account_comments(snap),
+    ));
     lines.extend(packages_section_lines(snap, original_includes, render_ctx));
     // The carried directories, after the packages so none of theirs is
     // claimed, and before the first COPY that writes into one (§ 5.3).
@@ -2986,8 +2991,12 @@ fn account_command(account: &SystemAccount) -> ShellCommand {
 /// The accounts block: every system account the plan creates, groups
 /// first and fixed ids before unpinned ones in each namespace, at the
 /// source host's ids, before any package can allocate one.
-/// Every account line comes from the plan.
-fn accounts_section_lines(plan: &OwnershipPlan) -> Vec<String> {
+/// Every account line comes from the plan. `listed` holds a fleet's
+/// account listing comments ([`super::fleet_notices::account_comments`]);
+/// the one for each account the block creates is printed ahead of the
+/// `RUN`, in the order the block creates them, since a comment cannot sit
+/// inside a continued `RUN`.
+fn accounts_section_lines(plan: &OwnershipPlan, listed: &[AccountComment]) -> Vec<String> {
     if plan.create.is_empty() {
         return Vec::new();
     }
@@ -2995,6 +3004,18 @@ fn accounts_section_lines(plan: &OwnershipPlan) -> Vec<String> {
         "# Accounts carried files need, created at the source host's ids before".to_string(),
         "# any package can allocate them. Each stops the build if its id is taken.".to_string(),
     ];
+    for account in &plan.create {
+        let (namespace, name) = match account {
+            SystemAccount::Group { name, .. } => (AccountNamespace::Group, name),
+            SystemAccount::User { name, .. } => (AccountNamespace::User, name),
+        };
+        body.extend(
+            listed
+                .iter()
+                .filter(|c| c.namespace == namespace && c.name == name.as_str())
+                .map(|c| c.line.clone()),
+        );
+    }
     body.extend(run_chain(plan.create.iter().map(account_command).collect()));
     section("System Accounts", body)
 }
@@ -9700,7 +9721,7 @@ mod account_block_tests {
             ],
             Vec::new(),
         );
-        let lines = accounts_section_lines(&plan);
+        let lines = accounts_section_lines(&plan, &[]);
         for line in [
             "      groupadd -r dup \\",
             "        || { echo \"inspectah: group dup: groupadd failed\" >&2; exit 1; }; \\",

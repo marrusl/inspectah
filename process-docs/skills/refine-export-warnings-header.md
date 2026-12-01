@@ -69,6 +69,20 @@ back). `render_refine_export` in `crates/refine/src/session.rs` returns:
   A mock host with no `getfacl` or `getcap` records a detection gap, so
   its export carries both entries too; a test about other entries drops
   the ones `ownership_notice::export_warnings` gives for the same plan.
+- `fleet_notices::export_warnings`
+  (`crates/pipeline/src/render/fleet_notices.rs`): a fleet's notices of
+  convergence spec § 10, right after the ownership entries. First, at most
+  one `host_changes_not_carried` notice: the rows where some host's own
+  content is not in the image, counted by reason, with the first three
+  paths. Then one `account_ids_differ` notice per account whose ids differ
+  across the hosts, or that no id was left to pin, with its pinned id, the
+  other ids and their hosts, its recorded directories and what that means
+  on a host that keeps its own state; at most `ACCOUNT_WARNINGS_MAX` (3),
+  then one notice counting the rest. Each line repeats the consequence, so
+  the cap keeps the header small; the audit report lists every account.
+  The text is the catalog sentence, each host value through
+  `header_value`. `inspectah aggregate` prints the same lines on stderr.
+  A single host has none.
 - `not_verified_warning` (`session.rs`): one failure per included package that claimed
   a staged upload the export could not prove. Its `name.arch` is
   sanitized and cut to `NOT_VERIFIED_ID_MAX` (128) bytes.
@@ -171,7 +185,14 @@ failure's id to `NOT_VERIFIED_ID_MAX` (128) bytes, each notice name to
 case (the notice, nineteen bounded failures and the tail) and asserts it
 under 8 KB, the size at which browsers and proxies may drop a header; it
 measures about 4.2 KB. A new producer that puts a snapshot string in
-`text` uses `sanitize_bounded`, and that test grows a case for it.
+`text` uses `sanitize_bounded`, and that test grows a case for it, or,
+for a path or a host name, whose `/` and spaces `sanitize_bounded` would
+mangle, `header_value` (same file: control and non-ASCII characters to
+`?`, cut to a bound). The fleet notices pass every value through
+`header_value` at 64 bytes and cap their account lines at three;
+`fleet_warning_values_are_header_safe` in
+`crates/pipeline/tests/fleet_notices_test.rs` holds a hostile path to
+printable ASCII and a bounded line.
 
 The notice-first order is pinned end to end by
 `the_notice_leads_a_failure_from_the_same_export` in

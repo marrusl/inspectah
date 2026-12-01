@@ -331,5 +331,27 @@
   "redaction_state_differs": {
     "label": "Redaction differs across hosts",
     "sentence": "Scanned with redaction off: {raw_hosts}. Scanned with it on: {redacted_hosts}. A file can differ between these hosts only because one copy has its secrets replaced."
+  },
+  "account_ids_differ": {
+    "label": "Account ids differ",
+    "sentence": "The {namespace} {name} has different ids on different hosts. The image creates it with id {pinned_id}; hosts also hold it at {other_ids}. Directories recorded as its: {directories}. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk.",
+    "items": {
+      "other_ids": "{id} ({hosts})"
+    },
+    "variants": {
+      "namespace": {
+        "user": "user",
+        "group": "group"
+      }
+    },
+    "without": {
+      "directories": "The {namespace} {name} has different ids on different hosts. The image creates it with id {pinned_id}; hosts also hold it at {other_ids}. No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk.",
+      "directories+pinned_id": "No id was left to pin the {namespace} {name} to, so the image creates it at an id the build picks. The hosts hold it at {other_ids}. No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so the build repairs nothing already on disk.",
+      "pinned_id": "No id was left to pin the {namespace} {name} to, so the image creates it at an id the build picks. The hosts hold it at {other_ids}. Directories recorded as its: {directories}. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so the build repairs nothing already on disk."
+    }
+  },
+  "host_changes_not_carried": {
+    "label": "Host changes not carried",
+    "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, {per_host_content}; not on every host, {not_on_every_host}; not included on every host, {not_included_on_every_host}; another variant selected, {other_variant_selected}. Among them: {first_paths}. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
   }
 }

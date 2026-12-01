@@ -341,6 +341,23 @@ it like a single host's (convergence spec § 6.10).
   wire. `path_advisories`, `var_directory_advisories`,
   `user_advisories` and `group_advisories` compute the § 6.13
   advisories from it; nothing stores one.
+- **Where they show** (convergence spec § 10,
+  `render/fleet_notices.rs`): the audit report's Fleet Ownership and
+  Accounts section lists each path's and `/var` directory's ownership
+  advisories and each `account_source_differs` under Advisories, and
+  every account whose ids differ, or that no id was left to pin, under
+  Accounts Whose Ids Differ (`aggregate::notices::account_ids_differ`:
+  the pinned id, the other ids with their hosts, and the directories
+  recorded as the account's, from `ownership.paths` directory records
+  and `/var` directories whose merged owner or group names it). The same
+  sentence is a comment ahead of the accounts block's `RUN`, one per
+  account the block creates, and a warning line from the aggregate
+  command and the export. It says what an id that differs means on a
+  host that keeps its own state, from two real-host facts (spec § 12.5,
+  RHEL 9.8 and 10.2): `systemd-sysusers` leaves an existing account's id
+  alone, and a `tmpfiles.d` `d` line re-owns the directory it names but
+  not the files inside. No unit and no shell snippet is generated
+  (decision 19).
 
 ## Refine reads, never writes
 

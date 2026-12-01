@@ -337,6 +337,11 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     ) {
         eprintln!("{notice}");
     }
+    // The hosts' changes the image leaves out and the accounts whose ids
+    // differ (convergence spec § 10), the lines refine's export sends.
+    for notice in inspectah_pipeline::render::fleet_notices::export_warnings(&merged) {
+        eprintln!("{notice}");
+    }
 
     Ok(())
 }

@@ -2929,7 +2929,9 @@ fn fleet_hostname_variant_copied_elsewhere_is_refused() {
 
 /// § 6.9: a fleet snapshot holds each host's carriable member content, and
 /// no report, notice, warning or Containerfile comment of either export
-/// does; a credential is in no artifact, the snapshot included.
+/// does, the fleet notices of § 10 included (the audit report's sections
+/// and the Containerfile's account comments are among the artifacts); a
+/// credential is in no artifact, the snapshot included.
 #[test]
 fn no_credential_or_member_content_outside_refine() {
     const MARKERS: [&str; 6] = [
@@ -2968,9 +2970,13 @@ fn no_credential_or_member_content_outside_refine() {
         assert!(snapshot.contains(marker), "the snapshot holds {marker}");
     }
     let warnings = format!("{warnings:?}");
+    // The machine-state notices, and the fleet notices of § 10 (the host
+    // changes left out and the accounts whose ids differ), which name
+    // paths, accounts and hosts only.
     let notices = format!(
-        "{:?}",
-        inspectah_pipeline::render::machine_state::export_notices(&fleet)
+        "{:?} {:?}",
+        inspectah_pipeline::render::machine_state::export_notices(&fleet),
+        inspectah_pipeline::render::fleet_notices::export_warnings(&fleet)
     );
     let outside: Vec<(String, Vec<u8>)> = artifacts(&fleet)
         .into_iter()

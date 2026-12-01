@@ -724,6 +724,93 @@
         ]
       },
       "sentence": "Scanned with redaction off: db-1 and db-2. Scanned with it on: web-1. A file can differ between these hosts only because one copy has its secrets replaced."
+    },
+    {
+      "message": {
+        "kind": "account_ids_differ",
+        "namespace": "user",
+        "name": "appsvc",
+        "pinned_id": 1001,
+        "other_ids": [
+          {
+            "id": 2001,
+            "hosts": [
+              "db-3"
+            ]
+          }
+        ],
+        "directories": [
+          "/var/lib/appsvc"
+        ]
+      },
+      "sentence": "The user appsvc has different ids on different hosts. The image creates it with id 1001; hosts also hold it at 2001 (db-3). Directories recorded as its: /var/lib/appsvc. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk."
+    },
+    {
+      "message": {
+        "kind": "account_ids_differ",
+        "namespace": "group",
+        "name": "appsvc",
+        "pinned_id": 1001,
+        "other_ids": [
+          {
+            "id": 2001,
+            "hosts": [
+              "db-3"
+            ]
+          }
+        ]
+      },
+      "sentence": "The group appsvc has different ids on different hosts. The image creates it with id 1001; hosts also hold it at 2001 (db-3). No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk."
+    },
+    {
+      "message": {
+        "kind": "account_ids_differ",
+        "namespace": "user",
+        "name": "appsvc",
+        "other_ids": [
+          {
+            "id": 2001,
+            "hosts": [
+              "db-3"
+            ]
+          }
+        ],
+        "directories": [
+          "/var/lib/appsvc"
+        ]
+      },
+      "sentence": "No id was left to pin the user appsvc to, so the image creates it at an id the build picks. The hosts hold it at 2001 (db-3). Directories recorded as its: /var/lib/appsvc. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so the build repairs nothing already on disk."
+    },
+    {
+      "message": {
+        "kind": "account_ids_differ",
+        "namespace": "group",
+        "name": "appsvc",
+        "other_ids": [
+          {
+            "id": 2001,
+            "hosts": [
+              "db-3"
+            ]
+          }
+        ]
+      },
+      "sentence": "No id was left to pin the group appsvc to, so the image creates it at an id the build picks. The hosts hold it at 2001 (db-3). No directory is recorded as its. On a host that keeps its own /var, files it owns there keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line re-owns only the directory it names, not the files inside it, so the build repairs nothing already on disk."
+    },
+    {
+      "message": {
+        "kind": "host_changes_not_carried",
+        "per_host_content": 1,
+        "not_on_every_host": 2,
+        "not_included_on_every_host": 0,
+        "other_variant_selected": 3,
+        "first_paths": [
+          "/etc/a.conf",
+          "/etc/b.conf",
+          "/etc/c.conf"
+        ]
+      },
+      "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, 1; not on every host, 2; not included on every host, 0; another variant selected, 3. Among them: /etc/a.conf, /etc/b.conf and /etc/c.conf. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
     }
   ],
   "lists": [

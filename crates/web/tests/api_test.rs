@@ -6247,6 +6247,69 @@ async fn export_header_keeps_a_failed_rpm_va_past_a_run_of_repo_notices() {
     assert_eq!(failed[0]["kind"], "failure");
 }
 
+/// The fleet notices of the convergence spec § 10 ride in the header: a
+/// fleet whose hosts' changes the image leaves out sends the one line the
+/// aggregate command prints, as a notice, every byte printable.
+#[tokio::test]
+async fn export_header_carries_the_fleet_host_changes_line() {
+    use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
+    use inspectah_core::types::os::OsRelease;
+    let host = |hostname: &str, files: &[(&str, &str)]| {
+        let mut snap = InspectionSnapshot::new();
+        snap.meta
+            .insert("hostname".into(), serde_json::json!(hostname));
+        snap.os_release = Some(OsRelease {
+            version_id: "9.4".into(),
+            ..Default::default()
+        });
+        snap.config = Some(ConfigSection {
+            files: files
+                .iter()
+                .map(|(path, content)| ConfigFileEntry {
+                    path: (*path).into(),
+                    content: (*content).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        snap
+    };
+    let (facts, _) = inspectah_core::aggregate::merge_snapshots(
+        vec![
+            host("web-1", &[("/etc/only-web-1.conf", "hardened\n")]),
+            host("web-2", &[]),
+        ],
+        None,
+        None,
+    )
+    .expect("the hosts merge");
+    let fleet = inspectah_pipeline::defaults::decide_fleet(facts);
+    let expected = inspectah_pipeline::render::fleet_notices::export_warnings(&fleet);
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    let app = app(Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet))),
+    }));
+
+    let (status, headers, _) = post_tarball(&app).await;
+    assert_eq!(status, StatusCode::OK);
+    let raw = headers["x-export-warnings"]
+        .to_str()
+        .expect("a printable header");
+    let header: Vec<serde_json::Value> = serde_json::from_str(raw).unwrap();
+    let lines: Vec<&serde_json::Value> = header
+        .iter()
+        .filter(|w| w["text"] == expected[0].text())
+        .collect();
+    assert_eq!(lines.len(), 1, "{header:#?}");
+    assert_eq!(lines[0]["kind"], "notice");
+    assert!(
+        expected[0].text().contains("/etc/only-web-1.conf"),
+        "{}",
+        expected[0].text()
+    );
+}
+
 /// A session sensitive only for its unmanaged payloads: two redacted
 /// copies, one excluded redacted copy that does not count, one file
 /// redaction could not check, and `ownerless` repo files that each add a

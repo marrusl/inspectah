@@ -407,6 +407,10 @@ pub fn render_audit(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Str
         super::ownership_notice::OwnershipNotice::from_snapshot(snap, uploads).markdown_lines(),
     );
 
+    // A fleet's ownership advisories, accounts whose ids differ, and the
+    // hosts' changes the image does not carry (convergence spec § 10).
+    lines.extend(super::fleet_notices::audit_lines(snap));
+
     // Provisioning steps owed for the machine-state files left out.
     lines.extend(super::machine_state::provisioning_markdown(snap));
 

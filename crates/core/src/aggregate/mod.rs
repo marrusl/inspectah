@@ -1,6 +1,7 @@
 pub mod advisories;
 pub mod facts;
 pub mod merge;
+pub mod notices;
 pub mod ownership;
 pub mod validate;
 
