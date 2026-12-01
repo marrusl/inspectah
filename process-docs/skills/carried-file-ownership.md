@@ -379,18 +379,32 @@ it like a single host's (convergence spec § 6.10).
   user's `uid`, primary `gid` and `group_gids` to each fleet tally's
   pinned id, and to `0` (no fixed id) when none was left, and
   `DirectoryNames::group_gid` does the same for a custom group. The
-  kickstart, the blueprint and the users block render from that, and the
+  kickstart, the blueprint and the users block render from that, the
   resolver reads the same plan (`fixed_uid`, `guaranteed_gid`,
-  `creates_group`), so the early directory block's numbers, the
-  provisioning `ByNumber` owners and the creation commands agree. Each
-  creating path writes the accounts with a fixed id before those without
-  one, so automatic allocation cannot take a pinned id first. An
-  unpinned group in the users block is
+  `creates_group`), and both reports' users tables show
+  `delivered_ids` ("not fixed" where none was left), so the creation
+  commands, the numeric ownership and the reports agree. An unpinned
+  group in the users block is
   `getent group <name> >/dev/null || groupadd <name>`, and
-  `guaranteed_gid` is `None` for it. The accounts block runs before the
-  packages and the users block, so its unpinned system accounts are
-  allocated before a local user's pinned id is written; a local id in the
-  system range could still be taken there.
+  `guaranteed_gid` is `None` for it.
+- **No automatic allocation takes a pinned id.** Each namespace is
+  handled on its own, never by one combined rank:
+  - The users block writes groups with a fixed gid before groups
+    without, then users with a fixed uid before users without.
+  - Provisioning (`Provisioned::order`) writes fixed-gid groups, then
+    unpinned groups, then fixed-uid users, then the rest. When any line
+    leaves an id to allocation, each delivered user's fixed-gid primary
+    group gets a group line of its own first (not one the image already
+    has, which the blueprint's builder would refuse), so a user whose gid
+    is allocated cannot take another user's primary gid. This relies on
+    anaconda's `user --gid` using an existing group at that gid.
+  - The system accounts block runs before the packages and both. Around
+    the accounts of a namespace it creates with no fixed id, it holds
+    every id in `OwnershipPlan::reserved` (the fixed ids the users block
+    and provisioning write, less its own) with an
+    `inspectah-hold-u<id>`/`inspectah-hold-g<id>` placeholder, and
+    deletes the placeholders right after. Packages installed after the
+    block are not held off.
 
 ## Refine reads, never writes
 
