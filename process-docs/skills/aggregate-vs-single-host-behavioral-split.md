@@ -54,10 +54,9 @@ Single-host: `RUN dnf install -y` names the leaves in `leaf_packages`,
 the carried unit owners, and locked and anaconda packages.
 Aggregate: the merge keeps every package's row and writes the fleet's
 leaves to `leaf_packages` (explicit on every host with leaf data that has
-them), so the aggregate's install line takes the same path. Refine clears
-an aggregate's `leaf_packages` when it opens one, until its fleet default
-passes go, so a refine export of an aggregate names every included
-package.
+them), so the aggregate's install line takes the same path. Refine opens
+an aggregate with its `leaf_packages` as written, so a refine export of an
+untouched aggregate names what the aggregate tarball names.
 
 ### 4. Cross-inspector invariants established at collection do not survive the merge
 
@@ -160,13 +159,17 @@ changed by a later one. What it reads, and what is easy to get wrong:
   `unit-install-state.md` § Fleet merge.
 - **Carry advisories are computed, never stored**: `item_advisories` reads
   them from the merged rows (§ 3.4 rule 2).
-- **Refine still re-decides a fleet on load** through its fleet
-  normalizers (`normalize_config_defaults`, `normalize_package_defaults`,
-  `normalize_language_env_defaults` and the two lock normalizers), and the
-  first three gate on a variant's own `count` and write dispositions with
-  no reason. Until they are removed, an untouched refine export of a fleet
-  can differ from the aggregate tarball; a parity test of the two needs to
-  account for it.
+- **Refine decides no default on any snapshot.** `load_for_refine` and
+  `RefineSession::new` run no default pass on a fleet or a single host,
+  and no prevalence gate: they only refuse a snapshot whose locks
+  contradict the lock rules (`check_locks`). An untouched refine export
+  of a fleet equals the aggregate tarball over spec § 12.2's manifest
+  (`aggregate_tarball_equals_untouched_export`), so both write
+  `render_all`'s tree, `aggregate/variants/` included
+  (`render::aggregate_variants`), and the aggregate command adds nothing
+  of its own to the Containerfile. A test fixture that hand-builds a fleet
+  must write what `decide_fleet` would: one disposition per path, on the
+  selected variant, every other variant excluded.
 
 ## Why This Matters
 

@@ -583,8 +583,7 @@ Since the state comes from the links, a test host that lists a unit
   beside one stock host give disabled on 3 of 3, included. Neither
   `decide_host` nor `fleet_locks` removes the entry; the package-owner rule
   (`enabled_units_by_owner`) is what keeps the unit from carrying its
-  owner. Refine's fleet loader (`normalize_incompatible_services`) still
-  removes the entry after the merge, which changes no vote.
+  owner. Refine keeps the entry too: it opens a fleet as written.
 - Mount findings have no tie rule of their own: `merge_items` breaks a
   tie by the finding's hash, as for any payload (§ 6.8). A test that
   needs one finding to win gives it a majority, not the first hostname.

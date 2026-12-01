@@ -295,7 +295,7 @@ deciding it:
 
 | Where | What it does |
 |---|---|
-| `decide_host` (`crates/pipeline/src/defaults/host.rs`) | reads `unit_owner_holds` as the package's `UnitOwnerFact`: a carried owner gets no reason and stays included, pulled in or not, and is never `installed_with`; a held one is `unit_owner_held { hold }`. Refine opens a single host with these and computes none; its `normalize_package_defaults` runs on a fleet only. `decide_fleet`'s step 7 reads the same fact on the merged data (`rules::fleet_package_rules`), so a fleet carries an owner any host enabled. |
+| `decide_host` (`crates/pipeline/src/defaults/host.rs`) | reads `unit_owner_holds` as the package's `UnitOwnerFact`: a carried owner gets no reason and stays included, pulled in or not, and is never `installed_with`; a held one is `unit_owner_held { hold }`. Refine opens a single host or a fleet with these and computes none. `decide_fleet`'s step 7 reads the same fact on the merged data (`rules::fleet_package_rules`), so a fleet carries an owner any host enabled. |
 | Containerfile leaf filter (`packages_section_lines`) | names an included unit owner in `dnf install` although it is no leaf, unless an installed leaf pulls it in (`pulled_in_by_installed_leaves`) |
 
 The Containerfile asks the leaves only, not every root: two owners that
@@ -363,14 +363,11 @@ installs (`the_graph_fallback_still_carries_a_unit_owner`). The cases:
   the class. A fleet whose hosts share no explicit package has this tree
   (`held_owner_is_noticed_in_a_fleet_with_no_common_leaves`).
 
-An aggregate is classed like a host. Refine clears an aggregate's
-`leaf_packages` when it opens one, until its fleet default passes go, so
-`classify_auto_carriage` reads an aggregate's class from `auto_packages`
-alone, which the merge writes as the complement of the fleet's leaves.
-`unit_owner_holds` still needs the leaf list, so in refine an aggregate
-has no carried owners and an excluded owner is classed `Unneeded`: it is
-still listed, and still named in the notice, since that reads the
-enabled units, not the class.
+An aggregate is classed like a host, from the `leaf_packages` and
+`auto_packages` the merge writes. Refine opens an aggregate with both as
+written, so its class, its carried owners and its list are the aggregate
+command's. A fleet none of whose hosts has leaf data has neither list,
+and is the first case above.
 
 ## The fleet list
 
@@ -419,14 +416,10 @@ view rows and the unit plan all read it.
 `fleet_not_carried_notice_parity` runs the `inspectah aggregate` binary
 over two collector-built hosts, one without the owner `rhc`, and checks
 that it, refine's view of the aggregate and refine's export of it give
-the same notice.
-
-Until refine's fleet default passes go, the lists behind that notice
-differ: `RefineSession::new` clears an aggregate's `leaf_packages` and
-runs `normalize_package_defaults`, which includes every auto package the
-fleet pass excluded, `not_needed` ones among them. The tests that include
-or exclude a package in refine's session of an aggregate exclude the
-dependency again by hand where they need the fleet's default.
+the same notice, and that both exports list the same packages in the
+same order (`rhc` and the unneeded `dracut-config-rescue`). Refine runs
+no default pass, so a refine session of an aggregate starts from the
+fleet's own defaults.
 
 Two pieces of per-host evidence survive the merge for this:
 

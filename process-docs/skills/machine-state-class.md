@@ -521,8 +521,9 @@ variants only, the rows the merge wrote (`aggregate` is `Some`): an
 counting every captured row would read an edit of a shared hostname as
 hosts that differ and refuse resume and export. `class_rows` gives
 one row per path, so counts and notices name a path once whatever its
-variants. Reports, notices and warnings hold no member content; a refined
-fleet export's `aggregate/variants/` store does, as the snapshot does.
+variants. Reports, notices and warnings hold no member content; a fleet
+export's `aggregate/variants/` store does, in the aggregate tarball and a
+refined export of it alike, as the snapshot does.
 
 ## Notices
 

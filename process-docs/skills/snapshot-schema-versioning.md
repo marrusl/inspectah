@@ -244,7 +244,7 @@ struct in a way that changes the JSON shape:
 saves a round trip. Test files embed `"schema_version": N` as a raw-JSON
 or `json!` literal in `crates/cli/src/commands/aggregate.rs`,
 `crates/cli/tests/refine_e2e_test.rs` and
-`crates/refine/tests/normalize_test.rs`, and
+`crates/refine/tests/normalize_test.rs` (the `load_for_refine` cases), and
 `crates/core/tests/snapshot_test.rs` plus the `snapshot.rs` unit tests
 name specific accepted and rejected versions.
 `testdata/e2e-fixture.tar.gz` holds a serialized snapshot that

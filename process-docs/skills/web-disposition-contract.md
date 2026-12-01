@@ -435,14 +435,14 @@ snapshot.** Reading advisories from the original while filtering rows
 against the projection lets an entry render twice — once as an advisory
 and once as a config row.
 
-`normalize.rs` guarantees informational dispositions survive
-normalization (no default rule touches a row that is not decided), so the
-original is safe to read.
+Refine writes no default on load (`normalize.rs` only checks locks), so
+an informational disposition reaches the original as the scan or the
+fleet pass wrote it, and the original is safe to read.
 
 **A config lock never rewrites an informational row.** The inspectah
 COPR repo rule locks a decided COPR row as `inspectah_own_repo` (the
-scan's `decide_config`, and on a fleet refine's `normalize_config_defaults`
-and `normalize_inspectah_repo_files`), and keeps a row that is already
+scan's `decide_config`, and on a fleet `decide_fleet`'s lock step), and
+keeps a row that is already
 informational as it is. Rewriting a `content_not_captured` advisory as an
 ordinary exclusion makes the refine export carry empty content as if it
 were the file's, and `inspectah aggregate` over two such exports included

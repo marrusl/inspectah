@@ -51,8 +51,9 @@ package's `source_repo` field:
   `installer_default`), applied by `decide_host`
   (`crates/pipeline/src/defaults/host.rs`)
 - Triage reason enum: `crates/pipeline/src/classify/types.rs`
-- Where a fleet applies it: `normalize_package_defaults` in
-  `crates/refine/src/normalize.rs`, fleet snapshots only
+- Where a fleet applies it: `decide_fleet`
+  (`crates/pipeline/src/defaults/fleet.rs`) from every host's class;
+  refine applies no default
 - Web handler mapping: `crates/web/src/aggregate_handlers.rs` (search
   for `package_platform_plumbing`)
 - Tests: `crates/pipeline/src/classify/tests.rs` (`anaconda_classification`),
