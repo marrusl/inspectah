@@ -53,7 +53,11 @@ excluded repository's rows in `ExcludedZone` included), the unit
 state rows (`ServiceSection`, from `unitRowPresentation`, which hands the
 control no advisory on a declined or locked row), `MachineStateGroup` and
 `ContextItem`'s advisory list. Drop-in, default-target and the other
-section rows keep their own checkboxes.
+section rows keep their own checkboxes. The fleet consumers are
+`AggregateItemRow` and the fleet `PackageList` rows, which pass the row's
+`prevalence` as the fleet counts; the control shows them as "on 20/20,
+included on 15, 3 by an edit" (`fleetCountText`), leaving the edit
+clause out when no host edited the row.
 
 - **Layout.** The control's root and the grid cell that holds it
   (`inspectah-decision-row__control`) are `display: contents`, so the
@@ -385,6 +389,18 @@ shadow's `full_shadow`), the fleet winner's (`tied_winner`,
 ownership ones of the file the row stages (`FleetOwnership::paths`).
 No report shows the winner advisories on a row, so this list is where
 an operator sees them.
+
+- **The section a row is listed in decides nothing.** The aggregate
+  section DTO has no `is_decision_section`, and the UI has no
+  `decidesHere`. A row's switch is its disposition's (`DispositionControl`),
+  and whether it opens its variant view or detail pane is
+  `opensDetail` (`AggregateItemRow.tsx`): every row but one another
+  section decides (`shadowed_by`), whose ops the server refuses. The
+  summary's `variant_count_without_picker` counts the rows with variants
+  that offer no picker by the same two facts (`offers_variant_picker`:
+  a kind `variant_ops::item_path` names, and no shadow). Until the fleet
+  sidebar is fed from the groups endpoint (spec § 9.3 item 3), it puts a
+  section under Reference when it has rows and none is decided.
 
 - `prevalence` is the one home for host counts: `count` (hosts where the
   item is present: a variant row's `aggregate_count`, else its `count`),
