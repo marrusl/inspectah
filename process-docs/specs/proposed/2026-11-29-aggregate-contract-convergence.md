@@ -724,6 +724,7 @@ The schema version goes up once per landing that changes a type: **35** with the
 | Each package gains the number of hosts on which it is explicit | 2 |
 | Repo files gain variants | 2 |
 | Per-account ids with their hosts; ownership tallies | 2 |
+| A fleet path with more than one variant keeps each variant's own record and tally in `ownership.fleet.variants`, keyed by path and then by the variant's content key; `ownership.paths` holds the selected variant's (§ 6.10, decision 59). A path with one variant has no entry there | 2 |
 | Per-host metadata records replace the merged `meta` map | 2 |
 | Carriable machine-state rows keep content and variants in a fleet | 2 |
 | An unmanaged path's observations are kept as one entry per distinct value of the fields that decide what ships, with their hosts, whether or not the path has an offered entry (§ 6.2) | 2 |

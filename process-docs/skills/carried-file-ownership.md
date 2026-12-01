@@ -305,12 +305,31 @@ nothing else:
 `aggregate/ownership.rs` fill an aggregate's section; the resolver reads
 it like a single host's (convergence spec § 6.10).
 
-- **Who decides a path**: the hosts holding its winning variant, read
-  from the merged rows through `ItemTally::of_rows` (`winner_hosts`,
-  keyed by `destination()`), so the ownership follows the content the
-  export carries. A path no row stages (a directory above one) and a
-  row with no winner: every host that recorded it. A `tmpfiles_accounts`
-  fragment takes its lines from the first deciding host.
+- **Who decides a path**: each variant is settled over the hosts that
+  hold it (decision 59), read from the merged rows through
+  `ItemTally::of_rows` (`variant_hosts`, keyed by `destination()`, each
+  variant by its `content_variant_key()`). `ownership.paths` and
+  `fleet.paths` hold the record that ships, the winner's at merge; a
+  path with more than one variant also keeps every variant's record and
+  tally in `fleet.variants`. A path with one variant has no
+  `fleet.variants` entry. A path no row stages (a directory above one)
+  and a row with no winner: every host that recorded it. A
+  `tmpfiles_accounts` fragment takes its lines from the first host
+  holding the winner, whichever variant is selected.
+- **The selected variant's record ships**: refine's projection calls
+  `variant_ops::ship_variant_ownership` after `materialize_variants`.
+  An `EditVariant` variant first takes the record of the variant it was
+  made from (`based_on`, else the one selected when the edit was
+  replayed, followed back through edits; `edit_sources`), then
+  `ship_selected_variants` copies each `Selected` row's record into
+  `paths` and `fleet.paths` (`OwnershipSection::ship_variant`). The
+  renderer, notices and row details read `paths` as before, so nothing
+  downstream knows about variants; undo and redo replay the ops and
+  land on the same record. A selected variant whose holders recorded
+  nothing leaves the path unrecorded, the unknown-owner fallback. An
+  account only that variant's hosts have is still in the section (the
+  account merge is a union by name), so the accounts block creates it
+  once the variant naming it ships.
 - **The pair**: owner and group group by name for a named account
   (its id may differ by host) and by id and host name for an unnamed
   one. The most prevalent pair wins, a tie to the first in byte order
@@ -337,8 +356,9 @@ it like a single host's (convergence spec § 6.10).
   picks the row by backing.
 - **Tallies are facts, not advisories**: `OwnershipSection::fleet` holds
   an `OwnershipTally` or `AccountTally` only where the hosts disagreed,
-  so a single host and a unanimous fleet keep it empty and off the
-  wire. `path_advisories`, `var_directory_advisories`,
+  and `fleet.variants` only for a path with more than one variant, so a
+  single host and a unanimous one-variant fleet keep it empty and off
+  the wire. `path_advisories`, `var_directory_advisories`,
   `user_advisories` and `group_advisories` compute the § 6.13
   advisories from it; nothing stores one.
 - **Where they show** (convergence spec § 10,
