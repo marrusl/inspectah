@@ -482,6 +482,37 @@ test.describe("Fleet row controls", () => {
     await expectClean(page, '[data-testid="package-row-jq.x86_64"]');
   });
 
+  test("a fleet package at warn asks first; the dialog is accessible", async ({ page }) => {
+    await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_ROWS });
+    let opPosts = 0;
+    await page.route("**/api/op", (route) => {
+      opPosts++;
+      return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
+    });
+    await page.goto("/");
+    const row = page.getByTestId("package-row-localtool.x86_64");
+    await expect(row.getByTestId("disposition-reason-label")).toHaveText("Unknown provenance");
+    await expectClean(page, '[data-testid="package-row-localtool.x86_64"]');
+    await row.getByRole("checkbox", { name: "localtool.x86_64" }).click();
+    const dialog = page.getByRole("dialog", { name: "Include a package with no repo source?" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectClean(page, '[role="dialog"]');
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    expect(opPosts).toBe(0);
+  });
+
+  test("a compose file's versions open in its variant picker", async ({ page }) => {
+    await applyMockApi(page, "aggregate-3", { "/api/aggregate/view": FLEET_ROWS });
+    await page.goto("/");
+    await page.getByTestId("aggregate-sidebar").getByText("Compose Files").click();
+    const row = page.getByTestId("aggregate-item-row").filter({ hasText: "/srv/app/compose.yaml" });
+    await expect(row.getByRole("checkbox", { name: "/srv/app/compose.yaml" })).toBeChecked();
+    await row.getByRole("button", { name: /2 variants/ }).click();
+    await expect(page.getByTestId("variant-view").getByRole("radio")).toHaveCount(2);
+    await expectClean(page, '[data-testid="aggregate-section"]');
+  });
+
   test("a decided configuration row has its switch and counts", async ({ page }) => {
     await applyMockApi(page, "aggregate-3");
     await page.goto("/");

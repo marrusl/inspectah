@@ -1815,6 +1815,19 @@ export interface AggregateItemPrevalence {
   reasons: ReasonHosts[];
 }
 
+/**
+ * Rust: `FleetCounts` (core `types::aggregate`), a catalog message the UI
+ * builds from a fleet row's prevalence; `edited_on` is absent when no
+ * host edited the row.
+ */
+export type FleetHostCountsMessage = {
+  kind: "fleet_host_counts";
+  count: number;
+  total: number;
+  included_on: number;
+  edited_on?: number;
+};
+
 export interface AggregateItem {
   item_id: ItemId;
   /** The row's decision, as the server sends it (spec § 9.2). */

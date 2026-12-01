@@ -21,6 +21,8 @@ export interface AggregateItemRowProps {
    * confirmation.
    */
   onToggle: (itemId: ItemId, include: boolean, acknowledged: boolean) => void;
+  /** A request for this row is in flight: its switch is disabled. */
+  pending?: boolean;
   ack: UseVariantAckResult;
   onExpandVariant?: (itemId: ItemId) => void;
   /** Whether this row's inline variant view is expanded. */
@@ -155,6 +157,7 @@ export function itemDisplayName(itemId: ItemId): string {
 export function AggregateItemRow({
   item,
   onToggle,
+  pending = false,
   ack: _ack,
   onExpandVariant,
   isExpanded = false,
@@ -289,9 +292,7 @@ export function AggregateItemRow({
         // No `itemId`: the row carries `data-item-id`, which navigation
         // and reveal look up, and a second would make it ambiguous.
         label={name}
-        // The aggregate mutation queue runs ops in order, so a row is
-        // never refused for a request in flight.
-        pending={false}
+        pending={pending}
         onChange={(include, acknowledged) =>
           onToggle(item.item_id, include, acknowledged)
         }

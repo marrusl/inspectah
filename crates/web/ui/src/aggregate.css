@@ -109,7 +109,6 @@
   cursor: default;
 }
 
-/* Prevalence badge styles are in App.css (.prevalence-badge) */
 
 .aggregate-item-row__variants {
   flex-shrink: 0;

@@ -45,27 +45,16 @@ describe("ItemDetailPane", () => {
     });
   });
 
-  it("lists the row's fleet advisories by their catalog label and sentence", () => {
+  it("leaves a recorded row's advisories to the row's control above it", () => {
     // The recorded two-host fleet: each host has its own version of the
-    // file, so the selected one ties 1/1.
+    // file, so the row carries a tied-winner advisory.
     const item = recordedRow(twoHostView, "configs", "/etc/sysctl.d/90-x.conf");
-    const [tied] = item.advisories;
-    expect(tied.key).toBe("tied_winner");
-    const winner = (tied.winner_hosts_list as string[])[0];
+    expect(item.advisories.map((a) => a.key)).toEqual(["tied_winner"]);
 
     render(<ItemDetailPane item={item} />);
 
-    const list = screen.getByTestId("item-detail-advisories");
-    expect(within(list).getByText("Advisories")).toBeInTheDocument();
-    expect(within(list).getByText("Tied winner")).toBeInTheDocument();
-    expect(list).toHaveTextContent(
-      `The variant on ${winner} is selected by rule, tied 1/2 with 1 other variant.`,
-    );
-  });
-
-  it("lists no advisories on a recorded row that has none", () => {
-    render(<ItemDetailPane item={recordedRow(aggregate3View, "configs", "/etc/sysconfig/network")} />);
-    expect(screen.queryByTestId("item-detail-advisories")).not.toBeInTheDocument();
+    expect(screen.queryByText("Advisories")).toBeNull();
+    expect(screen.queryByText("Tied winner")).toBeNull();
   });
 
   it("names a unit item by its unit and shows its kind", () => {

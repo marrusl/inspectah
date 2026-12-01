@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import { AggregateSectionContent } from "../AggregateSection";
-import type {
-  AggregateSection,
-  AggregateItem,
-  ItemId,
-} from "../../../api/types";
+import type { AggregateSection, AggregateViewResponse } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
+import {
+  aggregate3View,
+  recordedRow,
+  reposView,
+  softwareView,
+  twoHostView,
+} from "./recordedRows";
 
 const defaultAck: UseVariantAckResult = {
   isAcked: () => false,
@@ -18,60 +21,28 @@ const defaultAck: UseVariantAckResult = {
   totalCount: 0,
 };
 
-function makeItem(
-  overrides: Partial<AggregateItem> & { item_id: ItemId },
-): AggregateItem {
-  return {
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "baseline" as const, reason: "context_item" },
-    prevalence: { count: 2, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "",
-    ...overrides,
-  };
+/** A recorded section, deep-copied so a test may change it. */
+function recordedSection(view: AggregateViewResponse, id: string): AggregateSection {
+  const section = view.sections.find((s) => s.id === id);
+  if (!section) throw new Error(`no ${id} section in the recording`);
+  return structuredClone(section);
 }
 
-const pkgItem = (
-  name: string,
-  overrides: Partial<AggregateItem> = {},
-): AggregateItem => {
-  const [n, a] = name.includes(".") ? name.split(".") : [name, "x86_64"];
-  return makeItem({
-    item_id: { kind: "Package", key: { name: n, arch: a } },
-    ...overrides,
-  });
-};
-
-const cfgItem = (
-  path: string,
-  overrides: Partial<AggregateItem> = {},
-): AggregateItem =>
-  makeItem({
-    item_id: { kind: "Config", key: { path } },
-    ...overrides,
-  });
+function renderSection(section: AggregateSection | undefined, filterText = "") {
+  return render(
+    <AggregateSectionContent
+      section={section}
+      filterText={filterText}
+      onToggle={vi.fn()}
+      ack={defaultAck}
+    />,
+  );
+}
 
 describe("AggregateSectionContent", () => {
   it("renders zone groups when zones are present", () => {
-    const section: AggregateSection = {
-      id: "packages",
-      display_name: "Packages",
-      zones: {
-        consensus: { items: [pkgItem("httpd.x86_64")], count: 1 },
-        near_consensus: { items: [pkgItem("nginx.x86_64")], count: 1 },
-        divergent: { items: [pkgItem("curl.x86_64")], count: 1 },
-      },
-    };
-
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText=""
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
+    // The recorded aggregate-3 packages: on 3/3, 2/3 and 1/3.
+    renderSection(recordedSection(aggregate3View, "packages"));
 
     expect(screen.getByTestId("zone-consensus")).toBeInTheDocument();
     expect(screen.getByTestId("zone-near_consensus")).toBeInTheDocument();
@@ -79,244 +50,97 @@ describe("AggregateSectionContent", () => {
   });
 
   it("renders flat items when zones are null", () => {
-    const section: AggregateSection = {
-      id: "packages",
-      display_name: "Packages",
-      items: [pkgItem("httpd.x86_64"), pkgItem("nginx.x86_64")],
-    };
-
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText=""
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
+    // The recorded two-host repo fleet sends its rows flat.
+    renderSection(recordedSection(reposView, "configs"));
 
     expect(screen.queryByTestId("zone-consensus")).not.toBeInTheDocument();
-    expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
-    expect(screen.getByText("nginx.x86_64")).toBeInTheDocument();
+    expect(screen.getByText("/etc/yum.repos.d/custom.repo")).toBeInTheDocument();
+    expect(screen.getByText("/etc/pki/rpm-gpg/RPM-GPG-KEY-custom")).toBeInTheDocument();
   });
 
   it("filters items by filterText", () => {
-    const section: AggregateSection = {
-      id: "packages",
-      display_name: "Packages",
-      items: [
-        pkgItem("httpd.x86_64"),
-        pkgItem("nginx.x86_64"),
-        pkgItem("curl.x86_64"),
-      ],
-    };
-
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText="http"
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
+    renderSection(recordedSection(aggregate3View, "packages"), "http");
 
     expect(screen.getByText("httpd.x86_64")).toBeInTheDocument();
-    expect(screen.queryByText("nginx.x86_64")).not.toBeInTheDocument();
-    expect(screen.queryByText("curl.x86_64")).not.toBeInTheDocument();
+    expect(screen.queryByText("vim-enhanced.x86_64")).not.toBeInTheDocument();
   });
 
   it("suppresses zone headers when only one zone has items", () => {
-    const section: AggregateSection = {
-      id: "configs",
-      display_name: "Config Files",
-      zones: {
-        consensus: { items: [cfgItem("/etc/httpd/conf/httpd.conf")], count: 1 },
-        near_consensus: { items: [], count: 0 },
-        divergent: { items: [], count: 0 },
-      },
-    };
+    // Every recorded language environment is on every host.
+    renderSection(recordedSection(softwareView, "language_packages"));
 
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText=""
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    // Zone headers should be suppressed when only one zone has items
     expect(screen.queryByTestId("zone-consensus")).not.toBeInTheDocument();
     expect(screen.queryByTestId("zone-near_consensus")).not.toBeInTheDocument();
     expect(screen.queryByTestId("zone-divergent")).not.toBeInTheDocument();
-    // But the item itself should render
-    expect(screen.getByText("/etc/httpd/conf/httpd.conf")).toBeInTheDocument();
+    expect(screen.getByText("pip:/opt/app/venv")).toBeInTheDocument();
   });
 
   it("renders AggregateItemRow for each item", () => {
-    const section: AggregateSection = {
-      id: "packages",
-      display_name: "Packages",
-      items: [pkgItem("httpd.x86_64"), pkgItem("nginx.x86_64")],
-    };
-
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText=""
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    // Each item should have a data-item-id attribute
-    const rows = screen.getAllByTestId("aggregate-item-row");
-    expect(rows).toHaveLength(2);
+    renderSection(recordedSection(reposView, "configs"));
+    expect(screen.getAllByTestId("aggregate-item-row")).toHaveLength(2);
   });
 
   it("renders nothing when section is undefined", () => {
-    const { container } = render(
-      <AggregateSectionContent
-        section={undefined}
-        filterText=""
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
+    const { container } = renderSection(undefined);
     expect(container.firstChild).toBeNull();
   });
 
   it("filters items within zone groups", () => {
-    const section: AggregateSection = {
-      id: "configs",
-      display_name: "Config Files",
-      zones: {
-        consensus: {
-          items: [
-            cfgItem("/etc/httpd/conf/httpd.conf"),
-            cfgItem("/etc/sysctl.conf"),
-          ],
-          count: 2,
-        },
-        near_consensus: { items: [cfgItem("/etc/nginx/nginx.conf")], count: 1 },
-        divergent: { items: [], count: 0 },
-      },
-    };
+    // The recorded aggregate-3 configuration files: network on every host
+    // (consensus), chrony in two versions (divergent).
+    renderSection(recordedSection(aggregate3View, "configs"), "chrony");
 
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText="httpd"
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    expect(screen.getByText("/etc/httpd/conf/httpd.conf")).toBeInTheDocument();
-    expect(screen.queryByText("/etc/sysctl.conf")).not.toBeInTheDocument();
-    expect(screen.queryByText("/etc/nginx/nginx.conf")).not.toBeInTheDocument();
+    expect(screen.getByText("/etc/chrony.conf")).toBeInTheDocument();
+    expect(screen.queryByText("/etc/sysconfig/network")).not.toBeInTheDocument();
   });
 
   it("section filter matches language package names from section_metadata", () => {
-    const langItem = makeItem({
-      item_id: { kind: "LanguageEnv", key: { ecosystem: "pip", path: "/opt/app/venv" } },
-      section_metadata: {
-        kind: "language_env" as const,
-        ecosystem: "pip",
-        confidence: "high",
-        package_count: 2,
-        manifest_basis: "requirements.txt",
-        packages: [
-          { name: "flask", detected_version: "2.3.3", pinned: false },
-          { name: "requests", detected_version: "2.31.0", pinned: false },
-        ],
-      },
-    });
-    const otherItem = makeItem({
-      item_id: { kind: "LanguageEnv", key: { ecosystem: "npm", path: "/opt/other" } },
-      section_metadata: {
-        kind: "language_env" as const,
-        ecosystem: "npm",
-        confidence: "high",
-        package_count: 1,
-        manifest_basis: "package-lock.json",
-        packages: [{ name: "express", detected_version: "4.18.0", pinned: false }],
-      },
-    });
+    renderSection(recordedSection(softwareView, "language_packages"), "flask");
 
-    const section: AggregateSection = {
-      id: "language_packages",
-      display_name: "Language Packages",
-      items: [langItem, otherItem],
-    };
-
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText="flask"
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
-
-    // flask matches first item's package list
+    // flask is in the pip environment's package list, not the npm one's
     expect(screen.getByText("pip:/opt/app/venv")).toBeInTheDocument();
-    expect(screen.queryByText("npm:/opt/other")).not.toBeInTheDocument();
+    expect(screen.queryByText("npm:/opt/web")).not.toBeInTheDocument();
   });
 
   it("section filter matches unmanaged file type from section_metadata", () => {
-    const elfItem = makeItem({
-      item_id: { kind: "UnmanagedFile", key: { path: "/opt/app/server" } },
-      section_metadata: {
-        kind: "unmanaged_file" as const,
-        file_type: "elf_binary",
-        size: 1048576,
-        under_var: false,
-        provenance: {
-          last_modified: 1700000000,
-          uid: 1000, gid: 1000,
-          permissions: "rwxr-xr-x",
-          writable_mount: false,
-          mutability: false,
-          service_working_dir: false,
-        },
-      },
-    });
-    const jarItem = makeItem({
-      item_id: { kind: "UnmanagedFile", key: { path: "/opt/app/lib.jar" } },
-      section_metadata: {
-        kind: "unmanaged_file" as const,
-        file_type: "jar",
-        size: 2048,
-        under_var: false,
-        provenance: {
-          last_modified: 1700000000,
-          uid: 1000, gid: 1000,
-          permissions: "rw-r--r--",
-          writable_mount: false,
-          mutability: false,
-          service_working_dir: false,
-        },
-      },
-    });
-
-    const section: AggregateSection = {
-      id: "unmanaged_files",
-      display_name: "Unmanaged Files",
-      items: [elfItem, jarItem],
-    };
-
-    render(
-      <AggregateSectionContent
-        section={section}
-        filterText="elf"
-        onToggle={vi.fn()}
-        ack={defaultAck}
-      />,
-    );
+    renderSection(recordedSection(softwareView, "unmanaged_files"), "elf");
 
     expect(screen.getByText("/opt/app/server")).toBeInTheDocument();
-    expect(screen.queryByText("/opt/app/lib.jar")).not.toBeInTheDocument();
+    expect(screen.queryByText("/opt/splunk/var/data.db")).not.toBeInTheDocument();
+  });
+
+  describe("revealing a navigation target", () => {
+    function renderTarget(view: AggregateViewResponse, sectionId: string, key: string) {
+      const section = recordedSection(view, sectionId);
+      const target = recordedRow(view, sectionId, key);
+      const onForceExpandVariant = vi.fn();
+      render(
+        <AggregateSectionContent
+          section={section}
+          filterText=""
+          onToggle={vi.fn()}
+          ack={defaultAck}
+          onForceExpandVariant={onForceExpandVariant}
+          pendingNavTarget={{ sectionId, itemId: target.item_id }}
+        />,
+      );
+      return { target, onForceExpandVariant };
+    }
+
+    it("opens a decided row's detail, whatever section it is listed in", () => {
+      // Non-RPM Software was a reference section; its recorded rows are decided.
+      const { target, onForceExpandVariant } = renderTarget(softwareView, "nonrpm", "venv");
+      expect(onForceExpandVariant).toHaveBeenCalledWith(target.item_id);
+    });
+
+    it("opens nothing on a row another section decides", () => {
+      const { onForceExpandVariant } = renderTarget(
+        reposView,
+        "configs",
+        "/etc/yum.repos.d/custom.repo",
+      );
+      expect(onForceExpandVariant).not.toHaveBeenCalled();
+    });
   });
 
   describe("pending reveal frame", () => {
@@ -340,12 +164,9 @@ describe("AggregateSectionContent", () => {
     }
 
     function renderWithTarget(onNavTargetConsumed: () => void) {
-      const target = cfgItem("/etc/httpd/conf/httpd.conf");
-      const section: AggregateSection = {
-        id: "config_files",
-        display_name: "Config Files",
-        items: [target],
-      };
+      // The recorded two-host fleet's sysctl file, in a flat section.
+      const section = recordedSection(twoHostView, "configs");
+      const target = recordedRow(twoHostView, "configs", "/etc/sysctl.d/90-x.conf");
       const result = render(
         <AggregateSectionContent
           section={section}

@@ -883,6 +883,25 @@
         ]
       },
       "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, 1; not on every host, 2; not included on every host, 0; another variant selected, 3. Among them: /etc/a.conf, /etc/b.conf and /etc/c.conf. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
+    },
+    {
+      "message": {
+        "kind": "fleet_host_counts",
+        "count": 20,
+        "total": 20,
+        "included_on": 15,
+        "edited_on": 3
+      },
+      "sentence": "on 20/20, included on 15, 3 by an edit"
+    },
+    {
+      "message": {
+        "kind": "fleet_host_counts",
+        "count": 2,
+        "total": 3,
+        "included_on": 2
+      },
+      "sentence": "on 2/3, included on 2"
     }
   ],
   "lists": [

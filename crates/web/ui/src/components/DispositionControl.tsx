@@ -34,6 +34,7 @@ import type {
   CarryAdvisory,
   Disposition,
   DispositionReason,
+  FleetHostCountsMessage,
   ItemId,
   OverrideLevel,
 } from "../api/types";
@@ -55,15 +56,24 @@ export type FleetCounts = Pick<
   "count" | "total" | "included_on" | "edited_on"
 >;
 
+/** The catalog message for a fleet row's counts (core `FleetCounts`). */
+export function fleetCountsMessage(fleet: FleetCounts): FleetHostCountsMessage {
+  return {
+    kind: "fleet_host_counts",
+    count: fleet.count,
+    total: fleet.total,
+    included_on: fleet.included_on,
+    ...(fleet.edited_on > 0 ? { edited_on: fleet.edited_on } : {}),
+  };
+}
+
 /**
  * A fleet row's counts as the control shows them (spec § 9.3, "On an
- * aggregate row"): the hosts that have the row, how many included it, and
- * how many of those by an edit, as "on 20/20, included on 15, 3 by an
- * edit". The edit clause is left out when no host edited the row.
+ * aggregate row"): the catalog's `fleet_host_counts` sentence, whose
+ * `without` form leaves the edit clause out when no host edited the row.
  */
 export function fleetCountText(fleet: FleetCounts): string {
-  const counts = `on ${fleet.count}/${fleet.total}, included on ${fleet.included_on}`;
-  return fleet.edited_on > 0 ? `${counts}, ${fleet.edited_on} by an edit` : counts;
+  return catalogSentence(fleetCountsMessage(fleet));
 }
 
 /** A `warn` row's confirmation text, when the row words it itself. */

@@ -27,13 +27,11 @@ import { fetchAggregateView } from "../api/aggregate-client";
 import { isIncluded } from "../api/disposition";
 import "../aggregate.css";
 import { useAggregateMutation } from "../hooks/useAggregateMutation";
+import { usePendingGuard } from "../hooks/usePendingGuard";
+import { fleetPackages } from "./aggregate/fleetPackages";
 import { useVariantAck } from "../hooks/useVariantAck";
 import { useAggregateDiff } from "../hooks/useAggregateDiff";
 import { useAggregateFocusRecovery } from "../hooks/useAggregateFocusRecovery";
-import {
-  PrevalenceDisplayContext,
-  usePrevalenceDisplayState,
-} from "../hooks/usePrevalenceDisplay";
 import { AppShell } from "./AppShell";
 import {
   MACHINE_STATE_ITEM_PREFIX,
@@ -215,7 +213,6 @@ export function AggregateApp({
   aggregate,
   health: _health,
 }: AggregateAppProps) {
-  const prevalenceDisplay = usePrevalenceDisplayState();
   const [view, setView] = useState<AggregateViewResponse | null>(null);
   // Every fetched view is shown through this. Fetches can answer out of
   // order (a refused repo op's recovery fetch runs outside the mutation
@@ -394,12 +391,19 @@ export function AggregateApp({
     [divergentKeySet],
   );
 
+  // A row's toggle is held from its request until the view after it
+  // arrives (or the request fails): a second activation against the same
+  // stale disposition sends nothing (spec § 9.3 item 2).
+  const { pendingKeys, runGuarded } = usePendingGuard();
   const handleToggle = useCallback(
     (itemId: ItemId, include: boolean, acknowledged: boolean) => {
-      mutate(buildToggleOp(itemId, include, acknowledged));
-      confirmDivergent(itemId);
+      runGuarded(JSON.stringify(itemId), () => {
+        const settled = mutate(buildToggleOp(itemId, include, acknowledged));
+        confirmDivergent(itemId);
+        return settled;
+      });
     },
-    [mutate, confirmDivergent],
+    [mutate, confirmDivergent, runGuarded],
   );
 
   const handleExpandVariant = useCallback((itemId: ItemId) => {
@@ -506,22 +510,21 @@ export function AggregateApp({
   // --- Package / repo toggle handlers for unified PackageList ---
 
   // Convert AggregateItem[] from the packages section to PackageListPackage[]
-  const aggregatePackages: PackageListPackage[] = useMemo(() => {
-    if (!view) return [];
-    const pkgSection = view.sections.find((s) => s.id === "packages");
-    if (!pkgSection) return [];
-    const items = sectionItems(pkgSection);
-    return items.map((item) => ({
-      name: itemDisplayName(item.item_id),
-      source_repo: item.source_repo,
-      // The row's decision fields, as the server sends them (spec § 9.2).
-      disposition: item.disposition,
-      level: item.level,
-      advisories: item.advisories,
-      prevalence: item.prevalence,
-      repo_conflict: item.repo_conflict,
-    }));
-  }, [view]);
+  const aggregatePackages: PackageListPackage[] = useMemo(
+    () => (view ? fleetPackages(view) : []),
+    [view],
+  );
+
+  // The packages whose toggle is in flight, by `name.arch`, for the list.
+  const pendingPackages: ReadonlySet<string> = useMemo(() => {
+    const pkgSection = view?.sections.find((s) => s.id === "packages");
+    if (!pkgSection) return new Set();
+    return new Set(
+      sectionItems(pkgSection)
+        .filter((item) => pendingKeys.has(JSON.stringify(item.item_id)))
+        .map((item) => itemDisplayName(item.item_id)),
+    );
+  }, [view, pendingKeys]);
 
   // Package toggle for unified PackageList: "name.arch" string → aggregate ItemId toggle
   const handleAggregatePackageToggle = useCallback(
@@ -676,191 +679,191 @@ export function AggregateApp({
     [...divergentKeySet].filter((key) => confirmedDivergentIds.has(key)).length;
 
   return (
-    <PrevalenceDisplayContext.Provider value={prevalenceDisplay}>
-      <div data-testid="aggregate-app">
-        <AppShell
-          sidebar={null}
-          containerfilePreview={aggregateView.containerfile_preview}
-          stats={aggregateStats}
-          generation={aggregateView.generation}
-          sessionIsSensitive={aggregateView.session_is_sensitive}
-          onUndo={undo}
-          onRedo={redo}
-          onExportComplete={() => {
-            fetchAggregateView().then(publishView);
-          }}
-          isPending={isPending}
-          activeSection={activeSection}
-          onNavigateSection={handleSelectSection}
-          searchPackageItems={[]}
-          searchConfigItems={[]}
-          searchContextSections={searchContextSections}
-          onSearchNavigate={handleSearchNavigate}
-          machineStateRows={aggregateView.machine_state}
-          machineStateSteps={aggregateView.machine_state_steps}
-          machineStateNotices={aggregateView.machine_state_notices}
-          toolbarExtra={
-            <>
-              <AckProgress
-                unackedCount={ack.unackedCount}
-                totalCount={ack.totalCount}
-              />
-              <DivergentProgress
-                unconfirmedCount={unconfirmedDivergent}
-                totalCount={totalDivergent}
-              />
-            </>
+    <div data-testid="aggregate-app">
+      <AppShell
+        sidebar={null}
+        containerfilePreview={aggregateView.containerfile_preview}
+        stats={aggregateStats}
+        generation={aggregateView.generation}
+        sessionIsSensitive={aggregateView.session_is_sensitive}
+        onUndo={undo}
+        onRedo={redo}
+        onExportComplete={() => {
+          fetchAggregateView().then(publishView);
+        }}
+        isPending={isPending}
+        activeSection={activeSection}
+        onNavigateSection={handleSelectSection}
+        searchPackageItems={[]}
+        searchConfigItems={[]}
+        searchContextSections={searchContextSections}
+        onSearchNavigate={handleSearchNavigate}
+        machineStateRows={aggregateView.machine_state}
+        machineStateSteps={aggregateView.machine_state_steps}
+        machineStateNotices={aggregateView.machine_state_notices}
+        toolbarExtra={
+          <>
+            <AckProgress
+              unackedCount={ack.unackedCount}
+              totalCount={ack.totalCount}
+            />
+            <DivergentProgress
+              unconfirmedCount={unconfirmedDivergent}
+              totalCount={totalDivergent}
+            />
+          </>
+        }
+        extraShortcuts={[{ key: "c", description: "Compare variants" }]}
+        aggregateSummary={{
+          hostCount: aggregate.host_count,
+          hostnames: aggregate.hostnames,
+          totalItems,
+          needsReviewCount: ack.unackedCount,
+        }}
+        isAggregateMode
+        sectionIds={aggregateView.sections.map((s) => s.id)}
+      >
+        {({
+          sectionSearchOpen,
+          onSectionSearchClose,
+          filterClearCounter,
+          searchSlot,
+        }) => {
+          // Sync filterText reset with shell's filterClearCounter
+          if (filterClearCounter !== filterClearRef.current) {
+            filterClearRef.current = filterClearCounter;
+            // Schedule state update outside render via microtask
+            Promise.resolve().then(() => setFilterText(""));
           }
-          extraShortcuts={[{ key: "c", description: "Compare variants" }]}
-          aggregateSummary={{
-            hostCount: aggregate.host_count,
-            hostnames: aggregate.hostnames,
-            totalItems,
-            needsReviewCount: ack.unackedCount,
-          }}
-          isAggregateMode
-          sectionIds={aggregateView.sections.map((s) => s.id)}
-        >
-          {({
-            sectionSearchOpen,
-            onSectionSearchClose,
-            filterClearCounter,
-            searchSlot,
-          }) => {
-            // Sync filterText reset with shell's filterClearCounter
-            if (filterClearCounter !== filterClearRef.current) {
-              filterClearRef.current = filterClearCounter;
-              // Schedule state update outside render via microtask
-              Promise.resolve().then(() => setFilterText(""));
-            }
 
-            return (
-              <>
-                <div className="inspectah-layout__sidebar">
-                  <AggregateSidebar
-                    sections={aggregateView.sections}
-                    activeSection={activeSection}
-                    onSelect={handleSelectSection}
-                    ackState={ack}
-                    searchSlot={searchSlot}
-                  />
-                </div>
-                <div
-                  className="inspectah-layout__main aggregate-content"
-                  data-testid="aggregate-content"
-                >
-                  <AggregateBanner
-                    summary={aggregateView.summary}
-                    ackState={ack}
-                    onNavigate={handleBannerNavigate}
-                    activeSection={activeSection}
-                  />
-                  {sectionSearchOpen && (
-                    <div
-                      className="aggregate-section-search"
-                      data-testid="aggregate-section-search"
-                    >
-                      <input
-                        type="text"
-                        placeholder="Filter items..."
-                        autoFocus
-                        value={filterText}
-                        onChange={(e) => setFilterText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
-                            setFilterText("");
-                            onSectionSearchClose();
-                          }
-                        }}
-                        aria-label="Filter section items"
-                      />
-                    </div>
-                  )}
-                  {refetchError && (
-                    <div className="refetch-error" data-testid="refetch-error">
-                      {refetchError}
-                      <Button variant="link" onClick={retry}>
-                        Retry
-                      </Button>
-                    </div>
-                  )}
-                  {opNotice && (
-                    <Alert
-                      variant="info"
-                      isInline
-                      isPlain
-                      title={opNotice}
-                      data-testid="aggregate-op-notice"
-                      actionClose={
-                        <AlertActionCloseButton
-                          aria-label="Dismiss the message"
-                          onClose={() => setOpNotice(null)}
-                        />
-                      }
+          return (
+            <>
+              <div className="inspectah-layout__sidebar">
+                <AggregateSidebar
+                  sections={aggregateView.sections}
+                  activeSection={activeSection}
+                  onSelect={handleSelectSection}
+                  ackState={ack}
+                  searchSlot={searchSlot}
+                />
+              </div>
+              <div
+                className="inspectah-layout__main aggregate-content"
+                data-testid="aggregate-content"
+              >
+                <AggregateBanner
+                  summary={aggregateView.summary}
+                  ackState={ack}
+                  onNavigate={handleBannerNavigate}
+                  activeSection={activeSection}
+                />
+                {sectionSearchOpen && (
+                  <div
+                    className="aggregate-section-search"
+                    data-testid="aggregate-section-search"
+                  >
+                    <input
+                      type="text"
+                      placeholder="Filter items..."
+                      autoFocus
+                      value={filterText}
+                      onChange={(e) => setFilterText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setFilterText("");
+                          onSectionSearchClose();
+                        }
+                      }}
+                      aria-label="Filter section items"
                     />
+                  </div>
+                )}
+                {refetchError && (
+                  <div className="refetch-error" data-testid="refetch-error">
+                    {refetchError}
+                    <Button variant="link" onClick={retry}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+                {opNotice && (
+                  <Alert
+                    variant="info"
+                    isInline
+                    isPlain
+                    title={opNotice}
+                    data-testid="aggregate-op-notice"
+                    actionClose={
+                      <AlertActionCloseButton
+                        aria-label="Dismiss the message"
+                        onClose={() => setOpNotice(null)}
+                      />
+                    }
+                  />
+                )}
+                {activeSection === "packages" ? (
+                  <>
+                    <RepoBar
+                      repos={aggregateView.repo_groups}
+                      onToggle={handleAggregateRepoToggle}
+                      failures={repoFailures}
+                      onDismissFailure={clearRepoFailure}
+                      conflictCount={aggregateView.repo_conflict_count}
+                      dismissedCount={dismissedCount}
+                      onRestoreDismissed={handleRestoreDismissed}
+                    />
+                    <PackageList
+                      mode="aggregate"
+                      packages={aggregatePackages}
+                      repoGroups={aggregateView.repo_groups}
+                      onToggle={handleAggregatePackageToggle}
+                      pendingKeys={pendingPackages}
+                      onRepoToggle={handleAggregateRepoToggle}
+                      onDismissedCountChange={setDismissedCount}
+                      onRestoreDismissed={restoreDismissed}
+                    />
+                  </>
+                ) : (
+                  <>
+                  <AggregateSectionContent
+                    section={activeAggregateSection}
+                    filterText={filterText}
+                    onToggle={handleToggle}
+                    pendingKeys={pendingKeys}
+                    ack={ack}
+                    onExpandVariant={handleExpandVariant}
+                    onForceExpandVariant={handleForceExpandVariant}
+                    pendingNavTarget={pendingNavTarget}
+                    onNavTargetConsumed={handleNavTargetConsumed}
+                    expandedItemId={expandedItemId}
+                    onSelectVariant={handleSelectVariant}
+                    diffHook={diffHook}
+                    repoOwners={repoOwners}
+                    onNavigateToRepo={handleNavigateToRepo}
+                  />
+                  {activeSection === "system_tuning" && (
+                    <SysctlPanel sysctl={aggregateView.sysctl} />
                   )}
-                  {activeSection === "packages" ? (
-                    <>
-                      <RepoBar
-                        repos={aggregateView.repo_groups}
-                        onToggle={handleAggregateRepoToggle}
-                        failures={repoFailures}
-                        onDismissFailure={clearRepoFailure}
-                        conflictCount={aggregateView.repo_conflict_count}
-                        dismissedCount={dismissedCount}
-                        onRestoreDismissed={handleRestoreDismissed}
-                      />
-                      <PackageList
-                        mode="aggregate"
-                        packages={aggregatePackages}
-                        repoGroups={aggregateView.repo_groups}
-                        onToggle={handleAggregatePackageToggle}
-                        onRepoToggle={handleAggregateRepoToggle}
-                        onDismissedCountChange={setDismissedCount}
-                        onRestoreDismissed={restoreDismissed}
-                      />
-                    </>
-                  ) : (
-                    <>
-                    <AggregateSectionContent
-                      section={activeAggregateSection}
+                  {(activeSection === "configs" ||
+                    activeSection === "config_files") && (
+                    // Every fleet row is withheld (`override: "never"`,
+                    // no `item_id`), so the block offers no control and
+                    // nothing here sends an op.
+                    <MachineStateGroup
+                      rows={aggregateView.machine_state}
+                      stepCount={aggregateView.machine_state_steps.length}
                       filterText={filterText}
-                      onToggle={handleToggle}
-                      ack={ack}
-                      onExpandVariant={handleExpandVariant}
-                      onForceExpandVariant={handleForceExpandVariant}
-                      pendingNavTarget={pendingNavTarget}
-                      onNavTargetConsumed={handleNavTargetConsumed}
-                      expandedItemId={expandedItemId}
-                      onSelectVariant={handleSelectVariant}
-                      diffHook={diffHook}
-                      repoOwners={repoOwners}
-                      onNavigateToRepo={handleNavigateToRepo}
+                      onSetInclude={NO_MACHINE_STATE_OP}
+                      revealItemId={machineStateReveal}
                     />
-                    {activeSection === "system_tuning" && (
-                      <SysctlPanel sysctl={aggregateView.sysctl} />
-                    )}
-                    {(activeSection === "configs" ||
-                      activeSection === "config_files") && (
-                      // Every fleet row is withheld (`override: "never"`,
-                      // no `item_id`), so the block offers no control and
-                      // nothing here sends an op.
-                      <MachineStateGroup
-                        rows={aggregateView.machine_state}
-                        stepCount={aggregateView.machine_state_steps.length}
-                        filterText={filterText}
-                        onSetInclude={NO_MACHINE_STATE_OP}
-                        revealItemId={machineStateReveal}
-                      />
-                    )}
-                    </>
                   )}
-                </div>
-              </>
-            );
-          }}
-        </AppShell>
-      </div>
-    </PrevalenceDisplayContext.Provider>
+                  </>
+                )}
+              </div>
+            </>
+          );
+        }}
+      </AppShell>
+    </div>
   );
 }

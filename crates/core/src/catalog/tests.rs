@@ -18,6 +18,7 @@ use crate::types::account_name::AccountName;
 use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
+use crate::types::aggregate::FleetCounts;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
 use crate::types::units::UnitAction;
@@ -351,6 +352,29 @@ fn fleet_notice_examples() -> Vec<FleetNotice> {
     ]
 }
 
+fn fleet_counts_variant(c: &FleetCounts) -> (&'static str, &'static [&'static str]) {
+    variant_names!(c, FleetCounts { FleetHostCounts })
+}
+
+/// A fleet row's counts with edits and without, so both the sentence and
+/// its `without` form are rendered.
+fn fleet_counts_examples() -> Vec<FleetCounts> {
+    vec![
+        FleetCounts::FleetHostCounts {
+            count: 20,
+            total: 20,
+            included_on: 15,
+            edited_on: Some(3),
+        },
+        FleetCounts::FleetHostCounts {
+            count: 2,
+            total: 3,
+            included_on: 2,
+            edited_on: None,
+        },
+    ]
+}
+
 fn carry_advisory_examples() -> Vec<CarryAdvisory> {
     let root = AccountRef::Named {
         name: name("root"),
@@ -511,6 +535,7 @@ fn every_message() -> Vec<Value> {
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
+    out.extend(fleet_counts_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -580,6 +605,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = fleet_notice_variant(&n);
         seen.insert(("FleetNotice", variant, all));
         names.push(wire_name(&n));
+    }
+    for c in fleet_counts_examples() {
+        let (variant, all) = fleet_counts_variant(&c);
+        seen.insert(("FleetCounts", variant, all));
+        names.push(wire_name(&c));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -817,6 +847,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
+            || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }

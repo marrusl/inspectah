@@ -6,8 +6,10 @@
 //! of [`DefaultReason`](crate::defaults::reasons::DefaultReason),
 //! [`LockReason`](crate::defaults::reasons::LockReason),
 //! [`ReportAdvisoryType`](crate::types::advisory::ReportAdvisoryType) and
-//! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory) and
-//! [`InputWarning`](crate::aggregate::validate::InputWarning), one entry
+//! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory),
+//! [`InputWarning`](crate::aggregate::validate::InputWarning),
+//! [`FleetNotice`](crate::aggregate::notices::FleetNotice) and
+//! [`FleetCounts`](crate::types::aggregate::FleetCounts), one entry
 //! each, and the one triage reason with a key,
 //! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
 //!

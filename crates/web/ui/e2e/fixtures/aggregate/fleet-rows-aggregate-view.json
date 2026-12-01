@@ -1,29 +1,44 @@
 {
   "can_redo": false,
   "can_undo": false,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Not carried: not user-installed on the source host, and nothing this image installs needs it (1)\n#   jq\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n\n# === Repo-less RPM packages ===\n# MANUAL: localtool (no repo source, RPM not in cache)\n# Provide the RPM via the refine UI upload, add a repo, or uncomment:\n# RUN dnf install localtool\n# === Packages (1) ===\nRUN dnf install -y \\\n    tmux \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n\n# Not carried: not user-installed on the source host, and nothing this image installs needs it (1)\n#   jq\n\n# === Compose Stacks (reference only) ===\n# === Compose stacks detected ===\n# The following compose stacks were running on the source host.\n# These are application workloads, not OS configuration.\n# See compose/ in the build context for the original files.\n#\n# Consider converting to Quadlet units — .container files under\n# /etc/containers/systemd/ that let systemd manage your container\n# workloads natively.\n#   man quadlet(5)\n#   https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html\n#   https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/building_running_and_managing_containers/porting-containers-to-systemd-using-podman\n#\n#   - //srv/app/compose.yaml (1 service)\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [],
   "generation": 0,
   "kernel_arguments": [],
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],
-  "repo_conflict_count": 0,
+  "repo_conflict_count": 1,
   "repo_groups": [
     {
       "carriage_count": 0,
       "carriage_included": 0,
       "control": "none",
-      "effective_included": 0,
-      "effective_member_count": 2,
+      "effective_included": 1,
+      "effective_member_count": 3,
       "effective_unlisted": 0,
       "is_distro": true,
       "kept": true,
       "owns": [],
-      "package_count": 2,
+      "package_count": 3,
       "provenance": "stale",
       "section_id": "rhel-9-for-x86_64-appstream-rpms",
       "tier": "distro"
+    },
+    {
+      "carriage_count": 0,
+      "carriage_included": 0,
+      "control": "none",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [],
+      "package_count": 1,
+      "provenance": "unknown",
+      "section_id": "",
+      "tier": "none"
     }
   ],
   "sections": [
@@ -32,7 +47,7 @@
       "id": "packages",
       "zones": {
         "consensus": {
-          "count": 1,
+          "count": 3,
           "items": [
             {
               "advisories": [],
@@ -80,6 +95,81 @@
                 ],
                 "total": 20
               },
+              "source_repo": "rhel-9-for-x86_64-appstream-rpms",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "package_provenance_unavailable",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": false,
+                "kind": "decided",
+                "reason": {
+                  "kind": "unknown_provenance"
+                }
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "localtool"
+                },
+                "kind": "Package"
+              },
+              "level": "warn",
+              "prevalence": {
+                "count": 20,
+                "edited_on": 0,
+                "explicit_on": 20,
+                "included_on": 20,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 20
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "baseline",
+                "reason": "package_no_repo_source",
+                "zone": "Consensus"
+              }
+            },
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "arch": "x86_64",
+                  "name": "tmux"
+                },
+                "kind": "Package"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 20,
+                "edited_on": 0,
+                "explicit_on": 20,
+                "included_on": 20,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 20
+              },
+              "repo_conflict": [
+                {
+                  "host_count": 18,
+                  "repo": "rhel-9-for-x86_64-appstream-rpms"
+                },
+                {
+                  "host_count": 2,
+                  "repo": "epel"
+                }
+              ],
               "source_repo": "rhel-9-for-x86_64-appstream-rpms",
               "triage": {
                 "bucket": "baseline",
@@ -198,10 +288,104 @@
           "items": []
         }
       }
+    },
+    {
+      "display_name": "Compose Files",
+      "id": "compose",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/srv/app/compose.yaml"
+                },
+                "kind": "Compose"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 20,
+                "edited_on": 0,
+                "included_on": 20,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 20
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "NearConsensus"
+              },
+              "variants": {
+                "count": 2,
+                "options": [
+                  {
+                    "hash": "da119dc364242d490ddad235f5334ec8dec66bfecded4d9947937639ca85b418",
+                    "host_count": 12,
+                    "hosts": [
+                      "fleet-01.example.com",
+                      "fleet-02.example.com",
+                      "fleet-03.example.com",
+                      "fleet-04.example.com",
+                      "fleet-05.example.com",
+                      "fleet-06.example.com",
+                      "fleet-07.example.com",
+                      "fleet-08.example.com",
+                      "fleet-09.example.com",
+                      "fleet-10.example.com",
+                      "fleet-11.example.com",
+                      "fleet-12.example.com"
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "hash": "e379274ec934cf67afaab2e6d200fdba364ad674bb3ba3fbff686b6be94a5632",
+                    "host_count": 8,
+                    "hosts": [
+                      "fleet-13.example.com",
+                      "fleet-14.example.com",
+                      "fleet-15.example.com",
+                      "fleet-16.example.com",
+                      "fleet-17.example.com",
+                      "fleet-18.example.com",
+                      "fleet-19.example.com",
+                      "fleet-20.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "selected": "da119dc364242d490ddad235f5334ec8dec66bfecded4d9947937639ca85b418"
+              }
+            }
+          ]
+        }
+      }
     }
   ],
   "session_is_sensitive": false,
   "stats": {
+    "compose": {
+      "excluded": 0,
+      "included": 1,
+      "informational": 0,
+      "total": 1
+    },
     "configs": {
       "excluded": 0,
       "included": 0,
@@ -209,10 +393,10 @@
       "total": 1
     },
     "packages": {
-      "excluded": 2,
-      "included": 0,
+      "excluded": 3,
+      "included": 1,
       "informational": 0,
-      "total": 2
+      "total": 4
     },
     "system_tuning": {
       "excluded": 0,

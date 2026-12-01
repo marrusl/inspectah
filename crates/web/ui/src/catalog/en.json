@@ -371,5 +371,12 @@
   "host_changes_not_carried": {
     "label": "Host changes not carried",
     "sentence": "The image leaves out content some hosts changed. Rows by reason: content differs per host, {per_host_content}; not on every host, {not_on_every_host}; not included on every host, {not_included_on_every_host}; another variant selected, {other_variant_selected}. Among them: {first_paths}. inspectah cannot tell which copy is stricter, so check that no host's hardened copy is left out. audit-report.md lists each one with its hosts."
+  },
+  "fleet_host_counts": {
+    "label": "Host counts",
+    "sentence": "on {count}/{total}, included on {included_on}, {edited_on} by an edit",
+    "without": {
+      "edited_on": "on {count}/{total}, included on {included_on}"
+    }
   }
 }

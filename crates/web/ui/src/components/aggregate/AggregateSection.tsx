@@ -27,6 +27,8 @@ export interface AggregateSectionContentProps {
   filterText: string;
   /** `acknowledged` is true only from the `warn` confirmation. */
   onToggle: (itemId: ItemId, include: boolean, acknowledged: boolean) => void;
+  /** Rows whose toggle is in flight, keyed by their JSON `item_id`. */
+  pendingKeys?: ReadonlySet<string>;
   ack: UseVariantAckResult;
   onExpandVariant?: (itemId: ItemId) => void;
   /** Force-open variant view (idempotent, used by portal navigation). */
@@ -113,6 +115,7 @@ export function AggregateSectionContent({
   section,
   filterText,
   onToggle,
+  pendingKeys,
   ack,
   onExpandVariant,
   onForceExpandVariant,
@@ -225,6 +228,7 @@ export function AggregateSectionContent({
               <AggregateItemRow
                 item={item}
                 {...rowProps}
+                pending={pendingKeys?.has(key) ?? false}
                 isExpanded={expanded}
               />
               {expanded &&
@@ -278,7 +282,12 @@ export function AggregateSectionContent({
       const hasVariants = item.variants != null && item.variants.count > 1;
       return (
         <div key={key}>
-          <AggregateItemRow item={item} {...rowProps} isExpanded={expanded} />
+          <AggregateItemRow
+            item={item}
+            {...rowProps}
+            pending={pendingKeys?.has(key) ?? false}
+            isExpanded={expanded}
+          />
           {expanded &&
             hasVariants &&
             opensDetail(item) &&

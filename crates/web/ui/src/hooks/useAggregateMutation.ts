@@ -4,7 +4,12 @@ import { applyOp, undo as apiUndo, redo as apiRedo } from "../api/client";
 import { fetchAggregateView } from "../api/aggregate-client";
 
 export interface UseAggregateMutationResult {
-  mutate: (op: RefinementOp) => void;
+  /**
+   * Queues `op`. The promise settles once the op and the view refresh
+   * after it are done, or the op was dropped by an earlier failure: never
+   * rejects, so a caller can hold the op's row as pending until then.
+   */
+  mutate: (op: RefinementOp) => Promise<void>;
   undo: () => void;
   redo: () => void;
   isPending: boolean;
@@ -13,8 +18,13 @@ export interface UseAggregateMutationResult {
   lastConfirmedView: React.RefObject<AggregateViewResponse | null>;
 }
 
-type QueueEntry =
+type QueueWork =
   { kind: "op"; op: RefinementOp } | { kind: "undo" } | { kind: "redo" };
+
+type QueueEntry = QueueWork & {
+  /** Called once the entry is done or dropped. */
+  settle: () => void;
+};
 
 export function useAggregateMutation(
   onViewUpdate: (view: AggregateViewResponse) => void,
@@ -26,6 +36,13 @@ export function useAggregateMutation(
   const lastConfirmedView = useRef<AggregateViewResponse | null>(null);
   const queueRef = useRef<QueueEntry[]>([]);
   const processingRef = useRef(false);
+
+  /** Empties the queue, settling every entry in it. */
+  const dropQueue = useCallback(() => {
+    const dropped = queueRef.current;
+    queueRef.current = [];
+    for (const entry of dropped) entry.settle();
+  }, []);
 
   const processQueue = useCallback(async () => {
     if (processingRef.current) return;
@@ -51,17 +68,19 @@ export function useAggregateMutation(
           const aggregateView = await fetchAggregateView();
           lastConfirmedView.current = aggregateView;
           onViewUpdate(aggregateView);
+          entry.settle();
         } catch (refetchErr: unknown) {
           setRefetchError(
             refetchErr instanceof Error
               ? refetchErr.message
               : "View update failed",
           );
-          queueRef.current = [];
+          entry.settle();
+          dropQueue();
           break;
         }
       } catch (err: unknown) {
-        queueRef.current = [];
+        dropQueue();
         onError(
           err instanceof Error ? err : new Error(String(err)),
           entry.kind === "op" ? entry.op : undefined,
@@ -72,13 +91,14 @@ export function useAggregateMutation(
 
     processingRef.current = false;
     setIsPending(false);
-  }, [onViewUpdate, onError]);
+  }, [onViewUpdate, onError, dropQueue]);
 
   const enqueue = useCallback(
-    (entry: QueueEntry) => {
-      queueRef.current.push(entry);
-      processQueue();
-    },
+    (work: QueueWork): Promise<void> =>
+      new Promise<void>((settle) => {
+        queueRef.current.push({ ...work, settle });
+        processQueue();
+      }),
     [processQueue],
   );
 
@@ -87,9 +107,13 @@ export function useAggregateMutation(
     [enqueue],
   );
 
-  const undo = useCallback(() => enqueue({ kind: "undo" }), [enqueue]);
+  const undo = useCallback(() => {
+    void enqueue({ kind: "undo" });
+  }, [enqueue]);
 
-  const redo = useCallback(() => enqueue({ kind: "redo" }), [enqueue]);
+  const redo = useCallback(() => {
+    void enqueue({ kind: "redo" });
+  }, [enqueue]);
 
   const retry = useCallback(async () => {
     setRefetchError(null);

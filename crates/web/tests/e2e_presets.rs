@@ -564,15 +564,26 @@ const JQ_LEAF_HOSTS: usize = 15;
 /// Of the hosts where `jq` is a leaf, how many hold it by an operator's
 /// include, as a refined tarball does.
 const JQ_EDITED_HOSTS: usize = 3;
+/// The fleet-rows hosts that install `tmux` from AppStream; the rest
+/// install it from EPEL.
+const TMUX_APPSTREAM_HOSTS: usize = 18;
+/// The fleet-rows hosts whose compose file runs the first image version;
+/// the rest run the second.
+const COMPOSE_FIRST_HOSTS: usize = 12;
 
 /// The fleet-rows preset's hosts: twenty fleet hosts, each with `jq`.
 /// On fifteen it is a leaf, three of those included by an edit; on the
 /// other five `ansible-core` pulled it in. Every host holds a drop-in for
 /// `httpd.service` that the units section materializes, which the scan's
-/// shadow pass marks.
+/// shadow pass marks; `localtool`, a leaf no enabled repo provides;
+/// `tmux`, from AppStream on eighteen hosts and EPEL on two; and
+/// `/srv/app/compose.yaml`, running `app:1.0` on twelve hosts and
+/// `app:2.0` on eight.
 pub fn fleet_rows_hosts() -> Vec<InspectionSnapshot> {
     use inspectah_core::types::config::{ConfigShadow, shadow_matching_config_entries};
+    use inspectah_core::types::containers::{ComposeFile, ComposeService, ContainerSection};
     const DROP_IN: &str = "/etc/systemd/system/httpd.service.d/override.conf";
+    const COMPOSE: &str = "/srv/app/compose.yaml";
     (1..=FLEET_ROWS_HOSTS)
         .map(|i| {
             let mut snap = fleet_host(&format!("fleet-{i:02}.example.com"));
@@ -582,8 +593,17 @@ pub fn fleet_rows_hosts() -> Vec<InspectionSnapshot> {
             if edited {
                 jq.disposition = Disposition::included().with_edit(true);
             }
-            let mut packages = vec![jq];
-            let mut leaves = Vec::new();
+            let localtool = PackageEntry {
+                repoless_annotation: "no enabled repo provides it".into(),
+                ..package("localtool", "2.0", "1", "")
+            };
+            let tmux_repo = if i <= TMUX_APPSTREAM_HOSTS {
+                APPSTREAM
+            } else {
+                "epel"
+            };
+            let mut packages = vec![jq, localtool, package("tmux", "3.2a", "5.el9", tmux_repo)];
+            let mut leaves = vec!["localtool.x86_64".to_string(), "tmux.x86_64".to_string()];
             let mut tree = json!({});
             if leaf {
                 leaves.push("jq.x86_64".into());
@@ -614,6 +634,26 @@ pub fn fleet_rows_hosts() -> Vec<InspectionSnapshot> {
                 Destination::new(DROP_IN).expect("a destination")
             ]);
             shadow_matching_config_entries(snap.config.as_mut(), &owners, ConfigShadow::Units);
+            let image = if i <= COMPOSE_FIRST_HOSTS {
+                "app:1.0"
+            } else {
+                "app:2.0"
+            };
+            snap.containers = Some(ContainerSection {
+                compose_files: vec![ComposeFile {
+                    path: COMPOSE.into(),
+                    images: vec![ComposeService {
+                        service: "web".into(),
+                        image: format!("registry.example.com/{image}"),
+                    }],
+                    disposition: Disposition::included(),
+                    raw_content: Some(format!(
+                        "services:\n  web:\n    image: registry.example.com/{image}\n"
+                    )),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
             snap
         })
         .collect()

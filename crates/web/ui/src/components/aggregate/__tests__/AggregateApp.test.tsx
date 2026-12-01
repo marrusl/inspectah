@@ -1,10 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AggregateApp } from "../../AggregateApp";
 import type { AggregateAppProps } from "../../AggregateApp";
 import { AggregateSidebar } from "../AggregateSidebar";
-import { aggregate3View, fleetRowsView, reposView, rowsOf, softwareView } from "./recordedRows";
+import {
+  aggregate3View,
+  fleetRowsView,
+  recordedRow,
+  reposView,
+  rowsOf,
+  softwareView,
+} from "./recordedRows";
 import { applyOp } from "../../../api/client";
 import { sectionHref } from "../../sectionHref";
 import type {
@@ -140,6 +147,102 @@ describe("AggregateApp", () => {
         },
       }),
     );
+  });
+
+  it("asks before including a fleet package at warn: cancel sends nothing, confirm acknowledges", async () => {
+    // The recorded twenty-host fleet's localtool: no enabled repo provides
+    // it, so the fleet excludes it as unknown provenance, at warn.
+    vi.mocked(applyOp).mockClear();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(fleetRowsView));
+    renderAggregateApp();
+    const row = await screen.findByTestId("package-row-localtool.x86_64");
+    const toggle = within(row).getByRole("checkbox", { name: "localtool.x86_64" });
+
+    await userEvent.click(toggle);
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(applyOp).not.toHaveBeenCalled();
+
+    await userEvent.click(toggle);
+    await userEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Include in image" }),
+    );
+    await waitFor(() =>
+      expect(applyOp).toHaveBeenCalledWith({
+        op: "SetInclude",
+        target: {
+          item_id: { kind: "Package", key: { name: "localtool", arch: "x86_64" } },
+          include: true,
+          acknowledged: true,
+        },
+      }),
+    );
+    expect(applyOp).toHaveBeenCalledTimes(1);
+  });
+
+  it("selects a recorded compose file's other version through its variant picker", async () => {
+    // The recorded twenty-host fleet's compose file: app:1.0 on twelve
+    // hosts, app:2.0 on eight. Compose Files was a reference section.
+    vi.mocked(applyOp).mockClear();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(fleetRowsView));
+    renderAggregateApp();
+    await userEvent.click(await screen.findByText("Compose Files", { exact: false }));
+    const compose = recordedRow(fleetRowsView, "compose", "/srv/app/compose.yaml");
+    const other = compose.variants!.options.find((o) => !o.selected)!;
+
+    await userEvent.click(screen.getByRole("button", { name: /2 variants/ }));
+    const picker = within(screen.getByTestId("variant-view")).getByRole("radiogroup");
+    await userEvent.click(within(picker).getByDisplayValue(other.hash));
+
+    await waitFor(() =>
+      expect(applyOp).toHaveBeenCalledWith({
+        op: "SelectVariant",
+        target: { item_id: compose.item_id, target: other.hash },
+      }),
+    );
+  });
+
+  it("holds a fleet toggle until the view after it arrives: a second activation sends nothing", async () => {
+    vi.mocked(applyOp).mockClear();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(fleetRowsView));
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(applyOp).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    renderAggregateApp();
+    const row = await screen.findByTestId("package-row-jq.x86_64");
+    const toggle = within(row).getByRole("checkbox", { name: "jq.x86_64" });
+
+    await userEvent.click(toggle);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(toggle).toBeDisabled());
+    await userEvent.click(toggle);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+
+    act(() => answer({}));
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    expect(applyOp).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a fleet row's switch the same way", async () => {
+    vi.mocked(applyOp).mockClear();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(softwareView));
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(applyOp).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    renderAggregateApp();
+    await userEvent.click(await screen.findByText("Non-RPM Software", { exact: false }));
+    const toggle = screen.getByRole("checkbox", { name: "venv" });
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeDisabled());
+    await userEvent.click(toggle);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+
+    act(() => answer({}));
+    await waitFor(() => expect(toggle).not.toBeDisabled());
   });
 
   it("renders AggregateSidebar with sections", async () => {

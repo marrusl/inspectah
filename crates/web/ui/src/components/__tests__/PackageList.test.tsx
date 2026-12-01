@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi } from "vitest";
 import { PackageList } from "../PackageList";
 import type { AggregateItemPrevalence, RepoGroupInfo, GroupInfo } from "../../api/types";
-import { aggregate3View, recordedRow } from "../aggregate/__tests__/recordedRows";
+import { aggregate3View, fleetRowsView } from "../aggregate/__tests__/recordedRows";
+import { fleetPackages } from "../aggregate/fleetPackages";
 
 // --- Test data factories ---
 
@@ -24,26 +25,15 @@ function makePkg(
   return { name, source_repo, ...decidedRow(include), ...extras };
 }
 
-function makeAggregatePkg(
-  name: string,
-  source_repo: string,
-  count: number,
-  total: number,
-  include = true,
-  extras?: Partial<TestPackage>,
-): TestPackage {
-  return {
-    name,
-    source_repo,
-    ...decidedRow(include),
-    // The recorded fleet row's counts, with the hosts a case sorts by.
-    prevalence: {
-      ...recordedRow(aggregate3View, "packages", "httpd").prevalence,
-      count,
-      total,
-    },
-    ...extras,
-  };
+/**
+ * A recorded fleet's package list, converted as the fleet app converts it
+ * (`fleetPackages`), and its repo groups: the `aggregate-3` fleet (bash and
+ * openssl on 3/3, httpd on 2/3, vim-enhanced on 1/3) or the twenty-host
+ * fleet-rows fleet (tmux, whose hosts disagree on its repo, beside jq and
+ * localtool on 20/20).
+ */
+function recordedFleet(view = aggregate3View) {
+  return { packages: fleetPackages(view), repoGroups: view.repo_groups };
 }
 
 const distroRepo: RepoGroupInfo = {
@@ -136,24 +126,28 @@ describe("PackageList", () => {
 
   // --- Aggregate layout ---
 
-  it("aggregate: renders repo inline with name, prevalence in right column", () => {
-    const pkgs = [makeAggregatePkg("httpd", "appstream", 3, 5)];
-    const repos = [{ ...distroRepo, section_id: "appstream" }];
+  it("aggregate: renders repo inline with name and the host counts beside the switch only", () => {
+    const { packages, repoGroups } = recordedFleet();
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={repos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
       />,
     );
-    const row = screen.getByTestId("package-row-httpd");
-    const rightCol = within(row).getByTestId("right-column");
-    expect(within(rightCol).getByText("3/5")).toBeInTheDocument();
-    // Repo should appear inline (left side), not in the right column
+    const row = screen.getByTestId("package-row-httpd.x86_64");
     const leftCol = within(row).getByTestId("left-column");
-    expect(within(leftCol).getByText("appstream")).toBeInTheDocument();
+    expect(within(leftCol).getByTestId("disposition-fleet")).toHaveTextContent(
+      "on 2/3, included on 2",
+    );
+    // Repo should appear inline (left side), not in the right column
+    expect(
+      within(leftCol).getByText("rhel-9-for-x86_64-appstream-rpms"),
+    ).toBeInTheDocument();
+    // The right column draws no second copy of the counts.
+    expect(within(row).getByTestId("right-column")).toBeEmptyDOMElement();
   });
 
   // --- Sort: alphabetical by package name ---
@@ -210,25 +204,24 @@ describe("PackageList", () => {
   // --- Sort: prevalence ascending (aggregate default) ---
 
   it("sorts by prevalence ascending — rarest first (aggregate default)", () => {
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 5, 5),
-      makeAggregatePkg("nginx", "epel", 1, 5),
-      makeAggregatePkg("curl", "baseos", 3, 5),
-    ];
+    const { packages, repoGroups } = recordedFleet();
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
       />,
     );
     const rows = screen.getAllByTestId(/^package-row-/);
-    // rarest first: nginx (1/5), curl (3/5), httpd (5/5)
-    expect(rows[0]).toHaveAttribute("data-testid", "package-row-nginx");
-    expect(rows[1]).toHaveAttribute("data-testid", "package-row-curl");
-    expect(rows[2]).toHaveAttribute("data-testid", "package-row-httpd");
+    // rarest first: vim-enhanced (1/3), httpd (2/3), then the two on 3/3
+    expect(rows[0]).toHaveAttribute("data-testid", "package-row-vim-enhanced.x86_64");
+    expect(rows[1]).toHaveAttribute("data-testid", "package-row-httpd.x86_64");
+    expect(rows.slice(2).map((r) => r.getAttribute("data-testid")).sort()).toEqual([
+      "package-row-bash.x86_64",
+      "package-row-openssl.x86_64",
+    ]);
   });
 
   // --- Checkbox toggle ---
@@ -423,19 +416,12 @@ describe("PackageList", () => {
 
   it("reports dismissed count to parent via onDismissedCountChange", () => {
     const onDismissedCountChange = vi.fn();
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "appstream", host_count: 1 },
-        ],
-      }),
-    ];
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
         onDismissedCountChange={onDismissedCountChange}
@@ -447,19 +433,12 @@ describe("PackageList", () => {
 
   it("onRestoreDismissed clears all dismissed and resets count", () => {
     const onDismissedCountChange = vi.fn();
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "appstream", host_count: 1 },
-        ],
-      }),
-    ];
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     const { rerender } = render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
         onDismissedCountChange={onDismissedCountChange}
@@ -470,8 +449,8 @@ describe("PackageList", () => {
     rerender(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
         onDismissedCountChange={onDismissedCountChange}
@@ -485,28 +464,27 @@ describe("PackageList", () => {
   // --- Aggregate conflict-first sorting ---
 
   it("aggregate: packages with undismissed repo_conflict sort before others in same prevalence group", () => {
-    const pkgs = [
-      makeAggregatePkg("aaa-clean", "baseos", 3, 5),
-      makeAggregatePkg("bbb-conflict", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "epel", host_count: 1 },
-        ],
-      }),
-    ];
+    // jq, localtool and tmux are all on 20/20; only tmux's hosts disagree
+    // on its repo.
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
       />,
     );
-    const rows = screen.getAllByTestId(/^package-row-/);
-    // bbb-conflict has undismissed conflict → sorts before aaa-clean at same prevalence
-    expect(rows[0]).toHaveAttribute("data-testid", "package-row-bbb-conflict");
-    expect(rows[1]).toHaveAttribute("data-testid", "package-row-aaa-clean");
+    const onEvery = screen
+      .getAllByTestId(/^package-row-/)
+      .map((r) => r.getAttribute("data-testid"))
+      .filter((id) => id !== "package-row-ansible-core.x86_64");
+    expect(onEvery[0]).toBe("package-row-tmux.x86_64");
+    expect(onEvery.slice(1).sort()).toEqual([
+      "package-row-jq.x86_64",
+      "package-row-localtool.x86_64",
+    ]);
   });
 
   // --- Sort toggle direction ---
@@ -584,51 +562,36 @@ describe("PackageList", () => {
   // --- Aggregate conflict popover in rows ---
 
   it("aggregate: renders RepoConflictPopover trigger for packages with repo_conflict", () => {
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "appstream", host_count: 1 },
-        ],
-      }),
-      makeAggregatePkg("curl", "baseos", 5, 5),
-    ];
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
       />,
     );
-    // httpd has conflict — popover trigger should be present
-    const httpdRow = screen.getByTestId("package-row-httpd");
+    // tmux's hosts disagree on its repo: popover trigger should be present
+    const tmuxRow = screen.getByTestId("package-row-tmux.x86_64");
     expect(
-      within(httpdRow).getByRole("button", { name: /repo conflict/i }),
+      within(tmuxRow).getByRole("button", { name: /repo conflict/i }),
     ).toBeInTheDocument();
-    // curl has no conflict — no popover trigger
-    const curlRow = screen.getByTestId("package-row-curl");
+    // jq has no conflict: no popover trigger
+    const jqRow = screen.getByTestId("package-row-jq.x86_64");
     expect(
-      within(curlRow).queryByRole("button", { name: /repo conflict/i }),
+      within(jqRow).queryByRole("button", { name: /repo conflict/i }),
     ).not.toBeInTheDocument();
   });
 
   it("aggregate: dismissing a conflict hides popover trigger and reports count", () => {
     const onDismissedCountChange = vi.fn();
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "appstream", host_count: 1 },
-        ],
-      }),
-    ];
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
         onDismissedCountChange={onDismissedCountChange}
@@ -650,19 +613,12 @@ describe("PackageList", () => {
 
   it("aggregate: onRestoreDismissed clears dismissals and re-shows popover trigger", () => {
     const onDismissedCountChange = vi.fn();
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "appstream", host_count: 1 },
-        ],
-      }),
-    ];
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     const { rerender } = render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
         onDismissedCountChange={onDismissedCountChange}
@@ -680,8 +636,8 @@ describe("PackageList", () => {
     rerender(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
         onDismissedCountChange={onDismissedCountChange}
@@ -699,19 +655,12 @@ describe("PackageList", () => {
   // --- Focus handoff after dismiss ---
 
   it("aggregate: focus moves to package checkbox after conflict dismiss", async () => {
-    const pkgs = [
-      makeAggregatePkg("httpd", "baseos", 3, 5, true, {
-        repo_conflict: [
-          { repo: "baseos", host_count: 2 },
-          { repo: "appstream", host_count: 1 },
-        ],
-      }),
-    ];
+    const { packages, repoGroups } = recordedFleet(fleetRowsView);
     render(
       <PackageList
         mode="aggregate"
-        packages={pkgs}
-        repoGroups={allRepos}
+        packages={packages}
+        repoGroups={repoGroups}
         onToggle={vi.fn()}
         onRepoToggle={vi.fn()}
       />,
@@ -727,7 +676,7 @@ describe("PackageList", () => {
     await new Promise((r) => requestAnimationFrame(r));
 
     // Focus should land on the package checkbox
-    const checkbox = screen.getByRole("checkbox", { name: "httpd" });
+    const checkbox = screen.getByRole("checkbox", { name: "tmux.x86_64" });
     expect(document.activeElement).toBe(checkbox);
   });
 

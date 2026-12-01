@@ -5,7 +5,6 @@ import { SortHeader } from "./SortHeader";
 import { ExcludedZone, type ExcludedPackage } from "./ExcludedZone";
 import { GroupRow } from "./GroupRow";
 import { RepoConflictPopover } from "./aggregate/RepoConflictPopover";
-import { PrevalenceBadge } from "./PrevalenceBadge";
 import { isRowToggleKey, useRowNavigation } from "../hooks/useRowNavigation";
 import type {
   AggregateItemPrevalence,
@@ -778,18 +777,14 @@ function PackageRow({
         )}
       </div>
 
+      {/* A fleet row's host counts sit beside its switch, in the control,
+          so the fleet list draws no second copy here; the Prevalence
+          header still sorts by them. */}
       <div data-testid="right-column" className="inspectah-package-row__right">
-        {mode === "single" ? (
+        {mode === "single" && (
           <span data-testid="repo-text" style={style}>
             {repoText}
           </span>
-        ) : pkg.prevalence ? (
-          <PrevalenceBadge
-            count={pkg.prevalence.count}
-            total={pkg.prevalence.total}
-          />
-        ) : (
-          <span>—</span>
         )}
       </div>
 

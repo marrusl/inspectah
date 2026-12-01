@@ -469,8 +469,10 @@ async fn aggregate_software_preset() {
 
 /// A twenty-host fleet's rows whose host counts, level and shadow the
 /// aggregate row and the fleet package list read (spec § 9.3 "On an
-/// aggregate row"): `jq` on 20/20, included on 15, 3 by an edit, and a
-/// drop-in file the units section decides.
+/// aggregate row"): `jq` on 20/20, included on 15, 3 by an edit; a
+/// drop-in file the units section decides; `localtool`, from no repo, at
+/// `warn`; `tmux`, whose hosts disagree on its repo; and a compose file
+/// with two versions.
 #[tokio::test]
 async fn aggregate_fleet_rows_preset() {
     let app = app(fleet(e2e_presets::fleet_rows_hosts()));
@@ -483,6 +485,21 @@ async fn aggregate_fleet_rows_preset() {
     assert_eq!(jq["prevalence"]["total"], 20, "{jq}");
     assert_eq!(jq["prevalence"]["included_on"], 15, "{jq}");
     assert_eq!(jq["prevalence"]["edited_on"], 3, "{jq}");
+    let localtool = aggregate_rows(&view, "packages")
+        .into_iter()
+        .find(|r| r["item_id"]["key"]["name"] == "localtool")
+        .expect("a localtool row");
+    assert_eq!(localtool["level"], "warn", "{localtool}");
+    let tmux = aggregate_rows(&view, "packages")
+        .into_iter()
+        .find(|r| r["item_id"]["key"]["name"] == "tmux")
+        .expect("a tmux row");
+    assert!(tmux["repo_conflict"].is_array(), "{tmux}");
+    let compose = aggregate_rows(&view, "compose")
+        .into_iter()
+        .next()
+        .expect("a compose row");
+    assert_eq!(compose["variants"]["count"], 2, "{compose}");
     let drop_in = aggregate_rows(&view, "configs")
         .into_iter()
         .find(|r| r["shadowed_by"] == "units")
