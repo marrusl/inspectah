@@ -71,8 +71,12 @@ unmanaged files carry the section metadata the detail pane reads, and
 included on 15, 3 by an edit, a drop-in file the units section decides,
 `localtool` from no repo at `warn`, `tmux` whose hosts disagree on its
 repo, and a compose file in two versions; `fleetPackages` converts its
-packages for the fleet `PackageList` tests),
-the chrony diff (`post-responses/aggregate-diff/success.json`) and the
+packages for the fleet `PackageList` tests, and
+`variant-kinds-aggregate-view.json`, four hosts where `var-d` differs in
+every kind of the convergence spec's § 9.2 table, which
+`VariantKinds.test.tsx` tests one case per kind from),
+the chrony diff (`post-responses/aggregate-diff/success.json`), the
+`vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
 through the real ops. A script-converted fleet body can hold counts no
 merge gives (a path present on fewer hosts than its versions cover), so

@@ -427,7 +427,37 @@ an operator sees them.
   (`language_env`, `unmanaged_file`, and `values` for the default target
   and the tuned profile, each value's display text with its hosts).
   Language packages use the single-host names `detected_version` and
-  `pinned`.
+  `pinned`. A unit state row always sends `unit_state` (the kept `state`,
+  `kept_hosts`, `other_hosts`, `other_counts`), and a cron job, flatpak
+  or SELinux port label whose hosts hold more than one payload sends
+  `payloads` with the same host fields (`PayloadHosts`, read from the
+  merge's `payload_hosts` and `other_payload_counts`). The merge keeps no
+  host list per losing payload, so `other_hosts` is one list for all of
+  them; naming each losing state's hosts needs the merge to keep them.
+  An unmanaged `unshipped` entry carries `selected`: on a path where no
+  entry is offered, the winner, which the UI marks as kept.
+- **One row per item.** Every kind with variants sends one row per item
+  key, the selected entry's, or the first where none is selected:
+  configs, drop-ins, quadlets and compose files always did, and unmanaged
+  files (by path) and language environments (by ecosystem and path, the
+  included one) do too. Sending one row per entry gave the UI duplicate
+  keys and the stats a count per entry.
+- **An option's `hash` is the key `SelectVariant` checks**, or the picker
+  sends a selection the server refuses with 422. A compose file's is the
+  SHA-256 of `serde_json::to_string(&images)` (`validate_select`);
+  `a_compose_option_the_view_offers_is_selectable` selects one through
+  the router.
+- `repo_files` lists each repo file whose hosts hold more than one
+  version, with its `RepoFile` id and `variants`. The UI offers it in the
+  detail of each repo whose `owns` names the path (`RepoBar`'s
+  `renderRepoDetail`, `RepoFileVersions`), with the shared `VariantView`
+  and the diff, which accepts `RepoFile`. The file has no row: its include
+  is its repo's switch.
+- A selection goes through `usePendingGuard` under the row's key, as a
+  toggle does, and `VariantView` disables its options while the key is
+  held, so a second choice against the stale `selected` sends nothing.
+- `DiffDrawer`'s title names the base (the selected version) first with
+  `-` and the target with `+`, the signs its hunks use.
 - The view sends `stats` per section id, counted with core's `bucket`,
   and two read-only lists beside the sections: `fcontext_rules` (one
   `rule` per file-context key with its values, disposition, level,
@@ -435,7 +465,11 @@ an operator sees them.
   since the merge keeps no hosts for it) and `kernel_arguments` (each
   value with its hosts and `winner`, advisories from
   `ArgumentTally::advisories`). The file-context rows have no `ItemId`
-  yet, so no op names one.
+  yet, so no op names one. The UI shows the arguments under System
+  Tuning and the rules under SELinux (`FleetLists.tsx`); the rules use
+  `DispositionControl` with `readOnly`, which shows a decided row's state
+  in words in place of its switch. The SELinux section is sent when the
+  fleet has port labels or file-context rules.
 - The tuned row's counts come from `kernel_boot.tuned_aggregate`, which
   the merge writes as it writes a default target's prevalence and the
   fleet tallies fill.
