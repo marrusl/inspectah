@@ -907,6 +907,151 @@ async fn aggregate_banner_preset() {
     record("aggregate/banner-aggregate-view.json", view, None);
 }
 
+/// The `machine-state` fleet (spec § 6.9, § 9.2): a machine-identity file
+/// captured on one host, unread on a second and absent from the third, at
+/// `warn` with its three host lists; `/etc/hostname`, locked with each
+/// host's value; and an account whose ids differ. Then the acknowledged
+/// include of the identity file, as the confirmation sends it.
+#[tokio::test]
+async fn aggregate_machine_state_preset() {
+    const ISCSI: &str = "/etc/iscsi/initiatorname.iscsi";
+    const SYSPURPOSE: &str = "/etc/rhsm/syspurpose/syspurpose.json";
+    let [a, b, c] = e2e_presets::MACHINE_STATE_HOSTS;
+    let app = app(fleet(e2e_presets::machine_state_hosts()));
+    let view = aggregate_view(&app).await;
+    let row = |view: &Value, path: &str| -> Value {
+        view["machine_state"]
+            .as_array()
+            .expect("machine-state rows")
+            .iter()
+            .find(|r| r["path"] == path)
+            .unwrap_or_else(|| panic!("a {path} row: {}", view["machine_state"]))
+            .clone()
+    };
+
+    let iscsi = row(&view, ISCSI);
+    assert_eq!(iscsi["names_machine"], true, "{iscsi}");
+    assert_eq!(
+        iscsi["override"], "warn",
+        "a member that names the machine: {iscsi}"
+    );
+    assert_eq!(
+        iscsi["item_id"],
+        json!({"kind": "Config", "key": {"path": ISCSI}})
+    );
+    assert_eq!(iscsi["hosts"], json!([a, b]), "presence: {iscsi}");
+    assert_eq!(iscsi["unread_hosts"], json!([b]), "{iscsi}");
+    assert_eq!(iscsi["absent_hosts"], json!([c]), "{iscsi}");
+    assert!(
+        iscsi.get("values").is_none(),
+        "values only on a locked row: {iscsi}"
+    );
+    assert_eq!(iscsi["prevalence"]["count"], 2, "{iscsi}");
+    assert_eq!(iscsi["prevalence"]["total"], 3, "{iscsi}");
+    let advisories: Vec<&Value> = iscsi["advisories"]
+        .as_array()
+        .expect("advisories")
+        .iter()
+        .map(|a| &a["key"])
+        .collect();
+    assert!(
+        advisories.contains(&&json!("content_not_read")),
+        "the fleet's advisories: {iscsi}"
+    );
+
+    let hostname = row(&view, "/etc/hostname");
+    assert_eq!(hostname["names_machine"], true, "{hostname}");
+    assert_eq!(hostname["override"], "locked", "{hostname}");
+    assert_eq!(hostname["disposition"]["kind"], "locked", "{hostname}");
+    assert!(
+        hostname.get("item_id").is_none(),
+        "no op names a locked row: {hostname}"
+    );
+    let mut values: Vec<(Value, Value)> = hostname["values"]
+        .as_array()
+        .expect("each host's value")
+        .iter()
+        .map(|v| (v["hosts"].clone(), v["content"].clone()))
+        .collect();
+    values.sort_by_key(|(hosts, _)| hosts.to_string());
+    assert_eq!(
+        values,
+        [a, b, c].map(|h| (json!([h]), json!(format!("{h}\n")))),
+        "{hostname}"
+    );
+    assert_eq!(hostname["hosts"], json!([a, b, c]), "{hostname}");
+    assert_eq!(hostname["absent_hosts"], json!([]), "{hostname}");
+    assert_eq!(hostname["unread_hosts"], json!([]), "{hostname}");
+
+    assert_eq!(
+        view["users_groups"],
+        json!([{"namespace": "user", "name": "appsvc", "pinned_id": 1001,
+                "other_ids": [{"id": 2001, "hosts": [c]}],
+                "directories": ["/var/lib/appsvc"], "source": "local_files"}]),
+        "{}",
+        view["users_groups"]
+    );
+    record(
+        "aggregate/machine-state-aggregate-view.json",
+        view.clone(),
+        None,
+    );
+
+    // The confirmation's include, acknowledged.
+    let include = TimelineEntry::Op(RefinementOp::SetInclude {
+        item_id: ItemId::Config { path: ISCSI.into() },
+        include: true,
+        acknowledged: true,
+    });
+    let answer = op(&app, include).await;
+    record(
+        "post-responses/op/machine-state-include.json",
+        answer,
+        Some(200),
+    );
+    let after = aggregate_view(&app).await;
+    let iscsi = row(&after, ISCSI);
+    assert_eq!(iscsi["disposition"]["include"], true, "{iscsi}");
+    record("sequences/machine-state/01-after-include.json", after, None);
+
+    // The configuration file whose hosts differ, included with the
+    // version most hosts hold: at `warn`, so a later choice of version
+    // needs the acknowledgement too (spec § 9.1).
+    let syspurpose = row(&view, SYSPURPOSE);
+    assert_eq!(syspurpose["names_machine"], false, "{syspurpose}");
+    assert_eq!(syspurpose["override"], "warn", "{syspurpose}");
+    assert_eq!(
+        syspurpose["disposition"]["reason"]["kind"], "machine_state_varies",
+        "{syspurpose}"
+    );
+    assert!(syspurpose.get("values").is_none(), "{syspurpose}");
+    assert_eq!(syspurpose["variants"]["count"], 2, "{syspurpose}");
+    let include = TimelineEntry::Op(RefinementOp::SetInclude {
+        item_id: ItemId::Config {
+            path: SYSPURPOSE.into(),
+        },
+        include: true,
+        acknowledged: true,
+    });
+    op(&app, include).await;
+    let after = aggregate_view(&app).await;
+    let syspurpose = row(&after, SYSPURPOSE);
+    assert_eq!(syspurpose["disposition"]["include"], true, "{syspurpose}");
+    record(
+        "sequences/machine-state/02-after-syspurpose-include.json",
+        after,
+        None,
+    );
+}
+
+/// A fleet with no account whose ids differ sends no account.
+#[tokio::test]
+async fn aggregate_users_groups_is_empty_without_differing_ids() {
+    let app = app(fleet(e2e_presets::aggregate_hosts()));
+    let view = aggregate_view(&app).await;
+    assert_eq!(view["users_groups"], json!([]), "{}", view["users_groups"]);
+}
+
 /// A `SelectVariant` naming `hash`, as the variant picker sends it.
 fn select_variant(item_id: ItemId, hash: &Value) -> TimelineEntry {
     TimelineEntry::Op(RefinementOp::SelectVariant {

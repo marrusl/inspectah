@@ -240,3 +240,55 @@ test.describe("Users & Groups", () => {
     ).toBeVisible();
   });
 });
+
+// A fleet's Users & Groups holds only the accounts whose ids differ, and is
+// listed only when there is one (convergence spec § 9.2 "Accounts",
+// § 9.3), against the recorded `machine-state` fleet, where `appsvc` is
+// 1001 on two hosts and 2001 on the third, and the `aggregate-3` fleet,
+// which has none.
+test.describe("Users & Groups, fleet", () => {
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  async function open(page: Page, view?: string) {
+    await applyMockApi(
+      page,
+      "aggregate-3",
+      view === undefined ? {} : { "/api/aggregate/view": path.join(FIXTURES_DIR, view) },
+    );
+    await page.goto("/");
+    await expect(page.getByTestId("aggregate-app").locator(".inspectah-statsbar")).toBeVisible({
+      timeout: 10_000,
+    });
+    const sidebar = page.getByTestId("aggregate-sidebar");
+    await expect(sidebar.getByText("System Configuration")).toBeVisible();
+    return sidebar;
+  }
+
+  test("lists the accounts whose ids differ, with their hosts", async ({ page }) => {
+    const sidebar = await open(page, "aggregate/machine-state-aggregate-view.json");
+    await sidebar.getByRole("link", { name: /^Users & Groups/ }).click();
+    const accounts = page.getByTestId("fleet-accounts");
+    await expect(
+      accounts.getByRole("heading", { name: "System accounts with differing ids" }),
+    ).toBeVisible();
+    const account = accounts.getByTestId("fleet-account");
+    await expect(account).toHaveCount(1);
+    await expect(account.getByTestId("fleet-account-sentence")).toContainText(
+      "The user appsvc has different ids on different hosts.",
+    );
+    await expect(account.getByTestId("fleet-account-id")).toContainText("2001");
+    await expect(account.getByTestId("fleet-account-id")).toContainText("ms-c.example.com");
+    const results = await new AxeBuilder({ page })
+      .include('[data-testid="fleet-accounts"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+      .analyze();
+    expect(results.violations.map((v) => `${v.id} (${v.impact})`)).toEqual([]);
+  });
+
+  test("is not listed when no account's ids differ", async ({ page }) => {
+    const sidebar = await open(page);
+    await expect(sidebar.getByRole("link", { name: /^Users & Groups/ })).toHaveCount(0);
+  });
+});

@@ -72,6 +72,7 @@
       },
       "member": "grub_tuned",
       "mode": null,
+      "names_machine": false,
       "notice": {
         "kind": "none"
       },
@@ -100,6 +101,7 @@
       },
       "member": "hostname",
       "mode": null,
+      "names_machine": true,
       "notice": {
         "by": "provisioning",
         "kind": "automatic"
@@ -113,6 +115,7 @@
       "content_captured": false,
       "member": "insights_state",
       "mode": "0644",
+      "names_machine": false,
       "notice": {
         "command": "insights-client --register or rhc connect",
         "kind": "owed",
@@ -143,6 +146,7 @@
       },
       "member": "iscsi_initiator_name",
       "mode": null,
+      "names_machine": true,
       "notice": {
         "by": "first_boot",
         "kind": "automatic"
@@ -156,6 +160,7 @@
       "content_captured": false,
       "member": "kerberos_keytab",
       "mode": "0644",
+      "names_machine": false,
       "notice": {
         "command": "ipa-client-install, realm join or adcli join",
         "kind": "owed",
@@ -170,6 +175,7 @@
       "content_captured": false,
       "member": "ssh_host_key",
       "mode": "0644",
+      "names_machine": false,
       "notice": {
         "by": "first_boot",
         "kind": "automatic"

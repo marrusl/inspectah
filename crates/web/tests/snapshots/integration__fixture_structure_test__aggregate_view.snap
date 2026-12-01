@@ -426,5 +426,6 @@ expression: value
   },
   "sysctl": {
     "state": "aggregate"
-  }
+  },
+  "users_groups": []
 }

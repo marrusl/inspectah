@@ -10,6 +10,7 @@ import {
   Spinner,
 } from "@patternfly/react-core";
 import type {
+  MachineStateRowDto,
   AggregateHealthInfo,
   HealthResponse,
   AggregateViewResponse,
@@ -40,11 +41,13 @@ import { AppShell } from "./AppShell";
 import {
   MACHINE_STATE_ITEM_PREFIX,
   MachineStateGroup,
+  machineStateConfirmation,
+  machineStateItemId,
   revealMachineStateRow,
+  rowIncluded,
 } from "./MachineStateGroup";
-
-/** The fleet's rows offer no control, so the block never sends an op. */
-const NO_MACHINE_STATE_OP = () => {};
+import { WarnConfirmDialog } from "./WarnConfirmDialog";
+import { FleetAccounts } from "./aggregate/FleetAccounts";
 import {
   AggregateSidebar,
   sidebarSectionIds,
@@ -76,6 +79,9 @@ import type { PackageListPackage } from "./PackageList";
 const STATS_KIND_OF_SECTION: Record<string, string> = {
   packages: "package",
 };
+
+/** The confirming button of a version chosen on an included `warn` row. */
+const SELECT_VERSION_LABEL = "Use this version in image";
 
 export interface AggregateAppProps {
   aggregate: AggregateHealthInfo;
@@ -443,18 +449,64 @@ export function AggregateApp({
   // A selection is held as a toggle is, under the row's key: until the
   // view after it arrives, a second choice against the stale selection,
   // or a toggle of the same row, sends nothing.
+  // `acknowledged` is true only from a confirmation (spec § 9.1).
   const handleSelectVariant = useCallback(
-    (itemId: ItemId, hash: string) => {
+    (itemId: ItemId, hash: string, acknowledged = false) => {
       runGuarded(JSON.stringify(itemId), () => {
         const settled = mutate({
           op: "SelectVariant",
-          target: { item_id: itemId, target: hash },
+          target: { item_id: itemId, target: hash, acknowledged },
         });
         confirmDivergent(itemId);
         return settled;
       });
     },
     [mutate, confirmDivergent, runGuarded],
+  );
+
+  // A machine-state row's include goes through the same guarded op as any
+  // fleet toggle, keyed by its `item_id`; the block's control sends the
+  // acknowledgement only from its confirmation.
+  const handleMachineStateInclude = useCallback(
+    (row: MachineStateRowDto, include: boolean, acknowledged: boolean) => {
+      if (row.item_id === undefined) return;
+      handleToggle(row.item_id, include, acknowledged);
+    },
+    [handleToggle],
+  );
+  // A version chosen on an included `warn` row changes what the image
+  // ships, so it waits on the row's confirmation and then carries the
+  // acknowledgement; on an excluded row it ships nothing and is sent as
+  // is (spec § 9.1).
+  const [selectionToConfirm, setSelectionToConfirm] = useState<{
+    row: MachineStateRowDto;
+    hash: string;
+  } | null>(null);
+  const handleMachineStateSelect = useCallback(
+    (row: MachineStateRowDto, hash: string) => {
+      if (row.item_id === undefined) return;
+      if (row.override === "warn" && rowIncluded(row)) {
+        if (pendingKeys.has(JSON.stringify(row.item_id))) return;
+        setSelectionToConfirm({ row, hash });
+        return;
+      }
+      handleSelectVariant(row.item_id, hash);
+    },
+    [handleSelectVariant, pendingKeys],
+  );
+  // The machine-state rows whose request is in flight, by the block's keys.
+  const machineStatePending: ReadonlySet<string> = useMemo(
+    () =>
+      new Set(
+        (view?.machine_state ?? [])
+          .filter(
+            (row) =>
+              row.item_id !== undefined &&
+              pendingKeys.has(JSON.stringify(row.item_id)),
+          )
+          .map((row) => machineStateItemId(row.path)),
+      ),
+    [view, pendingKeys],
   );
 
   const handleBannerNavigate = useCallback(
@@ -884,17 +936,15 @@ export function AggregateApp({
                       <FcontextRuleList rows={aggregateView.fcontext_rules} />
                     )}
                     {activeSection === "config" && (
-                      // A fleet row that holds content has an `item_id` and a
-                      // switch, but its include is not wired here yet: the
-                      // fleet machine-state operations (and the confirmation
-                      // a `warn` include needs) are the machine-state rows'
-                      // own task, so `onSetInclude` sends nothing. A row whose
-                      // hosts hold more than one version offers them.
+                      // A row whose hosts hold more than one version offers
+                      // them; a choice on an included `warn` row waits on
+                      // the row's confirmation.
                       <MachineStateGroup
                         rows={aggregateView.machine_state}
                         stepCount={aggregateView.machine_state_steps.length}
                         filterText={filterText}
-                        onSetInclude={NO_MACHINE_STATE_OP}
+                        onSetInclude={handleMachineStateInclude}
+                        pendingKeys={machineStatePending}
                         revealItemId={machineStateReveal}
                         renderRowDetail={(row) =>
                           row.variants !== undefined &&
@@ -904,12 +954,32 @@ export function AggregateApp({
                               variants={row.variants}
                               path={row.path}
                               ack={ack}
-                              onSelectVariant={handleSelectVariant}
+                              onSelectVariant={(_itemId, hash) =>
+                                handleMachineStateSelect(row, hash)
+                              }
                               pending={pendingKeys.has(JSON.stringify(row.item_id))}
                               testId={`machine-state-versions-${row.path}`}
                             />
                           )
                         }
+                      />
+                    )}
+                    {activeSection === "users_groups" && (
+                      <FleetAccounts accounts={aggregateView.users_groups} />
+                    )}
+                    {selectionToConfirm !== null && (
+                      <WarnConfirmDialog
+                        {...machineStateConfirmation(selectionToConfirm.row)}
+                        confirmLabel={SELECT_VERSION_LABEL}
+                        restoreFocus
+                        onConfirm={() => {
+                          const { row, hash } = selectionToConfirm;
+                          setSelectionToConfirm(null);
+                          if (row.item_id !== undefined) {
+                            handleSelectVariant(row.item_id, hash, true);
+                          }
+                        }}
+                        onCancel={() => setSelectionToConfirm(null)}
                       />
                     )}
                     </>

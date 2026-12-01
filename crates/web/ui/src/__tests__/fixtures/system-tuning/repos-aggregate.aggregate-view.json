@@ -7,6 +7,7 @@
   "kernel_arguments": [],
   "machine_state": [
     {
+      "absent_hosts": [],
       "advisories": [],
       "content_captured": true,
       "disposition": {
@@ -16,22 +17,44 @@
           "member": "hostname"
         }
       },
-      "item_id": {
-        "key": {
-          "path": "/etc/hostname"
-        },
-        "kind": "Config"
-      },
+      "hosts": [
+        "host-a",
+        "host-b"
+      ],
       "member": "hostname",
       "mode": null,
+      "names_machine": true,
       "notice": {
         "by": "provisioning",
         "kind": "automatic"
       },
       "override": "locked",
       "path": "/etc/hostname",
+      "prevalence": {
+        "count": 2,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 2
+      },
       "reason": "host_identity",
-      "size": null
+      "size": null,
+      "unread_hosts": [],
+      "values": [
+        {
+          "content": "host-b\n",
+          "hosts": [
+            "host-b"
+          ]
+        },
+        {
+          "content": "host-a\n",
+          "hosts": [
+            "host-a"
+          ]
+        }
+      ]
     }
   ],
   "machine_state_notices": [],
@@ -162,5 +185,6 @@
   },
   "sysctl": {
     "state": "aggregate"
-  }
+  },
+  "users_groups": []
 }

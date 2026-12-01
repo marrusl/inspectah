@@ -103,6 +103,7 @@
   ],
   "machine_state": [
     {
+      "absent_hosts": [],
       "advisories": [],
       "content_captured": true,
       "disposition": {
@@ -114,6 +115,12 @@
           "member": "syspurpose"
         }
       },
+      "hosts": [
+        "var-a.example.com",
+        "var-b.example.com",
+        "var-c.example.com",
+        "var-d.example.com"
+      ],
       "item_id": {
         "key": {
           "path": "/etc/rhsm/syspurpose/syspurpose.json"
@@ -122,6 +129,7 @@
       },
       "member": "syspurpose",
       "mode": null,
+      "names_machine": false,
       "notice": {
         "command": "subscription-manager register or rhc connect",
         "kind": "owed",
@@ -129,8 +137,17 @@
       },
       "override": "warn",
       "path": "/etc/rhsm/syspurpose/syspurpose.json",
+      "prevalence": {
+        "count": 4,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 4
+      },
       "reason": "host_identity",
       "size": null,
+      "unread_hosts": [],
       "variants": {
         "count": 2,
         "options": [
@@ -1407,5 +1424,6 @@
   },
   "sysctl": {
     "state": "aggregate"
-  }
+  },
+  "users_groups": []
 }

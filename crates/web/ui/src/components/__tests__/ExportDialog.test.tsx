@@ -7,6 +7,7 @@ import type { NotCarriedRow, ViewResponse } from "../../api/types";
 import { mockStats } from "../../test-utils/mockStats";
 import { catalogSentence } from "../../catalog/catalog";
 import { recordedView as recordedSessionView } from "../../__tests__/fixtures/recorded";
+import { syspurposeIncludedView } from "../aggregate/__tests__/recordedRows";
 
 /** Views the real handlers return for the machine-state host. */
 const MACHINE_STATE_FIXTURES = import.meta.glob<{ default: ViewResponse }>(
@@ -1152,7 +1153,7 @@ describe("ExportDialog", () => {
       expect(onReviewMachineState).toHaveBeenCalledTimes(1);
     });
 
-    it("warns when a host identity file is included, naming it", () => {
+    it("warns when a file that names the machine is included, naming each", () => {
       renderMachineState(OVERRIDDEN);
       expect(screen.getByTestId("machine-state-notice")).toHaveTextContent(
         "4 machine-state files left out · 2 provisioning steps",
@@ -1160,11 +1161,40 @@ describe("ExportDialog", () => {
       const warning = screen.getByTestId("machine-state-included-warning");
       expect(warning).toHaveClass("pf-m-warning");
       expect(warning).toHaveTextContent(
-        "1 host identity file is included in the image",
+        "2 host identity files are included in the image",
       );
+      // `names_machine` decides, not the level: the hostname is at
+      // `plain` on a single host and still names it (spec § 9.2).
       expect(warning).toHaveTextContent("/etc/iscsi/initiatorname.iscsi");
-      // A plain override is not an identity warning.
-      expect(warning).not.toHaveTextContent("/etc/hostname");
+      expect(warning).toHaveTextContent("/etc/hostname");
+    });
+
+    it("does not call an included configuration member at warn a host identity", () => {
+      // The recorded fleet after the acknowledged includes of
+      // `initiatorname.iscsi` and of `syspurpose.json`, whose hosts differ.
+      const fleet = syspurposeIncludedView;
+      const syspurpose = fleet.machine_state.find(
+        (r) => r.path === "/etc/rhsm/syspurpose/syspurpose.json",
+      )!;
+      expect(syspurpose).toMatchObject({ override: "warn", names_machine: false });
+      expect(syspurpose.disposition).toMatchObject({ include: true });
+      render(
+        <ExportDialog
+          isOpen={true}
+          stats={MOCK_STATS}
+          generation={7}
+          sessionIsSensitive={false}
+          onViewUpdate={vi.fn()}
+          onClose={vi.fn()}
+          machineStateRows={fleet.machine_state}
+          machineStateSteps={fleet.machine_state_steps}
+          machineStateNotices={fleet.machine_state_notices}
+        />,
+      );
+      const warning = screen.getByTestId("machine-state-included-warning");
+      expect(warning).toHaveTextContent("1 host identity file is included in the image");
+      expect(warning).toHaveTextContent("/etc/iscsi/initiatorname.iscsi");
+      expect(warning).not.toHaveTextContent("syspurpose.json");
     });
 
     it("drops the header entries equal to the view's machine-state notices", async () => {

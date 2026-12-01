@@ -685,7 +685,18 @@ pub(crate) fn shadowed_config_paths(
 
 /// `item_id`, so a correct client never posts it.
 pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> {
-    use inspectah_core::types::machine_state::OverrideLevel;
+    machine_state_rows_at(snap, SINGLE_HOST)
+}
+
+/// The machine-state rows with each row's level read for a fleet when
+/// `fleet` is set: a member that names the machine is `warn` there,
+/// whatever its single-host level (spec § 6.9, decision 37). The fleet's
+/// own fields are added by the aggregate handler.
+pub(crate) fn machine_state_rows_at(
+    snap: &InspectionSnapshot,
+    fleet: bool,
+) -> Vec<MachineStateRowDto> {
+    use inspectah_core::types::machine_state::{MachineStateMember, OverrideLevel};
     let base = inspectah_pipeline::render::machine_state::base_release(snap);
     inspectah_pipeline::render::machine_state::class_rows(snap)
         .into_iter()
@@ -694,11 +705,15 @@ pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> 
             // level; a withheld row has no disposition and is `never`.
             let override_level = row
                 .disposition
-                .map_or(OverrideLevel::Never, |d| d.level(SINGLE_HOST));
+                .map_or(OverrideLevel::Never, |d| d.level(fleet));
             MachineStateRowDto {
                 path: row.path.to_string(),
                 member: row.member,
                 reason: row.member.reason(),
+                names_machine: matches!(
+                    row.member,
+                    MachineStateMember::Carriable(member) if member.names_machine()
+                ),
                 override_level,
                 disposition: row.disposition.cloned(),
                 // No carry advisory applies to a single host's
@@ -708,10 +723,17 @@ pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> 
                 mode: row.mode.map(|m| format!("{m:04o}")),
                 size: row.size,
                 notice: row.member.notice(base).into(),
-                item_id: (override_level != OverrideLevel::Never).then(|| ItemId::Config {
-                    path: row.path.to_string(),
-                }),
+                item_id: matches!(override_level, OverrideLevel::Plain | OverrideLevel::Warn).then(
+                    || ItemId::Config {
+                        path: row.path.to_string(),
+                    },
+                ),
                 variants: None,
+                values: None,
+                hosts: None,
+                unread_hosts: None,
+                absent_hosts: None,
+                prevalence: None,
             }
         })
         .collect()

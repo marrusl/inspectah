@@ -140,6 +140,7 @@ expression: json
       },
       "member": "hostname",
       "mode": null,
+      "names_machine": true,
       "notice": {
         "by": "provisioning",
         "kind": "automatic"
@@ -169,6 +170,7 @@ expression: json
       },
       "member": "iscsi_initiator_name",
       "mode": null,
+      "names_machine": true,
       "notice": {
         "by": "first_boot",
         "kind": "automatic"
@@ -182,6 +184,7 @@ expression: json
       "content_captured": false,
       "member": "kerberos_keytab",
       "mode": "0600",
+      "names_machine": false,
       "notice": {
         "command": "ipa-client-install, realm join or adcli join",
         "kind": "owed",

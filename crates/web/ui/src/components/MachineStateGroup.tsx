@@ -1,8 +1,9 @@
 import { bucketOf, isIncluded, type Bucket } from "../api/disposition";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   AlertActionCloseButton,
+  Button,
   ExpandableSection,
   Label,
 } from "@patternfly/react-core";
@@ -10,7 +11,9 @@ import { KeyIcon } from "@patternfly/react-icons";
 import type {
   MachineStateReason,
   MachineStateRowDto,
+  VariantDetailMessage,
 } from "../api/types";
+import { catalogSentence } from "../catalog/catalog";
 import {
   DispositionControl,
   type DispositionConfirmation,
@@ -213,9 +216,65 @@ function warnWording(row: MachineStateRowDto): { title: string; lead: string } {
   };
 }
 
-/** The `warn` confirmation the row's control opens before an include. */
-function warnConfirmation(row: MachineStateRowDto): DispositionConfirmation {
+/** The hosts a fleet confirmation names, each list in the server's order. */
+export interface ConfirmationHosts {
+  /** `hosts` minus `unread_hosts`: the hosts known to hold the value. */
+  shared: string[];
+  /** Present, but their copy could not be read. */
+  unread: string[];
+  /** Never held the file. */
+  absent: string[];
+}
+
+/**
+ * The hosts the confirmation of a fleet row that names the machine names
+ * (spec § 9.1, decision 53): as sharing the value only the hosts in
+ * `hosts` that are not in `unread_hosts`, the unread copies apart, and the
+ * hosts that never held the file. Null on any other row: a single host's,
+ * or a member that does not name the machine.
+ */
+export function confirmationHosts(row: MachineStateRowDto): ConfirmationHosts | null {
+  if (!row.names_machine || row.hosts === undefined) return null;
+  const unread = row.unread_hosts ?? [];
+  return {
+    shared: row.hosts.filter((host) => !unread.includes(host)),
+    unread,
+    absent: row.absent_hosts ?? [],
+  };
+}
+
+/** One host list of the confirmation: the catalog sentence, then the names as data. */
+function ConfirmationHostLine({
+  kind,
+  hosts,
+  testId,
+}: {
+  kind: Extract<
+    VariantDetailMessage["kind"],
+    "value_shared_hosts" | "copy_not_read_hosts" | "file_never_held_hosts"
+  >;
+  hosts: string[];
+  testId: string;
+}) {
+  if (hosts.length === 0) return null;
+  return (
+    <p data-testid={testId}>
+      {catalogSentence({ kind, hosts: hosts.length })}{" "}
+      <span className="inspectah-machine-state__hosts" data-testid={`${testId}-names`}>
+        {hosts.join(", ")}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * The confirmation a `warn` row's include, or a change to what an
+ * included `warn` row ships, waits on. A fleet row that names the machine
+ * also names its hosts (`confirmationHosts`).
+ */
+export function machineStateConfirmation(row: MachineStateRowDto): DispositionConfirmation {
   const { title, lead } = warnWording(row);
+  const hosts = confirmationHosts(row);
   return {
     title,
     body: (
@@ -224,10 +283,84 @@ function warnConfirmation(row: MachineStateRowDto): DispositionConfirmation {
         <p>
           <code className="inspectah-machine-state__path">{row.path}</code>
         </p>
+        {hosts !== null && (
+          <>
+            <ConfirmationHostLine
+              kind="value_shared_hosts"
+              hosts={hosts.shared}
+              testId="confirm-shared-hosts"
+            />
+            <ConfirmationHostLine
+              kind="copy_not_read_hosts"
+              hosts={hosts.unread}
+              testId="confirm-unread-hosts"
+            />
+            <ConfirmationHostLine
+              kind="file_never_held_hosts"
+              hosts={hosts.absent}
+              testId="confirm-absent-hosts"
+            />
+          </>
+        )}
         <p>{warnAlternative(row)}</p>
       </>
     ),
   };
+}
+
+/** The disclosure's text: what it shows, not a sentence. */
+const HOST_VALUES_TOGGLE = "Each host's value";
+
+/**
+ * A locked machine-identity row's values, one per value with the hosts
+ * that hold it, read-only behind a disclosure (spec § 9.3): no picker and
+ * no disabled control, since no value can ship.
+ */
+function HostValues({ row, values }: { row: MachineStateRowDto; values: NonNullable<MachineStateRowDto["values"]> }) {
+  const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
+  return (
+    <div
+      className="inspectah-machine-state__values"
+      data-testid={`machine-state-values-${row.path}`}
+    >
+      <Button
+        variant="link"
+        isInline
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        {`${HOST_VALUES_TOGGLE} (${values.length})`}
+      </Button>
+      {/* Always in the document, so `aria-controls` names an element. */}
+      <div id={panelId} hidden={!expanded}>
+        {expanded && (
+          <table className="inspectah-machine-state__values-table">
+            <caption className="pf-v6-screen-reader">{`${HOST_VALUES_TOGGLE}: ${row.path}`}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Hosts</th>
+                <th scope="col">Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {values.map((value, i) => (
+                <tr key={i} data-testid="machine-state-value">
+                  <td>{value.hosts.join(", ")}</td>
+                  <td>
+                    <pre className="inspectah-machine-state__value">
+                      <code>{value.content}</code>
+                    </pre>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
 }
 
 /** A row's switch: the element focus returns to, and a reveal focuses. */
@@ -513,7 +646,8 @@ function MachineStateRow({
             // Only a row with an `item_id` is sent (spec § 9.2).
             if (row.item_id !== undefined) onChange(row, include, acknowledged);
           }}
-          confirmation={warnConfirmation(row)}
+          fleet={row.prevalence}
+          confirmation={machineStateConfirmation(row)}
           describedBy={`${labelId} ${noticeId}`}
         />
       )}
@@ -541,6 +675,7 @@ function MachineStateRow({
       {meta !== null && (
         <p className="inspectah-machine-state__meta">{meta}</p>
       )}
+      {row.values !== undefined && <HostValues row={row} values={row.values} />}
       {detail}
       <div aria-live="polite" className="inspectah-machine-state__failure">
         {failure && (

@@ -84,7 +84,7 @@ describe("the fleet variant view", () => {
     expect(applyOp).toHaveBeenCalledTimes(1);
     expect(applyOp).toHaveBeenCalledWith({
       op: "SelectVariant",
-      target: { item_id: chrony.item_id, target: other.hash },
+      target: { item_id: chrony.item_id, target: other.hash, acknowledged: false },
     });
     await waitFor(() =>
       expect(within(view).getByDisplayValue(other.hash)).toBeDisabled(),
@@ -118,6 +118,7 @@ describe("the fleet variant view", () => {
         target: {
           item_id: { kind: "RepoFile", key: { path: "/etc/yum.repos.d/vendor.repo" } },
           target: other.hash,
+          acknowledged: false,
         },
       }),
     );

@@ -211,7 +211,7 @@ describe("AggregateApp", () => {
     await waitFor(() =>
       expect(applyOp).toHaveBeenCalledWith({
         op: "SelectVariant",
-        target: { item_id: compose.item_id, target: other.hash },
+        target: { item_id: compose.item_id, target: other.hash, acknowledged: false },
       }),
     );
   });

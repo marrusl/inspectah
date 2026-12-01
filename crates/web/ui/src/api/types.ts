@@ -136,6 +136,11 @@ export interface MachineStateRowDto {
   path: string;
   member: MachineStateMember;
   reason: MachineStateReason;
+  /**
+   * Whether the member names the machine (spec § 6.9): one host's copy
+   * stands for that host alone. False for a member that is not carriable.
+   */
+  names_machine: boolean;
   override: OverrideLevel;
   /**
    * The row's decision, on a row that holds content. Absent on a withheld
@@ -151,13 +156,35 @@ export interface MachineStateRowDto {
   /** Withheld rows only. */
   size: number | null;
   notice: ProvisioningNoticeDto;
-  /** The `SetInclude` target. Absent exactly when `override` is `never`. */
+  /** The `SetInclude` target. Present exactly when `override` is `plain` or `warn`. */
   item_id?: ItemIdConfig;
   /**
    * On a fleet row whose hosts hold more than one version of the file
    * (`machine_state_varies`), each version with its hosts.
    */
   variants?: AggregateVariants;
+  /**
+   * On a fleet `Locked { machine_identity }` row only: each value its
+   * hosts hold, with those hosts, shown read-only (spec § 9.2).
+   */
+  values?: MachineStateValue[];
+  /**
+   * On a fleet row that holds content: the hosts that hold the file.
+   * Presence, so a host whose copy could not be read is here too.
+   */
+  hosts?: string[];
+  /** On a fleet row that holds content: the hosts whose copy was not read. */
+  unread_hosts?: string[];
+  /** On a fleet row that holds content: the hosts that never held the file. */
+  absent_hosts?: string[];
+  /** On a fleet row that holds content: the prevalence contract (spec § 9.2). */
+  prevalence?: AggregateItemPrevalence;
+}
+
+/** One value a fleet's hosts hold for a locked machine-identity file. */
+export interface MachineStateValue {
+  hosts: string[];
+  content: string;
 }
 
 /** One owed provisioning step and the paths it covers (Rust: `ProvisioningStepDto`). */
@@ -1717,7 +1744,10 @@ export type VariantDetailMessage =
   | { kind: "other_state_hosts"; state: UnitStateName; hosts: number }
   | { kind: "link_to"; target: string }
   | { kind: "payload_withheld"; cause: WithheldCause }
-  | { kind: "payload_not_in_inputs" };
+  | { kind: "payload_not_in_inputs" }
+  | { kind: "value_shared_hosts"; hosts: number }
+  | { kind: "copy_not_read_hosts"; hosts: number }
+  | { kind: "file_never_held_hosts"; hosts: number };
 
 /**
  * The hosts of a row merged to one representative payload: those that
@@ -2026,6 +2056,22 @@ export interface AggregateViewResponse {
   machine_state: MachineStateRowDto[];
   machine_state_steps: ProvisioningStepDto[];
   machine_state_notices: ExportWarning[];
+  /**
+   * The accounts whose ids differ across the hosts (spec § 9.2,
+   * "Accounts"); empty when there is none.
+   */
+  users_groups: FleetAccount[];
+}
+
+/** Rust: `FleetAccountDto`, an account whose ids differ across a fleet. */
+export interface FleetAccount {
+  namespace: "user" | "group";
+  name: string;
+  /** The id the image creates it with; null when none was left to pin. */
+  pinned_id: number | null;
+  other_ids: { id: number; hosts: string[] }[];
+  directories: string[];
+  source: "local_files" | "directory";
 }
 
 export interface LineRange {

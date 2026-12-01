@@ -1,0 +1,160 @@
+{
+  "_status": 200,
+  "baseline_summary": null,
+  "config_files": [],
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/iscsi; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "declined_generated": [],
+  "flatpaks": [],
+  "generated_timers": [],
+  "generation": 1,
+  "has_unmanaged_scan": false,
+  "left_unchanged": [],
+  "local_user_delivery": "provisioning",
+  "machine_state": [
+    {
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "member": "hostname",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "provisioning",
+        "kind": "automatic"
+      },
+      "override": "locked",
+      "path": "/etc/hostname",
+      "reason": "host_identity",
+      "size": null
+    },
+    {
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "edited": true,
+        "include": true,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state",
+          "member": "iscsi_initiator_name"
+        }
+      },
+      "item_id": {
+        "key": {
+          "path": "/etc/iscsi/initiatorname.iscsi"
+        },
+        "kind": "Config"
+      },
+      "member": "iscsi_initiator_name",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "first_boot",
+        "kind": "automatic"
+      },
+      "override": "warn",
+      "path": "/etc/iscsi/initiatorname.iscsi",
+      "reason": "host_identity",
+      "size": null
+    },
+    {
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state_varies",
+          "member": "syspurpose"
+        }
+      },
+      "item_id": {
+        "key": {
+          "path": "/etc/rhsm/syspurpose/syspurpose.json"
+        },
+        "kind": "Config"
+      },
+      "member": "syspurpose",
+      "mode": null,
+      "names_machine": false,
+      "notice": {
+        "command": "subscription-manager register or rhc connect",
+        "kind": "owed",
+        "step": "subscription_register"
+      },
+      "override": "warn",
+      "path": "/etc/rhsm/syspurpose/syspurpose.json",
+      "reason": "host_identity",
+      "size": null
+    }
+  ],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "2 machine-state files left out. At provisioning: subscription-manager register."
+    },
+    {
+      "kind": "notice",
+      "text": "Host identity included in the image: /etc/iscsi/initiatorname.iscsi"
+    }
+  ],
+  "machine_state_steps": [
+    {
+      "command": "subscription-manager register or rhc connect",
+      "paths": [
+        "/etc/rhsm/syspurpose/syspurpose.json"
+      ],
+      "step": "subscription_register"
+    }
+  ],
+  "manual_links": [],
+  "mount_findings": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
+  "package_groups": [],
+  "packages": [],
+  "preserved_hash_in_image": false,
+  "quadlets": [],
+  "repo_groups": [],
+  "repo_owned": [],
+  "session_is_sensitive": false,
+  "stats": {
+    "baseline_available": false,
+    "can_redo": false,
+    "can_undo": true,
+    "needs_review_count": 0,
+    "ops_applied": 1,
+    "sections": [
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "package",
+        "total": 0
+      },
+      {
+        "excluded": 0,
+        "included": 0,
+        "informational": 0,
+        "kind": "config",
+        "total": 0
+      }
+    ]
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "tuned": [],
+  "undetermined_installs": [],
+  "unit_dropins": [],
+  "unit_states": [],
+  "users_groups_decisions": [],
+  "version_changes": []
+}

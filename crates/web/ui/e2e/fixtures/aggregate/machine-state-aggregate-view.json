@@ -1,0 +1,312 @@
+{
+  "can_redo": false,
+  "can_undo": false,
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "fcontext_rules": [],
+  "generation": 0,
+  "kernel_arguments": [],
+  "machine_state": [
+    {
+      "absent_hosts": [],
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "hosts": [
+        "ms-a.example.com",
+        "ms-b.example.com",
+        "ms-c.example.com"
+      ],
+      "member": "hostname",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "provisioning",
+        "kind": "automatic"
+      },
+      "override": "locked",
+      "path": "/etc/hostname",
+      "prevalence": {
+        "count": 3,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 3
+      },
+      "reason": "host_identity",
+      "size": null,
+      "unread_hosts": [],
+      "values": [
+        {
+          "content": "ms-a.example.com\n",
+          "hosts": [
+            "ms-a.example.com"
+          ]
+        },
+        {
+          "content": "ms-c.example.com\n",
+          "hosts": [
+            "ms-c.example.com"
+          ]
+        },
+        {
+          "content": "ms-b.example.com\n",
+          "hosts": [
+            "ms-b.example.com"
+          ]
+        }
+      ]
+    },
+    {
+      "absent_hosts": [
+        "ms-c.example.com"
+      ],
+      "advisories": [
+        {
+          "hosts": 1,
+          "key": "content_not_read"
+        }
+      ],
+      "content_captured": true,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state",
+          "member": "iscsi_initiator_name"
+        }
+      },
+      "hosts": [
+        "ms-a.example.com",
+        "ms-b.example.com"
+      ],
+      "item_id": {
+        "key": {
+          "path": "/etc/iscsi/initiatorname.iscsi"
+        },
+        "kind": "Config"
+      },
+      "member": "iscsi_initiator_name",
+      "mode": null,
+      "names_machine": true,
+      "notice": {
+        "by": "first_boot",
+        "kind": "automatic"
+      },
+      "override": "warn",
+      "path": "/etc/iscsi/initiatorname.iscsi",
+      "prevalence": {
+        "count": 2,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 3
+      },
+      "reason": "host_identity",
+      "size": null,
+      "unread_hosts": [
+        "ms-b.example.com"
+      ]
+    },
+    {
+      "absent_hosts": [],
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "edited": false,
+        "include": false,
+        "kind": "decided",
+        "reason": {
+          "kind": "machine_state_varies",
+          "member": "syspurpose"
+        }
+      },
+      "hosts": [
+        "ms-a.example.com",
+        "ms-b.example.com",
+        "ms-c.example.com"
+      ],
+      "item_id": {
+        "key": {
+          "path": "/etc/rhsm/syspurpose/syspurpose.json"
+        },
+        "kind": "Config"
+      },
+      "member": "syspurpose",
+      "mode": null,
+      "names_machine": false,
+      "notice": {
+        "command": "subscription-manager register or rhc connect",
+        "kind": "owed",
+        "step": "subscription_register"
+      },
+      "override": "warn",
+      "path": "/etc/rhsm/syspurpose/syspurpose.json",
+      "prevalence": {
+        "count": 3,
+        "edited_on": 0,
+        "included_on": 0,
+        "no_decision": 0,
+        "reasons": [],
+        "total": 3
+      },
+      "reason": "host_identity",
+      "size": null,
+      "unread_hosts": [],
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6",
+            "host_count": 2,
+            "hosts": [
+              "ms-a.example.com",
+              "ms-b.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "37afda5c1dd4fdb9650f8977affb362598a9822ca2ccbf8ab8ba3fd98c242c83",
+            "host_count": 1,
+            "hosts": [
+              "ms-c.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6"
+      }
+    }
+  ],
+  "machine_state_notices": [
+    {
+      "kind": "notice",
+      "text": "3 machine-state files left out. At provisioning: subscription-manager register."
+    }
+  ],
+  "machine_state_steps": [
+    {
+      "command": "subscription-manager register or rhc connect",
+      "paths": [
+        "/etc/rhsm/syspurpose/syspurpose.json"
+      ],
+      "step": "subscription_register"
+    }
+  ],
+  "repo_conflict_count": 0,
+  "repo_files": [],
+  "repo_groups": [],
+  "sections": [
+    {
+      "display_name": "Configuration Files",
+      "id": "config",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "System Tuning",
+      "id": "system_tuning",
+      "zones": {
+        "consensus": {
+          "count": 0,
+          "items": []
+        },
+        "divergent": {
+          "count": 0,
+          "items": []
+        },
+        "near_consensus": {
+          "count": 0,
+          "items": []
+        }
+      }
+    },
+    {
+      "display_name": "Users & Groups",
+      "id": "users_groups",
+      "items": []
+    }
+  ],
+  "session_is_sensitive": false,
+  "stats": {
+    "config": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "system_tuning": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    },
+    "users_groups": {
+      "excluded": 0,
+      "included": 0,
+      "informational": 0,
+      "total": 0
+    }
+  },
+  "summary": {
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/rhsm/syspurpose/syspurpose.json"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 2,
+        "section_id": "config",
+        "variant_count": 2
+      }
+    ],
+    "host_count": 3,
+    "leaf_authority_hosts": null,
+    "leaf_total_hosts": null,
+    "variants_without_picker": {}
+  },
+  "sysctl": {
+    "state": "aggregate"
+  },
+  "users_groups": [
+    {
+      "directories": [
+        "/var/lib/appsvc"
+      ],
+      "name": "appsvc",
+      "namespace": "user",
+      "other_ids": [
+        {
+          "hosts": [
+            "ms-c.example.com"
+          ],
+          "id": 2001
+        }
+      ],
+      "pinned_id": 1001,
+      "source": "local_files"
+    }
+  ]
+}

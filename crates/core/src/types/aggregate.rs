@@ -88,6 +88,14 @@ pub enum VariantDetail {
     PayloadWithheld { cause: WithheldCause },
     /// An unmanaged entry with a key whose bytes no input tarball held.
     PayloadNotInInputs {},
+    /// How many hosts hold the value a fleet machine-state row would ship:
+    /// the confirmation names them (spec § 9.1, decision 53).
+    ValueSharedHosts { hosts: u32 },
+    /// How many hosts hold the file but whose copy could not be read, so
+    /// whether they share the value is not known (spec § 9.1).
+    CopyNotReadHosts { hosts: u32 },
+    /// How many of the fleet's hosts never held the file (spec § 9.1).
+    FileNeverHeldHosts { hosts: u32 },
 }
 
 /// Why an unmanaged entry's payload ships nothing (spec § 6.2's table of

@@ -77,6 +77,29 @@ pub struct AggregateViewResponse {
     pub machine_state_steps: Vec<crate::web_types::ProvisioningStepDto>,
     /// The class entries the next export's `x-export-warnings` carries.
     pub machine_state_notices: Vec<inspectah_pipeline::export_warning::ExportWarning>,
+    /// The accounts whose ids differ across the hosts (spec § 9.2,
+    /// "Accounts"), users then groups, each by name. Empty when there is
+    /// none; then the view sends no `users_groups` section.
+    pub users_groups: Vec<FleetAccountDto>,
+}
+
+/// An account whose ids differ across a fleet's hosts, or that the
+/// collision rule left unpinned (spec § 6.10, § 9.2).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetAccountDto {
+    pub namespace: inspectah_core::aggregate::notices::AccountNamespace,
+    pub name: inspectah_core::types::account_name::AccountName,
+    /// The id the image creates it with; `null` when no id was left to
+    /// pin it to.
+    pub pinned_id: Option<u32>,
+    /// Every id other than the pinned one, with the hosts that hold it.
+    pub other_ids: Vec<inspectah_core::types::advisory::IdHosts>,
+    /// The directories recorded as the account's, sorted.
+    pub directories: Vec<String>,
+    /// `directory` when the merged ownership resolves it as a directory
+    /// account (decision 16), else `local_files`.
+    pub source: inspectah_core::types::ownership::AccountSource,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -824,7 +847,20 @@ fn build_aggregate_view_response(
 ) -> AggregateViewResponse {
     let view = session.view();
     let snap = session.snapshot_projected();
-    let sections = build_aggregate_sections(session, &snap, ctx);
+    let advisories = RowAdvisories::new(session, &snap);
+    let users_groups = build_fleet_accounts(&snap);
+    let mut sections = build_aggregate_sections_with(session, &snap, ctx, &advisories);
+    if !users_groups.is_empty() {
+        // Users and Groups holds only the accounts whose ids differ, which
+        // are not rows: the section is sent, with no row, so the sidebar
+        // lists it only when there is one (spec § 9.3).
+        sections.push(AggregateSection {
+            id: USERS_GROUPS_SECTION.to_string(),
+            display_name: registry_label(USERS_GROUPS_SECTION).to_string(),
+            zones: None,
+            items: Some(Vec::new()),
+        });
+    }
     let summary = build_aggregate_summary(&snap, ctx, &sections);
     let stats = build_stats(&sections);
     let repo_groups = crate::handlers::build_repo_groups(session);
@@ -845,42 +881,156 @@ fn build_aggregate_view_response(
         repo_files: build_repo_files(&snap),
         repo_conflict_count,
         sysctl: project_sysctl(&snap),
-        machine_state: fleet_machine_state_rows(&snap),
+        machine_state: fleet_machine_state_rows(&snap, ctx, &advisories),
+        users_groups,
         machine_state_steps: crate::adapter::machine_state_steps(&snap),
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
     }
 }
 
-/// The fleet's machine-state rows, each `machine_state_varies` row with
-/// the versions its hosts hold (spec § 9.2: carriable machine state whose
-/// hosts differ offers a picker), read from the path's config entries.
+/// The fleet's machine-state rows (spec § 9.2), each level read for a
+/// fleet. A row that holds content gains the fleet's fields from the
+/// path's config entries: its hosts, unread copies and absent hosts, its
+/// prevalence and the fleet's advisories; a `machine_state_varies` row its
+/// versions; and a `Locked { machine_identity }` row each host's value.
 fn fleet_machine_state_rows(
     snap: &InspectionSnapshot,
+    ctx: &AggregateContext,
+    advisories: &RowAdvisories<'_>,
 ) -> Vec<crate::web_types::MachineStateRowDto> {
-    let mut rows = crate::adapter::machine_state_rows(snap);
+    let mut rows = crate::adapter::machine_state_rows_at(snap, FLEET);
+    let fleet_hosts = &ctx.aggregate_meta.hostnames;
     for row in &mut rows {
-        let varies = matches!(
-            row.disposition,
-            Some(Disposition::Decided {
-                reason: Some(DefaultReason::MachineStateVaries { .. }),
-                ..
-            })
-        );
-        if !varies {
+        let Some(disposition) = row.disposition.as_ref() else {
             continue;
-        }
-        let entries: Vec<_> = snap
+        };
+        let entries: Vec<&inspectah_core::types::config::ConfigFileEntry> = snap
             .config
             .iter()
             .flat_map(|c| &c.files)
             .filter(|e| e.path == row.path)
-            .map(|e| (&e.content, e.variant_selection, e.aggregate.as_ref()))
             .collect();
-        if entries.len() >= 2 {
-            row.variants = Some(build_content_variants(&entries));
+        // The entry the row stands for, as `class_rows` picks it: the
+        // included variant, else the first.
+        let Some(entry) = entries
+            .iter()
+            .find(|e| e.disposition.is_included())
+            .or_else(|| entries.first())
+            .copied()
+        else {
+            continue;
+        };
+        let fp = entry.aggregate.as_ref();
+        let mut hosts: Vec<String> = fp
+            .map(|f| f.aggregate_hosts.clone().unwrap_or_else(|| f.hosts.clone()))
+            .unwrap_or_default();
+        hosts.sort();
+        hosts.dedup();
+        row.absent_hosts = Some(
+            fleet_hosts
+                .iter()
+                .filter(|h| !hosts.contains(h))
+                .cloned()
+                .collect(),
+        );
+        row.unread_hosts = Some(fp.map(|f| f.unread_hosts.clone()).unwrap_or_default());
+        row.hosts = Some(hosts);
+        row.prevalence = Some(aggregate_prevalence_dto(fp, ctx));
+        // A carry advisory warns about a row that has a decision (spec
+        // § 3.4); a locked row has none, and ships no winner.
+        row.advisories = Some(if disposition.is_locked() {
+            Vec::new()
+        } else {
+            advisories.row(Vec::new(), RowKind::ConfigFile, entry, Some(&row.path))
+        });
+        match disposition {
+            Disposition::Decided {
+                reason: Some(DefaultReason::MachineStateVaries { .. }),
+                ..
+            } if entries.len() >= 2 => {
+                row.variants = Some(build_content_variants(
+                    &entries
+                        .iter()
+                        .map(|e| (&e.content, e.variant_selection, e.aggregate.as_ref()))
+                        .collect::<Vec<_>>(),
+                ));
+            }
+            Disposition::Locked {
+                reason: inspectah_core::defaults::reasons::LockReason::MachineIdentity { .. },
+            } => {
+                row.values = Some(
+                    entries
+                        .iter()
+                        .map(|e| crate::web_types::MachineStateValueDto {
+                            hosts: e
+                                .aggregate
+                                .as_ref()
+                                .map(|f| f.hosts.clone())
+                                .unwrap_or_default(),
+                            content: e.content.clone(),
+                        })
+                        .collect(),
+                );
+            }
+            _ => {}
         }
     }
     rows
+}
+
+/// The registry id of Users and Groups.
+const USERS_GROUPS_SECTION: &str = "users_groups";
+
+/// The fleet's accounts whose ids differ, or that no id was left to pin
+/// (spec § 6.10, § 9.2 "Accounts"), read from core's account notices:
+/// users, then groups, each by name.
+fn build_fleet_accounts(snap: &InspectionSnapshot) -> Vec<FleetAccountDto> {
+    use inspectah_core::aggregate::notices::{FleetNotice, account_ids_differ};
+    use inspectah_core::types::ownership::AccountSource;
+    account_ids_differ(snap)
+        .into_iter()
+        .filter_map(|notice| {
+            let (source, namespace, name, pinned_id, other_ids, directories) = match notice {
+                FleetNotice::AccountIdsDiffer {
+                    namespace,
+                    name,
+                    pinned_id,
+                    other_ids,
+                    directories,
+                } => (
+                    AccountSource::LocalFiles,
+                    namespace,
+                    name,
+                    pinned_id,
+                    other_ids,
+                    directories,
+                ),
+                FleetNotice::DirectoryAccountIdsDiffer {
+                    namespace,
+                    name,
+                    pinned_id,
+                    other_ids,
+                    directories,
+                } => (
+                    AccountSource::Directory,
+                    namespace,
+                    name,
+                    pinned_id,
+                    other_ids,
+                    directories,
+                ),
+                FleetNotice::HostChangesNotCarried { .. } => return None,
+            };
+            Some(FleetAccountDto {
+                namespace,
+                name,
+                pinned_id,
+                other_ids,
+                directories,
+                source,
+            })
+        })
+        .collect()
 }
 
 /// Each section's rows counted by core's `bucket`, keyed by section id.
@@ -1065,13 +1215,24 @@ fn is_selected(selection: VariantSelection) -> bool {
     )
 }
 
+#[cfg(test)]
 fn build_aggregate_sections(
     session: &RefineSession,
     snap: &InspectionSnapshot,
     ctx: &AggregateContext,
 ) -> Vec<AggregateSection> {
+    build_aggregate_sections_with(session, snap, ctx, &RowAdvisories::new(session, snap))
+}
+
+/// The view's sections, each row's advisories read from `advisories`,
+/// which the machine-state rows share so the snapshot is walked once.
+fn build_aggregate_sections_with(
+    session: &RefineSession,
+    snap: &InspectionSnapshot,
+    ctx: &AggregateContext,
+    advisories: &RowAdvisories<'_>,
+) -> Vec<AggregateSection> {
     let view = session.view();
-    let advisories = RowAdvisories::new(session, snap);
     let mut sections = Vec::new();
 
     // --- Decision sections: packages, configs ---
@@ -1405,7 +1566,7 @@ fn build_aggregate_sections(
             });
         }
 
-        items.extend(compose_items(snap, ctx, &advisories));
+        items.extend(compose_items(snap, ctx, advisories));
 
         if !items.is_empty() {
             sections.push(build_section("containers", &items, ctx));
@@ -1445,7 +1606,7 @@ fn build_aggregate_sections(
 
     // --- Reference sections ---
     // These sections come from the snapshot, not from RefinedView.
-    build_reference_sections(&mut sections, snap, ctx, &advisories);
+    build_reference_sections(&mut sections, snap, ctx, advisories);
 
     sections
 }

@@ -410,6 +410,30 @@
     },
     "plural_on": "hosts"
   },
+  "value_shared_hosts": {
+    "label": "Hosts with this value",
+    "sentence": {
+      "one": "{hosts} host holds this value, and every machine built from the image will hold it too:",
+      "other": "{hosts} hosts hold this value, and every machine built from the image will hold it too:"
+    },
+    "plural_on": "hosts"
+  },
+  "copy_not_read_hosts": {
+    "label": "Copies not read",
+    "sentence": {
+      "one": "{hosts} host holds the file, but its copy could not be read, so whether it holds this value is not known:",
+      "other": "{hosts} hosts hold the file, but their copies could not be read, so whether they hold this value is not known:"
+    },
+    "plural_on": "hosts"
+  },
+  "file_never_held_hosts": {
+    "label": "Hosts without the file",
+    "sentence": {
+      "one": "{hosts} host never held the file, and a machine built from the image in its place gets this value:",
+      "other": "{hosts} hosts never held the file, and machines built from the image in their place get this value:"
+    },
+    "plural_on": "hosts"
+  },
   "unit_state_hosts": {
     "label": "Kept state",
     "sentence": {

@@ -865,6 +865,10 @@ pub struct MachineStateRowDto {
     pub path: String,
     pub member: MachineStateMember,
     pub reason: MachineStateReason,
+    /// Whether the member names the machine (`CarriableMember::names_machine`,
+    /// spec § 6.9): one host's copy stands for that host alone. False for
+    /// every member that is not carriable.
+    pub names_machine: bool,
     #[serde(rename = "override")]
     pub override_level: OverrideLevel,
     /// The row's decision, on a row that holds content. Absent on a
@@ -882,14 +886,47 @@ pub struct MachineStateRowDto {
     /// Withheld rows only.
     pub size: Option<u64>,
     pub notice: ProvisioningNoticeDto,
-    /// The `SetInclude` target. Absent exactly when `override` is `never`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The `SetInclude` target. Present exactly when `override` is `plain`
+    /// or `warn` (spec § 9.2): a withheld or locked row names no op.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_id: Option<ItemId>,
     /// On a fleet row whose hosts hold more than one version of the file
     /// (`machine_state_varies`), each version with its hosts, in the
     /// aggregate row's form (spec § 9.2). Absent everywhere else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variants: Option<crate::aggregate_handlers::AggregateVariants>,
+    /// On a fleet `Locked { machine_identity }` row only, each value its
+    /// hosts hold, with those hosts, in the merge's rank order: refine is
+    /// the one surface that shows them (spec § 6.9, § 9.2). Never sent on
+    /// any other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<MachineStateValueDto>>,
+    /// On a fleet row that holds content: the hosts that hold the file,
+    /// sorted. Presence (spec § 6.1), so a host whose copy could not be
+    /// read is here too, and in `unread_hosts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosts: Option<Vec<String>>,
+    /// On a fleet row that holds content: the hosts whose read of the
+    /// file failed, sorted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread_hosts: Option<Vec<String>>,
+    /// On a fleet row that holds content: the fleet's hosts that never
+    /// held the file, in the fleet's host order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub absent_hosts: Option<Vec<String>>,
+    /// On a fleet row that holds content: the aggregate row's prevalence
+    /// contract, from the same merged facts (spec § 9.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prevalence: Option<crate::aggregate_handlers::AggregatePrevalenceDto>,
+}
+
+/// One value a fleet's hosts hold for a locked machine-identity file,
+/// with those hosts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MachineStateValueDto {
+    pub hosts: Vec<String>,
+    pub content: String,
 }
 
 /// A row's provisioning notice, with the owed step's display text.

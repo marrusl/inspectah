@@ -140,14 +140,9 @@
           "member": "hostname"
         }
       },
-      "item_id": {
-        "key": {
-          "path": "/etc/hostname"
-        },
-        "kind": "Config"
-      },
       "member": "hostname",
       "mode": null,
+      "names_machine": true,
       "notice": {
         "by": "provisioning",
         "kind": "automatic"

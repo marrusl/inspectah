@@ -138,6 +138,7 @@ function makeView(repo: RepoGroupInfo): AggregateViewResponse {
     machine_state: [],
     machine_state_steps: [],
     machine_state_notices: [],
+    users_groups: [],
     sysctl: { state: "aggregate" },
   };
 }

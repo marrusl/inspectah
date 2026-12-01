@@ -193,11 +193,13 @@ export function ExportDialog({
   // the packages the notice counts.
   const unitOwners = notCarriedPackages.filter((r) => r.owns_enabled_unit);
 
-  // Machine state: the rows left out, and the `warn` rows the operator
-  // included, which every machine built from the image will share.
+  // Machine state: the rows left out, and the included rows whose member
+  // names the machine, which every machine built from the image will
+  // share. A configuration member at `warn` is not an identity (spec
+  // § 9.2, `names_machine`).
   const machineStateLeftOut = machineStateRows.filter((r) => rowBucket(r) === "excluded").length;
   const identityIncluded = machineStateRows.filter(
-    (r) => r.override === "warn" && rowIncluded(r),
+    (r) => r.names_machine && rowIncluded(r),
   );
   const machineStateTitle = [
     `${machineStateLeftOut} machine-state ${machineStateLeftOut === 1 ? "file" : "files"} left out`,

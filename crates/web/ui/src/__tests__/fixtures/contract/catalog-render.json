@@ -976,6 +976,48 @@
     },
     {
       "message": {
+        "kind": "value_shared_hosts",
+        "hosts": 1
+      },
+      "sentence": "1 host holds this value, and every machine built from the image will hold it too:"
+    },
+    {
+      "message": {
+        "kind": "value_shared_hosts",
+        "hosts": 3
+      },
+      "sentence": "3 hosts hold this value, and every machine built from the image will hold it too:"
+    },
+    {
+      "message": {
+        "kind": "copy_not_read_hosts",
+        "hosts": 1
+      },
+      "sentence": "1 host holds the file, but its copy could not be read, so whether it holds this value is not known:"
+    },
+    {
+      "message": {
+        "kind": "copy_not_read_hosts",
+        "hosts": 3
+      },
+      "sentence": "3 hosts hold the file, but their copies could not be read, so whether they hold this value is not known:"
+    },
+    {
+      "message": {
+        "kind": "file_never_held_hosts",
+        "hosts": 1
+      },
+      "sentence": "1 host never held the file, and a machine built from the image in its place gets this value:"
+    },
+    {
+      "message": {
+        "kind": "file_never_held_hosts",
+        "hosts": 3
+      },
+      "sentence": "3 hosts never held the file, and machines built from the image in their place get this value:"
+    },
+    {
+      "message": {
         "kind": "unit_state_hosts",
         "state": "enabled",
         "hosts": 3

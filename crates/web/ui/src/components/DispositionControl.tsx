@@ -20,15 +20,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  Button,
-  Label,
-  Modal,
-  ModalBody,
-  ModalFooter,
-  ModalHeader,
-} from "@patternfly/react-core";
+import { Label } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
+import { WarnConfirmDialog } from "./WarnConfirmDialog";
 import type {
   AggregateItemPrevalence,
   CarryAdvisory,
@@ -252,7 +246,6 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
     const generated = useId().replace(/:/g, "");
     const display = usePrevalenceDisplay();
     const ownNotesId = notesId ?? `${generated}-notes`;
-    const cancelId = `${generated}-cancel`;
     const switchRef = useRef<HTMLInputElement>(null);
     const [confirming, setConfirming] = useState(false);
     const [returnFocus, setReturnFocus] = useState(false);
@@ -380,45 +373,17 @@ export const DispositionControl = forwardRef<DispositionControlHandle, Dispositi
             )}
           </div>
         )}
-        {/* The dialog is portalled out of the row, but React still bubbles
-            its events through the row: a click here must not expand it. */}
         {confirming && (
-          <span
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <Modal
-              isOpen
-              variant="small"
-              onClose={closeDialog}
-              aria-labelledby={`${generated}-confirm-title`}
-              elementToFocus={`#${cancelId}`}
-              data-testid="disposition-confirm"
-            >
-              <ModalHeader
-                title={confirmation?.title ?? DEFAULT_CONFIRM_TITLE}
-                labelId={`${generated}-confirm-title`}
-              />
-              <ModalBody>
-                {confirmation?.body ?? (reason !== null && <p>{catalogSentence(reason)}</p>)}
-              </ModalBody>
-              <ModalFooter>
-                <Button
-                  variant="primary"
-                  isDanger
-                  onClick={() => {
-                    closeDialog();
-                    onChange(true, true);
-                  }}
-                >
-                  {CONFIRM_LABEL}
-                </Button>
-                <Button id={cancelId} variant="link" onClick={closeDialog}>
-                  Cancel
-                </Button>
-              </ModalFooter>
-            </Modal>
-          </span>
+          <WarnConfirmDialog
+            title={confirmation?.title ?? DEFAULT_CONFIRM_TITLE}
+            body={confirmation?.body ?? (reason !== null && <p>{catalogSentence(reason)}</p>)}
+            confirmLabel={CONFIRM_LABEL}
+            onConfirm={() => {
+              closeDialog();
+              onChange(true, true);
+            }}
+            onCancel={closeDialog}
+          />
         )}
       </div>
     );

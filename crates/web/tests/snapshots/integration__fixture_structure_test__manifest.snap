@@ -20,6 +20,10 @@ expression: value
       "category": "body",
       "schema": "HealthResponse"
     },
+    "aggregate/machine-state-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "aggregate/sections.json": {
       "category": "body",
       "schema": "ContextSections"
@@ -49,6 +53,10 @@ expression: value
     "post-responses/aggregate-diff/success.json": {
       "category": "wrapper",
       "schema": "AggregateDiffResponse"
+    },
+    "post-responses/op/machine-state-include.json": {
+      "category": "wrapper",
+      "schema": "OpResponse"
     },
     "post-responses/op/success.json": {
       "category": "wrapper",
@@ -121,6 +129,14 @@ expression: value
     "sequences/local-user-delivery/01-after-image.json": {
       "category": "body",
       "schema": "ViewResponse"
+    },
+    "sequences/machine-state/01-after-include.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
+    "sequences/machine-state/02-after-syspurpose-include.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
     },
     "sequences/repo-disagree-single-host/00-enabled-all-excluded.json": {
       "category": "body",

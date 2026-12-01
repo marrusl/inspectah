@@ -1067,3 +1067,111 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
         })
         .collect()
 }
+
+/// The hosts of the `machine-state` fleet.
+pub const MACHINE_STATE_HOSTS: [&str; 3] =
+    ["ms-a.example.com", "ms-b.example.com", "ms-c.example.com"];
+
+/// The `machine-state` fleet: three hosts and the machine-state rows a
+/// fleet shows (spec § 6.9, § 9.2).
+///
+/// - `/etc/iscsi/initiatorname.iscsi` is captured on `ms-a`, its read
+///   failed on `ms-b`, and `ms-c` never held it: one value at `warn`,
+///   with a present host whose copy is unread and a host without it.
+/// - `/etc/hostname` holds each host's own name: `Locked { machine_identity }`,
+///   each host's value shown read-only.
+/// - `syspurpose.json` is one version on `ms-a` and `ms-b` and another on
+///   `ms-c`: configuration whose hosts differ, `machine_state_varies`.
+/// - `appsvc` is uid 1001 on `ms-a` and `ms-b` and 2001 on `ms-c`, its
+///   home under `/var/lib/appsvc`: an account whose ids differ.
+pub fn machine_state_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::account_name::AccountName;
+    use inspectah_core::types::machine_state::{
+        CarriableMember, MachineStateMember, WithheldConfigEntry,
+    };
+    use inspectah_core::types::ownership::{AccountSource, HostUser, UserLookup};
+    const ISCSI: &str = "/etc/iscsi/initiatorname.iscsi";
+    let member_entry = |path: &str, content: String, member: CarriableMember| ConfigFileEntry {
+        path: path.into(),
+        kind: ConfigFileKind::Unowned,
+        category: ConfigCategory::Other,
+        content,
+        // As a scan records a carriable class file (spec § 6.9).
+        disposition: Disposition::decided(false, Some(DefaultReason::MachineState { member })),
+        ..Default::default()
+    };
+    MACHINE_STATE_HOSTS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut snap = fleet_host(name);
+            let mut config = ConfigSection::default();
+            config.files.push(member_entry(
+                "/etc/hostname",
+                format!("{name}\n"),
+                CarriableMember::Hostname,
+            ));
+            config.files.push(member_entry(
+                "/etc/rhsm/syspurpose/syspurpose.json",
+                format!(
+                    "{{\"role\": \"Red Hat Enterprise Linux Server\", \"usage\": \"{}\"}}\n",
+                    if i == 2 {
+                        "Development/Test"
+                    } else {
+                        "Production"
+                    }
+                ),
+                CarriableMember::Syspurpose,
+            ));
+            match i {
+                0 => config.files.push(member_entry(
+                    ISCSI,
+                    "InitiatorName=iqn.1994-05.com.redhat:0a1b2c3d4e5f\n".into(),
+                    CarriableMember::IscsiInitiatorName,
+                )),
+                // The scan could not read its copy: a withheld row at the
+                // member's own path (spec § 7.1).
+                1 => config.withheld.push(WithheldConfigEntry {
+                    path: ISCSI.into(),
+                    kind: ConfigFileKind::Unowned,
+                    package: None,
+                    member: MachineStateMember::Carriable(CarriableMember::IscsiInitiatorName),
+                    mode: Some(0o600),
+                    size: Some(50),
+                    aggregate: None,
+                }),
+                _ => {}
+            }
+            snap.config = Some(config);
+            let uid = if i == 2 { 2001 } else { 1001 };
+            let appsvc = AccountName::parse("appsvc").expect("an account name");
+            snap.ownership = Some(OwnershipSection {
+                paths: BTreeMap::from([(
+                    Destination::new("/var/lib/appsvc").expect("a destination"),
+                    PathRecord::Directory {
+                        host: Ownership::Recorded {
+                            owner: account_ref(uid, Some("appsvc".into())),
+                            group: account_ref(uid, Some("appsvc".into())),
+                            mode: Mode::try_from("0750".to_string()).expect("a mode"),
+                        },
+                        clamp: None,
+                    },
+                )]),
+                users: BTreeMap::from([(
+                    appsvc,
+                    UserLookup::Found(HostUser {
+                        uid,
+                        primary_group: account_ref(uid, Some("appsvc".into())),
+                        home: "/var/lib/appsvc".into(),
+                        shell: "/sbin/nologin".into(),
+                        source: AccountSource::LocalFiles,
+                        declared_by: None,
+                    }),
+                )]),
+                ..Default::default()
+            });
+            snap
+        })
+        .collect()
+}

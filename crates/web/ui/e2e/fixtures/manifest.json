@@ -63,6 +63,10 @@
     "sequences/repo-disagree/12-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/repo-disagree/13-after-redo.json": { "category": "body", "schema": "AggregateViewResponse" },
     "sequences/aggregate-toggle-undo/01-after-toggle.json": { "category": "body", "schema": "AggregateViewResponse" },
-    "sequences/aggregate-toggle-undo/02-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" }
+    "sequences/aggregate-toggle-undo/02-after-undo.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "aggregate/machine-state-aggregate-view.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "post-responses/op/machine-state-include.json": { "category": "wrapper", "schema": "OpResponse" },
+    "sequences/machine-state/01-after-include.json": { "category": "body", "schema": "AggregateViewResponse" },
+    "sequences/machine-state/02-after-syspurpose-include.json": { "category": "body", "schema": "AggregateViewResponse" }
   }
 }

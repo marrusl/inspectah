@@ -2,7 +2,7 @@
  * Aggregate rows as the real handler sends them (convergence spec § 9.4):
  * every body here is recorded through a real merge, the fleet pass and
  * the router, by `e2e_fixtures_test` (the `aggregate-3`, software,
- * fleet-rows, variant-kinds and unit-states presets) and `system_tuning_fixtures_test` (the case-21
+ * fleet-rows, variant-kinds, unit-states and machine-state presets) and `system_tuning_fixtures_test` (the case-21
  * fleet and the two-host repo fleet). Tests start from these
  * rows and override only the field a case is about.
  */
@@ -24,6 +24,9 @@ import unitStatesJson from "../../../../e2e/fixtures/aggregate/unit-states-aggre
 import bannerJson from "../../../../e2e/fixtures/aggregate/banner-aggregate-view.json";
 import repoFileDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/repo-file.json";
 import groupsJson from "../../../__tests__/fixtures/system-tuning/aggregate.groups.json";
+import machineStateJson from "../../../../e2e/fixtures/aggregate/machine-state-aggregate-view.json";
+import machineStateIncludedJson from "../../../../e2e/fixtures/sequences/machine-state/01-after-include.json";
+import syspurposeIncludedJson from "../../../../e2e/fixtures/sequences/machine-state/02-after-syspurpose-include.json";
 
 /** The `aggregate-3` preset's view: three hosts, packages, configs, a unit. */
 export const aggregate3View = aggregate3Json as unknown as AggregateViewResponse;
@@ -64,6 +67,21 @@ export const unitStatesView = unitStatesJson as unknown as AggregateViewResponse
  * and no picker (`variants_without_picker` `{ config: 1 }`).
  */
 export const bannerView = bannerJson as unknown as AggregateViewResponse;
+/**
+ * Three hosts (`ms-a`, `ms-b`, `ms-c`): `initiatorname.iscsi` captured on
+ * `ms-a`, unread on `ms-b` and absent from `ms-c`, at `warn`;
+ * `/etc/hostname` locked with each host's value; `syspurpose.json` one
+ * version on two hosts and another on the third (`machine_state_varies`);
+ * and the user `appsvc`, whose ids differ.
+ */
+export const machineStateView = machineStateJson as unknown as AggregateViewResponse;
+/** The machine-state fleet after the acknowledged include of `initiatorname.iscsi`. */
+export const machineStateIncludedView =
+  machineStateIncludedJson as unknown as AggregateViewResponse;
+/** Then the acknowledged include of `syspurpose.json`, with its winning version. */
+export const syspurposeIncludedView =
+  syspurposeIncludedJson as unknown as AggregateViewResponse;
+
 /** The diff of the variant-kinds fleet's two `vendor.repo` versions. */
 export const repoFileDiff = repoFileDiffJson as unknown as AggregateDiffResponse;
 

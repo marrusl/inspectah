@@ -261,7 +261,13 @@ describe("Machine state, aggregate", () => {
     expect(toggle).toHaveTextContent(/^Machine state \(1\)$/);
     await userEvent.click(toggle);
     const row = within(block).getByTestId("machine-state-row-/etc/hostname");
-    expect(within(row).queryByRole("button")).toBeNull();
+    // No switch: the buttons are the fleet counts' display toggle and the
+    // disclosure of each host's value.
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "on 2/2, included on 0",
+      "Each host's value (2)",
+    ]);
     expect(row).toHaveTextContent("Machine identity");
     expect(row).not.toHaveTextContent("contents not captured");
     expect(mutatingRequests).toEqual([]);

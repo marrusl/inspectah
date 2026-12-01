@@ -424,7 +424,10 @@ fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'stati
             OtherStateHosts,
             LinkTo,
             PayloadWithheld,
-            PayloadNotInInputs
+            PayloadNotInInputs,
+            ValueSharedHosts,
+            CopyNotReadHosts,
+            FileNeverHeldHosts
         }
     )
 }
@@ -445,6 +448,9 @@ fn variant_detail_examples() -> Vec<VariantDetail> {
     for hosts in [1, 3] {
         out.push(VariantDetail::VersionHosts { hosts });
         out.push(VariantDetail::OtherVersionHosts { hosts });
+        out.push(VariantDetail::ValueSharedHosts { hosts });
+        out.push(VariantDetail::CopyNotReadHosts { hosts });
+        out.push(VariantDetail::FileNeverHeldHosts { hosts });
     }
     let states = every_unit_variant!(UnitState {
         Enabled,
