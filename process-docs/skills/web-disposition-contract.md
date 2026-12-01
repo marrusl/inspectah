@@ -1,6 +1,6 @@
 ---
 name: web-disposition-contract
-description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool, and every single-host row DTO sends `disposition`, `level` and `advisories` in place of `include`, `locked` and `attention_reason`; the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/informational, counted with core's `bucket`.
+description: The refine web API sends `Disposition` as a three-variant tagged union (decided, locked, informational), not a bool, and every single-host row DTO and the aggregate row send `disposition`, `level` and `advisories` in place of `include`, `locked` and `attention_reason`; the TypeScript layer must branch on `kind`, every operator write goes through `with_edit`, and `adapter.rs` must restore config advisories from the original snapshot because the view is classified from the projection. Section stats partition into included/excluded/informational, counted with core's `bucket`.
 ---
 
 # Finding Dispositions Across the Web API
@@ -373,10 +373,47 @@ neither on a withheld row, whose `override` is `never`. `override` on a
 row with content is the disposition's level. The UI reads a row's
 inclusion through `rowIncluded` (`MachineStateGroup.tsx`).
 
-The aggregate `AggregateItem` still collapses the disposition into
-`include`, `locked` and `attention_reason` until its own DTO work; a unit
-state row there sends the lock slug from `projection::unit_lock_slug`,
-which the UI maps with `lockedReasonLabel`.
+**The aggregate row** (`AggregateItem`, `crates/web/src/aggregate_handlers.rs`)
+sends the same three fields, with `level` read for a fleet
+(`Disposition::level(true)`, the handler's `FLEET`), so a
+`machine_state` reason on a member that names the machine is `warn`.
+Its `advisories` join, in this order: the row kind's own (a unit row's
+from the decision projection, which reads `unit_row_advisories`; a full
+shadow's `full_shadow`), the fleet winner's (`tied_winner`,
+`minority_winner`, `payload_differs`, `content_not_read`, from core's
+`advisories_by_item`, one walk of the snapshot per view), and the
+ownership ones of the file the row stages (`FleetOwnership::paths`).
+No report shows the winner advisories on a row, so this list is where
+an operator sees them.
+
+- `prevalence` is the one home for host counts: `count` (hosts where the
+  item is present: a variant row's `aggregate_count`, else its `count`),
+  `total`, `included_on`, `edited_on`, `no_decision`, `explicit_on`
+  (packages only) and `reasons`. `triage` is `{ bucket, reason, zone? }`
+  and carries no count.
+- `section_metadata` and `variant_payload` are tagged on `kind`
+  (`language_env`, `unmanaged_file`, and `values` for the default target
+  and the tuned profile, each value's display text with its hosts).
+  Language packages use the single-host names `detected_version` and
+  `pinned`.
+- The view sends `stats` per section id, counted with core's `bucket`,
+  and two read-only lists beside the sections: `fcontext_rules` (one
+  `rule` per file-context key with its values, disposition, level,
+  advisories and prevalence; an `unparsed` line with its raw text only,
+  since the merge keeps no hosts for it) and `kernel_arguments` (each
+  value with its hosts and `winner`, advisories from
+  `ArgumentTally::advisories`). The file-context rows have no `ItemId`
+  yet, so no op names one.
+- The tuned row's counts come from `kernel_boot.tuned_aggregate`, which
+  the merge writes as it writes a default target's prevalence and the
+  fleet tallies fill.
+- A content group with no `Selected` row still sends one row, its first,
+  with `variants.selected` empty: the handler never assumes a selection.
+- Every aggregate DTO derives `Deserialize` and refuses unknown fields,
+  so `each_aggregate_fixture_round_trips` holds every recorded
+  `*.aggregate-view.json` and every e2e fixture the manifest types as
+  `AggregateViewResponse` or `AggregateDiffResponse` to what the server
+  can send.
 
 **Sysctl is not a decision.** `ViewResponse.sysctl` is a
 `SysctlViewDto`, the read-only System Tuning panel built by

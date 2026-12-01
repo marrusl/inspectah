@@ -1,6 +1,6 @@
 ---
 name: e2e-fixtures-are-hand-maintained
-description: Where a Playwright or Vitest fixture can be recorded from the real handler on a small snapshot, it is (convergence spec § 9.4); the single-host presets and the units fixtures are recorded by `e2e_fixtures_test`, every single-host fixture round-trips through its DTO (`fixture_round_trip_test`), the fixtures still written by hand describe an API the server may not serve, and `npm run test:e2e` can report green while its real-server coverage silently skips.
+description: Where a Playwright or Vitest fixture can be recorded from the real handler on a small snapshot, it is (convergence spec § 9.4); the single-host presets and the units fixtures are recorded by `e2e_fixtures_test`, every single-host and aggregate fixture round-trips through its DTO (`fixture_round_trip_test`), the fixtures still written by hand describe an API the server may not serve, and `npm run test:e2e` can report green while its real-server coverage silently skips.
 ---
 
 # Record a Fixture; Hold the Rest to the Types
@@ -61,13 +61,16 @@ from the recorded `watch-demo.path` row and changes only the name, kind
 and unit file. A new planted case goes into the snapshot first; seed one
 in `load.ts` only when no snapshot can produce it, and say why there.
 
-The aggregate fixtures (`aggregate/`, `sequences/aggregate-toggle-undo/`,
-`sequences/repo-disagree/`) are the aggregate DTOs' work. `errors/` and
-`single-host/sections.json` are unchanged.
+The aggregate e2e fixtures (`aggregate/`, `sequences/aggregate-toggle-undo/`,
+`sequences/repo-disagree/`) are still written by hand, in the aggregate
+DTOs' current layout; the recorded `*.aggregate-view.json` bodies under
+`ui/src/__tests__/fixtures/system-tuning/` come from the real handler.
+`errors/` and `single-host/sections.json` are unchanged.
 
-**Every single-host fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`
+**Every single-host and aggregate fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`
 deserializes each recording and each fixture `manifest.json` types as
-`ViewResponse`, `OpResponse` or `ContextSections` into its type,
+`ViewResponse`, `OpResponse`, `ContextSections`, `AggregateViewResponse`
+or `AggregateDiffResponse` into its type,
 serializes it again and compares, so a missing always-sent field or a
 retired one fails there (see
 [web-disposition-contract](web-disposition-contract.md)). A body still
