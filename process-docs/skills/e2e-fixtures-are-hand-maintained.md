@@ -61,10 +61,17 @@ from the recorded `watch-demo.path` row and changes only the name, kind
 and unit file. A new planted case goes into the snapshot first; seed one
 in `load.ts` only when no snapshot can produce it, and say why there.
 
-The aggregate e2e fixtures (`aggregate/`, `sequences/aggregate-toggle-undo/`,
-`sequences/repo-disagree/`) are still written by hand, in the aggregate
-DTOs' current layout; the recorded `*.aggregate-view.json` bodies under
-`ui/src/__tests__/fixtures/system-tuning/` come from the real handler.
+The aggregate e2e fixtures are recorded too: `e2e_fixtures_test` merges
+the three-host `aggregate-3` hosts and the `vendor` repo fleets in
+`e2e_presets.rs` through `merge_snapshots` and `decide_fleet`, pins
+`merged_at`, and records `aggregate/` (health, sections, aggregate view),
+the chrony diff (`post-responses/aggregate-diff/success.json`) and the
+`sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
+through the real ops. A script-converted fleet body can hold counts no
+merge gives (a path present on fewer hosts than its versions cover), so
+re-record rather than edit. The Vitest aggregate component tests start
+from these rows and the recorded `*.aggregate-view.json` bodies under
+`ui/src/__tests__/fixtures/system-tuning/` (`recordedRows.ts`).
 `errors/` and `single-host/sections.json` are unchanged.
 
 **Every single-host and aggregate fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`

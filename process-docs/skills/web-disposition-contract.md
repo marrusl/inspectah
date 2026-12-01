@@ -408,12 +408,17 @@ an operator sees them.
   the merge writes as it writes a default target's prevalence and the
   fleet tallies fill.
 - A content group with no `Selected` row still sends one row, its first,
-  with `variants.selected` empty: the handler never assumes a selection.
-- Every aggregate DTO derives `Deserialize` and refuses unknown fields,
-  so `each_aggregate_fixture_round_trips` holds every recorded
-  `*.aggregate-view.json` and every e2e fixture the manifest types as
-  `AggregateViewResponse` or `AggregateDiffResponse` to what the server
-  can send.
+  with `variants.selected` empty: the handler never assumes a selection,
+  and neither may the UI. `VariantView` offers "Diff vs selected" and
+  sends a diff only while an option is selected.
+- Every aggregate DTO derives `Deserialize`. The types declared in
+  `aggregate_handlers.rs` refuse unknown fields; the shared types the
+  view holds (`RepoGroupInfo`, `MachineStateRowDto`, `SysctlViewDto`,
+  `ExportWarning` and the core types) do not all, so the comparison in
+  `each_aggregate_fixture_round_trips` is what refuses an extra field
+  there. It holds every recorded `*.aggregate-view.json` and every e2e
+  fixture the manifest types as `AggregateViewResponse` or
+  `AggregateDiffResponse` to what the server can send.
 
 **Sysctl is not a decision.** `ViewResponse.sysctl` is a
 `SysctlViewDto`, the read-only System Tuning panel built by
