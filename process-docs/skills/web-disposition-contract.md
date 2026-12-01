@@ -562,6 +562,12 @@ that fixture.
 Who counts what:
 
 - `StatsBar.tsx`, `ExportDialog.tsx` and the sidebar read `stats`.
+  In a fleet, `AggregateApp` hands them the aggregate view's `stats`
+  map, one entry per section id, with `packages` and `configs` given the
+  `package` and `config` kinds they look up. It counts no rows itself:
+  a remainder there (`items.length - included`, and a lookup of a
+  `config_files` id the server never sent) once made the fleet Export
+  dialog read 0 configs excluded.
   `SectionCounts` shows `N informational` as a third count only when it
   is not zero. The Export dialog sums `informational` across sections
   and says those rows are listed in the audit report. It does not say
