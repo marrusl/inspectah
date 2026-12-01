@@ -3583,6 +3583,20 @@ impl RefineSession {
                                     *include,
                                 );
                             }
+                            // Every entry at the path, as for a config
+                            // path: on a fleet `carry_path_include` then
+                            // leaves the include on the selected entry
+                            // alone. No cascade: the per-directory switch
+                            // sends one op per file (§ 9.1).
+                            ItemId::UnmanagedFile { path } => {
+                                if let Some(ref mut unmanaged) = snap.unmanaged_files {
+                                    for file in
+                                        unmanaged.items.iter_mut().filter(|f| f.path == *path)
+                                    {
+                                        edit_include(&mut file.disposition, *include);
+                                    }
+                                }
+                            }
                             // Phase 2-3 item kinds: not yet handled
                             _ => {}
                         }

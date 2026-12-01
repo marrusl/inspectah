@@ -17,6 +17,8 @@ use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSectio
 use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore, PayloadWarning};
 use inspectah_pipeline::render::configtree::{WithheldWhy, unmanaged_file_withheld};
 use inspectah_pipeline::render::unmanaged::{StageError, stage_fleet_unmanaged};
+use inspectah_refine::session::RefineSession;
+use inspectah_refine::types::{ItemId, RefinementOp};
 
 /// The binary payload every case ships: binary, so it ships byte for byte.
 const TOOL: &str = "/opt/app/bin/tool";
@@ -61,40 +63,14 @@ fn pack(tree: &Path, dir: &Path, name: &str) -> PathBuf {
 }
 
 /// A refined host tarball of `host` that excluded `path`, at
-/// `dir/<name>.tar.gz`: refine's own export of the host's scan, whose
-/// payload extraction carries only the included rows' bytes.
-///
-/// Workaround: refine's `SetInclude` on an unmanaged file changes nothing
-/// in the projection today (`project_ops` falls through to its "not yet
-/// handled" arm), so the exclusion the operator's op would record is
-/// written into the scan's snapshot, with `edited` set, and refine exports
-/// that session untouched.
-fn refined_excluding(host: Exported, path: &str, dir: &Path, name: &str) -> PathBuf {
-    let tree = host.scan_tree.path();
-    let snapshot_path = tree.join("inspection-snapshot.json");
-    let mut snap = snapshot_of(tree);
-    for row in snap
-        .unmanaged_files
-        .as_mut()
-        .expect("a section")
-        .items
-        .iter_mut()
-        .filter(|f| f.path == path)
-    {
-        row.disposition = row.disposition.with_edit(false);
-    }
-    std::fs::write(
-        &snapshot_path,
-        serde_json::to_string(&snap).expect("the snapshot serializes"),
-    )
-    .expect("the snapshot is rewritten");
-    let scan = pack(tree, dir, &format!("{name}-scan"));
-    let mut session =
-        inspectah_refine::tarball::from_tarball(&scan).expect("refine opens the scan");
-    session.set_tarball_path(scan);
+/// `dir/<name>.tar.gz`: refine's own export of the host's scan after the
+/// operator's exclusion, whose payload extraction carries only the
+/// included rows' bytes.
+fn refined_excluding(mut host: Exported, path: &str, dir: &Path, name: &str) -> PathBuf {
+    set_unmanaged_include(&mut host.session, path, false);
     let tarball = dir.join(format!("{name}.tar.gz"));
-    session
-        .export_plan(session.generation())
+    host.session
+        .export_plan(host.session.generation())
         .expect("the generation matches")
         .render(&tarball)
         .expect("the refined host tarball writes");
@@ -896,4 +872,125 @@ fn stage_fleet_unmanaged_refuses_a_missing_or_mismatched_store_entry() {
 
     stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).expect("a held key stages");
     assert_eq!(std::fs::read(shipped(&out, TOOL)).unwrap(), x);
+}
+
+// ── Refine's include of an unmanaged file ────────────────────────────
+
+/// `tarball` unpacked under `dir/<name>`: the root of its one top-level
+/// directory.
+fn unpack(tarball: &Path, dir: &Path, name: &str) -> PathBuf {
+    let unpacked = dir.join(name);
+    tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(tarball).expect("the tarball opens"),
+    ))
+    .unpack(&unpacked)
+    .expect("the tarball unpacks");
+    std::fs::read_dir(&unpacked)
+        .expect("the unpacked tree")
+        .next()
+        .expect("one top-level directory")
+        .expect("a directory entry")
+        .path()
+}
+
+/// `session` exported at its current generation, unpacked under
+/// `dir/<name>`.
+fn export_of(session: &RefineSession, dir: &Path, name: &str) -> PathBuf {
+    let tarball = dir.join(format!("{name}.tar.gz"));
+    session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&tarball)
+        .expect("the export writes");
+    unpack(&tarball, dir, name)
+}
+
+/// `include` of the unmanaged file at `path`, as the UI sends it.
+fn set_unmanaged_include(session: &mut RefineSession, path: &str, include: bool) {
+    session
+        .apply(RefinementOp::SetInclude {
+            item_id: ItemId::UnmanagedFile { path: path.into() },
+            include,
+            acknowledged: false,
+        })
+        .expect("refine applies the include");
+}
+
+/// Whether the export at `root` carries `path`: a staged copy, and a
+/// `COPY` whose source is `unmanaged<path>` or a directory above it.
+fn carries(root: &Path, path: &str) -> (bool, bool) {
+    let containerfile = std::fs::read_to_string(root.join("Containerfile")).unwrap();
+    let copied = containerfile.lines().any(|l| {
+        l.strip_prefix("COPY unmanaged")
+            .and_then(|rest| rest.split_whitespace().next())
+            .is_some_and(|src| src == path || (src.ends_with('/') && path.starts_with(src)))
+    });
+    (shipped(root, path).exists(), copied)
+}
+
+/// On a single host, excluding an unmanaged file in refine takes it out of
+/// the export's `unmanaged/` and its Containerfile, and including it again
+/// brings both back with the scan's bytes. The other file is untouched.
+#[test]
+fn refine_exclude_of_an_unmanaged_file_changes_the_export() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (x, other) = (binary(b'X'), binary(b'O'));
+    let mut host = scanned(
+        "host-a",
+        &[(TOOL, x.clone()), (COPY_OF_TOOL, other.clone())],
+    );
+
+    let before = export_of(&host.session, dir.path(), "untouched");
+    assert_eq!(carries(&before, TOOL), (true, true));
+
+    set_unmanaged_include(&mut host.session, TOOL, false);
+    let row = rows_at(&host.session.snapshot_projected(), TOOL)[0].clone();
+    assert!(!row.disposition.is_included(), "{row:#?}");
+    assert!(
+        matches!(row.disposition, Disposition::Decided { edited: true, .. }),
+        "the operator's edit is recorded: {row:#?}"
+    );
+    let excluded = export_of(&host.session, dir.path(), "excluded");
+    assert_eq!(carries(&excluded, TOOL), (false, false));
+    assert_eq!(carries(&excluded, COPY_OF_TOOL), (true, true));
+    assert_eq!(
+        std::fs::read(shipped(&excluded, COPY_OF_TOOL)).unwrap(),
+        other
+    );
+
+    set_unmanaged_include(&mut host.session, TOOL, true);
+    let restored = export_of(&host.session, dir.path(), "restored");
+    assert_eq!(carries(&restored, TOOL), (true, true));
+    assert_eq!(std::fs::read(shipped(&restored, TOOL)).unwrap(), x);
+}
+
+/// The same on a fleet: excluding the path in refine's aggregate session
+/// takes it out of the view's projection and the export, and including it
+/// brings it back.
+#[test]
+fn refine_exclude_of_a_fleet_unmanaged_file_changes_the_export() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let x = binary(b'X');
+    let hosts = [
+        scanned("host-a", &[(TOOL, x.clone())]),
+        scanned("host-b", &[(TOOL, x.clone())]),
+    ];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+    let (_stderr, root) = aggregate(dir.path(), &tarballs);
+    let mut session = inspectah_refine::tarball::from_tarball(&dir.path().join("aggregate.tar.gz"))
+        .expect("refine opens the aggregate");
+    session.set_tarball_path(dir.path().join("aggregate.tar.gz"));
+    assert_eq!(carries(&root, TOOL), (true, true));
+
+    set_unmanaged_include(&mut session, TOOL, false);
+    for row in rows_at(&session.snapshot_projected(), TOOL) {
+        assert!(!row.disposition.is_included(), "{row:#?}");
+    }
+    let excluded = export_of(&session, dir.path(), "excluded");
+    assert_eq!(carries(&excluded, TOOL), (false, false));
+
+    set_unmanaged_include(&mut session, TOOL, true);
+    let restored = export_of(&session, dir.path(), "restored");
+    assert_eq!(carries(&restored, TOOL), (true, true));
+    assert_eq!(std::fs::read(shipped(&restored, TOOL)).unwrap(), x);
 }
