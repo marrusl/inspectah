@@ -64,7 +64,9 @@ in `load.ts` only when no snapshot can produce it, and say why there.
 The aggregate e2e fixtures are recorded too: `e2e_fixtures_test` merges
 the three-host `aggregate-3` hosts and the `vendor` repo fleets in
 `e2e_presets.rs` through `merge_snapshots` and `decide_fleet`, pins
-`merged_at`, and records `aggregate/` (health, sections, aggregate view),
+`merged_at`, and records `aggregate/` (health, sections, aggregate view,
+and `software-aggregate-view.json`, whose language environments and
+unmanaged files carry the section metadata the detail pane reads),
 the chrony diff (`post-responses/aggregate-diff/success.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
 through the real ops. A script-converted fleet body can hold counts no
