@@ -5,21 +5,23 @@ import { VariantView } from "../VariantView";
 import type { AggregateItem, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
+import { aggregate3View, noSelectionView, recordedRow } from "./recordedRows";
 
 const configItemId: ItemId = {
   kind: "Config",
   key: { path: "/etc/httpd/conf/httpd.conf" },
 };
 
+/**
+ * The recorded `aggregate-3` chrony row (two versions, 2 and 1 hosts),
+ * renamed to `configItemId`, with three hand-set options for the radio
+ * group cases, which need a third. The cases about the recorded options
+ * themselves read `recordedRow` directly.
+ */
 function makeItem(overrides?: Partial<AggregateItem>): AggregateItem {
   return {
+    ...recordedRow(aggregate3View, "configs", "/etc/chrony.conf"),
     item_id: configItemId,
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "baseline" as const, reason: "context_item" },
-    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "",
     variants: {
       count: 3,
       selected: "aaa111",
@@ -203,6 +205,52 @@ describe("VariantView", () => {
 
     expect(markChanged).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("diffs a recorded row's other version against its selected one", async () => {
+    const user = userEvent.setup();
+    const fetchDiff = vi.fn();
+    const item = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
+    const selected = item.variants!.selected;
+    const other = item.variants!.options.find((o) => o.hash !== selected)!.hash;
+    expect(selected).not.toBe("");
+
+    render(
+      <VariantView
+        item={item}
+        ack={makeAck()}
+        onSelectVariant={vi.fn()}
+        diffHook={makeDiffHook({ fetchDiff })}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /diff vs selected/i }));
+    expect(fetchDiff).toHaveBeenCalledWith(item.item_id, selected, other);
+  });
+
+  it("offers no comparison on a recorded group with no selected variant", () => {
+    const fetchDiff = vi.fn();
+    const item = recordedRow(noSelectionView, "configs", "/etc/sysctl.d/90-x.conf");
+    expect(item.variants!.selected).toBe("");
+    expect(item.variants!.options.every((o) => !o.selected)).toBe(true);
+
+    render(
+      <VariantView
+        item={item}
+        ack={makeAck()}
+        onSelectVariant={vi.fn()}
+        diffHook={makeDiffHook({ fetchDiff })}
+      />,
+    );
+
+    // Each version is still listed and choosable; none is drawn selected,
+    // and there is nothing to diff against.
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(item.variants!.options.length);
+    for (const radio of radios) expect(radio).not.toBeChecked();
+    expect(screen.queryByTestId("variant-selected-indicator")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /diff vs selected/i })).not.toBeInTheDocument();
+    expect(fetchDiff).not.toHaveBeenCalled();
   });
 
   it("shows 'Diff vs selected' link on non-selected variants", () => {

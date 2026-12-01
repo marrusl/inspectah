@@ -220,6 +220,9 @@ export function VariantView({
 
   const variants = item.variants;
   const selectedHash = variants.selected;
+  // A fleet item can have no selected variant (`selected` is empty): there
+  // is then nothing to diff against, so no comparison is offered or sent.
+  const selectedOption = variants.options.find((o) => o.hash === selectedHash);
 
   const handleSelect = (hash: string) => {
     if (hash !== selectedHash) {
@@ -238,6 +241,7 @@ export function VariantView({
   };
 
   const handleDiffVsSelected = (targetHash: string) => {
+    if (!selectedOption) return;
     setDiffTargetHash(targetHash);
     diffHook.fetchDiff(item.item_id, selectedHash, targetHash);
     setShowDiff(true);
@@ -250,7 +254,7 @@ export function VariantView({
   };
 
   const handleRetry = () => {
-    if (diffTargetHash) {
+    if (diffTargetHash && selectedOption) {
       diffHook.fetchDiff(item.item_id, selectedHash, diffTargetHash);
     }
   };
@@ -268,7 +272,6 @@ export function VariantView({
   };
 
   // Build operand descriptions for the diff drawer header
-  const selectedOption = variants.options.find((o) => o.hash === selectedHash);
   const targetOption = diffTargetHash
     ? variants.options.find((o) => o.hash === diffTargetHash)
     : null;
@@ -317,7 +320,7 @@ export function VariantView({
                   Selected
                 </span>
               )}
-              {!isSelected && variants.options.length >= 2 && (
+              {!isSelected && selectedOption && variants.options.length >= 2 && (
                 <Button
                   variant="link"
                   isInline
