@@ -2015,9 +2015,11 @@ mod ownership {
         );
     }
 
-    /// § 7: refine never writes `ownership`. An include edit and the
+    /// § 7: refine writes no host's `ownership`. An include edit and the
     /// delivery switch leave the session's section byte-equal to the
-    /// scan's. A guard: refine has no op that writes the section.
+    /// scan's. A guard: refine's only write to the section is a fleet
+    /// path's record following its selected variant (convergence spec
+    /// § 6.10, decision 59), which a single host never has.
     #[test]
     fn refine_never_writes_ownership() {
         let snap = scanned();

@@ -193,7 +193,10 @@ impl InspectionSnapshot {
     /// many made no decision, and the hosts per exclusion reason. An older
     /// aggregate parses with every tally zero, which reads as a fleet that
     /// included nothing, and the tallies cannot be rebuilt from the merged
-    /// rows. Only re-scanning and re-aggregating records them.
+    /// rows. Only re-scanning and re-aggregating records them. It also
+    /// keeps, in `ownership.fleet.variants`, each variant's own owner,
+    /// group and mode for a fleet path with more than one variant, so the
+    /// selected variant's ship; `ownership.paths` holds the selected one's.
     const MIN_SCHEMA: u32 = 36;
 
     /// Loads a snapshot of exactly this schema version.

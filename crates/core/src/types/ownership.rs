@@ -207,6 +207,46 @@ impl OwnershipSection {
             .unwrap_or_default()
     }
 
+    /// Make the variant `key`'s record the one `path` ships (spec § 6.10,
+    /// "Which record ships"): `paths` and `fleet.paths` take its record
+    /// and tally. A variant whose holders recorded nothing leaves the
+    /// path unrecorded, so the export takes the unknown-owner fallback.
+    /// A path with no per-variant records keeps its one record.
+    pub fn ship_variant(&mut self, path: &Destination, key: &str) {
+        let Some(variants) = self.fleet.variants.get(path) else {
+            return;
+        };
+        match variants.get(key).cloned() {
+            Some(VariantOwnership { record, tally }) => {
+                self.paths.insert(path.clone(), record);
+                match tally {
+                    Some(tally) => self.fleet.paths.insert(path.clone(), tally),
+                    None => self.fleet.paths.remove(path),
+                };
+            }
+            None => {
+                self.paths.remove(path);
+                self.fleet.paths.remove(path);
+            }
+        }
+    }
+
+    /// Give the variant `to`, which an operator's edit made from the
+    /// variant `from`, `from`'s record and tally (decision 59). Nothing
+    /// changes when `path` has no per-variant records, when `from` has no
+    /// record, or when `to` already has one.
+    pub fn inherit_variant(&mut self, path: &Destination, from: &str, to: &str) {
+        let Some(variants) = self.fleet.variants.get_mut(path) else {
+            return;
+        };
+        if variants.contains_key(to) {
+            return;
+        }
+        if let Some(source) = variants.get(from).cloned() {
+            variants.insert(to.to_string(), source);
+        }
+    }
+
     /// The account advisories of the user `name` (spec § 6.13).
     pub fn user_advisories(&self, name: &AccountName) -> Vec<CarryAdvisory> {
         self.fleet
@@ -280,12 +320,31 @@ pub struct FleetOwnership {
     pub users: BTreeMap<AccountName, AccountTally>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub groups: BTreeMap<AccountName, AccountTally>,
+    /// Every path staged with more than one content variant: each
+    /// variant's own record, settled across the hosts that hold it,
+    /// keyed by the path, then by the variant's content key (spec § 6.10,
+    /// decision 59). `OwnershipSection::paths` and [`Self::paths`] hold
+    /// the selected variant's ([`OwnershipSection::ship_variant`]). A path
+    /// with one variant has no entry: its one record is in `paths`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variants: BTreeMap<Destination, BTreeMap<String, VariantOwnership>>,
+}
+
+/// One content variant's ownership: the record its holders settle on and,
+/// when they disagreed, their tally.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VariantOwnership {
+    pub record: PathRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tally: Option<OwnershipTally>,
 }
 
 impl FleetOwnership {
-    /// Whether the merge recorded no disagreement at all.
+    /// Whether the merge recorded no disagreement and no per-variant
+    /// record at all.
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
+            && self.variants.is_empty()
             && self.var_directories.is_empty()
             && self.users.is_empty()
             && self.groups.is_empty()
@@ -293,7 +352,7 @@ impl FleetOwnership {
 }
 
 /// One path's ownership across the hosts that decided it: those holding
-/// its winning variant, or every host that has it when it has no
+/// one of its variants, or every host that has it when it has no
 /// variants.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnershipTally {

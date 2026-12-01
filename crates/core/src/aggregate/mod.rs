@@ -317,8 +317,8 @@ pub fn merge_snapshots(
         .iter()
         .map(|s| s.ownership.as_ref())
         .collect();
-    let winners = ownership::winner_hosts(&merged);
-    merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames, &winners);
+    let staged = ownership::variant_hosts(&merged);
+    merged.ownership = merge_ownership_sections(&ownership_sections, &hostnames, &staged);
     // After ownership: the users list leaves out what it resolves as a
     // directory account.
     merged.users_groups = merge_usersgroups_sections(

@@ -3439,13 +3439,17 @@ use crate::types::ownership::{Detection, OwnershipSection};
 
 /// Merge the hosts' ownership sections (convergence spec § 6.10).
 /// `hostnames[i]` names `sections[i]`, as `aggregate_meta` does, and
-/// `winners` holds each staged path's winning-variant hosts
-/// ([`super::ownership::winner_hosts`]).
+/// `staged` holds the hosts of each staged path's variants
+/// ([`super::ownership::variant_hosts`]).
 ///
 /// - `paths`: each path's owner, group and mode as the hosts holding its
 ///   winning variant (every host that has it, for a path no row stages)
 ///   settle them; `tmpfiles_accounts`, each fragment's lines from its
 ///   winning variant.
+/// - `fleet.variants`: for a path with more than one variant, each
+///   variant's owner, group and mode, settled the same way over its own
+///   holders (decision 59), so a selection of another variant ships its
+///   own ([`OwnershipSection::ship_variant`]).
 /// - `users` and `groups`: one entry per name, its id pinned under the
 ///   collision rule.
 /// - `acl` and `capabilities`: the union of every host's paths, and every
@@ -3458,7 +3462,7 @@ use crate::types::ownership::{Detection, OwnershipSection};
 pub fn merge_ownership_sections(
     sections: &[Option<&OwnershipSection>],
     hostnames: &[String],
-    winners: &super::ownership::WinnerHosts,
+    staged: &super::ownership::VariantHosts,
 ) -> Option<OwnershipSection> {
     if sections.iter().all(Option::is_none) {
         return None;
@@ -3483,7 +3487,7 @@ pub fn merge_ownership_sections(
         capabilities: merge(|s| &s.capabilities),
         ..Default::default()
     };
-    super::ownership::merge_recorded(sections, hostnames, winners, &mut merged);
+    super::ownership::merge_recorded(sections, hostnames, staged, &mut merged);
     Some(merged)
 }
 

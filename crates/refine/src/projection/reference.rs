@@ -25,11 +25,14 @@ use super::types::{
 };
 
 /// A carried row's read-only ownership detail (§ 7 of the carried-file
-/// ownership spec): the scan's record at the row's own `path` in
+/// ownership spec): the record at the row's own `path` in
 /// `ownership.paths`, which holds the host owner, group and mode and the
 /// clamp. `None` when the scan recorded nothing there, or `path` is not
-/// an image path. Every row kind that shows the detail reads it here, and
-/// refine never writes the section, so the detail is what the scan saw.
+/// an image path. Every row kind that shows the detail reads it here.
+/// Refine's only write to the section is a fleet path's record following
+/// its selected variant (convergence spec § 6.10, decision 59), so on a
+/// projected snapshot the detail is what the selected variant's hosts
+/// recorded, and on a single host what the scan saw.
 pub fn row_ownership(snap: &InspectionSnapshot, path: &str) -> Option<PathRecord> {
     let dest = Destination::new(path).ok()?;
     snap.ownership.as_ref()?.paths.get(&dest).cloned()

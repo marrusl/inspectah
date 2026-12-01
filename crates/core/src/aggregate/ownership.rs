@@ -4,7 +4,8 @@
 //! advisories are computed from (§ 6.13).
 //!
 //! [`merge_ownership_sections`](super::merge::merge_ownership_sections)
-//! and the `/var` directory pass call into this module; nothing here
+//! and the `/var` directory pass call into this module, and refine calls
+//! [`ship_selected_variants`] after an operator's selection; nothing here
 //! decides a disposition.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,7 +17,7 @@ use crate::types::destination::Destination;
 use crate::types::ownership::{
     AccountRef, AccountSource, AccountTally, GroupLookup, HostGroup, HostUser, Mode, ModeClamp,
     Ownership, OwnershipSection, OwnershipTally, PathRecord, SysusersDeclaration, SysusersFile,
-    SysusersId, TmpfilesLine, UserLookup,
+    SysusersId, TmpfilesLine, UserLookup, VariantOwnership,
 };
 use crate::types::storage::StorageSection;
 
@@ -27,44 +28,129 @@ use super::merge::AggregateMergeable;
 /// The only name id 0 may be pinned to (§ 6.10 rule 3).
 const ROOT: &str = "root";
 
-/// The hosts that hold each staged path's winning variant or payload,
-/// keyed by the path the row stages at. A path no merged row stages, or
-/// whose rows have no winner, is absent: every host that recorded it
-/// decides.
-pub type WinnerHosts = BTreeMap<String, Vec<String>>;
+/// The hosts that hold one staged path's variants.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PathHosts {
+    /// The hosts that hold the winning variant or payload.
+    pub winner: Vec<String>,
+    /// Every content variant's hosts, keyed by the variant's content key
+    /// ([`AggregateMergeable::content_variant_key`]), the winner's among
+    /// them. Empty unless the path has more than one variant.
+    pub variants: BTreeMap<String, Vec<String>>,
+}
 
-/// The winner hosts of every merged row that stages a file, read the way
-/// the fleet pass reads a row's winner ([`ItemTally::of_rows`]). Where two
-/// kinds stage one path, the first kind [`visit_rows`] walks names it.
-pub fn winner_hosts(merged: &InspectionSnapshot) -> WinnerHosts {
-    let mut finder = WinnerFinder::default();
+/// The hosts of each staged path's variants, keyed by the path the row
+/// stages at. A path no merged row stages, or whose rows have no winner,
+/// is absent: every host that recorded it decides.
+pub type VariantHosts = BTreeMap<String, PathHosts>;
+
+/// The variant hosts of every merged row that stages a file, read the
+/// way the fleet pass reads a row's winner ([`ItemTally::of_rows`]).
+/// Where two kinds stage one path, the first kind [`visit_rows`] walks
+/// names it.
+pub fn variant_hosts(merged: &InspectionSnapshot) -> VariantHosts {
+    let mut finder = VariantFinder::default();
     visit_rows(merged, &mut finder);
-    finder.winners
+    finder.paths
 }
 
 #[derive(Default)]
-struct WinnerFinder {
-    winners: WinnerHosts,
+struct VariantFinder {
+    paths: VariantHosts,
 }
 
-impl RowVisitor for WinnerFinder {
+impl RowVisitor for VariantFinder {
     fn rows<T: AggregateMergeable>(&mut self, _kind: RowKind, rows: &[T]) {
-        let mut items: BTreeMap<String, Vec<T>> = BTreeMap::new();
-        for row in rows.iter().filter(|row| row.destination().is_some()) {
-            items
-                .entry(row.identity_key().into_owned())
-                .or_default()
-                .push(row.clone());
-        }
-        for item in items.values() {
+        for item in staged_items(rows).values() {
             let Some(path) = item[0].destination() else {
                 continue;
             };
             let tally = ItemTally::of_rows(item);
-            if tally.winner.is_some() && !tally.winner_hosts.is_empty() {
-                self.winners
-                    .entry(path.to_string())
-                    .or_insert(tally.winner_hosts);
+            if tally.winner.is_none() || tally.winner_hosts.is_empty() {
+                continue;
+            }
+            let mut variants: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            if !tally.payload {
+                for row in item.iter().filter(|row| row.content_captured()) {
+                    let Some(key) = row.content_variant_key() else {
+                        continue;
+                    };
+                    let hosts = row
+                        .clone()
+                        .aggregate_mut()
+                        .take()
+                        .map(|p| p.hosts)
+                        .unwrap_or_default();
+                    variants.insert(key.into_owned(), hosts);
+                }
+            }
+            if variants.len() < 2 {
+                variants.clear();
+            }
+            self.paths.entry(path.to_string()).or_insert(PathHosts {
+                winner: tally.winner_hosts,
+                variants,
+            });
+        }
+    }
+}
+
+/// The rows that stage a file, grouped by item, in row order.
+fn staged_items<T: AggregateMergeable>(rows: &[T]) -> BTreeMap<String, Vec<T>> {
+    let mut items: BTreeMap<String, Vec<T>> = BTreeMap::new();
+    for row in rows.iter().filter(|row| row.destination().is_some()) {
+        items
+            .entry(row.identity_key().into_owned())
+            .or_default()
+            .push(row.clone());
+    }
+    items
+}
+
+/// Make the selected variant's record the one each staged path ships
+/// (spec § 6.10, "Which record ships"; decision 59): `ownership.paths`
+/// and its tally take the record of the variant now `Selected` at the
+/// path. Refine calls it after an operator's selection; a path with one
+/// variant, and a snapshot with no ownership, are left as they are.
+pub fn ship_selected_variants(snap: &mut InspectionSnapshot) {
+    let Some(ownership) = snap.ownership.as_ref() else {
+        return;
+    };
+    if ownership.fleet.variants.is_empty() {
+        return;
+    }
+    let mut finder = SelectedFinder::default();
+    visit_rows(snap, &mut finder);
+    let ownership = snap.ownership.as_mut().expect("checked above");
+    for (path, key) in finder.selected {
+        if let Ok(dest) = Destination::new(&path) {
+            ownership.ship_variant(&dest, &key);
+        }
+    }
+}
+
+/// The content key of each staged path's selected variant, the first
+/// kind [`visit_rows`] walks naming the path, as [`VariantFinder`] reads
+/// it.
+#[derive(Default)]
+struct SelectedFinder {
+    selected: BTreeMap<String, String>,
+}
+
+impl RowVisitor for SelectedFinder {
+    fn rows<T: AggregateMergeable>(&mut self, _kind: RowKind, rows: &[T]) {
+        for item in staged_items(rows).values() {
+            let Some(path) = item[0].destination() else {
+                continue;
+            };
+            let Some(winner) = ItemTally::of_rows(item).winner else {
+                continue;
+            };
+            if self.selected.contains_key(path) {
+                continue;
+            }
+            if let Some(key) = item[winner].content_variant_key() {
+                self.selected.insert(path.to_string(), key.into_owned());
             }
         }
     }
@@ -76,7 +162,7 @@ impl RowVisitor for WinnerFinder {
 pub(super) fn merge_recorded(
     sections: &[Option<&OwnershipSection>],
     hostnames: &[String],
-    winners: &WinnerHosts,
+    staged: &VariantHosts,
     merged: &mut OwnershipSection,
 ) {
     let hosts: Vec<(&str, Option<&OwnershipSection>)> = hostnames
@@ -106,12 +192,20 @@ pub(super) fn merge_recorded(
         .flat_map(|s| s.paths.keys())
         .collect();
     for path in paths {
-        let deciding = deciding_hosts(&hosts, winners.get(path.as_str()));
-        let observed: Vec<(&str, Option<&PathRecord>)> = deciding
-            .iter()
-            .map(|(host, s)| (*host, s.and_then(|s| s.paths.get(path))))
-            .collect();
-        let Some((record, tally)) = settle_path(&observed) else {
+        let path_hosts = staged.get(path.as_str());
+        // Each variant settled over its own holders (decision 59); the
+        // winner's is also the record the path ships by default.
+        let mut variants: BTreeMap<String, VariantOwnership> = BTreeMap::new();
+        for (key, holders) in path_hosts.map(|p| &p.variants).into_iter().flatten() {
+            if let Some((record, tally)) = settle_path(&observed(&hosts, path, Some(holders))) {
+                variants.insert(key.clone(), VariantOwnership { record, tally });
+            }
+        }
+        if !variants.is_empty() {
+            merged.fleet.variants.insert(path.clone(), variants);
+        }
+        let winners = path_hosts.map(|p| &p.winner);
+        let Some((record, tally)) = settle_path(&observed(&hosts, path, winners)) else {
             continue;
         };
         merged.paths.insert(path.clone(), record);
@@ -127,7 +221,7 @@ pub(super) fn merge_recorded(
         .collect();
     for fragment in fragments {
         let lines: Option<&Vec<TmpfilesLine>> =
-            deciding_hosts(&hosts, winners.get(fragment.as_str()))
+            deciding_hosts(&hosts, staged.get(fragment.as_str()).map(|p| &p.winner))
                 .iter()
                 .find_map(|(_, s)| s.and_then(|s| s.tmpfiles_accounts.get(fragment)));
         if let Some(lines) = lines {
@@ -140,8 +234,22 @@ pub(super) fn merge_recorded(
     settle_section_ids(merged);
 }
 
-/// The hosts that decide a path: those holding its winning variant when
-/// a merged row stages it, every host otherwise, in host order.
+/// What each of `deciding`'s hosts ([`deciding_hosts`]) recorded at
+/// `path`, in host order.
+fn observed<'a>(
+    hosts: &[(&'a str, Option<&'a OwnershipSection>)],
+    path: &Destination,
+    deciding: Option<&Vec<String>>,
+) -> Vec<(&'a str, Option<&'a PathRecord>)> {
+    deciding_hosts(hosts, deciding)
+        .iter()
+        .map(|(host, s)| (*host, s.and_then(|s| s.paths.get(path))))
+        .collect()
+}
+
+/// The hosts that decide a path: those holding the variant `winners`
+/// names when a merged row stages it, every host otherwise, in host
+/// order.
 fn deciding_hosts<'a>(
     hosts: &[(&'a str, Option<&'a OwnershipSection>)],
     winners: Option<&Vec<String>>,
@@ -702,6 +810,21 @@ fn settle_section_ids(section: &mut OwnershipSection) {
     }
     for tally in section.fleet.paths.values_mut() {
         pins.settle_tally(tally);
+    }
+    for variant in section
+        .fleet
+        .variants
+        .values_mut()
+        .flat_map(|v| v.values_mut())
+    {
+        if let PathRecord::File { host, .. } | PathRecord::Directory { host, .. } =
+            &mut variant.record
+        {
+            pins.settle_ownership(host);
+        }
+        if let Some(tally) = variant.tally.as_mut() {
+            pins.settle_tally(tally);
+        }
     }
     for lookup in section.users.values_mut() {
         if let UserLookup::Found(user) = lookup {

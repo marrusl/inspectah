@@ -13,7 +13,7 @@ use inspectah_core::types::ownership::{
     AccountRef, AccountSource, AccountTally, ClampReason, Detection, DetectionGap, FleetOwnership,
     GroupLookup, HostGroup, HostUser, Mode, ModeClamp, Ownership, OwnershipSection, OwnershipTally,
     PathRecord, STAT_NO_NAME, SysusersDeclaration, SysusersFile, SysusersFileName, SysusersId,
-    TmpfilesLine, UserLookup,
+    TmpfilesLine, UserLookup, VariantOwnership,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -525,8 +525,9 @@ fn tmpfiles_line_keeps_refused_names() {
     assert_eq!(loaded.refused_group, None);
 }
 
-/// A fleet's tallies survive a round trip on a snapshot: the facts its
-/// carry advisories are computed from (convergence spec § 6.13).
+/// A fleet's tallies and per-variant records survive a round trip on a
+/// snapshot: the facts its carry advisories are computed from
+/// (convergence spec § 6.13) and the record each variant ships (§ 6.10).
 #[test]
 fn fleet_tallies_round_trip() {
     let app = AccountName::parse("app").expect("a name");
@@ -578,6 +579,30 @@ fn fleet_tallies_round_trip() {
             paths: BTreeMap::from([(
                 Destination::new("/etc/app.conf").expect("a destination"),
                 tally.clone(),
+            )]),
+            variants: BTreeMap::from([(
+                Destination::new("/etc/app.conf").expect("a destination"),
+                BTreeMap::from([
+                    (
+                        "a".repeat(64),
+                        VariantOwnership {
+                            record: PathRecord::File {
+                                host: Ownership::Unknown {
+                                    reason: "permission denied".into(),
+                                },
+                                clamp: None,
+                            },
+                            tally: None,
+                        },
+                    ),
+                    (
+                        "b".repeat(64),
+                        VariantOwnership {
+                            record: PathRecord::Symlink,
+                            tally: Some(tally.clone()),
+                        },
+                    ),
+                ]),
             )]),
             var_directories: BTreeMap::from([("/var/lib/app".to_string(), tally)]),
             users: BTreeMap::from([(app.clone(), account.clone())]),

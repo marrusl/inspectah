@@ -2971,9 +2971,18 @@ impl RefineSession {
                         variant_ops::apply_select(&mut state, item_id, target);
                     }
                     RefinementOp::EditVariant {
-                        item_id, content, ..
+                        item_id,
+                        content,
+                        based_on,
+                        ..
                     } => {
-                        variant_ops::apply_edit(&mut state, item_id, content, &self.original);
+                        variant_ops::apply_edit(
+                            &mut state,
+                            item_id,
+                            content,
+                            based_on.as_ref(),
+                            &self.original,
+                        );
                     }
                     RefinementOp::DiscardVariant {
                         item_id, variant, ..
@@ -3693,12 +3702,16 @@ impl RefineSession {
                         }
                     }
                     RefinementOp::EditVariant {
-                        item_id, content, ..
+                        item_id,
+                        content,
+                        based_on,
+                        ..
                     } => {
                         variant_ops::apply_edit(
                             &mut variant_state,
                             item_id,
                             content,
+                            based_on.as_ref(),
                             &self.original,
                         );
                     }
@@ -3748,6 +3761,8 @@ impl RefineSession {
         // One included variant per path, the selected one: the renderer
         // reads dispositions, not `variant_selection`.
         variant_ops::carry_path_include(&mut snap);
+        // The selected variant's ownership and mode are what ship.
+        variant_ops::ship_variant_ownership(&mut snap, &variant_state);
 
         // If refine-time ops introduced sensitivity (e.g. NewPassword),
         // upgrade the snapshot's redaction_state and sensitive_snapshot flag.

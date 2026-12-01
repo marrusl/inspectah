@@ -4902,7 +4902,7 @@ mod fleet_ownership {
     use inspectah_core::types::os::OsRelease;
     use inspectah_core::types::ownership::{
         AccountRef, AccountSource, ClampReason, GroupLookup, HostGroup, HostUser, Mode, ModeClamp,
-        Ownership, OwnershipSection, PathRecord, SysusersDeclaration, SysusersFile,
+        Ownership, OwnershipSection, OwnershipTally, PathRecord, SysusersDeclaration, SysusersFile,
         SysusersFileName, SysusersId, TmpfilesLine, UserLookup,
     };
     use inspectah_core::types::storage::{StorageSection, VarDirectory};
@@ -5123,8 +5123,8 @@ mod fleet_ownership {
     #[test]
     fn ownership_table_rows() {
         // `ownership.paths`, its disagreement row and its unknown row: the
-        // hosts with the winning variant decide (a, b, c, e and f; d's
-        // other variant does not). The most prevalent pair is app:app (a
+        // hosts with the selected variant, by default the winner, decide
+        // (a, b, c, e and f; d's other variant does not). The most prevalent pair is app:app (a
         // and b); the mode is the AND of every recorded deciding host's
         // image mode, each clamp applied first, so it is never wider than
         // c's 0600 although c's pair lost; c's mode is narrower than the
@@ -5183,6 +5183,17 @@ mod fleet_ownership {
             ],
             "disagreement and unknown rows"
         );
+        // d's variant is settled over d alone, with nothing to disagree on.
+        let y = inspectah_core::types::hash::ContentHash::from_content(b"y\n");
+        let d_variant = &section.fleet.variants[&dest(APP)][y.as_str()];
+        assert_eq!(
+            d_variant.record,
+            PathRecord::File {
+                host: rec("other", "other", 0o400),
+                clamp: None,
+            }
+        );
+        assert_eq!(d_variant.tally, None);
 
         // The clamp: the record keeps the AND of the raw modes, the clamp
         // the AND of the image modes when that is narrower.
@@ -5445,6 +5456,145 @@ mod fleet_ownership {
                 "app on {app_host}"
             );
         }
+    }
+
+    /// Decision 59: each variant of a path is settled over its own
+    /// holders only, by the most prevalent pair and the AND of the
+    /// clamped modes, and its tally and advisories are its holders'. The
+    /// winner's record is the one the path ships until another variant
+    /// is selected; then that variant's record and advisories ship.
+    #[test]
+    fn ownership_settled_per_variant() {
+        use inspectah_core::types::aggregate::VariantSelection;
+        use inspectah_core::types::hash::ContentHash;
+
+        let key = |content: &str| {
+            ContentHash::from_content(content.as_bytes())
+                .as_str()
+                .to_string()
+        };
+        let (x, y) = (key("x\n"), key("y\n"));
+        let merged = merge(vec![
+            Host::new("a")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o640), None),
+            Host::new("b")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o644), None),
+            Host::new("c")
+                .config(APP, "x\n")
+                .file(APP, rec("root", "app", 0o600), None),
+            Host::new("d")
+                .config(APP, "y\n")
+                .file(APP, rec("other", "other", 0o400), None),
+            Host::new("e")
+                .config(APP, "y\n")
+                .file(APP, rec("bin", "bin", 0o440), Some(0o400)),
+        ]);
+        let section = ownership(&merged);
+        let variants = &section.fleet.variants[&dest(APP)];
+        assert_eq!(variants.len(), 2, "{variants:#?}");
+
+        // x: a, b and c only; d and e take no part.
+        let winner = PathRecord::File {
+            host: rec("app", "app", 0o600),
+            clamp: None,
+        };
+        assert_eq!(variants[&x].record, winner);
+        assert_eq!(
+            section.paths.get(&dest(APP)),
+            Some(&winner),
+            "the winner ships"
+        );
+        let x_advisories = vec![
+            CarryAdvisory::OwnershipDiffers {
+                values: vec![
+                    OwnerHosts {
+                        owner: named("app", 1000),
+                        group: named("app", 1000),
+                        hosts: hosts(&["a", "b"]),
+                    },
+                    OwnerHosts {
+                        owner: named("root", 0),
+                        group: named("app", 1000),
+                        hosts: hosts(&["c"]),
+                    },
+                ],
+            },
+            CarryAdvisory::NarrowerModeElsewhere {
+                values: vec![ModeHosts {
+                    mode: mode(0o600),
+                    hosts: hosts(&["c"]),
+                }],
+            },
+        ];
+        assert_eq!(
+            variants[&x].tally.as_ref().map(OwnershipTally::advisories),
+            Some(x_advisories.clone())
+        );
+        assert_eq!(section.path_advisories(&dest(APP)), x_advisories);
+
+        // y: d and e only. The pairs tie, so bin:bin wins by byte order;
+        // the mode is the AND of d's 0400 and e's clamped 0400, and the
+        // raw AND is 0400 too, so no clamp is kept.
+        let other = PathRecord::File {
+            host: rec("bin", "bin", 0o400),
+            clamp: None,
+        };
+        assert_eq!(variants[&y].record, other);
+        let y_advisories = vec![CarryAdvisory::OwnershipDiffers {
+            values: vec![
+                OwnerHosts {
+                    owner: named("bin", 1),
+                    group: named("bin", 1),
+                    hosts: hosts(&["e"]),
+                },
+                OwnerHosts {
+                    owner: named("other", 2000),
+                    group: named("other", 2000),
+                    hosts: hosts(&["d"]),
+                },
+            ],
+        }];
+        assert_eq!(
+            variants[&y].tally.as_ref().map(OwnershipTally::advisories),
+            Some(y_advisories.clone())
+        );
+
+        // Selecting y ships y's record and advisories; selecting x again
+        // restores the winner's.
+        let mut snap = InspectionSnapshot {
+            config: merged.config.clone(),
+            ownership: merged.ownership.clone(),
+            ..InspectionSnapshot::new()
+        };
+        let select = |snap: &mut InspectionSnapshot, content: &str| {
+            for file in &mut snap.config.as_mut().expect("config").files {
+                file.variant_selection = if file.content == content {
+                    VariantSelection::Selected
+                } else {
+                    VariantSelection::Alternative
+                };
+            }
+            inspectah_core::aggregate::ownership::ship_selected_variants(snap);
+        };
+        select(&mut snap, "y\n");
+        let section = snap.ownership.as_ref().expect("ownership");
+        assert_eq!(section.paths.get(&dest(APP)), Some(&other));
+        assert_eq!(section.path_advisories(&dest(APP)), y_advisories);
+        select(&mut snap, "x\n");
+        assert_eq!(snap.ownership, merged.ownership, "back to the winner");
+
+        // A path with one variant has no per-variant record.
+        let merged = merge(vec![
+            Host::new("a")
+                .config(APP, "x\n")
+                .file(APP, rec("app", "app", 0o640), None),
+            Host::new("b")
+                .config(APP, "x\n")
+                .file(APP, rec("root", "root", 0o600), None),
+        ]);
+        assert!(ownership(&merged).fleet.variants.is_empty());
     }
 
     /// § 6.10's collision rule, per namespace.

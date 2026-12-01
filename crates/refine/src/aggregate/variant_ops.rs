@@ -18,6 +18,7 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::config::ConfigFileEntry;
 use inspectah_core::types::containers::QuadletUnit;
+use inspectah_core::types::destination::Destination;
 use inspectah_core::types::nonrpm::NonRpmItem;
 use inspectah_core::types::rpm::RpmSection;
 use inspectah_core::types::units::SystemdDropIn;
@@ -54,6 +55,11 @@ pub struct VariantProjectionState {
     /// the sections the selected version defines; this map is what the
     /// session builds its current repo index from.
     pub selected_repo_file: HashMap<String, ContentHash>,
+    /// edit_sources[path][edited] = the variant an `EditVariant` made the
+    /// `edited` variant from: its `based_on`, or the variant selected when
+    /// the edit was replayed. The edited variant ships that variant's
+    /// ownership and mode ([`ship_variant_ownership`], decision 59).
+    pub edit_sources: HashMap<String, HashMap<ContentHash, ContentHash>>,
 }
 
 /// Whether `item` is the language environment a `LanguageEnv` or
@@ -136,11 +142,14 @@ pub fn apply_language_env_include(
 ///
 /// If the content hash matches an existing variant (host-sourced or
 /// previously user-created), this converges by selecting it instead of
-/// creating a duplicate. Otherwise, adds a new user variant and selects it.
+/// creating a duplicate. Otherwise, adds a new user variant and selects it,
+/// recording the variant it was made from: `based_on`, or the variant
+/// selected before the edit.
 pub fn apply_edit(
     state: &mut VariantProjectionState,
     item_id: &ItemId,
     content: &str,
+    based_on: Option<&ContentHash>,
     snap: &InspectionSnapshot,
 ) {
     let Some(path) = item_path(item_id) else {
@@ -148,6 +157,10 @@ pub fn apply_edit(
     };
 
     let new_hash = ContentHash::from_content(content.as_bytes());
+    let source = based_on
+        .cloned()
+        .or_else(|| state.selected.get(path).cloned())
+        .or_else(|| selected_host_variant(snap, item_id, path));
 
     // Check if this content already exists as a host-sourced variant.
     // Check the appropriate snapshot section based on the item kind.
@@ -205,8 +218,87 @@ pub fn apply_edit(
         if let Some(disc) = state.discarded.get_mut(path) {
             disc.remove(&new_hash);
         }
+        if let Some(source) = source {
+            state
+                .edit_sources
+                .entry(path.to_string())
+                .or_default()
+                .insert(new_hash.clone(), source);
+        }
         state.selected.insert(path.to_string(), new_hash);
     }
+}
+
+/// The content hash of the host variant the snapshot selects at `path`
+/// for an editable kind: its `Selected` or `Only` row.
+fn selected_host_variant(
+    snap: &InspectionSnapshot,
+    item_id: &ItemId,
+    path: &str,
+) -> Option<ContentHash> {
+    let selected =
+        |s: VariantSelection| matches!(s, VariantSelection::Selected | VariantSelection::Only);
+    let content = match item_id {
+        ItemId::Config { .. } => snap.config.as_ref().and_then(|c| {
+            c.files
+                .iter()
+                .find(|e| e.path == path && selected(e.variant_selection))
+                .map(|e| e.content.as_str())
+        }),
+        ItemId::DropIn { .. } => snap.units.as_ref().and_then(|u| {
+            u.drop_ins
+                .iter()
+                .find(|e| e.path == path && selected(e.variant_selection))
+                .map(|e| e.content.as_str())
+        }),
+        ItemId::Quadlet { .. } => snap.containers.as_ref().and_then(|c| {
+            c.quadlet_units
+                .iter()
+                .find(|e| e.path == path && selected(e.variant_selection))
+                .map(|e| e.content.as_str())
+        }),
+        _ => None,
+    }?;
+    Some(ContentHash::from_content(content.as_bytes()))
+}
+
+/// Make each path's selected variant's ownership and mode the ones the
+/// export ships (spec § 6.10, decision 59), after
+/// [`materialize_variants`]: an edited variant first takes the record of
+/// the host variant it was made from, through any chain of edits, then
+/// every path with per-variant records ships its selected variant's.
+/// Undo and redo replay the ops, so they reach the same result.
+pub fn ship_variant_ownership(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
+    if let Some(ownership) = snap.ownership.as_mut() {
+        for (path, sources) in &state.edit_sources {
+            let Ok(dest) = Destination::new(path) else {
+                continue;
+            };
+            for edited in sources.keys() {
+                let root = edit_root(sources, edited);
+                ownership.inherit_variant(&dest, root.as_str(), edited.as_str());
+            }
+        }
+    }
+    inspectah_core::aggregate::ownership::ship_selected_variants(snap);
+}
+
+/// The variant at the start of `edited`'s chain of edits: the first one no
+/// edit made. A chain that loops back (a variant discarded and made again
+/// from its own descendant) stops where it would repeat.
+fn edit_root<'a>(
+    sources: &'a HashMap<ContentHash, ContentHash>,
+    edited: &'a ContentHash,
+) -> &'a ContentHash {
+    let mut seen: HashSet<&ContentHash> = HashSet::from([edited]);
+    let mut at = edited;
+    while let Some(source) = sources.get(at) {
+        if !seen.insert(source) {
+            break;
+        }
+        at = source;
+    }
+    at
 }
 
 /// Apply a DiscardVariant op to the projection state.
