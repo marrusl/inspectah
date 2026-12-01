@@ -1138,13 +1138,13 @@ The run also records its times (decision 29): the wall-clock time of each scan, 
 
 ### 12.5 Real-host checks owed
 
-Only the first was run for this spec, on 2026-11-30.
+The first three were run for this spec: the first on 2026-11-30, the second and third on 2026-12-01.
 
 | Claim | Needed for |
 |---|---|
 | The preset of `dnf-makecache.timer` on RHEL 9 and RHEL 10. Measured on RHEL 9.8 and RHEL 10.2 VMs, 2026-11-30: enabled by preset and enabled on a stock host on both; `dnf-makecache.service` static; `packagekit.service` not installed | § 6.5; a gate before that rule is built |
-| `systemd-sysusers` leaves an existing account's id alone | Decision 18 |
-| A `tmpfiles.d` `d` line sets the owner and mode of the directory it names and leaves the files inside it alone | § 10's account listing text |
+| `systemd-sysusers` leaves an existing account's id alone. Measured on RHEL 9.8 and RHEL 10.2 VMs, 2026-12-01: with `appsvc` at uid 2001, `u appsvc 1001` and `systemd-sysusers` left the account at uid 2001 and its group at gid 2001, and created nothing at 1001 | Decision 18 |
+| A `tmpfiles.d` `d` line sets the owner and mode of the directory it names and leaves the files inside it alone. Measured on RHEL 9.8 and RHEL 10.2 VMs, 2026-12-01: `d /var/lib/appsvc 0750 1001 1001 -` and `systemd-tmpfiles --create` moved the directory from 2001:2001 0755 to 1001:1001 0750 and left a file inside at 2001:2001 0644 | § 10's account listing text |
 | The lookup order in `nsswitch.conf` on a host joined to a directory | Decision 16's rationale; it does not change the rule, and § 6.10's no-creation rule does not depend on it. Made in the release run where a directory-joined host exists; where none does, the release report records it as owed and the tag does not wait for it (decision 55) |
 
 ## 13. Non-goals
