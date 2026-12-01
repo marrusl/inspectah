@@ -356,3 +356,116 @@ fn single_host_ownership_unchanged() {
         "an edit of a one-variant path keeps its record"
     );
 }
+
+fn discard(content: &str) -> RefinementOp {
+    RefinementOp::DiscardVariant {
+        item_id: ItemId::Config { path: APP.into() },
+        variant: ContentHash::from_content(content.as_bytes()),
+        acknowledged: true,
+    }
+}
+
+/// Edit A from the other (`svc`) variant, then B from A, then discard A.
+/// B's ownership was fixed when it was made.
+fn session_with_discarded_parent(snap: &InspectionSnapshot) -> RefineSession {
+    let mut session = RefineSession::new(snap.clone());
+    session.apply(select(OTHER)).expect("the selection applies");
+    session.apply(edit(EDIT_A, None)).expect("A is made");
+    session.apply(edit(EDIT_B, None)).expect("B is made from A");
+    session.apply(select(EDIT_A)).expect("A is selected");
+    session.apply(discard(EDIT_A)).expect("A is discarded");
+    session
+}
+
+const EDIT_A: &str = "workers=20\n";
+const EDIT_B: &str = "workers=21\n";
+
+/// Recreating a discarded edit from another source changes only the
+/// recreated variant: a variant already made from it keeps the ownership
+/// it took when it was made, through undo and redo.
+#[test]
+fn recreated_edit_leaves_descendants_ownership() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let snap = two_variant_fleet();
+    let mut session = session_with_discarded_parent(&snap);
+    session
+        .apply(edit(EDIT_A, Some(WINNER)))
+        .expect("A is made again, from the winner");
+    assert_ships_root(&export(&session, dir.path()), "A, remade from the winner");
+    session.apply(select(EDIT_B)).expect("B is selected");
+    assert_ships_svc(&export(&session, dir.path()), "B keeps its own origin");
+    session.undo().expect("undo");
+    assert_ships_root(&export(&session, dir.path()), "undo: A selected");
+    session.redo().expect("redo");
+    assert_ships_svc(&export(&session, dir.path()), "redo: B selected");
+}
+
+/// Recreating a discarded edit from its own descendant is no loop: both
+/// ship the ownership of the host variant the chain started from,
+/// through undo and redo.
+#[test]
+fn edit_recreated_from_its_descendant_keeps_the_origin() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let snap = two_variant_fleet();
+    let mut session = session_with_discarded_parent(&snap);
+    session
+        .apply(edit(EDIT_A, Some(EDIT_B)))
+        .expect("A is made again, from B");
+    assert_ships_svc(&export(&session, dir.path()), "A, remade from B");
+    assert_eq!(shipped(&session), Some(file("svc", SVC, 0o600)));
+    session.apply(select(EDIT_B)).expect("B is selected");
+    assert_ships_svc(&export(&session, dir.path()), "B");
+    session.undo().expect("undo");
+    assert_ships_svc(
+        &export(&session, dir.path()),
+        "undo: A, remade from B, selected",
+    );
+    session.undo().expect("undo");
+    // A discarded while selected: the selection falls back to the winner.
+    assert_ships_root(&export(&session, dir.path()), "undo: A discarded");
+    session.redo().expect("redo");
+    assert_ships_svc(&export(&session, dir.path()), "redo: A remade from B");
+    session.redo().expect("redo");
+    assert_ships_svc(&export(&session, dir.path()), "redo: B selected");
+}
+
+/// A variant whose hosts recorded no ownership ships the unknown-owner
+/// fallback when selected, and selecting another variant afterwards ships
+/// that variant's own ownership again.
+#[test]
+fn selected_variant_without_a_record_takes_the_fallback() {
+    const UNRECORDED: &str = "workers=2\n";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut bare = host("d", UNRECORDED, file("root", 0, 0o644));
+    bare.ownership.as_mut().expect("ownership").paths.clear();
+    let snap = fleet(vec![
+        host("a", WINNER, file("root", 0, 0o644)),
+        host("b", WINNER, file("root", 0, 0o644)),
+        with_svc(host("c", OTHER, file("svc", SVC, 0o600))),
+        bare,
+    ]);
+    let mut session = RefineSession::new(snap);
+
+    session
+        .apply(select(UNRECORDED))
+        .expect("the selection applies");
+    let fallback = export(&session, dir.path());
+    assert_eq!(shipped(&session), None, "no record ships");
+    assert!(
+        !fallback.containerfile.contains(&format!("svc:svc {APP}")),
+        "{}",
+        fallback.containerfile
+    );
+    assert_eq!(fallback.staged_mode, 0o600, "the unknown-owner file mode");
+
+    session.apply(select(OTHER)).expect("the selection applies");
+    assert_ships_svc(&export(&session, dir.path()), "the other variant again");
+    session
+        .apply(select(UNRECORDED))
+        .expect("the selection applies");
+    assert_eq!(shipped(&session), None);
+    session
+        .apply(select(WINNER))
+        .expect("the selection applies");
+    assert_ships_root(&export(&session, dir.path()), "the winner again");
+}

@@ -55,11 +55,14 @@ pub struct VariantProjectionState {
     /// the sections the selected version defines; this map is what the
     /// session builds its current repo index from.
     pub selected_repo_file: HashMap<String, ContentHash>,
-    /// edit_sources[path][edited] = the variant an `EditVariant` made the
-    /// `edited` variant from: its `based_on`, or the variant selected when
-    /// the edit was replayed. The edited variant ships that variant's
-    /// ownership and mode ([`ship_variant_ownership`], decision 59).
-    pub edit_sources: HashMap<String, HashMap<ContentHash, ContentHash>>,
+    /// edit_origins[path][edited] = the host variant whose ownership and
+    /// mode the `edited` variant ships ([`ship_variant_ownership`],
+    /// decision 59). Resolved when the edit is replayed: the variant it was
+    /// made from (its `based_on`, or the variant then selected), or, when
+    /// that is itself an edit, that edit's origin. Fixed at that point, so
+    /// a later edit that recreates a discarded ancestor never changes a
+    /// surviving descendant's origin.
+    pub edit_origins: HashMap<String, HashMap<ContentHash, ContentHash>>,
 }
 
 /// Whether `item` is the language environment a `LanguageEnv` or
@@ -219,11 +222,9 @@ pub fn apply_edit(
             disc.remove(&new_hash);
         }
         if let Some(source) = source {
-            state
-                .edit_sources
-                .entry(path.to_string())
-                .or_default()
-                .insert(new_hash.clone(), source);
+            let origins = state.edit_origins.entry(path.to_string()).or_default();
+            let origin = origins.get(&source).cloned().unwrap_or(source);
+            origins.insert(new_hash.clone(), origin);
         }
         state.selected.insert(path.to_string(), new_hash);
     }
@@ -265,40 +266,22 @@ fn selected_host_variant(
 /// Make each path's selected variant's ownership and mode the ones the
 /// export ships (spec § 6.10, decision 59), after
 /// [`materialize_variants`]: an edited variant first takes the record of
-/// the host variant it was made from, through any chain of edits, then
-/// every path with per-variant records ships its selected variant's.
-/// Undo and redo replay the ops, so they reach the same result.
+/// its origin, the host variant resolved when the edit was replayed
+/// (`edit_origins`), then every path with per-variant records ships its
+/// selected variant's. Undo and redo replay the ops, so they reach the
+/// same result.
 pub fn ship_variant_ownership(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
     if let Some(ownership) = snap.ownership.as_mut() {
-        for (path, sources) in &state.edit_sources {
+        for (path, origins) in &state.edit_origins {
             let Ok(dest) = Destination::new(path) else {
                 continue;
             };
-            for edited in sources.keys() {
-                let root = edit_root(sources, edited);
-                ownership.inherit_variant(&dest, root.as_str(), edited.as_str());
+            for (edited, origin) in origins {
+                ownership.inherit_variant(&dest, origin.as_str(), edited.as_str());
             }
         }
     }
     inspectah_core::aggregate::ownership::ship_selected_variants(snap);
-}
-
-/// The variant at the start of `edited`'s chain of edits: the first one no
-/// edit made. A chain that loops back (a variant discarded and made again
-/// from its own descendant) stops where it would repeat.
-fn edit_root<'a>(
-    sources: &'a HashMap<ContentHash, ContentHash>,
-    edited: &'a ContentHash,
-) -> &'a ContentHash {
-    let mut seen: HashSet<&ContentHash> = HashSet::from([edited]);
-    let mut at = edited;
-    while let Some(source) = sources.get(at) {
-        if !seen.insert(source) {
-            break;
-        }
-        at = source;
-    }
-    at
 }
 
 /// Apply a DiscardVariant op to the projection state.
