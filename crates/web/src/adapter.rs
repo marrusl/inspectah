@@ -711,6 +711,7 @@ pub fn machine_state_rows(snap: &InspectionSnapshot) -> Vec<MachineStateRowDto> 
                 item_id: (override_level != OverrideLevel::Never).then(|| ItemId::Config {
                     path: row.path.to_string(),
                 }),
+                variants: None,
             }
         })
         .collect()

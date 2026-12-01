@@ -702,7 +702,7 @@ fn target_unit(name: &str) -> TargetUnit {
 /// `chronyd.service` is disabled on `var-d`; the tuned profile, the
 /// default target, the `/srv/www` file context, the SELinux label of
 /// `tcp/8080`, `hugepages` and `syspurpose.json` each hold another value
-/// there.
+/// there; `/etc/app/tier.conf` and the label of `tcp/8443` have three.
 pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
     use inspectah_core::defaults::reasons::DefaultReason;
     use inspectah_core::types::kernelboot::KernelBootSection;
@@ -750,16 +750,46 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
         .map(|(i, name)| {
             let odd = i == ODD_HOST;
             let mut snap = fleet_host(name);
+            let mirror = if odd { "mirror2" } else { "mirror1" };
+            let repo_file = |name: &str, content: String| RepoFile {
+                path: format!("/etc/yum.repos.d/{name}.repo"),
+                content,
+                disposition: Disposition::included(),
+                ..Default::default()
+            };
             snap.rpm = Some(RpmSection {
-                repo_files: vec![RepoFile {
-                    path: "/etc/yum.repos.d/vendor.repo".into(),
-                    content: format!(
-                        "[vendor]\nname=Vendor\nbaseurl=http://{}.example.invalid/vendor\n",
-                        if odd { "mirror2" } else { "mirror1" }
+                repo_files: vec![
+                    repo_file(
+                        "vendor",
+                        format!(
+                            "[vendor]\nname=Vendor\nbaseurl=http://{mirror}.example.invalid/vendor\n"
+                        ),
                     ),
-                    disposition: Disposition::included(),
-                    ..Default::default()
-                }],
+                    repo_file(
+                        "extra",
+                        format!(
+                            "[extra]\nname=Extra\nbaseurl=http://{mirror}.example.invalid/extra\n"
+                        ),
+                    ),
+                    // The distro's default repo file, which the base
+                    // image supplies: no repo switch owns it.
+                    RepoFile {
+                        is_default_repo: true,
+                        disposition: Disposition::excluded(),
+                        ..repo_file(
+                            "redhat",
+                            format!(
+                                "[{BASEOS}]\nname=BaseOS\nbaseurl=http://{mirror}.example.invalid/baseos\n"
+                            ),
+                        )
+                    },
+                    repo_file(
+                        "archive",
+                        format!(
+                            "[archive]\nname=Archive\nenabled=0\nbaseurl=http://{mirror}.example.invalid/archive\n"
+                        ),
+                    ),
+                ],
                 ..Default::default()
             });
             let tool = match i {
@@ -862,23 +892,45 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                     aggregate: None,
                     values: None,
                 }],
-                port_labels: vec![SelinuxPortLabel {
-                    protocol: "tcp".into(),
-                    port: "8080".into(),
-                    label_type: if odd {
-                        "http_cache_port_t"
-                    } else {
-                        "http_port_t"
-                    }
-                    .into(),
-                    disposition: Disposition::included(),
-                    aggregate: None,
-                }],
+                port_labels: vec![
+                    SelinuxPortLabel {
+                        protocol: "tcp".into(),
+                        port: "8080".into(),
+                        label_type: if odd {
+                            "http_cache_port_t"
+                        } else {
+                            "http_port_t"
+                        }
+                        .into(),
+                        disposition: Disposition::included(),
+                        aggregate: None,
+                    },
+                    // Three labels: `var-a` and `var-b` share one.
+                    SelinuxPortLabel {
+                        protocol: "tcp".into(),
+                        port: "8443".into(),
+                        label_type: ["http_port_t", "http_port_t", "websm_port_t", "unreserved_port_t"]
+                            [i]
+                            .into(),
+                        disposition: Disposition::included(),
+                        aggregate: None,
+                    },
+                ],
                 ..Default::default()
             });
             snap.config = Some(ConfigSection {
                 withheld: Vec::new(),
-                files: vec![ConfigFileEntry {
+                files: vec![
+                    // Three versions: `var-a` and `var-b` share one.
+                    ConfigFileEntry {
+                        path: "/etc/app/tier.conf".into(),
+                        kind: ConfigFileKind::Unowned,
+                        category: ConfigCategory::Other,
+                        content: format!("tier = {}\n", ["gold", "gold", "silver", "bronze"][i]),
+                        disposition: Disposition::included(),
+                        ..Default::default()
+                    },
+                    ConfigFileEntry {
                     path: "/etc/rhsm/syspurpose/syspurpose.json".into(),
                     kind: ConfigFileKind::Unowned,
                     category: ConfigCategory::Other,
@@ -898,7 +950,8 @@ pub fn variant_kinds_hosts() -> Vec<InspectionSnapshot> {
                         }),
                     ),
                     ..Default::default()
-                }],
+                },
+                ],
             });
             snap
         })

@@ -241,7 +241,6 @@ export function AggregateSectionContent({
                     ack={ack}
                     onSelectVariant={onSelectVariant}
                     diffHook={diffHook}
-                    sectionId={section.id}
                     pending={pendingKeys?.has(key) ?? false}
                   />
                 )}
@@ -299,7 +298,6 @@ export function AggregateSectionContent({
                 ack={ack}
                 onSelectVariant={onSelectVariant}
                 diffHook={diffHook}
-                sectionId={section.id}
                 pending={pendingKeys?.has(key) ?? false}
               />
             )}

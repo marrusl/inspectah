@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useId, useState, useRef } from "react";
 import { Button } from "@patternfly/react-core";
 import type {
   AggregateItem,
@@ -10,7 +10,7 @@ import type {
 import type { UseVariantAckResult } from "../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../hooks/useAggregateDiff";
 import { DiffDrawer } from "./DiffDrawer";
-import { UnshippedList, hostCountText } from "./PayloadDetail";
+import { UnshippedList, detailText } from "./PayloadDetail";
 
 /** How many characters of a version's hash the view shows. */
 const HASH_PREFIX = 8;
@@ -31,8 +31,6 @@ export interface VariantViewProps {
   ack: UseVariantAckResult;
   onSelectVariant: (itemId: ItemId, hash: string) => void;
   diffHook: UseAggregateDiffResult;
-  /** Section ID from the parent AggregateSection. */
-  sectionId?: string;
   /**
    * A request for this row is in flight: every option is disabled until
    * the view after it arrives, so a second choice is not sent against the
@@ -113,7 +111,7 @@ function LanguagePackageComparison({
       className="variant-view__comparison"
       data-testid="variant-package-comparison"
     >
-      <h4 className="variant-view__comparison-heading">Package comparison</h4>
+      <h3 className="variant-view__comparison-heading">Package comparison</h3>
       <table className="variant-view__comparison-table">
         <thead>
           <tr>
@@ -182,7 +180,7 @@ function UnmanagedFileComparison({
       className="variant-view__comparison"
       data-testid="variant-metadata-comparison"
     >
-      <h4 className="variant-view__comparison-heading">File metadata comparison</h4>
+      <h3 className="variant-view__comparison-heading">File metadata comparison</h3>
       {contentDiffers && (
         <span
           className="variant-view__content-differs"
@@ -229,9 +227,12 @@ function UnmanagedFileComparison({
  * options do not list is named, so the operator sees what ships.
  */
 function selectionStatus(selected: string, listed: boolean): string | null {
-  if (selected === "") return "No version is selected, so nothing at this path ships.";
+  if (selected === "") return detailText({ kind: "no_version_selected" });
   if (!listed) {
-    return `The selected version ${selected.substring(0, HASH_PREFIX)} is not among the versions listed.`;
+    return detailText({
+      kind: "selected_version_not_listed",
+      hash: selected.substring(0, HASH_PREFIX),
+    });
   }
   return null;
 }
@@ -243,6 +244,9 @@ export function VariantView({
   diffHook,
   pending = false,
 }: VariantViewProps) {
+  // Each rendered picker names its own radio group, so two pickers of
+  // one item (a repo file two repos own) never share a group.
+  const radioName = useId();
   const [showDiff, setShowDiff] = useState(false);
   const [diffTargetHash, setDiffTargetHash] = useState<string | null>(null);
   const viewRef = useRef<HTMLDivElement>(null);
@@ -327,7 +331,8 @@ export function VariantView({
         aria-label="Variant options"
       >
         {variants.options.map((option) => {
-          const hostLabel = hostCountText(option.host_count);
+          const hostLabel =
+            option.host_count === 1 ? "1 host" : `${option.host_count} hosts`;
           const isSelected = option.hash === selectedHash;
 
           return (
@@ -338,7 +343,7 @@ export function VariantView({
             >
               <input
                 type="radio"
-                name={`variant-${JSON.stringify(item.item_id)}`}
+                name={radioName}
                 value={option.hash}
                 checked={isSelected}
                 disabled={pending}

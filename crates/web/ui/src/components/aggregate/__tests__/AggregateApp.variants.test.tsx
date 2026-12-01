@@ -103,7 +103,9 @@ describe("the fleet variant view", () => {
   it("offers a repo file's versions in its repo's detail and selects one by its RepoFile id", async () => {
     renderApp(variantKindsView);
     const repo = await screen.findByTestId("repo-bar-row-vendor");
-    const [file] = variantKindsView.repo_files;
+    const file = variantKindsView.repo_files.find(
+      (f) => f.item_id.key.path === "/etc/yum.repos.d/vendor.repo",
+    )!;
     const other = file.variants.options.find((o) => !o.selected)!;
 
     await userEvent.click(within(repo).getByRole("button", { name: "2 versions of vendor.repo" }));
@@ -118,6 +120,29 @@ describe("the fleet variant view", () => {
         },
       }),
     );
+  });
+
+  it("offers a repo file no repo owns under Repositories on its own", async () => {
+    renderApp(variantKindsView);
+    const block = await screen.findByTestId("repo-bar-unowned-files");
+    expect(within(block).getByText("/etc/yum.repos.d/redhat.repo")).toBeInTheDocument();
+    await userEvent.click(within(block).getByRole("button", { name: "2 versions of redhat.repo" }));
+    expect(within(block).getAllByRole("radio")).toHaveLength(2);
+  });
+
+  it("offers a carriable machine-state file's versions in its machine-state row", async () => {
+    renderApp(variantKindsView);
+    const sidebar = await screen.findByTestId("aggregate-sidebar");
+    await userEvent.click(within(sidebar).getByText("Configuration Files", { exact: false }));
+    const group = screen.getByTestId("machine-state-group");
+    await userEvent.click(within(group).getByRole("button", { expanded: false }));
+    const row = within(group).getByTestId(
+      "machine-state-row-/etc/rhsm/syspurpose/syspurpose.json",
+    );
+    await userEvent.click(within(row).getByRole("button", { name: "2 versions of syspurpose.json" }));
+    const options = within(row).getAllByTestId("variant-option");
+    expect(options).toHaveLength(2);
+    expect(options[1]).toHaveTextContent("1 host: var-d.example.com");
   });
 
   it("lists the kernel arguments with System Tuning and the file-context rules with SELinux", async () => {

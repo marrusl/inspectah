@@ -1,5 +1,5 @@
 import { bucketOf, isIncluded, type Bucket } from "../api/disposition";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   AlertActionCloseButton,
@@ -265,6 +265,8 @@ export interface MachineStateGroupProps {
   reveal?: boolean;
   /** Called after `reveal` was handled, so the caller can clear it. */
   onRevealed?: () => void;
+  /** More of a row's detail, under its notice: a fleet row's versions. */
+  renderRowDetail?: (row: MachineStateRowDto) => ReactNode;
 }
 
 /**
@@ -284,6 +286,7 @@ export function MachineStateGroup({
   revealItemId,
   reveal = false,
   onRevealed,
+  renderRowDetail,
 }: MachineStateGroupProps) {
   const [expanded, setExpanded] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
@@ -412,6 +415,7 @@ export function MachineStateGroup({
                     failure={failures.get(machineStateItemId(row.path))}
                     onChange={send}
                     onDismissFailure={onDismissFailure}
+                    detail={renderRowDetail?.(row)}
                   />
                 ))}
               </ul>
@@ -459,6 +463,7 @@ interface MachineStateRowProps {
   failure: MachineStateFailure | undefined;
   onChange: (row: MachineStateRowDto, include: boolean, acknowledged: boolean) => void;
   onDismissFailure?: (itemId: string) => void;
+  detail?: ReactNode;
 }
 
 function MachineStateRow({
@@ -467,6 +472,7 @@ function MachineStateRow({
   failure,
   onChange,
   onDismissFailure,
+  detail,
 }: MachineStateRowProps) {
   const itemId = machineStateItemId(row.path);
   const labelId = `${itemId}-label`;
@@ -535,6 +541,7 @@ function MachineStateRow({
       {meta !== null && (
         <p className="inspectah-machine-state__meta">{meta}</p>
       )}
+      {detail}
       <div aria-live="polite" className="inspectah-machine-state__failure">
         {failure && (
           <Alert

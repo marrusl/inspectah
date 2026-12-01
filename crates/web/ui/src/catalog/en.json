@@ -385,5 +385,73 @@
     "without": {
       "edited_on": "on {present}%, included on {included}%"
     }
+  },
+  "no_version_selected": {
+    "label": "No version selected",
+    "sentence": "No version is selected, so nothing at this path ships."
+  },
+  "selected_version_not_listed": {
+    "label": "Selected version not listed",
+    "sentence": "The selected version {hash} is not among the versions listed."
+  },
+  "version_hosts": {
+    "label": "Version hosts",
+    "sentence": {
+      "one": "Held by {hosts} host.",
+      "other": "Held by {hosts} hosts."
+    },
+    "plural_on": "hosts"
+  },
+  "other_version_hosts": {
+    "label": "Other version",
+    "sentence": {
+      "one": "Another version is held by {hosts} host.",
+      "other": "Another version is held by {hosts} hosts."
+    },
+    "plural_on": "hosts"
+  },
+  "unit_state_hosts": {
+    "label": "Kept state",
+    "sentence": {
+      "one": "{state} on {hosts} host, the state the fleet keeps.",
+      "other": "{state} on {hosts} hosts, the state the fleet keeps."
+    },
+    "plural_on": "hosts",
+    "variants": {
+      "state": {
+        "enabled": "Enabled",
+        "disabled": "Disabled",
+        "masked": "Masked"
+      }
+    }
+  },
+  "other_state_hosts": {
+    "label": "Other state",
+    "sentence": {
+      "one": "Another state on {hosts} host.",
+      "other": "Another state on {hosts} hosts."
+    },
+    "plural_on": "hosts"
+  },
+  "link_to": {
+    "label": "Link",
+    "sentence": "A link to {target}."
+  },
+  "payload_withheld": {
+    "label": "Payload withheld",
+    "sentence": "A file the export leaves out: {cause}.",
+    "variants": {
+      "cause": {
+        "not_utf8": "it is text that is not UTF-8, which redaction cannot check",
+        "too_large": "it is text too large to check for credentials",
+        "changed_since_scan": "it changed after the scan read it",
+        "link_target_credential": "it is a link whose target holds a credential",
+        "not_written": "the scan did not write its payload"
+      }
+    }
+  },
+  "payload_not_in_inputs": {
+    "label": "Payload not in inputs",
+    "sentence": "A version whose bytes no input tarball holds, so it cannot ship."
   }
 }

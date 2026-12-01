@@ -527,7 +527,8 @@ async fn aggregate_variant_kinds_preset() {
     assert_eq!(bin["variants"]["count"], 2, "{bin}");
     assert_eq!(
         bin["variant_payload"]["unshipped"],
-        json!([{"file_type": "symlink", "hosts": ["var-d.example.com"], "host_count": 1, "selected": false}])
+        json!([{"file_type": "symlink", "hosts": ["var-d.example.com"], "host_count": 1, "selected": false,
+                "entry": {"kind": "link_to", "target": "/usr/local/bin/tool"}}])
     );
 
     // One row per language environment, the included version's.
@@ -548,6 +549,43 @@ async fn aggregate_variant_kinds_preset() {
         .map(|e| e["selected"].as_bool().expect("selected"))
         .collect();
     assert_eq!(kept, [true, false], "{current}");
+    // Each entry names what it holds, so the two links read apart.
+    let targets: Vec<&Value> = current["variant_payload"]["unshipped"]
+        .as_array()
+        .expect("unshipped entries")
+        .iter()
+        .map(|e| &e["entry"]["target"])
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            &json!("/opt/tool/releases/1"),
+            &json!("/opt/tool/releases/2")
+        ]
+    );
+
+    // One Non-RPM row per name.
+    assert_eq!(aggregate_rows(&view, "nonrpm").len(), 1, "one venv row");
+
+    // The carriable machine-state file whose hosts differ offers its
+    // versions, each with its hosts.
+    let syspurpose = view["machine_state"]
+        .as_array()
+        .expect("machine-state rows")
+        .iter()
+        .find(|r| r["path"] == "/etc/rhsm/syspurpose/syspurpose.json")
+        .expect("a syspurpose row");
+    assert_eq!(
+        syspurpose["disposition"]["reason"]["kind"], "machine_state_varies",
+        "{syspurpose}"
+    );
+    let hosts: Vec<usize> = syspurpose["variants"]["options"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .map(|o| o["host_count"].as_u64().expect("a count") as usize)
+        .collect();
+    assert_eq!(hosts, [3, 1], "{syspurpose}");
 
     // A unit's state row carries the kept state and its hosts.
     let chronyd = aggregate_rows(&view, "units")
@@ -564,7 +602,7 @@ async fn aggregate_variant_kinds_preset() {
     // A row with no picker whose hosts hold two payloads lists both.
     let port = aggregate_rows(&view, "selinux")
         .into_iter()
-        .next()
+        .find(|r| r["item_id"]["key"]["protocol_port"] == "tcp:8080")
         .expect("a port label row");
     assert_eq!(
         port["variant_payload"],
@@ -573,12 +611,34 @@ async fn aggregate_variant_kinds_preset() {
                "other_hosts": ["var-d.example.com"], "other_counts": [1]})
     );
 
-    // The repo file's two versions, which its picker selects and diffs.
-    let repo_file = &view["repo_files"][0];
+    // Each repo file's two versions, which its picker selects and diffs.
+    let repo_files = view["repo_files"].as_array().expect("repo files");
+    let paths: Vec<&str> = repo_files
+        .iter()
+        .map(|f| f["item_id"]["key"]["path"].as_str().expect("a path"))
+        .collect();
     assert_eq!(
-        repo_file["item_id"],
-        json!({"kind": "RepoFile", "key": {"path": "/etc/yum.repos.d/vendor.repo"}})
+        paths,
+        [
+            "/etc/yum.repos.d/archive.repo",
+            "/etc/yum.repos.d/extra.repo",
+            "/etc/yum.repos.d/redhat.repo",
+            "/etc/yum.repos.d/vendor.repo"
+        ]
     );
+    // `redhat.repo`, the distro's default file, has no repo switch: no
+    // group owns it, so the picker needs a place of its own.
+    let owned: Vec<&Value> = view["repo_groups"]
+        .as_array()
+        .expect("repo groups")
+        .iter()
+        .flat_map(|g| g["owns"].as_array().expect("owns"))
+        .collect();
+    assert!(
+        !owned.contains(&&json!("/etc/yum.repos.d/redhat.repo")),
+        "{owned:?}"
+    );
+    let repo_file = &repo_files[3];
     assert_eq!(repo_file["variants"]["count"], 2, "{repo_file}");
     record(
         "aggregate/variant-kinds-aggregate-view.json",
@@ -611,7 +671,7 @@ async fn aggregate_variant_kinds_preset() {
     op(&app, select_variant(item_id, &other)).await;
     let after = aggregate_view(&app).await;
     assert_eq!(
-        after["repo_files"][0]["variants"]["selected"], other,
+        after["repo_files"][3]["variants"]["selected"], other,
         "{after}"
     );
 }

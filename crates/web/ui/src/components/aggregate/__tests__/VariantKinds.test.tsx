@@ -1,25 +1,29 @@
 /**
  * One case per row of the convergence spec's § 9.2 kind table that the
- * variant view and the detail pane render, each from a recorded body
- * (§ 9.4): the `aggregate-3` chrony file, the twenty-host fleet's compose
- * file, and the variant-kinds fleet (`e2e_fixtures_test`), where `var-d`
+ * variant view, the detail pane and the version disclosures render, each
+ * from a recorded body (§ 9.4): the `aggregate-3` chrony file, the
+ * twenty-host fleet's compose file, the recorded no-selected-variant
+ * fleet, and the variant-kinds fleet (`e2e_fixtures_test`), where `var-d`
  * differs from the other three hosts in every kind.
  *
- * Not here: the carriable machine-state row (`machine_state_varies`),
- * whose fleet row the server sends without variants, and the locked
- * machine-identity row; both are the machine-state rows' own task.
+ * Not here: the locked machine-identity row, whose read-only values are
+ * the machine-state rows' own task.
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VariantView } from "../VariantView";
 import { ItemDetailPane } from "../ItemDetailPane";
 import { DiffDrawer } from "../DiffDrawer";
 import { RepoFileVersions } from "../RepoFileVersions";
+import { UnownedRepoFiles } from "../UnownedRepoFiles";
+import { VersionsDisclosure } from "../VersionsDisclosure";
 import { FcontextRuleList, KernelArgumentList } from "../FleetLists";
-import type { AggregateItem } from "../../../api/types";
+import { fetchAggregateDiff } from "../../../api/aggregate-client";
+import type { AggregateDiffResponse, AggregateItem } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
+import aggregateDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/success.json";
 import {
   aggregate3View,
   fleetRowsView,
@@ -30,8 +34,20 @@ import {
   variantKindsView,
 } from "./recordedRows";
 
+vi.mock("../../../api/aggregate-client", () => ({
+  fetchAggregateView: vi.fn(),
+  fetchAggregateDiff: vi.fn(),
+}));
+
+/** The recorded chrony diff, a second body to tell two drawers apart. */
+const chronyDiff = aggregateDiffJson as unknown as AggregateDiffResponse;
+
 const ODD = "var-d.example.com";
 const THREE = ["var-a.example.com", "var-b.example.com", "var-c.example.com"];
+
+beforeEach(() => {
+  vi.mocked(fetchAggregateDiff).mockReset();
+});
 
 function makeAck(): UseVariantAckResult {
   return {
@@ -65,16 +81,19 @@ function kindRow(sectionId: string, kind: string): AggregateItem {
   return structuredClone(rows[0]);
 }
 
-function renderVariantView(item: AggregateItem, sectionId: string, diffHook = makeDiffHook()) {
+/** The variant-kinds repo file at `name`.repo. */
+function repoFile(name: string) {
+  const file = variantKindsView.repo_files.find(
+    (f) => f.item_id.key.path === `/etc/yum.repos.d/${name}.repo`,
+  );
+  if (!file) throw new Error(`no ${name}.repo in the recording`);
+  return file;
+}
+
+function renderVariantView(item: AggregateItem, diffHook = makeDiffHook()) {
   const onSelect = vi.fn();
   render(
-    <VariantView
-      item={item}
-      ack={makeAck()}
-      onSelectVariant={onSelect}
-      diffHook={diffHook}
-      sectionId={sectionId}
-    />,
+    <VariantView item={item} ack={makeAck()} onSelectVariant={onSelect} diffHook={diffHook} />,
   );
   return { onSelect, diffHook };
 }
@@ -82,7 +101,7 @@ function renderVariantView(item: AggregateItem, sectionId: string, diffHook = ma
 describe("§ 9.2 kinds with a picker", () => {
   it("Config: each version shows its own host count and hosts, and diffs against the selected", async () => {
     const item = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
-    const { diffHook } = renderVariantView(item, "configs");
+    const { diffHook } = renderVariantView(item);
     const options = screen.getAllByTestId("variant-option");
     expect(options).toHaveLength(item.variants!.options.length);
     item.variants!.options.forEach((option, i) => {
@@ -100,23 +119,21 @@ describe("§ 9.2 kinds with a picker", () => {
     );
   });
 
-  it("Compose: the recorded versions are offered with their counts, and a choice selects one", async () => {
+  it("Compose: the recorded versions are offered with their counts, a choice selects one, no diff", async () => {
     const item = recordedRow(fleetRowsView, "compose", "/srv/app/compose.yaml");
-    const { onSelect } = renderVariantView(item, "compose");
+    const { onSelect } = renderVariantView(item);
     const options = screen.getAllByTestId("variant-option");
     expect(options[0]).toHaveTextContent("12 hosts");
     expect(options[1]).toHaveTextContent("8 hosts");
     const other = item.variants!.options.find((o) => !o.selected)!;
     await userEvent.click(screen.getByDisplayValue(other.hash));
     expect(onSelect).toHaveBeenCalledWith(item.item_id, other.hash);
-    // The diff endpoint accepts config and repo files only, so a compose
-    // file's versions offer no diff the server would refuse.
+    // The diff endpoint accepts config and repo files only.
     expect(screen.queryByRole("button", { name: /diff vs selected/i })).toBeNull();
   });
 
   it("Language environment: the package comparison shows each version's packages", () => {
-    const item = kindRow("language_packages", "LanguageEnv");
-    renderVariantView(item, "language_packages");
+    renderVariantView(kindRow("language_packages", "LanguageEnv"));
     const comparison = screen.getByTestId("variant-package-comparison");
     const flask = within(comparison).getByText("flask").closest("tr")!;
     expect(flask).toHaveTextContent("2.3.3");
@@ -124,17 +141,17 @@ describe("§ 9.2 kinds with a picker", () => {
     expect(within(comparison).getByText("requests").closest("tr")).toHaveTextContent("common");
   });
 
-  it("Unmanaged file with two offered builds: a picker over them, the link listed apart with its host", () => {
-    const item = recordedRow(variantKindsView, "unmanaged_files", "/opt/tool/bin");
-    renderVariantView(item, "unmanaged_files");
+  it("Unmanaged file with two offered builds: a picker over them, the link listed apart by its target", () => {
+    renderVariantView(recordedRow(variantKindsView, "unmanaged_files", "/opt/tool/bin"));
     expect(screen.getAllByRole("radio")).toHaveLength(2);
-    const unshipped = screen.getByTestId("variant-unshipped");
-    const entries = within(unshipped).getAllByTestId("variant-unshipped-entry");
+    const entries = within(screen.getByTestId("variant-unshipped")).getAllByTestId(
+      "variant-unshipped-entry",
+    );
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toHaveTextContent("Symlink");
-    expect(entries[0]).toHaveTextContent(`1 host: ${ODD}`);
-    expect(entries[0]).not.toHaveTextContent("kept");
-    // The metadata comparison still lists the offered builds only.
+    expect(entries[0]).toHaveTextContent(
+      `Symlink A link to /usr/local/bin/tool. Held by 1 host. ${ODD}`,
+    );
+    expect(within(entries[0]).queryByText("Kept")).toBeNull();
     expect(
       within(screen.getByTestId("variant-metadata-comparison")).getAllByRole("row"),
     ).toHaveLength(3);
@@ -145,14 +162,12 @@ describe("§ 9.2 kinds with a picker", () => {
     expect(item.variants).toBeUndefined();
     render(<ItemDetailPane item={item} sectionId="unmanaged_files" />);
     expect(screen.queryByRole("radio")).toBeNull();
-    const entry = within(screen.getByTestId("variant-unshipped")).getByTestId(
-      "variant-unshipped-entry",
-    );
-    expect(entry).toHaveTextContent("Symlink");
-    expect(entry).toHaveTextContent("1 host: var-a.example.com");
+    expect(
+      within(screen.getByTestId("variant-unshipped")).getByTestId("variant-unshipped-entry"),
+    ).toHaveTextContent("A link to /usr/local/bin/tool. Held by 1 host. var-a.example.com");
   });
 
-  it("Unmanaged file with no offered entry: every entry with its hosts, the one the path keeps marked", () => {
+  it("Unmanaged file with no offered entry: each link by its target, the kept one marked", () => {
     const item = recordedRow(variantKindsView, "unmanaged_files", "/opt/tool/current");
     expect(item.variants).toBeUndefined();
     render(<ItemDetailPane item={item} sectionId="unmanaged_files" />);
@@ -160,23 +175,19 @@ describe("§ 9.2 kinds with a picker", () => {
       "variant-unshipped-entry",
     );
     expect(entries).toHaveLength(2);
-    expect(entries[0]).toHaveTextContent(`Symlink (kept) on 3 hosts: ${THREE.join(", ")}`);
-    expect(entries[1]).toHaveTextContent(`Symlink on 1 host: ${ODD}`);
+    expect(entries[0]).toHaveTextContent(
+      `Symlink Kept A link to /opt/tool/releases/1. Held by 3 hosts. ${THREE.join(", ")}`,
+    );
+    expect(entries[1]).toHaveTextContent(
+      `Symlink A link to /opt/tool/releases/2. Held by 1 host. ${ODD}`,
+    );
   });
 
   it("Repo file: its versions open from the file, with their counts, and diff by the RepoFile id", async () => {
-    const [file] = variantKindsView.repo_files;
-    const diffHook = makeDiffHook();
+    vi.mocked(fetchAggregateDiff).mockResolvedValue(repoFileDiff);
+    const file = repoFile("vendor");
     const onSelect = vi.fn();
-    render(
-      <RepoFileVersions
-        file={file}
-        ack={makeAck()}
-        onSelectVariant={onSelect}
-        diffHook={diffHook}
-        pending={false}
-      />,
-    );
+    render(<RepoFileVersions file={file} ack={makeAck()} onSelectVariant={onSelect} pending={false} />);
     const disclosure = screen.getByRole("button", { name: "2 versions of vendor.repo" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("radio")).toBeNull();
@@ -189,13 +200,61 @@ describe("§ 9.2 kinds with a picker", () => {
 
     const other = file.variants.options.find((o) => !o.selected)!;
     await userEvent.click(screen.getByRole("button", { name: /diff vs selected/i }));
-    expect(diffHook.fetchDiff).toHaveBeenCalledWith(
-      { kind: "RepoFile", key: { path: "/etc/yum.repos.d/vendor.repo" } },
-      file.variants.selected,
-      other.hash,
-    );
+    expect(fetchAggregateDiff).toHaveBeenCalledWith({
+      item_id: { kind: "RepoFile", key: { path: "/etc/yum.repos.d/vendor.repo" } },
+      base: file.variants.selected,
+      target: other.hash,
+    });
+    await screen.findByTestId("diff-drawer");
     await userEvent.click(screen.getByDisplayValue(other.hash));
     expect(onSelect).toHaveBeenCalledWith(file.item_id, other.hash);
+  });
+
+  it("Repo file no repo owns: offered under Repositories on its own", () => {
+    const owned = new Set(variantKindsView.repo_groups.flatMap((g) => g.owns));
+    const unowned = variantKindsView.repo_files.filter((f) => !owned.has(f.item_id.key.path));
+    expect(unowned.map((f) => f.item_id.key.path)).toEqual(["/etc/yum.repos.d/redhat.repo"]);
+    render(
+      <UnownedRepoFiles
+        files={unowned}
+        ack={makeAck()}
+        onSelectVariant={vi.fn()}
+        pendingKeys={new Set()}
+      />,
+    );
+    const block = screen.getByRole("region", { name: "Repo files no repo switch owns" });
+    expect(within(block).getByRole("button", { name: "2 versions of redhat.repo" })).toBeVisible();
+  });
+
+  it("Repo files: two open pickers keep their own comparison, names and drawers", async () => {
+    vi.mocked(fetchAggregateDiff).mockImplementation(async (req) =>
+      JSON.stringify(req.item_id).includes("vendor") ? repoFileDiff : chronyDiff,
+    );
+    render(
+      <>
+        <RepoFileVersions file={repoFile("vendor")} ack={makeAck()} onSelectVariant={vi.fn()} pending={false} />
+        <RepoFileVersions file={repoFile("extra")} ack={makeAck()} onSelectVariant={vi.fn()} pending={false} />
+        <RepoFileVersions file={repoFile("vendor")} ack={makeAck()} onSelectVariant={vi.fn()} pending={false} />
+      </>,
+    );
+    for (const button of screen.getAllByRole("button", { name: /versions of/ })) {
+      await userEvent.click(button);
+    }
+    const groups = screen.getAllByRole("radiogroup");
+    const names = groups.map((g) => within(g).getAllByRole("radio")[0].getAttribute("name"));
+    expect(new Set(names).size).toBe(3);
+
+    const diffLinks = screen.getAllByRole("button", { name: /diff vs selected/i });
+    await userEvent.click(diffLinks[0]);
+    await userEvent.click(diffLinks[1]);
+    const drawers = await screen.findAllByTestId("diff-drawer");
+    expect(drawers).toHaveLength(2);
+    await waitFor(() => expect(drawers[0]).toHaveTextContent("mirror2"));
+    expect(drawers[1]).toHaveTextContent("pool 2.rhel.pool.ntp.org");
+
+    await userEvent.click(within(drawers[1]).getByRole("button", { name: "Close" }));
+    expect(screen.getAllByTestId("diff-drawer")).toHaveLength(1);
+    expect(screen.getByTestId("diff-drawer")).toHaveTextContent("mirror2");
   });
 
   it("Repo file: the diff drawer names the selected version as the - side and the other as +", () => {
@@ -219,48 +278,81 @@ describe("§ 9.2 kinds with a picker", () => {
       "diff-drawer__line diff-drawer__line--insert",
     ]);
   });
+
+  it("Carriable machine state whose hosts differ: its versions with their hosts, diffed by its Config id", async () => {
+    vi.mocked(fetchAggregateDiff).mockResolvedValue(chronyDiff);
+    const row = variantKindsView.machine_state.find(
+      (r) => r.path === "/etc/rhsm/syspurpose/syspurpose.json",
+    )!;
+    expect(row.disposition).toMatchObject({ reason: { kind: "machine_state_varies" } });
+    render(
+      <VersionsDisclosure
+        itemId={row.item_id!}
+        variants={row.variants!}
+        path={row.path}
+        ack={makeAck()}
+        onSelectVariant={vi.fn()}
+        pending={false}
+        testId="versions"
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "2 versions of syspurpose.json" }));
+    const options = screen.getAllByTestId("variant-option");
+    expect(options[0]).toHaveTextContent(`3 hosts: ${THREE.join(", ")}`);
+    expect(options[1]).toHaveTextContent(`1 host: ${ODD}`);
+    await userEvent.click(screen.getByRole("button", { name: /diff vs selected/i }));
+    expect(fetchAggregateDiff).toHaveBeenCalledWith(
+      expect.objectContaining({ item_id: row.item_id }),
+    );
+  });
 });
 
 describe("§ 9.2 kinds with a payload and no picker", () => {
-  it("Unit state: the kept state with its hosts, and the hosts of another state", () => {
-    const item = kindRow("units", "Unit");
-    render(<ItemDetailPane item={item} sectionId="units" />);
+  it("Unit state: the kept state with its hosts, and each other state's count with the hosts", () => {
+    render(<ItemDetailPane item={kindRow("units", "Unit")} sectionId="units" />);
     const detail = screen.getByTestId("detail-unit-state");
-    expect(detail).toHaveTextContent(`enabled on 3 hosts: ${THREE.join(", ")}`);
-    expect(detail).toHaveTextContent(`Another state on 1 host: ${ODD}`);
-    expect(screen.queryByRole("radio")).toBeNull();
+    expect(detail).toHaveTextContent(
+      `Enabled on 3 hosts, the state the fleet keeps. ${THREE.join(", ")}`,
+    );
+    expect(within(detail).getAllByTestId("variant-detail-other").map((e) => e.textContent)).toEqual([
+      "Another state on 1 host.",
+    ]);
+    expect(within(detail).getByTestId("variant-detail-other-hosts")).toHaveTextContent(ODD);
   });
 
-  it("SELinux port label: the kept payload's hosts and the other payload's", () => {
-    const item = kindRow("selinux", "SelinuxPort");
+  it("SELinux port label with three labels: each losing label keeps its own host count", () => {
+    const item = recordedRow(variantKindsView, "selinux", "tcp:8443");
     render(<ItemDetailPane item={item} sectionId="selinux" />);
     const detail = screen.getByTestId("detail-payloads");
-    expect(detail).toHaveTextContent(`Kept version on 3 hosts: ${THREE.join(", ")}`);
-    expect(detail).toHaveTextContent(`1 other version on 1 host: ${ODD}`);
+    expect(detail).toHaveTextContent("Kept Held by 2 hosts. var-a.example.com, var-b.example.com");
+    expect(within(detail).getAllByTestId("variant-detail-other").map((e) => e.textContent)).toEqual([
+      "Another version is held by 1 host.",
+      "Another version is held by 1 host.",
+    ]);
+    expect(within(detail).getByTestId("variant-detail-other-hosts")).toHaveTextContent(
+      `var-c.example.com, ${ODD}`,
+    );
   });
 
   it("Tuned profile: each value with its hosts, the kept one marked, and no chooser", () => {
-    const item = kindRow("system_tuning", "TunedSelection");
-    render(<ItemDetailPane item={item} sectionId="system_tuning" />);
+    render(<ItemDetailPane item={kindRow("system_tuning", "TunedSelection")} sectionId="system_tuning" />);
     const rows = within(screen.getByTestId("detail-values")).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("throughput-performance");
-    expect(rows[0]).toHaveTextContent("kept");
-    expect(rows[0]).toHaveTextContent(`3 hosts: ${THREE.join(", ")}`);
-    expect(rows[1]).toHaveTextContent("virtual-guest");
-    expect(rows[1]).not.toHaveTextContent("kept");
-    expect(rows[1]).toHaveTextContent(`1 host: ${ODD}`);
+    const cells = (row: HTMLElement) => within(row).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells(rows[0])).toEqual([
+      "throughput-performance Kept",
+      `Held by 3 hosts. ${THREE.join(", ")}`,
+    ]);
+    expect(cells(rows[1])).toEqual(["virtual-guest ", `Held by 1 host. ${ODD}`]);
     expect(screen.queryByRole("radio")).toBeNull();
   });
 
   it("Default target: each value with its hosts, the kept one marked", () => {
-    const item = kindRow("units", "DefaultTarget");
-    render(<ItemDetailPane item={item} sectionId="units" />);
+    render(<ItemDetailPane item={kindRow("units", "DefaultTarget")} sectionId="units" />);
     const rows = within(screen.getByTestId("detail-values")).getAllByRole("row").slice(1);
-    expect(rows[0]).toHaveTextContent("multi-user.target");
-    expect(rows[0]).toHaveTextContent("kept");
+    expect(rows[0]).toHaveTextContent("multi-user.target Kept");
     expect(rows[1]).toHaveTextContent("graphical.target");
-    expect(rows[1]).toHaveTextContent(`1 host: ${ODD}`);
+    expect(rows[1]).toHaveTextContent(`Held by 1 host. ${ODD}`);
   });
 
   it("SELinux file-context rule: its values with their hosts, its reason and advisory, no switch", () => {
@@ -278,10 +370,10 @@ describe("§ 9.2 kinds with a payload and no picker", () => {
     );
     expect(within(rule).getByTestId("disposition-fleet")).toHaveTextContent("on 4/4");
     const values = within(rule).getAllByTestId("fcontext-value");
-    expect(values[0]).toHaveTextContent("system_u:object_r:httpd_sys_content_t:s0");
-    expect(values[0]).toHaveTextContent(`3 hosts: ${THREE.join(", ")}`);
-    expect(values[1]).toHaveTextContent("system_u:object_r:httpd_sys_rw_content_t:s0");
-    expect(values[1]).toHaveTextContent(`1 host: ${ODD}`);
+    expect(values[0]).toHaveTextContent(
+      `system_u:object_r:httpd_sys_content_t:s0 Kept Held by 3 hosts. ${THREE.join(", ")}`,
+    );
+    expect(values[1]).toHaveTextContent(`system_u:object_r:httpd_sys_rw_content_t:s0 Held by 1 host. ${ODD}`);
   });
 
   it("Kernel argument: each value with its hosts, the winner marked, carried, with its advisory", () => {
@@ -289,27 +381,19 @@ describe("§ 9.2 kinds with a payload and no picker", () => {
     const row = screen.getByTestId("kernel-argument-hugepages");
     expect(row).toHaveTextContent("Carried");
     const values = within(row).getAllByTestId("kernel-argument-value");
-    expect(values[0]).toHaveTextContent("hugepages=1024");
-    expect(values[0]).toHaveTextContent("kept");
-    expect(values[0]).toHaveTextContent(`3 hosts: ${THREE.join(", ")}`);
-    expect(values[1]).toHaveTextContent("hugepages=2048");
-    expect(values[1]).toHaveTextContent(`1 host: ${ODD}`);
-    expect(within(row).getByTestId("fleet-advisory")).toHaveAttribute(
-      "data-key",
-      "payload_differs",
-    );
+    expect(values[0]).toHaveTextContent(`hugepages=1024 Kept Held by 3 hosts. ${THREE.join(", ")}`);
+    expect(values[1]).toHaveTextContent(`hugepages=2048 Held by 1 host. ${ODD}`);
+    expect(within(row).getByTestId("fleet-advisory")).toHaveAttribute("data-key", "payload_differs");
   });
 });
 
 describe("the variant view's selection", () => {
   it("disables every option while a selection is in flight", () => {
-    const item = recordedRow(aggregate3View, "configs", "/etc/chrony.conf");
-    const onSelect = vi.fn();
     render(
       <VariantView
-        item={item}
+        item={recordedRow(aggregate3View, "configs", "/etc/chrony.conf")}
         ack={makeAck()}
-        onSelectVariant={onSelect}
+        onSelectVariant={vi.fn()}
         diffHook={makeDiffHook()}
         pending
       />,
@@ -317,10 +401,10 @@ describe("the variant view's selection", () => {
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
   });
 
-  it("says that nothing ships when no version is selected", () => {
+  it("says, from the catalog, that nothing ships when no version is selected", () => {
     const item = recordedRow(noSelectionView, "configs", "/etc/sysctl.d/90-x.conf");
     expect(item.variants!.selected).toBe("");
-    renderVariantView(item, "configs");
+    renderVariantView(item);
     expect(screen.getByTestId("variant-selection-status")).toHaveTextContent(
       "No version is selected, so nothing at this path ships.",
     );
@@ -331,7 +415,7 @@ describe("the variant view's selection", () => {
     // No fleet the merge builds sends this: the server takes `selected`
     // from its own options. The view still says what ships if one did.
     item.variants = { ...item.variants!, selected: "0123456789abcdef" };
-    renderVariantView(item, "configs");
+    renderVariantView(item);
     expect(screen.getByTestId("variant-selection-status")).toHaveTextContent(
       "The selected version 01234567 is not among the versions listed.",
     );

@@ -1,7 +1,7 @@
 {
   "can_redo": false,
   "can_undo": false,
-  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Leaf classification: 0/4 hosts (partial authority)\n\n# === Custom Repositories (1) ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n# /etc/yum.repos.d/vendor.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n\n# === Configuration Files ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\nRUN for p in /usr /usr/lib /usr/lib/bootc /usr/lib/bootc/kargs.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/usr/ /usr/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Systemd Unit State ===\n# dnf may or may not install the packages these units come from, so each\n# command runs only if the unit files it tests are in the image.\nRUN if [ -e /usr/lib/systemd/system/multi-user.target ]; then systemctl set-default -- multi-user.target; fi && \\\n    if [ -e /usr/lib/systemd/system/chronyd.service ]; then systemctl enable -- chronyd.service; fi\n\n\n# === Unmanaged files (no package manager provenance) ===\n# These files were copied directly from the source host. They have\n# no upstream update path and must be manually maintained.\nRUN mkdir -p -- '/opt/tool' && ln -sfn -- '/opt/tool/releases/1' '/opt/tool/current'\n# Carried file ownership: 1 path falling back to root for an owner or group; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Security & Access Control ===\n# The file context and port rules below need semanage, which this base does not\n# carry; policycoreutils-python-utils provides it.\nRUN dnf install -y policycoreutils-python-utils \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n# 1 custom SELinux port label(s) detected\nRUN semanage port -a -t http_port_t -p tcp 8080\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "FROM registry.redhat.io/rhel9/rhel-bootc:9.4\n\n# Leaf classification: 0/4 hosts (partial authority)\n\n# === Custom Repositories (3) ===\nRUN for p in /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/yum.repos.d/ /etc/yum.repos.d/\n# /etc/yum.repos.d/archive.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n# /etc/yum.repos.d/extra.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n# /etc/yum.repos.d/vendor.repo: the export copies the version 3 of 4 hosts with this file have; a different version is on var-d.example.com\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/app /etc/yum.repos.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\nRUN for p in /usr /usr/lib /usr/lib/bootc /usr/lib/bootc/kargs.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/usr/ /usr/\n\n# === Provisioning ===\n# Not in the image: this host's identity. At provisioning:\n#   subscription-manager register (or rhc connect)\n\n# === Systemd Unit State ===\n# dnf may or may not install the packages these units come from, so each\n# command runs only if the unit files it tests are in the image.\nRUN if [ -e /usr/lib/systemd/system/multi-user.target ]; then systemctl set-default -- multi-user.target; fi && \\\n    if [ -e /usr/lib/systemd/system/chronyd.service ]; then systemctl enable -- chronyd.service; fi\n\n\n# === Unmanaged files (no package manager provenance) ===\n# These files were copied directly from the source host. They have\n# no upstream update path and must be manually maintained.\nRUN mkdir -p -- '/opt/tool' && ln -sfn -- '/opt/tool/releases/1' '/opt/tool/current'\n# Carried file ownership: 4 paths falling back to root for an owner or group; audit-report.md lists each.\n\n# === Kernel and Boot Configuration ===\n# Kernel Arguments (bootc-native kargs.d)\n# These are applied at install and honored across image upgrades. See bootc documentation:\n# https://containers.github.io/bootc/building/kernel-arguments.html\nRUN mkdir -p /usr/lib/bootc/kargs.d\nCOPY config/usr/lib/bootc/kargs.d/inspectah-migrated.toml /usr/lib/bootc/kargs.d/\n\n# === Security & Access Control ===\n# The file context and port rules below need semanage, which this base does not\n# carry; policycoreutils-python-utils provides it.\nRUN dnf install -y policycoreutils-python-utils \\\n    && dnf clean all \\\n    && rm -rf \\\n        /var/cache/dnf \\\n        /var/lib/dnf/history* \\\n        /var/log/dnf* \\\n        /var/log/hawkey.log \\\n        /var/log/rhsm\n# 2 custom SELinux port label(s) detected\nRUN semanage port -a -t http_port_t -p tcp 8080\nRUN semanage port -a -t http_port_t -p tcp 8443\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "fcontext_rules": [
     {
       "advisories": [
@@ -130,7 +130,31 @@
       "override": "warn",
       "path": "/etc/rhsm/syspurpose/syspurpose.json",
       "reason": "host_identity",
-      "size": null
+      "size": null,
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "37afda5c1dd4fdb9650f8977affb362598a9822ca2ccbf8ab8ba3fd98c242c83",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "aec8be8ba2728a29932bc94536c733d4040ab30114a3b3dacb7de260246af7d6"
+      }
     }
   ],
   "machine_state_notices": [
@@ -150,6 +174,102 @@
   ],
   "repo_conflict_count": 0,
   "repo_files": [
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/archive.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "540a75fbb1e2a08dba53e7ce8b70eaab5c08563fd0f88fbb2e727c9f9de7477c",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "1f53a23e914080e649c01304b0fd9e80e55bb7a5713f1c3e494f4c8e81edfdd3",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "540a75fbb1e2a08dba53e7ce8b70eaab5c08563fd0f88fbb2e727c9f9de7477c"
+      }
+    },
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/extra.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "fac7e653898630d0ce156995cc8b45bc7c195f04a2ca16b9d537150e28c7074a",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "8d41bb44e6a539c3b129e1ca35a32ebb98efc3bff9df1a712463fb3d7d540bd8",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "fac7e653898630d0ce156995cc8b45bc7c195f04a2ca16b9d537150e28c7074a"
+      }
+    },
+    {
+      "item_id": {
+        "key": {
+          "path": "/etc/yum.repos.d/redhat.repo"
+        },
+        "kind": "RepoFile"
+      },
+      "variants": {
+        "count": 2,
+        "options": [
+          {
+            "hash": "77ab76a38b589d54d4904fec5723f5b8c7671d05df9e378268e0b471fb3b0219",
+            "host_count": 3,
+            "hosts": [
+              "var-a.example.com",
+              "var-b.example.com",
+              "var-c.example.com"
+            ],
+            "selected": true
+          },
+          {
+            "hash": "4297ed0538646dd887d60b376d8482a0bac21f142831111d77fc90ac593ef31b",
+            "host_count": 1,
+            "hosts": [
+              "var-d.example.com"
+            ],
+            "selected": false
+          }
+        ],
+        "selected": "77ab76a38b589d54d4904fec5723f5b8c7671d05df9e378268e0b471fb3b0219"
+      }
+    },
     {
       "item_id": {
         "key": {
@@ -184,6 +304,40 @@
     }
   ],
   "repo_groups": [
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "carriage_only",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/archive.repo"
+      ],
+      "package_count": 0,
+      "provenance": "disabled",
+      "section_id": "archive",
+      "tier": "third_party"
+    },
+    {
+      "carriage_count": 1,
+      "carriage_included": 0,
+      "control": "full",
+      "effective_included": 0,
+      "effective_member_count": 0,
+      "effective_unlisted": 0,
+      "is_distro": false,
+      "kept": true,
+      "owns": [
+        "/etc/yum.repos.d/extra.repo"
+      ],
+      "package_count": 0,
+      "provenance": "verified",
+      "section_id": "extra",
+      "tier": "third_party"
+    },
     {
       "carriage_count": 1,
       "carriage_included": 0,
@@ -230,8 +384,69 @@
           "items": []
         },
         "divergent": {
-          "count": 0,
-          "items": []
+          "count": 1,
+          "items": [
+            {
+              "advisories": [],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "path": "/etc/app/tier.conf"
+                },
+                "kind": "Config"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "investigate",
+                "reason": "config_unowned",
+                "zone": "Divergent"
+              },
+              "variants": {
+                "count": 3,
+                "options": [
+                  {
+                    "hash": "cd84adfc93ccb445d849d122521dd69637cd4dcd9db759b95177784fff41a038",
+                    "host_count": 2,
+                    "hosts": [
+                      "var-a.example.com",
+                      "var-b.example.com"
+                    ],
+                    "selected": true
+                  },
+                  {
+                    "hash": "5459aaa5609122e1a0603e5fd5ae1ff5173dfd7d10b65f544735ea0484db9265",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-c.example.com"
+                    ],
+                    "selected": false
+                  },
+                  {
+                    "hash": "e4f7ef43ba207d2eedd9e4c041aceb4bb2fbb8de46c7ae1db0fd66ba599897c3",
+                    "host_count": 1,
+                    "hosts": [
+                      "var-d.example.com"
+                    ],
+                    "selected": false
+                  }
+                ],
+                "selected": "cd84adfc93ccb445d849d122521dd69637cd4dcd9db759b95177784fff41a038"
+              }
+            }
+          ]
         },
         "near_consensus": {
           "count": 0,
@@ -440,7 +655,7 @@
       "id": "selinux",
       "zones": {
         "consensus": {
-          "count": 1,
+          "count": 2,
           "items": [
             {
               "advisories": [
@@ -490,6 +705,56 @@
                   "var-d.example.com"
                 ]
               }
+            },
+            {
+              "advisories": [
+                {
+                  "key": "payload_differs",
+                  "total": 4,
+                  "winner_hosts": 2
+                }
+              ],
+              "disposition": {
+                "edited": false,
+                "include": true,
+                "kind": "decided"
+              },
+              "item_id": {
+                "key": {
+                  "protocol_port": "tcp:8443"
+                },
+                "kind": "SelinuxPort"
+              },
+              "level": "plain",
+              "prevalence": {
+                "count": 4,
+                "edited_on": 0,
+                "included_on": 4,
+                "no_decision": 0,
+                "reasons": [],
+                "total": 4
+              },
+              "source_repo": "",
+              "triage": {
+                "bucket": "site",
+                "reason": "context_item",
+                "zone": "Consensus"
+              },
+              "variant_payload": {
+                "kept_hosts": [
+                  "var-a.example.com",
+                  "var-b.example.com"
+                ],
+                "kind": "payloads",
+                "other_counts": [
+                  1,
+                  1
+                ],
+                "other_hosts": [
+                  "var-c.example.com",
+                  "var-d.example.com"
+                ]
+              }
             }
           ]
         },
@@ -512,44 +777,8 @@
           "items": []
         },
         "divergent": {
-          "count": 1,
-          "items": [
-            {
-              "advisories": [
-                {
-                  "key": "payload_differs",
-                  "total": 4,
-                  "winner_hosts": 3
-                }
-              ],
-              "disposition": {
-                "edited": false,
-                "include": false,
-                "kind": "decided"
-              },
-              "item_id": {
-                "key": {
-                  "name": "venv"
-                },
-                "kind": "NonRpm"
-              },
-              "level": "plain",
-              "prevalence": {
-                "count": 4,
-                "edited_on": 0,
-                "included_on": 4,
-                "no_decision": 0,
-                "reasons": [],
-                "total": 4
-              },
-              "source_repo": "",
-              "triage": {
-                "bucket": "site",
-                "reason": "context_item",
-                "zone": "Divergent"
-              }
-            }
-          ]
+          "count": 0,
+          "items": []
         },
         "near_consensus": {
           "count": 1,
@@ -803,6 +1032,10 @@
                 "kind": "unmanaged_file",
                 "unshipped": [
                   {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/usr/local/bin/tool"
+                    },
                     "file_type": "symlink",
                     "host_count": 1,
                     "hosts": [
@@ -912,6 +1145,10 @@
                 "kind": "unmanaged_file",
                 "unshipped": [
                   {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/opt/tool/releases/1"
+                    },
                     "file_type": "symlink",
                     "host_count": 3,
                     "hosts": [
@@ -922,6 +1159,10 @@
                     "selected": true
                   },
                   {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/opt/tool/releases/2"
+                    },
                     "file_type": "symlink",
                     "host_count": 1,
                     "hosts": [
@@ -983,6 +1224,10 @@
                 "kind": "unmanaged_file",
                 "unshipped": [
                   {
+                    "entry": {
+                      "kind": "link_to",
+                      "target": "/usr/local/bin/tool"
+                    },
                     "file_type": "symlink",
                     "host_count": 1,
                     "hosts": [
@@ -1016,9 +1261,9 @@
   "stats": {
     "configs": {
       "excluded": 0,
-      "included": 0,
+      "included": 1,
       "informational": 0,
-      "total": 0
+      "total": 1
     },
     "language_packages": {
       "excluded": 0,
@@ -1027,10 +1272,10 @@
       "total": 1
     },
     "nonrpm": {
-      "excluded": 1,
+      "excluded": 0,
       "included": 1,
       "informational": 0,
-      "total": 2
+      "total": 1
     },
     "packages": {
       "excluded": 0,
@@ -1040,9 +1285,9 @@
     },
     "selinux": {
       "excluded": 0,
-      "included": 1,
+      "included": 2,
       "informational": 0,
-      "total": 1
+      "total": 2
     },
     "system_tuning": {
       "excluded": 1,
@@ -1065,6 +1310,17 @@
   },
   "summary": {
     "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/app/tier.conf"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 2,
+        "section_id": "configs",
+        "variant_count": 3
+      },
       {
         "item_id": {
           "key": {

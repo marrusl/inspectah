@@ -10,7 +10,8 @@ use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::aggregate::{
-    AggregatePrevalence, PrevalenceZone, ReasonHosts, ValueEntry, VariantSelection,
+    AggregatePrevalence, PrevalenceZone, ReasonHosts, ValueEntry, VariantDetail, VariantSelection,
+    WithheldCause,
 };
 use inspectah_core::types::destination::Destination;
 use inspectah_core::types::finding::{Bucket, bucket};
@@ -255,7 +256,7 @@ pub struct AggregatePrevalenceDto {
     pub reasons: Vec<ReasonHosts>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateVariants {
     pub count: usize,
@@ -265,7 +266,7 @@ pub struct AggregateVariants {
     pub options: Vec<AggregateVariantOption>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateVariantOption {
     pub hash: String,
@@ -472,6 +473,37 @@ pub struct UnshippedFileObservation {
     /// offered, the winner, which carries the path's disposition and,
     /// when it is a link and included, ships (spec § 6.2).
     pub selected: bool,
+    /// What the entry holds, by the field spec § 6.2 compares it on: a
+    /// link's target, why its payload is withheld, or that no input held
+    /// its bytes. A catalog message (`link_to`, `payload_withheld`,
+    /// `payload_not_in_inputs`).
+    pub entry: VariantDetail,
+}
+
+/// What an unmanaged entry that is not offered holds, by "What is
+/// compared" (spec § 6.2): a key whose bytes no input held, a link by its
+/// target, or a payload withheld with its cause.
+fn observed_entry(f: &inspectah_core::types::nonrpm::UnmanagedFile) -> VariantDetail {
+    use inspectah_core::types::nonrpm::{FileType, PayloadRedaction, UncheckedPayload};
+    let cause = match f.payload_redaction {
+        PayloadRedaction::LinkTargetCredential => Some(WithheldCause::LinkTargetCredential),
+        PayloadRedaction::Withheld(UncheckedPayload::NotUtf8) => Some(WithheldCause::NotUtf8),
+        PayloadRedaction::Withheld(UncheckedPayload::TooLarge) => Some(WithheldCause::TooLarge),
+        PayloadRedaction::Withheld(UncheckedPayload::ChangedSinceScan) => {
+            Some(WithheldCause::ChangedSinceScan)
+        }
+        PayloadRedaction::Unchanged | PayloadRedaction::Redacted => None,
+    };
+    match cause {
+        Some(cause) => VariantDetail::PayloadWithheld { cause },
+        None if f.payload_not_in_inputs() => VariantDetail::PayloadNotInInputs {},
+        None if f.file_type == FileType::Symlink => VariantDetail::LinkTo {
+            target: f.link_target.clone(),
+        },
+        None => VariantDetail::PayloadWithheld {
+            cause: WithheldCause::NotWritten,
+        },
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -812,10 +844,42 @@ fn build_aggregate_view_response(
         repo_files: build_repo_files(&snap),
         repo_conflict_count,
         sysctl: project_sysctl(&snap),
-        machine_state: crate::adapter::machine_state_rows(&snap),
+        machine_state: fleet_machine_state_rows(&snap),
         machine_state_steps: crate::adapter::machine_state_steps(&snap),
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
     }
+}
+
+/// The fleet's machine-state rows, each `machine_state_varies` row with
+/// the versions its hosts hold (spec § 9.2: carriable machine state whose
+/// hosts differ offers a picker), read from the path's config entries.
+fn fleet_machine_state_rows(
+    snap: &InspectionSnapshot,
+) -> Vec<crate::web_types::MachineStateRowDto> {
+    let mut rows = crate::adapter::machine_state_rows(snap);
+    for row in &mut rows {
+        let varies = matches!(
+            row.disposition,
+            Some(Disposition::Decided {
+                reason: Some(DefaultReason::MachineStateVaries { .. }),
+                ..
+            })
+        );
+        if !varies {
+            continue;
+        }
+        let entries: Vec<_> = snap
+            .config
+            .iter()
+            .flat_map(|c| &c.files)
+            .filter(|e| e.path == row.path)
+            .map(|e| (&e.content, e.variant_selection, e.aggregate.as_ref()))
+            .collect();
+        if entries.len() >= 2 {
+            row.variants = Some(build_content_variants(&entries));
+        }
+    }
+    rows
 }
 
 /// Each section's rows counted by core's `bucket`, keyed by section id.
@@ -1680,11 +1744,24 @@ fn build_reference_sections(
     // no decision to aggregate, and the kernel arguments are the view's
     // read-only `kernel_arguments` list.
 
-    // Non-RPM Software
+    // Non-RPM Software: one row per name, the included entry's or the
+    // first, as for every other kind whose hosts hold more than one entry.
     if let Some(ref nonrpm) = snap.non_rpm_software {
-        let items: Vec<AggregateItem> = nonrpm
-            .items
+        let mut names: Vec<&str> = Vec::new();
+        for entry in &nonrpm.items {
+            if !names.contains(&entry.name.as_str()) {
+                names.push(entry.name.as_str());
+            }
+        }
+        let items: Vec<AggregateItem> = names
             .iter()
+            .map(|name| {
+                let of_name = || nonrpm.items.iter().filter(|e| e.name == *name);
+                of_name()
+                    .find(|e| e.disposition.is_included())
+                    .or_else(|| of_name().next())
+                    .expect("a name listed is an entry's")
+            })
             .map(|entry| {
                 let fp = entry.aggregate.as_ref();
                 AggregateItem::new(
@@ -2127,6 +2204,7 @@ fn build_unmanaged_file_variant_payload(
                 hosts: fp.map(|a| a.hosts.clone()).unwrap_or_default(),
                 host_count: fp.map(|a| a.count.max(0) as usize).unwrap_or(0),
                 selected: is_selected(f.variant_selection),
+                entry: observed_entry(f),
             }
         })
         .collect();

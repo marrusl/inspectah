@@ -45,6 +45,11 @@ export interface RepoBarProps {
    * versions of each repo file the repo owns whose hosts disagree.
    */
   renderRepoDetail?: (repo: RepoGroupInfo) => ReactNode;
+  /**
+   * After the repos: on a fleet, the versions of each repo file no repo
+   * owns, which no repo's detail can show.
+   */
+  unownedDetail?: ReactNode;
 }
 
 const tierColors: Record<string, string> = {
@@ -133,6 +138,7 @@ export function RepoBar({
   failures = NO_FAILURES,
   onDismissFailure,
   renderRepoDetail,
+  unownedDetail,
 }: RepoBarProps) {
   const distroRepos = repos.filter((r) => r.is_distro);
   // Non-distro repos with no switch: nothing the op could move.
@@ -273,6 +279,8 @@ export function RepoBar({
           </div>
         );
       })}
+
+      {unownedDetail}
 
       {unlisted.length > 0 && (
         <div

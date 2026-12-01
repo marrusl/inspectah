@@ -3,31 +3,13 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DiffDrawer } from "../DiffDrawer";
 import type { AggregateDiffResponse } from "../../../api/types";
+import aggregateDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/success.json";
 
-const sampleDiff: AggregateDiffResponse = {
-  base_hash: "aaa111",
-  target_hash: "bbb222",
-  base_hosts: ["host-a"],
-  target_hosts: ["host-b", "host-c"],
-  hunks: [
-    {
-      base_range: { start: 1, count: 3 },
-      target_range: { start: 1, count: 4 },
-      changes: [
-        { kind: "equal", content: "listen_addresses = '*'" },
-        { kind: "delete", content: "max_connections = 100" },
-        { kind: "insert", content: "max_connections = 200" },
-        { kind: "insert", content: "shared_buffers = 256MB" },
-        { kind: "equal", content: "port = 5432" },
-      ],
-    },
-  ],
-  stats: {
-    total_changes: 3,
-    insertions: 2,
-    deletions: 1,
-  },
-};
+/**
+ * The recorded `aggregate-3` chrony diff (`e2e_fixtures_test`): three
+ * lines deleted, one inserted, three equal, in one hunk.
+ */
+const sampleDiff = aggregateDiffJson as unknown as AggregateDiffResponse;
 
 describe("DiffDrawer", () => {
   it("shows loading state", () => {
@@ -74,13 +56,12 @@ describe("DiffDrawer", () => {
       />,
     );
 
-    // Equal lines
-    expect(screen.getByText("listen_addresses = '*'")).toBeInTheDocument();
+    // Equal line
+    expect(screen.getByText(/^rtcsync/)).toBeInTheDocument();
     // Deleted line
-    expect(screen.getByText("max_connections = 100")).toBeInTheDocument();
-    // Inserted lines
-    expect(screen.getByText("max_connections = 200")).toBeInTheDocument();
-    expect(screen.getByText("shared_buffers = 256MB")).toBeInTheDocument();
+    expect(screen.getByText(/^server ntp1\.example\.com iburst/)).toBeInTheDocument();
+    // Inserted line
+    expect(screen.getByText(/^pool 2\.rhel\.pool\.ntp\.org iburst/)).toBeInTheDocument();
   });
 
   it("shows diff stats", () => {
@@ -94,8 +75,8 @@ describe("DiffDrawer", () => {
       />,
     );
 
-    expect(screen.getByText(/\+2 insertions/)).toBeInTheDocument();
-    expect(screen.getByText(/-1 deletion/)).toBeInTheDocument();
+    expect(screen.getByText(/\+1 insertion$/)).toBeInTheDocument();
+    expect(screen.getByText(/-3 deletions/)).toBeInTheDocument();
   });
 
   it("calls onClose when close button clicked", async () => {
@@ -157,7 +138,7 @@ describe("DiffDrawer", () => {
     const deleteLines = container.querySelectorAll(
       ".diff-drawer__line--delete",
     );
-    expect(deleteLines).toHaveLength(1);
+    expect(deleteLines).toHaveLength(3);
     expect(
       deleteLines[0].querySelector(".diff-drawer__line-prefix")?.textContent,
     ).toBe("-");
@@ -166,7 +147,7 @@ describe("DiffDrawer", () => {
     const insertLines = container.querySelectorAll(
       ".diff-drawer__line--insert",
     );
-    expect(insertLines).toHaveLength(2);
+    expect(insertLines).toHaveLength(1);
     insertLines.forEach((line) => {
       expect(line.querySelector(".diff-drawer__line-prefix")?.textContent).toBe(
         "+",
@@ -186,7 +167,7 @@ describe("DiffDrawer", () => {
     );
 
     // Range header format: @@ -start,count +start,count @@
-    expect(screen.getByText("@@ -1,3 +1,4 @@")).toBeInTheDocument();
+    expect(screen.getByText("@@ -0,6 +0,4 @@")).toBeInTheDocument();
   });
 
   it("names the base as the - side and the target as the + side, as the hunks are", () => {

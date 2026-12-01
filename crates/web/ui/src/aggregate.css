@@ -557,7 +557,8 @@
     var(--pf-t--global--color--status--warning--default) 15%,
     transparent
   );
-  color: var(--pf-t--global--color--status--warning--default);
+  /* Text on the warning tint: the warning colour itself reads at 1.4:1. */
+  color: var(--pf-t--global--text--color--regular);
 }
 
 /* ─── Item detail pane (non-variant expansion) ──────────────────────── */

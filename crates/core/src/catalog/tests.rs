@@ -18,10 +18,11 @@ use crate::types::account_name::AccountName;
 use crate::types::advisory::{
     CarryAdvisory, IdHosts, ModeHosts, OwnerHosts, ReportAdvisoryType, SourceHosts,
 };
-use crate::types::aggregate::FleetCounts;
+use crate::types::aggregate::{FleetCounts, VariantDetail, WithheldCause};
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
 use crate::types::units::UnitAction;
+use crate::types::units::UnitState;
 
 /// The UI's copy of the catalog, held byte-equal to the core copy.
 const UI_CATALOG: &str = include_str!("../../../web/ui/src/catalog/en.json");
@@ -362,6 +363,68 @@ fn fleet_counts_variant(c: &FleetCounts) -> (&'static str, &'static [&'static st
     )
 }
 
+fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        d,
+        VariantDetail {
+            NoVersionSelected,
+            SelectedVersionNotListed,
+            VersionHosts,
+            OtherVersionHosts,
+            UnitStateHosts,
+            OtherStateHosts,
+            LinkTo,
+            PayloadWithheld,
+            PayloadNotInInputs
+        }
+    )
+}
+
+/// Every `VariantDetail` variant, each count at 1 and above, and every
+/// value of its field enums.
+fn variant_detail_examples() -> Vec<VariantDetail> {
+    let mut out = vec![
+        VariantDetail::NoVersionSelected {},
+        VariantDetail::SelectedVersionNotListed {
+            hash: "3f2a9b10".into(),
+        },
+        VariantDetail::LinkTo {
+            target: "/opt/tool/releases/1".into(),
+        },
+        VariantDetail::PayloadNotInInputs {},
+    ];
+    for hosts in [1, 3] {
+        out.push(VariantDetail::VersionHosts { hosts });
+        out.push(VariantDetail::OtherVersionHosts { hosts });
+        out.push(VariantDetail::OtherStateHosts { hosts });
+    }
+    let states = every_unit_variant!(UnitState {
+        Enabled,
+        Disabled,
+        Masked
+    });
+    for state in states {
+        out.push(VariantDetail::UnitStateHosts { state, hosts: 3 });
+    }
+    out.push(VariantDetail::UnitStateHosts {
+        state: UnitState::Enabled,
+        hosts: 1,
+    });
+    let causes = every_unit_variant!(WithheldCause {
+        NotUtf8,
+        TooLarge,
+        ChangedSinceScan,
+        LinkTargetCredential,
+        NotWritten
+    });
+    out.extend(
+        causes
+            .into_iter()
+            .map(|cause| VariantDetail::PayloadWithheld { cause }),
+    );
+    out
+}
+
 /// A fleet row's counts and shares, each with edits and without, so both
 /// sentences and their `without` forms are rendered.
 fn fleet_counts_examples() -> Vec<FleetCounts> {
@@ -552,6 +615,7 @@ fn every_message() -> Vec<Value> {
     out.extend(input_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
     out.extend(fleet_counts_examples().iter().map(json));
+    out.extend(variant_detail_examples().iter().map(json));
     out.extend(outside_core_messages());
     out
 }
@@ -626,6 +690,11 @@ fn every_wire_name() -> BTreeSet<String> {
         let (variant, all) = fleet_counts_variant(&c);
         seen.insert(("FleetCounts", variant, all));
         names.push(wire_name(&c));
+    }
+    for d in variant_detail_examples() {
+        let (variant, all) = variant_detail_variant(&d);
+        seen.insert(("VariantDetail", variant, all));
+        names.push(wire_name(&d));
     }
     for (set, _, all) in &seen {
         for variant in *all {
@@ -864,6 +933,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
+            || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()
             || outside_core_messages().contains(&message);
         assert!(accepted, "{message} is not a reason or an advisory");
     }

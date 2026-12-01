@@ -153,6 +153,11 @@ export interface MachineStateRowDto {
   notice: ProvisioningNoticeDto;
   /** The `SetInclude` target. Absent exactly when `override` is `never`. */
   item_id?: ItemIdConfig;
+  /**
+   * On a fleet row whose hosts hold more than one version of the file
+   * (`machine_state_varies`), each version with its hosts.
+   */
+  variants?: AggregateVariants;
 }
 
 /** One owed provisioning step and the paths it covers (Rust: `ProvisioningStepDto`). */
@@ -1678,7 +1683,33 @@ export interface UnshippedFileObservation {
   host_count: number;
   /** The observation the path keeps, on a path where no entry is offered. */
   selected: boolean;
+  /** What the entry holds: a link's target, a withholding cause, or no bytes. */
+  entry: Extract<VariantDetailMessage, { kind: "link_to" | "payload_withheld" | "payload_not_in_inputs" }>;
 }
+
+/** Rust: WithheldCause. */
+export type WithheldCause =
+  | "not_utf8"
+  | "too_large"
+  | "changed_since_scan"
+  | "link_target_credential"
+  | "not_written";
+
+/**
+ * Rust: `VariantDetail` (core `types::aggregate`), the catalog messages
+ * for a fleet row's versions and values. The server sends the unmanaged
+ * entry messages; the UI builds the rest from the counts it sends.
+ */
+export type VariantDetailMessage =
+  | { kind: "no_version_selected" }
+  | { kind: "selected_version_not_listed"; hash: string }
+  | { kind: "version_hosts"; hosts: number }
+  | { kind: "other_version_hosts"; hosts: number }
+  | { kind: "unit_state_hosts"; state: UnitStateName; hosts: number }
+  | { kind: "other_state_hosts"; hosts: number }
+  | { kind: "link_to"; target: string }
+  | { kind: "payload_withheld"; cause: WithheldCause }
+  | { kind: "payload_not_in_inputs" };
 
 /**
  * The hosts of a row merged to one representative payload: those that

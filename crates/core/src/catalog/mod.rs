@@ -8,8 +8,9 @@
 //! [`ReportAdvisoryType`](crate::types::advisory::ReportAdvisoryType) and
 //! [`CarryAdvisory`](crate::types::advisory::CarryAdvisory),
 //! [`InputWarning`](crate::aggregate::validate::InputWarning),
-//! [`FleetNotice`](crate::aggregate::notices::FleetNotice) and
-//! [`FleetCounts`](crate::types::aggregate::FleetCounts), one entry
+//! [`FleetNotice`](crate::aggregate::notices::FleetNotice),
+//! [`FleetCounts`](crate::types::aggregate::FleetCounts) and
+//! [`VariantDetail`](crate::types::aggregate::VariantDetail), one entry
 //! each, and the one triage reason with a key,
 //! `inspectah_pipeline::classify::TriageReason::UnresolvedRedactionHint`.
 //!

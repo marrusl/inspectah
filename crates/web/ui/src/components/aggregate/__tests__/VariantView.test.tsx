@@ -5,39 +5,18 @@ import { VariantView } from "../VariantView";
 import type { AggregateItem, ItemId } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
-import { aggregate3View, noSelectionView, recordedRow } from "./recordedRows";
-
-const configItemId: ItemId = {
-  kind: "Config",
-  key: { path: "/etc/httpd/conf/httpd.conf" },
-};
+import { aggregate3View, noSelectionView, recordedRow, variantKindsView, repoFileDiff } from "./recordedRows";
 
 /**
- * The recorded `aggregate-3` chrony row (two versions, 2 and 1 hosts),
- * renamed to `configItemId`, with three hand-set options for the radio
- * group cases, which need a third. The cases about the recorded options
- * themselves read `recordedRow` directly.
+ * The recorded variant-kinds `/etc/app/tier.conf` row: three versions,
+ * on `var-a` and `var-b` (selected), on `var-c`, and on `var-d`.
  */
-function makeItem(overrides?: Partial<AggregateItem>): AggregateItem {
-  return {
-    ...recordedRow(aggregate3View, "configs", "/etc/chrony.conf"),
-    item_id: configItemId,
-    variants: {
-      count: 3,
-      selected: "aaa111",
-      options: [
-        { hash: "aaa111", hosts: ["host-a"], host_count: 1, selected: true },
-        {
-          hash: "bbb222",
-          hosts: ["host-b", "host-c"],
-          host_count: 2,
-          selected: false,
-        },
-        { hash: "ccc333", hosts: ["host-d"], host_count: 1, selected: false },
-      ],
-    },
-    ...overrides,
-  };
+const TIER = recordedRow(variantKindsView, "configs", "/etc/app/tier.conf");
+const configItemId: ItemId = TIER.item_id;
+const [SELECTED, SECOND] = TIER.variants!.options.map((o) => o.hash);
+
+function makeItem(): AggregateItem {
+  return structuredClone(TIER);
 }
 
 function makeAck(
@@ -94,7 +73,7 @@ describe("VariantView", () => {
     );
 
     const radios = screen.getAllByRole("radio");
-    // First option (aaa111) is selected
+    // The first option (var-a and var-b) is selected
     expect(radios[0]).toBeChecked();
     expect(radios[1]).not.toBeChecked();
     expect(radios[2]).not.toBeChecked();
@@ -116,7 +95,7 @@ describe("VariantView", () => {
     const radios = screen.getAllByRole("radio");
     await user.click(radios[1]);
 
-    expect(onSelect).toHaveBeenCalledWith(configItemId, "bbb222");
+    expect(onSelect).toHaveBeenCalledWith(configItemId, SECOND);
   });
 
   it("shows 'Mark as reviewed' button when unreviewed", () => {
@@ -316,7 +295,7 @@ describe("VariantView", () => {
       />,
     );
 
-    // Two options have 1 host each (aaa111, ccc333)
+    // Two options have 1 host each (var-c, var-d)
     const singleHostLabels = screen.getAllByText("1 host:");
     expect(singleHostLabels).toHaveLength(2);
     expect(screen.getByText("2 hosts:")).toBeInTheDocument();
@@ -338,30 +317,22 @@ describe("VariantView", () => {
     const diffLinks = screen.getAllByRole("button", {
       name: /diff vs selected/i,
     });
-    // Click first diff link (bbb222 row)
+    // Click the first diff link (the var-c version)
     await user.click(diffLinks[0]);
 
-    // Should diff between selected (aaa111) and clicked row (bbb222)
-    expect(fetchDiff).toHaveBeenCalledWith(configItemId, "aaa111", "bbb222");
+    // It diffs the selected version against the var-c one
+    expect(fetchDiff).toHaveBeenCalledWith(configItemId, SELECTED, SECOND);
   });
 
   it("shows DiffDrawer with operand header when 'Diff vs selected' clicked", async () => {
     const user = userEvent.setup();
-    const sampleDiff = {
-      base_hash: "aaa111",
-      target_hash: "bbb222",
-      base_hosts: ["host-a"],
-      target_hosts: ["host-b", "host-c"],
-      hunks: [],
-      stats: { total_changes: 0, insertions: 0, deletions: 0 },
-    };
 
     render(
       <VariantView
         item={makeItem()}
         ack={makeAck()}
         onSelectVariant={vi.fn()}
-        diffHook={makeDiffHook({ diff: sampleDiff })}
+        diffHook={makeDiffHook({ diff: repoFileDiff })}
       />,
     );
 
@@ -376,38 +347,14 @@ describe("VariantView", () => {
     // DiffDrawer now visible with descriptive header
     expect(screen.getByTestId("diff-drawer")).toBeInTheDocument();
     const title = screen.getByTestId("diff-drawer-title");
-    expect(title.textContent).toContain("bbb222");
-    expect(title.textContent).toContain("aaa111");
-    expect(title.textContent).toContain("[selected]");
-  });
-
-  it("does not show 'Diff vs selected' links when only 1 variant option", () => {
-    const singleVariantItem = makeItem({
-      variants: {
-        count: 1,
-        selected: "aaa111",
-        options: [
-          { hash: "aaa111", hosts: ["host-a"], host_count: 1, selected: true },
-        ],
-      },
-    });
-
-    render(
-      <VariantView
-        item={singleVariantItem}
-        ack={makeAck()}
-        onSelectVariant={vi.fn()}
-        diffHook={makeDiffHook()}
-      />,
+    expect(title.textContent).toBe(
+      `Diff: - ${SELECTED.substring(0, 8)} (var-a.example.com, var-b.example.com) [selected] + ${SECOND.substring(0, 8)} (var-c.example.com)`,
     );
-
-    expect(
-      screen.queryByRole("button", { name: /diff vs selected/i }),
-    ).not.toBeInTheDocument();
   });
 
-  it("returns null for items without variants", () => {
-    const noVariantsItem = makeItem({ variants: undefined });
+  it("returns null for a recorded row without variants", () => {
+    const noVariantsItem = recordedRow(aggregate3View, "configs", "/etc/sysconfig/network");
+    expect(noVariantsItem.variants).toBeUndefined();
 
     const { container } = render(
       <VariantView

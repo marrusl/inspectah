@@ -14,7 +14,7 @@ import type {
 } from "../../api/types";
 import { catalogLabel, catalogSentence, isCatalogKey } from "../../catalog/catalog";
 import { ADVISORIES_HEADING, DispositionControl } from "../DispositionControl";
-import { KEPT_MARKER, hostsText } from "./PayloadDetail";
+import { HostsLine, KeptLabel } from "./PayloadDetail";
 
 /** A no-op change handler: the file-context rows are read-only here. */
 const READ_ONLY_CHANGE = () => {};
@@ -93,10 +93,8 @@ export function KernelArgumentList({ args }: { args: readonly AggregateKernelArg
             <ul className="aggregate-fleet-list__values">
               {arg.values.map((v) => (
                 <li key={JSON.stringify(v.value)} data-testid="kernel-argument-value">
-                  <code>{v.value.map((o) => occurrenceText(arg.name, o)).join(" ")}</code>
-                  {v.winner && <span> ({KEPT_MARKER})</span>}
-                  {" on "}
-                  {hostsText(v.hosts)}
+                  <code>{v.value.map((o) => occurrenceText(arg.name, o)).join(" ")}</code>{" "}
+                  {v.winner && <KeptLabel />} <HostsLine hosts={v.hosts} />
                 </li>
               ))}
             </ul>
@@ -108,7 +106,7 @@ export function KernelArgumentList({ args }: { args: readonly AggregateKernelArg
   );
 }
 
-/** A file-context value as `semanage fcontext` states it. */
+/** A file-context value as `semanage fcontext` writes it. */
 function fcontextValueText(value: FcontextValue): string {
   switch (value.kind) {
     case "label": {
@@ -116,9 +114,9 @@ function fcontextValueText(value: FcontextValue): string {
       return [c.user, c.role, c.type_, ...(c.level === null ? [] : [c.level])].join(":");
     }
     case "unlabel":
-      return "<<None>> (not relabeled)";
+      return "<<None>>";
     case "equivalence":
-      return `labeled like ${value.labeled_like}`;
+      return `-e ${value.labeled_like}`;
   }
 }
 
@@ -143,7 +141,10 @@ export function FcontextRuleList({ rows }: { rows: readonly AggregateFcontextRow
         {rows.map((row, i) =>
           row.kind === "unparsed" ? (
             <li key={`unparsed-${i}`} className="aggregate-fleet-list__item" data-testid="fcontext-unparsed">
-              <code>{row.raw}</code> <span>(not parsed; listed as written)</span>
+              <code>{row.raw}</code>{" "}
+              <Label color="grey" isCompact>
+                Not parsed
+              </Label>
             </li>
           ) : (
             <li
@@ -170,10 +171,8 @@ export function FcontextRuleList({ rows }: { rows: readonly AggregateFcontextRow
               <ul className="aggregate-fleet-list__values">
                 {row.values.map((v, j) => (
                   <li key={j} data-testid="fcontext-value">
-                    <code>{fcontextValueText(v.value)}</code>
-                    {j === 0 && <span> ({KEPT_MARKER})</span>}
-                    {" on "}
-                    {hostsText(v.hosts)}
+                    <code>{fcontextValueText(v.value)}</code>{" "}
+                    {j === 0 && <KeptLabel />} <HostsLine hosts={v.hosts} />
                   </li>
                 ))}
               </ul>

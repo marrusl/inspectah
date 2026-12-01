@@ -58,6 +58,8 @@ import {
 } from "./repoControl";
 import { SysctlPanel } from "./SysctlPanel";
 import { RepoFileVersions } from "./aggregate/RepoFileVersions";
+import { UnownedRepoFiles } from "./aggregate/UnownedRepoFiles";
+import { VersionsDisclosure } from "./aggregate/VersionsDisclosure";
 import { FcontextRuleList, KernelArgumentList } from "./aggregate/FleetLists";
 import { PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
@@ -499,6 +501,12 @@ export function AggregateApp({
     () => new Map((view?.repo_files ?? []).map((f) => [f.item_id.key.path, f] as const)),
     [view],
   );
+  // A repo file no repo's switch owns, such as the distro's default file,
+  // still offers its versions, under Repositories on its own.
+  const unownedRepoFiles = useMemo(() => {
+    const owned = new Set((view?.repo_groups ?? []).flatMap((r) => r.owns));
+    return (view?.repo_files ?? []).filter((f) => !owned.has(f.item_id.key.path));
+  }, [view]);
   const repoOwners = useMemo(
     () => buildRepoOwners(view?.repo_groups ?? []),
     [view],
@@ -808,10 +816,19 @@ export function AggregateApp({
                                 file={file}
                                 ack={ack}
                                 onSelectVariant={handleSelectVariant}
-                                diffHook={diffHook}
                                 pending={pendingKeys.has(JSON.stringify(file.item_id))}
                               />
                             ))
+                        }
+                        unownedDetail={
+                          unownedRepoFiles.length > 0 && (
+                            <UnownedRepoFiles
+                              files={unownedRepoFiles}
+                              ack={ack}
+                              onSelectVariant={handleSelectVariant}
+                              pendingKeys={pendingKeys}
+                            />
+                          )
                         }
                         onToggle={handleAggregateRepoToggle}
                         failures={repoFailures}
@@ -860,15 +877,32 @@ export function AggregateApp({
                     )}
                     {(activeSection === "configs" ||
                       activeSection === "config_files") && (
-                      // Every fleet row is withheld (`override: "never"`,
-                      // no `item_id`), so the block offers no control and
-                      // nothing here sends an op.
+                      // A fleet row that holds content has an `item_id` and a
+                      // switch, but its include is not wired here yet: the
+                      // fleet machine-state operations (and the confirmation
+                      // a `warn` include needs) are the machine-state rows'
+                      // own task, so `onSetInclude` sends nothing. A row whose
+                      // hosts hold more than one version offers them.
                       <MachineStateGroup
                         rows={aggregateView.machine_state}
                         stepCount={aggregateView.machine_state_steps.length}
                         filterText={filterText}
                         onSetInclude={NO_MACHINE_STATE_OP}
                         revealItemId={machineStateReveal}
+                        renderRowDetail={(row) =>
+                          row.variants !== undefined &&
+                          row.item_id !== undefined && (
+                            <VersionsDisclosure
+                              itemId={row.item_id}
+                              variants={row.variants}
+                              path={row.path}
+                              ack={ack}
+                              onSelectVariant={handleSelectVariant}
+                              pending={pendingKeys.has(JSON.stringify(row.item_id))}
+                              testId={`machine-state-versions-${row.path}`}
+                            />
+                          )
+                        }
                       />
                     )}
                     </>

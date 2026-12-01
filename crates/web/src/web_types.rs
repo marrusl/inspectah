@@ -885,6 +885,11 @@ pub struct MachineStateRowDto {
     /// The `SetInclude` target. Absent exactly when `override` is `never`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_id: Option<ItemId>,
+    /// On a fleet row whose hosts hold more than one version of the file
+    /// (`machine_state_varies`), each version with its hosts, in the
+    /// aggregate row's form (spec § 9.2). Absent everywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<crate::aggregate_handlers::AggregateVariants>,
 }
 
 /// A row's provisioning notice, with the owed step's display text.

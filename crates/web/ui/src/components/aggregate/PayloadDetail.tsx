@@ -3,28 +3,58 @@
 // the values of a row that keeps one value, a unit's states, the payloads
 // of a row merged to one, and an unmanaged path's entries that are not
 // offered. Each count and host list is the server's, for that value or
-// entry (§ 9.3's count-source table); nothing here counts rows.
+// entry (§ 9.3's count-source table); nothing here counts rows. Every
+// sentence is a catalog message (`VariantDetail`); host names are shown
+// beside it as data.
 
 import { useId } from "react";
+import { Label } from "@patternfly/react-core";
 import type {
   PayloadHosts,
   UnitStateName,
   UnshippedFileObservation,
   ValueEntry,
+  VariantDetailMessage,
 } from "../../api/types";
+import { catalogSentence } from "../../catalog/catalog";
 import { formatFileType } from "./AggregateItemRow";
 
 /** The marker on the value or entry the fleet keeps. */
-export const KEPT_MARKER = "kept";
+export const KEPT_MARKER = "Kept";
 
-/** "1 host" or "N hosts". */
-export function hostCountText(count: number): string {
-  return count === 1 ? "1 host" : `${count} hosts`;
+/** A `VariantDetail` message's sentence from the catalog. */
+export function detailText(message: VariantDetailMessage): string {
+  return catalogSentence(message);
 }
 
-/** "N hosts: a, b, c", every host named. */
-export function hostsText(hosts: readonly string[]): string {
-  return `${hostCountText(hosts.length)}: ${hosts.join(", ")}`;
+/** The kept marker, a label beside the value it marks. */
+export function KeptLabel() {
+  return (
+    <Label color="green" isCompact className="variant-detail__kept">
+      {KEPT_MARKER}
+    </Label>
+  );
+}
+
+/**
+ * How many hosts hold a version or value, from the catalog, and the
+ * hosts by name. `message` defaults to `version_hosts`.
+ */
+export function HostsLine({
+  hosts,
+  message,
+}: {
+  hosts: readonly string[];
+  message?: VariantDetailMessage;
+}) {
+  return (
+    <span className="variant-detail__hosts-line">
+      {detailText(message ?? { kind: "version_hosts", hosts: hosts.length })}{" "}
+      <span className="variant-detail__hosts" data-testid="variant-detail-hosts">
+        {hosts.join(", ")}
+      </span>
+    </span>
+  );
 }
 
 /**
@@ -46,10 +76,11 @@ export function ValuesDetail({ values }: { values: readonly ValueEntry<string>[]
         {values.map((entry, i) => (
           <tr key={entry.value}>
             <td className="item-detail-pane__mono">
-              {entry.value}
-              {i === 0 && <span className="item-detail-pane__kept"> ({KEPT_MARKER})</span>}
+              {entry.value} {i === 0 && <KeptLabel />}
             </td>
-            <td>{hostsText(entry.hosts)}</td>
+            <td>
+              <HostsLine hosts={entry.hosts} />
+            </td>
           </tr>
         ))}
       </tbody>
@@ -57,17 +88,42 @@ export function ValuesDetail({ values }: { values: readonly ValueEntry<string>[]
   );
 }
 
-/** The other payloads' line: how many, on how many hosts, which hosts. */
-function otherPayloadsText(noun: string, payload: PayloadHosts): string {
-  const n = payload.other_counts.length;
-  const what = n === 1 ? `1 other ${noun}` : `${n} other ${noun}s`;
-  return `${what} on ${hostsText(payload.other_hosts)}`;
+/**
+ * The other payloads of a row merged to one: one line per losing payload
+ * with its own host count, in the server's rank order, then the hosts
+ * that hold any of them. The merge keeps no host list per losing payload,
+ * so the hosts are one list.
+ */
+function OtherPayloads({
+  payload,
+  kind,
+}: {
+  payload: PayloadHosts;
+  kind: "other_version_hosts" | "other_state_hosts";
+}) {
+  if (payload.other_counts.length === 0) return null;
+  return (
+    <>
+      <ul className="variant-detail__others">
+        {payload.other_counts.map((hosts, i) => (
+          <li key={i} data-testid="variant-detail-other">
+            {detailText({ kind, hosts })}
+          </li>
+        ))}
+      </ul>
+      <div>
+        Hosts:{" "}
+        <span className="variant-detail__hosts" data-testid="variant-detail-other-hosts">
+          {payload.other_hosts.join(", ")}
+        </span>
+      </div>
+    </>
+  );
 }
 
 /**
- * A unit's state row: the state the fleet keeps with its hosts, and the
- * hosts that hold another state. The server keeps no host list per other
- * state, so those hosts are one list.
+ * A unit's state row: the state the fleet keeps with its hosts, and each
+ * other state's host count with the hosts that hold one.
  */
 export function UnitStateDetail({
   state,
@@ -81,11 +137,12 @@ export function UnitStateDetail({
       <dt>State</dt>
       <dd>
         <div>
-          {state} on {hostsText(payload.kept_hosts)}
+          <HostsLine
+            hosts={payload.kept_hosts}
+            message={{ kind: "unit_state_hosts", state, hosts: payload.kept_hosts.length }}
+          />
         </div>
-        {payload.other_hosts.length > 0 && (
-          <div>Another state on {hostsText(payload.other_hosts)}</div>
-        )}
+        <OtherPayloads payload={payload} kind="other_state_hosts" />
       </dd>
     </div>
   );
@@ -97,8 +154,10 @@ export function PayloadsDetail({ payload }: { payload: PayloadHosts }) {
     <div className="item-detail-pane__field" data-testid="detail-payloads">
       <dt>Versions</dt>
       <dd>
-        <div>Kept version on {hostsText(payload.kept_hosts)}</div>
-        <div>{otherPayloadsText("version", payload)}</div>
+        <div>
+          <KeptLabel /> <HostsLine hosts={payload.kept_hosts} />
+        </div>
+        <OtherPayloads payload={payload} kind="other_version_hosts" />
       </dd>
     </div>
   );
@@ -106,8 +165,9 @@ export function PayloadsDetail({ payload }: { payload: PayloadHosts }) {
 
 /**
  * An unmanaged path's entries that are not offered as a version (a link,
- * a withheld payload, bytes no input held), each with its hosts. The one
- * the path keeps, on a path where no entry is offered, is marked.
+ * a withheld payload, bytes no input held), each with what it holds and
+ * its hosts. The one the path keeps, on a path where no entry is offered,
+ * is marked: as a link, it is what ships when the path is included.
  */
 export function UnshippedList({
   entries,
@@ -118,16 +178,14 @@ export function UnshippedList({
   if (entries.length === 0) return null;
   return (
     <div className="variant-view__unshipped" data-testid="variant-unshipped">
-      <h4 className="variant-view__comparison-heading" id={headingId}>
+      <h3 className="variant-view__comparison-heading" id={headingId}>
         Not offered as a version
-      </h4>
+      </h3>
       <ul aria-labelledby={headingId}>
         {entries.map((entry, i) => (
           <li key={`${entry.file_type}-${i}`} data-testid="variant-unshipped-entry">
-            {formatFileType(entry.file_type)}
-            {entry.selected && <span className="variant-view__kept"> ({KEPT_MARKER})</span>}
-            {" on "}
-            {hostsText(entry.hosts)}
+            {formatFileType(entry.file_type)} {entry.selected && <KeptLabel />}{" "}
+            {detailText(entry.entry)} <HostsLine hosts={entry.hosts} />
           </li>
         ))}
       </ul>

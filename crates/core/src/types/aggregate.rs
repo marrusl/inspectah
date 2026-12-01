@@ -41,6 +41,55 @@ pub enum FleetCounts {
     },
 }
 
+/// What refine says of a fleet row's versions and values where they have
+/// no picker, or beside it (spec § 9.2, "Each kind that has variants or
+/// payloads"): a catalog message, tagged `kind`, built by the server for
+/// an unmanaged entry that is not offered and by the UI from the counts
+/// the aggregate view sends, so no sentence is written in code. A host
+/// list is shown beside the sentence as data, not inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VariantDetail {
+    /// A fleet path holds no selected version, so nothing ships at it.
+    NoVersionSelected {},
+    /// The selected version, by its hash prefix, is not among the options.
+    SelectedVersionNotListed { hash: String },
+    /// How many hosts hold a version or value.
+    VersionHosts { hosts: u32 },
+    /// How many hosts hold one version other than the kept one.
+    OtherVersionHosts { hosts: u32 },
+    /// A unit's kept state and how many hosts hold it.
+    UnitStateHosts {
+        state: crate::types::units::UnitState,
+        hosts: u32,
+    },
+    /// How many hosts hold one state other than the kept one.
+    OtherStateHosts { hosts: u32 },
+    /// An unmanaged entry that is a link, by its target (spec § 6.2).
+    LinkTo { target: String },
+    /// An unmanaged entry whose payload the export leaves out, and why.
+    PayloadWithheld { cause: WithheldCause },
+    /// An unmanaged entry with a key whose bytes no input tarball held.
+    PayloadNotInInputs {},
+}
+
+/// Why an unmanaged entry's payload ships nothing (spec § 6.2's table of
+/// entries that are not offered).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WithheldCause {
+    /// Text that is not UTF-8, which redaction cannot check.
+    NotUtf8,
+    /// Text too large for redaction to read whole.
+    TooLarge,
+    /// A file whose text changed after the scan read it.
+    ChangedSinceScan,
+    /// A link whose target held a credential.
+    LinkTargetCredential,
+    /// A row the bundler did not write.
+    NotWritten,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AggregatePrevalence {
     #[serde(default)]

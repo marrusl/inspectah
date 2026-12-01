@@ -919,6 +919,141 @@
         "included": 67
       },
       "sentence": "on 67%, included on 67%"
+    },
+    {
+      "message": {
+        "kind": "no_version_selected"
+      },
+      "sentence": "No version is selected, so nothing at this path ships."
+    },
+    {
+      "message": {
+        "kind": "selected_version_not_listed",
+        "hash": "3f2a9b10"
+      },
+      "sentence": "The selected version 3f2a9b10 is not among the versions listed."
+    },
+    {
+      "message": {
+        "kind": "link_to",
+        "target": "/opt/tool/releases/1"
+      },
+      "sentence": "A link to /opt/tool/releases/1."
+    },
+    {
+      "message": {
+        "kind": "payload_not_in_inputs"
+      },
+      "sentence": "A version whose bytes no input tarball holds, so it cannot ship."
+    },
+    {
+      "message": {
+        "kind": "version_hosts",
+        "hosts": 1
+      },
+      "sentence": "Held by 1 host."
+    },
+    {
+      "message": {
+        "kind": "other_version_hosts",
+        "hosts": 1
+      },
+      "sentence": "Another version is held by 1 host."
+    },
+    {
+      "message": {
+        "kind": "other_state_hosts",
+        "hosts": 1
+      },
+      "sentence": "Another state on 1 host."
+    },
+    {
+      "message": {
+        "kind": "version_hosts",
+        "hosts": 3
+      },
+      "sentence": "Held by 3 hosts."
+    },
+    {
+      "message": {
+        "kind": "other_version_hosts",
+        "hosts": 3
+      },
+      "sentence": "Another version is held by 3 hosts."
+    },
+    {
+      "message": {
+        "kind": "other_state_hosts",
+        "hosts": 3
+      },
+      "sentence": "Another state on 3 hosts."
+    },
+    {
+      "message": {
+        "kind": "unit_state_hosts",
+        "state": "enabled",
+        "hosts": 3
+      },
+      "sentence": "Enabled on 3 hosts, the state the fleet keeps."
+    },
+    {
+      "message": {
+        "kind": "unit_state_hosts",
+        "state": "disabled",
+        "hosts": 3
+      },
+      "sentence": "Disabled on 3 hosts, the state the fleet keeps."
+    },
+    {
+      "message": {
+        "kind": "unit_state_hosts",
+        "state": "masked",
+        "hosts": 3
+      },
+      "sentence": "Masked on 3 hosts, the state the fleet keeps."
+    },
+    {
+      "message": {
+        "kind": "unit_state_hosts",
+        "state": "enabled",
+        "hosts": 1
+      },
+      "sentence": "Enabled on 1 host, the state the fleet keeps."
+    },
+    {
+      "message": {
+        "kind": "payload_withheld",
+        "cause": "not_utf8"
+      },
+      "sentence": "A file the export leaves out: it is text that is not UTF-8, which redaction cannot check."
+    },
+    {
+      "message": {
+        "kind": "payload_withheld",
+        "cause": "too_large"
+      },
+      "sentence": "A file the export leaves out: it is text too large to check for credentials."
+    },
+    {
+      "message": {
+        "kind": "payload_withheld",
+        "cause": "changed_since_scan"
+      },
+      "sentence": "A file the export leaves out: it changed after the scan read it."
+    },
+    {
+      "message": {
+        "kind": "payload_withheld",
+        "cause": "link_target_credential"
+      },
+      "sentence": "A file the export leaves out: it is a link whose target holds a credential."
+    },
+    {
+      "message": {
+        "kind": "payload_withheld",
+        "cause": "not_written"
+      },
+      "sentence": "A file the export leaves out: the scan did not write its payload."
     }
   ],
   "lists": [
