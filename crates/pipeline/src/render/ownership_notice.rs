@@ -22,8 +22,8 @@ use serde::Serialize;
 use super::md_literal::{literal_text, md_code};
 use super::ownership::{
     DetectionKind, DirectoryHolder, FallbackCause, FirstLayerCause, Namespace, NoticeRow,
-    NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath, SpecialBits, SpecialDrop,
-    Subject, SystemAccount, Uncreatable, missing_tool_hosts,
+    NumericVia, OwnershipPlan, PathNote, PlannedKind, PlannedPath, SnapshotScope, SpecialBits,
+    SpecialDrop, Subject, SystemAccount, Uncreatable, missing_tool_hosts,
 };
 use super::users::DeliveryGap;
 use crate::export_warning::ExportWarning;
@@ -391,10 +391,13 @@ fn uncreatable_spans(why: &Uncreatable) -> Row {
         Uncreatable::PrimaryGroupUnnamed => {
             vec![text("its primary group has no name the export may write")]
         }
-        Uncreatable::PrimaryGroupLocal(group) => vec![
+        Uncreatable::PrimaryGroupLocal { group, scope } => vec![
             text("its primary group "),
             code(group.as_str()),
-            text(" is a local group, created only with the local users"),
+            text(match scope {
+                SnapshotScope::Host => " is a local group, created after the accounts block",
+                SnapshotScope::Fleet => " is a local group, created only with the local users",
+            }),
         ],
         Uncreatable::PrimaryGroupDirectory(group) => vec![
             text("its primary group "),
@@ -1187,6 +1190,7 @@ mod tests {
     use crate::export_warning::ExportWarningKind;
     use crate::render::ownership::PlannedPath;
     use crate::render::safety::ExportPath;
+    use inspectah_core::types::account_name::AccountName;
     use inspectah_core::types::ownership::{DetectionGap, Mode};
 
     /// The export warnings carry the plan's counts, then the
@@ -1232,6 +1236,41 @@ mod tests {
             warnings
                 .iter()
                 .all(|w| w.kind() == ExportWarningKind::Notice)
+        );
+    }
+
+    /// A system user whose primary group is local: a single host keeps
+    /// the sentence it always had, and a fleet, whose accounts under image
+    /// delivery are created in one phase, says the group is created only
+    /// with the local users.
+    #[test]
+    fn local_primary_group_sentence_by_scope() {
+        let row = |scope| {
+            let plan = OwnershipPlan {
+                rows: vec![NoticeRow::Uncreatable {
+                    name: AccountName::parse("svc").expect("name"),
+                    why: Uncreatable::PrimaryGroupLocal {
+                        group: AccountName::parse("localgrp").expect("name"),
+                        scope,
+                    },
+                }],
+                ..OwnershipPlan::default()
+            };
+            OwnershipNotice::of(&plan)
+                .markdown_lines()
+                .into_iter()
+                .find(|l| l.starts_with("- user `svc`"))
+                .expect("the row")
+        };
+        assert_eq!(
+            row(SnapshotScope::Host),
+            "- user `svc`: its primary group `localgrp` is a local group, \
+             created after the accounts block"
+        );
+        assert_eq!(
+            row(SnapshotScope::Fleet),
+            "- user `svc`: its primary group `localgrp` is a local group, \
+             created only with the local users"
         );
     }
 

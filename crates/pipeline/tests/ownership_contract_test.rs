@@ -38,7 +38,8 @@ use inspectah_core::types::ownership::{AccountRef, Mode, Ownership, PathRecord};
 use inspectah_pipeline::build::extract::TarballExtractor;
 use inspectah_pipeline::export_warning::ExportWarning;
 use inspectah_pipeline::render::ownership::{
-    FallbackCause, NoticeRow, OwnershipPlan, PlannedPath, Subject, SystemAccount, Uncreatable,
+    FallbackCause, NoticeRow, OwnershipPlan, PlannedPath, SnapshotScope, Subject, SystemAccount,
+    Uncreatable,
 };
 use inspectah_pipeline::render::ownership_notice::{after_deployment_notice, export_warnings};
 use inspectah_pipeline::render::tarball::create_tarball;
@@ -1711,7 +1712,10 @@ fn t38(m: &Matrix) {
         (
             "/opt/t38/local.dat",
             "svclocal",
-            Uncreatable::PrimaryGroupLocal(name("localgrp")),
+            Uncreatable::PrimaryGroupLocal {
+                group: name("localgrp"),
+                scope: SnapshotScope::Host,
+            },
         ),
         (
             "/opt/t38/dir.dat",
@@ -1739,7 +1743,7 @@ fn t38(m: &Matrix) {
     }
     assert!(
         e.audit.contains(
-            "its primary group `localgrp` is a local group, created only with the local users"
+            "its primary group `localgrp` is a local group, created after the accounts block"
         ),
         "{}",
         e.audit

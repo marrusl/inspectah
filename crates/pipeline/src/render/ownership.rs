@@ -184,17 +184,40 @@ pub enum FallbackCause {
     NotPinned(AccountName),
 }
 
+/// Whether a plan is one host's or a fleet's. A fleet under image
+/// delivery creates every account in one phase (convergence spec § 6.10,
+/// decision 58), so a notice about when an account is created says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotScope {
+    Host,
+    Fleet,
+}
+
+impl SnapshotScope {
+    /// A fleet's when the snapshot has aggregate metadata.
+    pub fn of(snap: &InspectionSnapshot) -> Self {
+        if snap.aggregate_meta.is_some() {
+            Self::Fleet
+        } else {
+            Self::Host
+        }
+    }
+}
+
 /// Why the accounts block cannot create a system user: its primary
 /// group cannot exist when `useradd -g` runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Uncreatable {
     /// The host has no valid name for the primary gid.
     PrimaryGroupUnnamed,
-    /// The primary group is a local group. Only the local users' own
-    /// delivery creates it (provisioning at install, or the users' lines
-    /// under image delivery), and the system accounts never create a
-    /// local account.
-    PrimaryGroupLocal(AccountName),
+    /// The primary group is a local group, which the system accounts
+    /// never create. On a single host, provisioning creates it at install
+    /// and the users block after the accounts block, both too late; a
+    /// fleet creates it only with its local users (decision 58).
+    PrimaryGroupLocal {
+        group: AccountName,
+        scope: SnapshotScope,
+    },
     /// The primary group is a directory group, never created.
     PrimaryGroupDirectory(AccountName),
 }
@@ -748,6 +771,7 @@ struct Resolver<'a> {
     delivery: ProvisioningDelivery<'a>,
     users_block: ContainerfileUserPlan,
     image: bool,
+    scope: SnapshotScope,
     /// Every user the users section lists.
     local_users: BTreeSet<&'a str>,
     /// Every custom group the section lists, and every listed user's own
@@ -1266,6 +1290,7 @@ impl<'a> Resolver<'a> {
             delivery: ProvisioningDelivery::from_snapshot(snap),
             users_block: ContainerfileUserPlan::from_snapshot(snap, uploads),
             image,
+            scope: SnapshotScope::of(snap),
             local_users,
             local_groups,
             create_groups: BTreeMap::new(),
@@ -1667,7 +1692,10 @@ impl<'a> Resolver<'a> {
             return Err(Uncreatable::PrimaryGroupUnnamed);
         };
         if self.is_local(Namespace::Group, primary) {
-            return Err(Uncreatable::PrimaryGroupLocal(primary.clone()));
+            return Err(Uncreatable::PrimaryGroupLocal {
+                group: primary.clone(),
+                scope: self.scope,
+            });
         }
         let group = self.section.and_then(|s| s.groups.get(primary));
         let group_unpinned = self.section.is_some_and(|s| s.group_unpinned(primary));
@@ -3387,7 +3415,10 @@ mod tests {
             (
                 "/opt/b",
                 "svc2",
-                Uncreatable::PrimaryGroupLocal(name("localgrp")),
+                Uncreatable::PrimaryGroupLocal {
+                    group: name("localgrp"),
+                    scope: SnapshotScope::Host,
+                },
             ),
             (
                 "/opt/c",
