@@ -371,12 +371,26 @@ it like a single host's (convergence spec § 6.10).
   says "a tmpfiles.d line of type d", the measured type: a recursive type
   is not covered by the fact. No unit and no shell snippet is generated
   (decision 19).
-- **The users block's uid is not the pinned id.** The users section
-  keeps each user's first-seen uid by host name
-  (`merge_usersgroups_sections`), and the users block's `useradd -u`
-  writes that, so under `Image` delivery a fleet whose first host holds a
-  minority id creates the user at that id while the listing names the
-  pinned one.
+- **Created local accounts take the pinned id.** The users section keeps
+  each user's first-seen uid and gid by host name
+  (`merge_usersgroups_sections`, § 6.12), which a fleet may not have
+  selected. `DirectoryNames::deliverable` (`render/users.rs`) is the one
+  authority every path that creates a local account reads: it rewrites a
+  user's `uid`, primary `gid` and `group_gids` to each fleet tally's
+  pinned id, and to `0` (no fixed id) when none was left, and
+  `DirectoryNames::group_gid` does the same for a custom group. The
+  kickstart, the blueprint and the users block render from that, and the
+  resolver reads the same plan (`fixed_uid`, `guaranteed_gid`,
+  `creates_group`), so the early directory block's numbers, the
+  provisioning `ByNumber` owners and the creation commands agree. Each
+  creating path writes the accounts with a fixed id before those without
+  one, so automatic allocation cannot take a pinned id first. An
+  unpinned group in the users block is
+  `getent group <name> >/dev/null || groupadd <name>`, and
+  `guaranteed_gid` is `None` for it. The accounts block runs before the
+  packages and the users block, so its unpinned system accounts are
+  allocated before a local user's pinned id is written; a local id in the
+  system range could still be taken there.
 
 ## Refine reads, never writes
 
