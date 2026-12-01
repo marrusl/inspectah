@@ -435,8 +435,12 @@ an operator sees them.
   id, and hides a registry section the view did not send and a group
   left empty. The static `is_triage` decides nothing. Until the groups
   answer, it lists the sent sections flat in the server's order, then
-  regroups them, which replaces every link: a test that clicks a sidebar
-  link waits for a group (`section`) first. Number keys follow
+  regroups them, which replaces every link. The sidebar keeps the section
+  whose link has keyboard focus and focuses its new link after the
+  regroup, unless the focus moved elsewhere meanwhile (Vitest and
+  `aggregate.spec.ts` hold `/api/groups` to test it). A test that clicks
+  a sidebar link still waits for a group (`section`) first, or it clicks
+  a link that is about to be replaced. Number keys follow
   `sidebarSectionIds`, the sidebar's order, and search, banner links and
   machine-state search results (`config` in fleet mode) use registry ids.
 
@@ -663,16 +667,20 @@ Who counts what:
   `SectionCounts` shows `N informational` as a third count only when it
   is not zero. The Export dialog sums `informational` across the sections
   its stats carry and says those rows are listed in the audit report,
-  naming the scope: a single host's stats count packages and configs
-  only ("Informational package and configuration rows"), a fleet's every
-  section ("Informational rows in all sections"). It does not say their
+  naming the scope, through core's `InformationalRows` catalog message:
+  `informational_package_and_config_rows` when the stats hold only the
+  package and config kinds (a single host's), else
+  `informational_rows_in_all_sections` (a fleet's). It does not say their
   files are not copied: an informational row can be carried through
   another row.
 - **The fleet banner is the active section's.** `AggregateBanner` counts
   the active section's `actionable_variant_items` in its headline and
   severity, says "All N variants reviewed" with that section's N, and is
   hidden on a section with none. Today only Configuration Files sends
-  actionable items, so the banner shows there alone.
+  actionable items, so the banner shows there alone. A configuration row
+  that is locked or that another section decides (`shadowed_by`) is not
+  actionable: it offers no picker, and counts in
+  `variant_count_without_picker` instead.
 - The in-list rollups count the rows of their own list with `bucketOf`:
   `UnmanagedFileList`'s group header and totals, `MachineStateGroup`'s
   toggle text and the Export dialog's machine-state "left out" count

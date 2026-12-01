@@ -28,7 +28,9 @@ A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
 (`crates/core/src/types/aggregate.rs`, the fleet row's host counts or
 percents the UI builds from the row's prevalence) or `VariantDetail`
 (the same file, what the fleet views say of a row's versions and
-values), or a new value of an enum one of
+values) or `InformationalRows` (`crates/core/src/types/finding.rs`, the
+Export dialog's informational line, by the scope its stats cover), or a
+new value of an enum one of
 them holds, needs:
 
 1. Its name in the matching `variant_names!` or `every_unit_variant!` list

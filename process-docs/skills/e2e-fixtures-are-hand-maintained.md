@@ -78,7 +78,9 @@ every kind of the convergence spec's § 9.2 table, which
 `VariantKinds.test.tsx` tests one case per kind from, and
 `unit-states-aggregate-view.json`, three hosts holding `chronyd.service`
 enabled, disabled and masked, whose row names each losing state with its
-host),
+host, and `banner-aggregate-view.json`, two hosts, flat, whose one
+actionable variant item `/etc/app/z.conf` is listed after `/etc/app/a.conf`
+and whose drop-in has two versions and no picker),
 the chrony diff (`post-responses/aggregate-diff/success.json`), the
 `vendor.repo` diff (`repo-file.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
