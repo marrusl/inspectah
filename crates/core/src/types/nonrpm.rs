@@ -161,6 +161,16 @@ pub struct UnmanagedFile {
     /// file test guesses of the secret against it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content_hash: String,
+    /// In a fleet, whether an input tarball held bytes whose SHA-256 is
+    /// `content_hash` (convergence spec § 6.2, "Where a fleet's bytes
+    /// come from"). The aggregate command sets it on every keyed row
+    /// before the merge, from the payloads it read and checked, and clears
+    /// it on every other row. `None` outside a fleet, and on a row with no
+    /// key: a scan's own tarball holds every key its bundler wrote.
+    /// `Some(false)` makes the row an observation, never offered, and the
+    /// export withholds it ([`Self::payload_not_in_inputs`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes_held: Option<bool>,
     /// Variant selection state for aggregate mode.
     /// Only meaningful when multiple hosts have the same file path but
     /// different content hashes.
@@ -184,6 +194,19 @@ impl UnmanagedFile {
         std::io::copy(&mut shipped, &mut hasher)?;
         self.content_hash = format!("{:x}", hasher.finalize());
         Ok(())
+    }
+
+    /// Whether the row is offered (spec § 6.2): it has a key, and no fleet
+    /// found its bytes missing from every input. The one test of "offered"
+    /// the merge, the fleet defaults and the aggregate view ask.
+    pub fn is_offered(&self) -> bool {
+        !self.content_hash.is_empty() && self.bytes_held != Some(false)
+    }
+
+    /// Whether the row has a key whose bytes no input tarball of its fleet
+    /// held: nothing can ship it.
+    pub fn payload_not_in_inputs(&self) -> bool {
+        !self.content_hash.is_empty() && self.bytes_held == Some(false)
     }
 }
 

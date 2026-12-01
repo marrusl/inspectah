@@ -922,6 +922,7 @@ mod tests {
             // the digest of the copy the bundler ships, set only from that
             // copy; empty when nothing ships, never the host file's
             content_hash: _,
+            bytes_held: _, // whether an input held the keyed bytes
             variant_selection: _,
             payload_redaction: _, // classification
         } = UnmanagedFile::default();

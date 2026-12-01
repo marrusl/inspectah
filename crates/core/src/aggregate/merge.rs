@@ -840,13 +840,11 @@ impl AggregateMergeable for UnmanagedFile {
 
     /// The digest of the bytes the export ships, so hosts whose files
     /// differ only in a secret redaction replaced are one variant. `None`
-    /// when nothing ships: such a row joins no variant's vote.
+    /// when the row is not offered (nothing ships, or no input held the
+    /// bytes its key names): such a row joins no variant's vote.
     fn content_variant_key(&self) -> Option<Cow<'_, str>> {
-        if self.content_hash.is_empty() {
-            None
-        } else {
-            Some(Cow::Borrowed(&self.content_hash))
-        }
+        self.is_offered()
+            .then_some(Cow::Borrowed(self.content_hash.as_str()))
     }
 
     fn variant_selection_mut(&mut self) -> Option<&mut VariantSelection> {
@@ -857,25 +855,29 @@ impl AggregateMergeable for UnmanagedFile {
         Some(&mut self.acknowledged)
     }
 
-    /// Spec § 6.2, "What is compared", for an entry with no key: a link
-    /// shipped as read compares its target, anything else (a withheld
-    /// payload, a link withheld for its target, a row the bundler did not
-    /// write) its `payload_redaction` with its cause. Never its size,
-    /// timestamps, provenance or decision fields.
+    /// Spec § 6.2, "What is compared", for an entry that is not offered:
+    /// a key no input held its bytes for compares that key, a link shipped
+    /// as read its target, anything else (a withheld payload, a link
+    /// withheld for its target, a row the bundler did not write) its
+    /// `payload_redaction` with its cause. Never its size, timestamps,
+    /// provenance or decision fields.
     fn observation_key(&self) -> Option<String> {
-        if !self.content_hash.is_empty() {
+        if self.is_offered() {
             return None;
         }
-        let compared =
-            if self.file_type == FileType::Symlink && self.payload_redaction.is_unchanged() {
-                UnmanagedObservation::Link {
-                    link_target: &self.link_target,
-                }
-            } else {
-                UnmanagedObservation::NotShipped {
-                    payload_redaction: self.payload_redaction,
-                }
-            };
+        let compared = if self.payload_not_in_inputs() {
+            UnmanagedObservation::NotInInputs {
+                content_hash: &self.content_hash,
+            }
+        } else if self.file_type == FileType::Symlink && self.payload_redaction.is_unchanged() {
+            UnmanagedObservation::Link {
+                link_target: &self.link_target,
+            }
+        } else {
+            UnmanagedObservation::NotShipped {
+                payload_redaction: self.payload_redaction,
+            }
+        };
         Some(serde_json::to_string(&compared).unwrap_or_default())
     }
 
@@ -885,11 +887,12 @@ impl AggregateMergeable for UnmanagedFile {
     }
 }
 
-/// The one field spec § 6.2 compares for an unmanaged entry with no key,
+/// The one field spec § 6.2 compares for an unmanaged entry not offered,
 /// tagged so a link target never equals a withheld payload's cause.
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum UnmanagedObservation<'a> {
+    NotInInputs { content_hash: &'a str },
     Link { link_target: &'a str },
     NotShipped { payload_redaction: PayloadRedaction },
 }

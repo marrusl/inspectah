@@ -116,6 +116,10 @@ pub enum WithheldWhy {
     /// ([`PayloadRedaction::LinkTargetCredential`]): the export does not
     /// recreate it.
     LinkTargetCredential,
+    /// A fleet's unmanaged file with a key whose bytes no input tarball
+    /// held ([`UnmanagedFile::payload_not_in_inputs`]): the aggregate has
+    /// no copy to ship (convergence spec § 6.2).
+    PayloadNotInInputs,
 }
 
 /// How the collected unit a generated unit's name collides with is known
@@ -144,6 +148,7 @@ impl WithheldWhy {
             Self::MachineState { .. } => "MachineState",
             Self::UncheckedPayload { .. } => "UncheckedPayload",
             Self::LinkTargetCredential => "LinkTargetCredential",
+            Self::PayloadNotInInputs => "PayloadNotInInputs",
         }
     }
 
@@ -197,6 +202,7 @@ impl WithheldWhy {
                 reason.describe()
             ),
             Self::LinkTargetCredential => LINK_TARGET_CREDENTIAL.to_owned(),
+            Self::PayloadNotInInputs => PAYLOAD_NOT_IN_INPUTS.to_owned(),
         }
     }
 }
@@ -205,6 +211,11 @@ impl WithheldWhy {
 const LINK_TARGET_CREDENTIAL: &str = "this unmanaged symlink's target holds a credential, so the \
      export leaves the link out rather than recreate it with the credential or with a masked \
      target that points nowhere; recreate it at deploy time with the real value";
+
+/// [`WithheldWhy::PayloadNotInInputs`]'s text.
+const PAYLOAD_NOT_IN_INPUTS: &str = "no input tarball of this fleet held bytes matching this \
+     unmanaged file's recorded digest (a refined host tarball holds only the files it included), \
+     so the export has no copy to ship; aggregate a scan tarball of a host that has it to carry it";
 
 /// [`WithheldWhy::UnmanagedUnitPath`]'s text.
 const UNMANAGED_UNIT_PATH: &str = "an unmanaged file is not written under /etc/systemd/system, \
@@ -274,15 +285,22 @@ pub fn unmanaged_withheld(path: &str) -> Option<WithheldWhy> {
 }
 
 /// [`unmanaged_withheld`] for an unmanaged item: its path, then what
-/// redaction recorded for its payload or its link target. The one decision every
-/// consumer of an item asks, so a payload the bundle left out has no
-/// `COPY`, no extraction and no shipped-copy advice.
+/// redaction recorded for its payload or its link target, then, in a
+/// fleet, a key whose bytes no input held. The one decision every
+/// consumer of an item asks, so a payload the bundle left out, or that no
+/// fleet input carried, has no `COPY`, no extraction and no shipped-copy
+/// advice.
 pub fn unmanaged_file_withheld(file: &UnmanagedFile) -> Option<WithheldWhy> {
-    unmanaged_withheld(&file.path).or(match file.payload_redaction {
-        PayloadRedaction::Withheld(reason) => Some(WithheldWhy::UncheckedPayload { reason }),
-        PayloadRedaction::LinkTargetCredential => Some(WithheldWhy::LinkTargetCredential),
-        PayloadRedaction::Unchanged | PayloadRedaction::Redacted => None,
-    })
+    unmanaged_withheld(&file.path)
+        .or(match file.payload_redaction {
+            PayloadRedaction::Withheld(reason) => Some(WithheldWhy::UncheckedPayload { reason }),
+            PayloadRedaction::LinkTargetCredential => Some(WithheldWhy::LinkTargetCredential),
+            PayloadRedaction::Unchanged | PayloadRedaction::Redacted => None,
+        })
+        .or_else(|| {
+            file.payload_not_in_inputs()
+                .then_some(WithheldWhy::PayloadNotInInputs)
+        })
 }
 
 /// One file the export writes: what offered it, and its content, borrowed

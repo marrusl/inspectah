@@ -1,0 +1,808 @@
+//! A fleet's unmanaged payloads in the aggregate command (convergence spec
+//! § 6.2, "Where a fleet's bytes come from"): the command reads each
+//! input's `unmanaged/` beside its snapshot, holds a keyed row's bytes only
+//! when they hash to the row's key, keeps each held key's bytes once in a
+//! store under `aggregate/unmanaged/`, and stages the fleet's `unmanaged/`
+//! from that store. A key whose bytes no input held is withheld as
+//! `payload_not_in_inputs`.
+
+use std::path::{Path, PathBuf};
+
+use crate::sysctl_hosts::SysctlHost;
+use crate::unmanaged_redaction_test::{ELF, Exported, export, hashing_host, host_with, sha256_hex};
+use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
+use inspectah_core::types::aggregate::VariantSelection;
+use inspectah_core::types::nonrpm::{FileType, UnmanagedFile, UnmanagedFileSection};
+use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore, PayloadWarning};
+use inspectah_pipeline::render::configtree::{WithheldWhy, unmanaged_file_withheld};
+use inspectah_pipeline::render::unmanaged::{StageError, stage_fleet_unmanaged};
+
+/// The binary payload every case ships: binary, so it ships byte for byte.
+const TOOL: &str = "/opt/app/bin/tool";
+
+/// A second path in the same scan root.
+const COPY_OF_TOOL: &str = "/opt/app/bin/tool-copy";
+
+/// A redacted text payload.
+const SERVICE_CONF: &str = "/opt/app/service.conf";
+
+/// An unmanaged link and its own target.
+const LINK: &str = "/opt/app/bin/run";
+const LINK_TARGET: &str = "/usr/local/bin/run-tool";
+
+/// A distinct binary: [`ELF`] with one trailing byte, so each is not UTF-8
+/// and ships as read.
+fn binary(tag: u8) -> Vec<u8> {
+    let mut bytes = ELF.to_vec();
+    bytes.push(tag);
+    bytes
+}
+
+/// A scanned and bundled host named `hostname` holding `files`.
+fn scanned(hostname: &str, files: &[(&str, Vec<u8>)]) -> Exported {
+    let (exec, root) = hashing_host(hostname, files);
+    let exported = export(&exec, root.path(), false);
+    drop(root);
+    exported
+}
+
+/// The scan tarball [`export`] packed for `host`.
+fn scan_tarball(host: &Exported) -> PathBuf {
+    host._packed.path().join("scan.tar.gz")
+}
+
+/// `tree` packed as a scan tarball at `dir/<name>.tar.gz`.
+fn pack(tree: &Path, dir: &Path, name: &str) -> PathBuf {
+    let tarball = dir.join(format!("{name}.tar.gz"));
+    inspectah_pipeline::render::tarball::create_tarball(tree, &tarball, name)
+        .expect("the tarball packs");
+    tarball
+}
+
+/// A refined host tarball of `host` that excluded `path`, at
+/// `dir/<name>.tar.gz`: refine's own export of the host's scan, whose
+/// payload extraction carries only the included rows' bytes.
+///
+/// Workaround: refine's `SetInclude` on an unmanaged file changes nothing
+/// in the projection today (`project_ops` falls through to its "not yet
+/// handled" arm), so the exclusion the operator's op would record is
+/// written into the scan's snapshot, with `edited` set, and refine exports
+/// that session untouched.
+fn refined_excluding(host: Exported, path: &str, dir: &Path, name: &str) -> PathBuf {
+    let tree = host.scan_tree.path();
+    let snapshot_path = tree.join("inspection-snapshot.json");
+    let mut snap = snapshot_of(tree);
+    for row in snap
+        .unmanaged_files
+        .as_mut()
+        .expect("a section")
+        .items
+        .iter_mut()
+        .filter(|f| f.path == path)
+    {
+        row.disposition = row.disposition.with_edit(false);
+    }
+    std::fs::write(
+        &snapshot_path,
+        serde_json::to_string(&snap).expect("the snapshot serializes"),
+    )
+    .expect("the snapshot is rewritten");
+    let scan = pack(tree, dir, &format!("{name}-scan"));
+    let mut session =
+        inspectah_refine::tarball::from_tarball(&scan).expect("refine opens the scan");
+    session.set_tarball_path(scan);
+    let tarball = dir.join(format!("{name}.tar.gz"));
+    session
+        .export_plan(session.generation())
+        .expect("the generation matches")
+        .render(&tarball)
+        .expect("the refined host tarball writes");
+    tarball
+}
+
+/// `inspectah aggregate` over `tarballs`: its stderr and the unpacked
+/// aggregate tarball's root.
+fn aggregate(dir: &Path, tarballs: &[PathBuf]) -> (String, PathBuf) {
+    let out = dir.join("aggregate.tar.gz");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_inspectah"))
+        .arg("aggregate")
+        .args(tarballs)
+        .arg("--ack-sensitive")
+        .arg("--output-file")
+        .arg(&out)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("inspectah aggregate runs");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{stderr}");
+    let unpacked = dir.join("aggregate");
+    tar::Archive::new(flate2::read::GzDecoder::new(
+        std::fs::File::open(&out).expect("the aggregate tarball"),
+    ))
+    .unpack(&unpacked)
+    .expect("the aggregate tarball unpacks");
+    let root = std::fs::read_dir(&unpacked)
+        .expect("the unpacked tree")
+        .next()
+        .expect("one top-level directory")
+        .expect("a directory entry")
+        .path();
+    (stderr, root)
+}
+
+/// The snapshot in an unpacked tree.
+fn snapshot_of(root: &Path) -> InspectionSnapshot {
+    let json = std::fs::read_to_string(root.join("inspection-snapshot.json"))
+        .expect("the tree holds a snapshot");
+    InspectionSnapshot::load(&json).expect("the snapshot loads")
+}
+
+/// Every unmanaged row at `path`.
+fn rows_at<'a>(snap: &'a InspectionSnapshot, path: &str) -> Vec<&'a UnmanagedFile> {
+    snap.unmanaged_files
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|f| f.path == path)
+        .collect()
+}
+
+/// The one row at `path` whose key is `key`.
+fn row_keyed<'a>(snap: &'a InspectionSnapshot, path: &str, key: &str) -> &'a UnmanagedFile {
+    rows_at(snap, path)
+        .into_iter()
+        .find(|f| f.content_hash == key)
+        .unwrap_or_else(|| panic!("a row at {path} keyed {key}"))
+}
+
+/// The store's files under `root`, by name, with their bytes.
+fn store_files(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let store = root.join(FLEET_PAYLOAD_STORE_DIR);
+    let Ok(entries) = std::fs::read_dir(&store) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, Vec<u8>)> = entries
+        .map(|e| e.expect("a store entry"))
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read(e.path()).expect("a store file reads"),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Every regular file under `dir`, with its bytes.
+fn all_files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for entry in std::fs::read_dir(&d).expect("a directory").flatten() {
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path).expect("metadata");
+            if meta.is_dir() {
+                dirs.push(path);
+            } else if meta.is_file() {
+                out.push((path.clone(), std::fs::read(&path).expect("a file reads")));
+            }
+        }
+    }
+    out
+}
+
+fn holds(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// The shipped copy of `path` under an export root.
+fn shipped(root: &Path, path: &str) -> PathBuf {
+    root.join("unmanaged").join(path.trim_start_matches('/'))
+}
+
+/// An input whose `unmanaged/` entry does not hash to its row's key is a
+/// warning naming the host and the path, and its bytes are not held: the
+/// row is an observation (`bytes_held: false`), the store has no copy, and
+/// no file of the aggregate holds either the tarball's bytes or the key's.
+#[test]
+fn input_payload_hash_mismatch_warned_not_held() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (x, y, tampered) = (binary(b'X'), binary(b'Y'), binary(b'Z'));
+    let a = scanned("host-a", &[(TOOL, x.clone())]);
+    let b = scanned("host-b", &[(TOOL, y.clone())]);
+    std::fs::write(shipped(a.scan_tree.path(), TOOL), &tampered).expect("the copy is replaced");
+    let a_tarball = pack(a.scan_tree.path(), dir.path(), "host-a");
+
+    let (stderr, root) = aggregate(dir.path(), &[a_tarball, scan_tarball(&b)]);
+
+    let warned: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("warning:") && l.contains(TOOL))
+        .collect();
+    assert_eq!(warned.len(), 1, "{stderr}");
+    assert!(warned[0].contains("host-a"), "{stderr}");
+    assert!(!warned[0].contains("host-b"), "{stderr}");
+
+    let snap = snapshot_of(&root);
+    let x_row = row_keyed(&snap, TOOL, &sha256_hex(&x));
+    assert_eq!(x_row.bytes_held, Some(false), "{x_row:#?}");
+    assert!(!x_row.is_offered());
+    assert_eq!(
+        row_keyed(&snap, TOOL, &sha256_hex(&y)).bytes_held,
+        Some(true)
+    );
+    assert_eq!(store_files(&root), vec![(sha256_hex(&y), y)]);
+    for (path, bytes) in all_files(&root) {
+        assert!(
+            !holds(&bytes, &tampered),
+            "{} holds the tampered bytes",
+            path.display()
+        );
+        assert!(!holds(&bytes, &x), "{} holds X's bytes", path.display());
+    }
+}
+
+/// Each held key's bytes are in the store once, named by their digest,
+/// however many hosts and paths hold them and in whatever order the
+/// inputs are given.
+#[test]
+fn store_holds_each_held_key_once_from_first_host() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let x = binary(b'X');
+    let hosts: Vec<Exported> = ["host-c", "host-b", "host-a"]
+        .into_iter()
+        .map(|h| scanned(h, &[(TOOL, x.clone()), (COPY_OF_TOOL, x.clone())]))
+        .collect();
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+
+    let (stderr, root) = aggregate(dir.path(), &tarballs);
+
+    assert!(!stderr.contains("not held"), "{stderr}");
+    assert_eq!(store_files(&root), vec![(sha256_hex(&x), x.clone())]);
+    let snap = snapshot_of(&root);
+    for path in [TOOL, COPY_OF_TOOL] {
+        let rows = rows_at(&snap, path);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!(rows[0].bytes_held, Some(true), "{path}");
+    }
+}
+
+/// The aggregate tarball ships the bytes of each included path's selected
+/// offered variant from the store, and keeps every offered variant there:
+/// on three hosts, X on two and Y on one, X ships and the store holds both.
+#[test]
+fn aggregate_tarball_stages_selected_offered_payload() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (x, y) = (binary(b'X'), binary(b'Y'));
+    let hosts = [
+        scanned("host-a", &[(TOOL, x.clone())]),
+        scanned("host-b", &[(TOOL, y.clone())]),
+        scanned("host-c", &[(TOOL, x.clone())]),
+    ];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+
+    let (stderr, root) = aggregate(dir.path(), &tarballs);
+
+    let snap = snapshot_of(&root);
+    let selected = row_keyed(&snap, TOOL, &sha256_hex(&x));
+    assert_eq!(selected.variant_selection, VariantSelection::Selected);
+    assert!(
+        selected.disposition.is_included(),
+        "{selected:#?}\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(shipped(&root, TOOL)).expect("the selected variant ships"),
+        x
+    );
+    let mut want = vec![(sha256_hex(&x), x), (sha256_hex(&y), y)];
+    want.sort();
+    assert_eq!(store_files(&root), want);
+    crate::copy_source_exists_test::assert_every_copy_source_exists("aggregate", &root);
+    let containerfile = std::fs::read_to_string(root.join("Containerfile")).unwrap();
+    assert!(
+        containerfile.contains(&format!("COPY unmanaged{TOOL} {TOOL}")),
+        "{containerfile}"
+    );
+}
+
+/// A forced include of the row at `path` in `snap`, as an operator's
+/// override would set it.
+fn force_include(snap: &mut InspectionSnapshot, path: &str) {
+    for row in snap
+        .unmanaged_files
+        .as_mut()
+        .expect("a section")
+        .items
+        .iter_mut()
+        .filter(|f| f.path == path)
+    {
+        row.disposition = Disposition::included();
+    }
+}
+
+/// `snap` rendered and its unmanaged payloads staged from `store`, as the
+/// aggregate command writes its tree.
+fn render_fleet(snap: &InspectionSnapshot, store: &Path) -> tempfile::TempDir {
+    let tree = crate::sysctl_hosts::render_export(snap);
+    stage_fleet_unmanaged(snap, store, tree.path()).expect("the fleet stages");
+    tree
+}
+
+/// A keyed entry whose bytes no input held (two refined host tarballs
+/// that excluded a redacted payload, so neither holds it) is withheld as
+/// `payload_not_in_inputs`, whatever its include: no `COPY`, no staged
+/// copy, and no shipped-copy advice in `secrets-review.md`. The same row
+/// marked held is the control: it is not withheld and its advice names the
+/// shipped copy.
+#[test]
+fn entry_with_no_input_bytes_is_payload_not_in_inputs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let conf = b"[db]\nport=5432\nuser=svc\npassword=alpha-secret-1\n".to_vec();
+    let tarballs: Vec<PathBuf> = ["host-a", "host-b"]
+        .into_iter()
+        .map(|h| {
+            let host = scanned(h, &[(SERVICE_CONF, conf.clone())]);
+            refined_excluding(host, SERVICE_CONF, dir.path(), h)
+        })
+        .collect();
+
+    let (_stderr, root) = aggregate(dir.path(), &tarballs);
+    let mut snap = snapshot_of(&root);
+    let rows = rows_at(&snap, SERVICE_CONF);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(!rows[0].content_hash.is_empty(), "the key is kept");
+    assert_eq!(rows[0].bytes_held, Some(false));
+    assert!(!shipped(&root, SERVICE_CONF).exists());
+
+    force_include(&mut snap, SERVICE_CONF);
+    let row = rows_at(&snap, SERVICE_CONF)[0].clone();
+    assert_eq!(
+        unmanaged_file_withheld(&row),
+        Some(WithheldWhy::PayloadNotInInputs)
+    );
+    let tree = render_fleet(&snap, &root.join(FLEET_PAYLOAD_STORE_DIR));
+    let containerfile = std::fs::read_to_string(tree.path().join("Containerfile")).unwrap();
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| l.starts_with("COPY") && l.contains(SERVICE_CONF)),
+        "{containerfile}"
+    );
+    assert!(!shipped(tree.path(), SERVICE_CONF).exists());
+    let review = std::fs::read_to_string(tree.path().join("secrets-review.md")).unwrap();
+    let shipped_copy = format!("`unmanaged{SERVICE_CONF}`");
+    assert!(!review.contains(&shipped_copy), "{review}");
+
+    // The control: the row held, nothing else changed.
+    let mut held = snap.clone();
+    for row in &mut held.unmanaged_files.as_mut().unwrap().items {
+        row.bytes_held = Some(true);
+    }
+    let row = rows_at(&held, SERVICE_CONF)[0];
+    assert_eq!(unmanaged_file_withheld(row), None);
+    let review = std::fs::read_to_string(
+        crate::sysctl_hosts::render_export(&held)
+            .path()
+            .join("secrets-review.md"),
+    )
+    .unwrap();
+    assert!(review.contains(&shipped_copy), "{review}");
+}
+
+/// Spec § 12.1, the § 6.2 row's aggregate half: refined host tarballs A
+/// and B excluded a binary payload X, the only hosts holding it, beside
+/// C's scan tarball holding Y at the path. X's key is kept and not held,
+/// the path is excluded with `entry_kinds_differ`, the store holds Y's
+/// bytes, nothing is staged at the path, and no file holds X's bytes.
+#[test]
+fn refined_hosts_that_excluded_x_beside_c_holding_y() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (x, y) = (binary(b'X'), binary(b'Y'));
+    let mut tarballs: Vec<PathBuf> = ["host-a", "host-b"]
+        .into_iter()
+        .map(|h| refined_excluding(scanned(h, &[(TOOL, x.clone())]), TOOL, dir.path(), h))
+        .collect();
+    let c = scanned("host-c", &[(TOOL, y.clone())]);
+    tarballs.push(scan_tarball(&c));
+
+    let (stderr, root) = aggregate(dir.path(), &tarballs);
+
+    let snap = snapshot_of(&root);
+    let x_row = row_keyed(&snap, TOOL, &sha256_hex(&x));
+    assert_eq!(x_row.bytes_held, Some(false), "{x_row:#?}");
+    assert_eq!(
+        x_row.aggregate.as_ref().expect("prevalence").hosts,
+        vec!["host-a".to_string(), "host-b".to_string()]
+    );
+    let y_row = row_keyed(&snap, TOOL, &sha256_hex(&y));
+    assert_eq!(y_row.bytes_held, Some(true));
+    for row in rows_at(&snap, TOOL) {
+        assert!(!row.disposition.is_included(), "{row:#?}");
+        assert_eq!(
+            serde_json::to_value(&row.disposition).unwrap()["reason"],
+            serde_json::json!({"kind": "entry_kinds_differ"}),
+            "{row:#?}\n{stderr}"
+        );
+    }
+    assert_eq!(store_files(&root), vec![(sha256_hex(&y), y)]);
+    assert!(!shipped(&root, TOOL).exists());
+    for (path, bytes) in all_files(&root) {
+        assert!(!holds(&bytes, &x), "{} holds X's bytes", path.display());
+    }
+}
+
+/// The same with C absent: X is the only entry, offered nowhere, so no
+/// option, no `COPY` naming the path and no staged copy whatever the
+/// include.
+#[test]
+fn refined_hosts_that_excluded_x_without_c() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let x = binary(b'X');
+    let tarballs: Vec<PathBuf> = ["host-a", "host-b"]
+        .into_iter()
+        .map(|h| refined_excluding(scanned(h, &[(TOOL, x.clone())]), TOOL, dir.path(), h))
+        .collect();
+
+    let (_stderr, root) = aggregate(dir.path(), &tarballs);
+
+    let mut snap = snapshot_of(&root);
+    let rows = rows_at(&snap, TOOL);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(!rows[0].is_offered(), "no option: {rows:#?}");
+    assert!(store_files(&root).is_empty());
+    for include in [false, true] {
+        if include {
+            force_include(&mut snap, TOOL);
+        }
+        let tree = render_fleet(&snap, &root.join(FLEET_PAYLOAD_STORE_DIR));
+        let containerfile = std::fs::read_to_string(tree.path().join("Containerfile")).unwrap();
+        assert!(
+            !containerfile
+                .lines()
+                .any(|l| l.starts_with("COPY") && l.contains(TOOL)),
+            "include {include}: {containerfile}"
+        );
+        assert!(!shipped(tree.path(), TOOL).exists(), "include {include}");
+    }
+    assert!(!shipped(&root, TOOL).exists());
+}
+
+/// A host with an unmanaged link at [`LINK`] to [`LINK_TARGET`].
+fn link_host(hostname: &str) -> Exported {
+    let root = tempfile::tempdir().expect("a host root");
+    let on_disk = root.path().join(&LINK[1..]);
+    std::fs::create_dir_all(on_disk.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(LINK_TARGET, &on_disk).unwrap();
+    let host = SysctlHost::new()
+        .file("/etc/hostname", &format!("{hostname}\n"))
+        .link(LINK, LINK_TARGET)
+        .command(&format!("test -L {LINK}"), 0, "", "");
+    let (exec, files_root) = host_with(host, &[]);
+    drop(files_root);
+    export(&exec, root.path(), false)
+}
+
+/// An included link that wins its path is recreated in the aggregate
+/// tarball as the bundler recreates one: a link with its recorded target.
+#[test]
+fn included_link_recreated_in_aggregate_tarball() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hosts = [link_host("host-a"), link_host("host-b")];
+    let tarballs: Vec<PathBuf> = hosts.iter().map(scan_tarball).collect();
+
+    let (stderr, root) = aggregate(dir.path(), &tarballs);
+
+    let snap = snapshot_of(&root);
+    let rows = rows_at(&snap, LINK);
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].file_type, FileType::Symlink);
+    assert!(rows[0].disposition.is_included(), "{rows:#?}\n{stderr}");
+    assert_eq!(
+        std::fs::read_link(shipped(&root, LINK)).expect("the link ships as a link"),
+        Path::new(LINK_TARGET)
+    );
+}
+
+// ── Reading an input's payloads (Review focus 1) ─────────────────────
+
+/// What one crafted tarball entry is.
+enum Kind<'a> {
+    File(&'a [u8]),
+    Link(&'a str),
+    HardLink(&'a str),
+    Char,
+    Fifo,
+}
+
+/// A gzipped tarball of `entries`, each name written into the header's
+/// name field directly, since `Header::set_path` refuses `..`.
+fn crafted_tarball(path: &Path, entries: &[(&str, Kind<'_>)]) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
+        file,
+        flate2::Compression::fast(),
+    ));
+    for (name, kind) in entries {
+        let mut header = tar::Header::new_old();
+        let field = &mut header.as_old_mut().name;
+        field[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_mode(0o644);
+        let data: &[u8] = match kind {
+            Kind::File(bytes) => {
+                header.set_entry_type(tar::EntryType::Regular);
+                bytes
+            }
+            Kind::Link(target) => {
+                header.set_entry_type(tar::EntryType::Symlink);
+                header.set_link_name(target).unwrap();
+                &[]
+            }
+            Kind::HardLink(target) => {
+                header.set_entry_type(tar::EntryType::Link);
+                header.set_link_name(target).unwrap();
+                &[]
+            }
+            Kind::Char => {
+                header.set_entry_type(tar::EntryType::Char);
+                &[]
+            }
+            Kind::Fifo => {
+                header.set_entry_type(tar::EntryType::Fifo);
+                &[]
+            }
+        };
+        header.set_size(data.len() as u64);
+        header.set_cksum();
+        builder.append(&header, data).unwrap();
+    }
+    builder.into_inner().unwrap().finish().unwrap();
+}
+
+/// A path whose name holds `..` inside one component: an ordinary name.
+const DOTTED: &str = "/opt/app/foo..bar";
+
+/// A snapshot holding keyed rows for [`TOOL`] and [`DOTTED`].
+fn keyed_snapshot(tool: &[u8], dotted: &[u8]) -> InspectionSnapshot {
+    let row = |path: &str, bytes: &[u8]| UnmanagedFile {
+        path: path.into(),
+        file_type: FileType::ElfBinary,
+        content_hash: sha256_hex(bytes),
+        disposition: Disposition::included(),
+        ..Default::default()
+    };
+    InspectionSnapshot {
+        unmanaged_files: Some(UnmanagedFileSection {
+            items: vec![row(TOOL, tool), row(DOTTED, dotted)],
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Every path under `dir` except those under `skip`, with its kind and
+/// bytes, so a test sees anything created or changed outside the store.
+fn walk_outside(dir: &Path, skip: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for entry in std::fs::read_dir(&d).unwrap().flatten() {
+            let path = entry.path();
+            if path.starts_with(skip) {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            let what = if meta.is_dir() {
+                dirs.push(path.clone());
+                "dir".to_string()
+            } else if meta.file_type().is_symlink() {
+                format!("link {}", std::fs::read_link(&path).unwrap().display())
+            } else {
+                format!("file {:?}", std::fs::read(&path).unwrap())
+            };
+            out.push((path, what));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Spec Review focus 1, under `archive-extraction-confinement.md`: the
+/// payload read holds only regular-file entries at a keyed row's path
+/// under `unmanaged/` whose bytes hash to the key. A link, a hard link, a
+/// device or a FIFO at the path is a warning and is not held; an entry
+/// that escapes (`..` or an absolute name) or a second entry at one path
+/// refuses the whole input, with nothing held from it, entries read before
+/// it included. Nothing outside the store is created or changed, and the
+/// store holds only digest-named files. Positive cases: the plain input,
+/// and a `foo..bar` name.
+#[test]
+fn fleet_payload_read_refuses_non_regular_and_escaping_entries() {
+    let (x, y) = (binary(b'X'), binary(b'Y'));
+    let snap = keyed_snapshot(&x, &y);
+    let tool = "host/unmanaged/opt/app/bin/tool";
+    let dotted = "host/unmanaged/opt/app/foo..bar";
+
+    // (name, entries, X held, Y held, the one warning, if any)
+    type Case<'a> = (
+        &'a str,
+        Vec<(&'a str, Kind<'a>)>,
+        bool,
+        bool,
+        Option<fn(&PayloadWarning) -> bool>,
+    );
+    let none = None;
+    let not_regular: Option<fn(&PayloadWarning) -> bool> =
+        Some(|w| matches!(w, PayloadWarning::NotRegular { .. }));
+    let refused: Option<fn(&PayloadWarning) -> bool> =
+        Some(|w| matches!(w, PayloadWarning::InputRefused { .. }));
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "plain",
+            vec![(tool, Kind::File(&x)), (dotted, Kind::File(&y))],
+            true,
+            true,
+            none,
+        ),
+        (
+            "symlink at the path",
+            vec![(tool, Kind::Link("/etc/shadow")), (dotted, Kind::File(&y))],
+            false,
+            true,
+            not_regular,
+        ),
+        (
+            "hard link at the path",
+            vec![
+                (dotted, Kind::File(&y)),
+                (tool, Kind::HardLink("host/unmanaged/opt/app/foo..bar")),
+            ],
+            false,
+            true,
+            not_regular,
+        ),
+        (
+            "char device at the path",
+            vec![(tool, Kind::Char), (dotted, Kind::File(&y))],
+            false,
+            true,
+            not_regular,
+        ),
+        (
+            "FIFO at the path",
+            vec![(tool, Kind::Fifo), (dotted, Kind::File(&y))],
+            false,
+            true,
+            not_regular,
+        ),
+        (
+            "traversal after a held entry",
+            vec![
+                (tool, Kind::File(&x)),
+                (
+                    "host/unmanaged/../../victim/authorized_keys",
+                    Kind::File(b"pwned"),
+                ),
+            ],
+            false,
+            false,
+            refused,
+        ),
+        (
+            "traversal back into the path",
+            vec![("host/unmanaged/opt/../opt/app/bin/tool", Kind::File(&x))],
+            false,
+            false,
+            refused,
+        ),
+        (
+            "absolute entry",
+            vec![
+                (dotted, Kind::File(&y)),
+                ("/victim/authorized_keys", Kind::File(b"pwned")),
+            ],
+            false,
+            false,
+            refused,
+        ),
+        (
+            "second entry at the path",
+            vec![(tool, Kind::File(&x)), (tool, Kind::File(&x))],
+            false,
+            false,
+            refused,
+        ),
+    ];
+
+    for (name, entries, x_held, y_held, warned) in cases {
+        let sandbox = tempfile::tempdir().unwrap();
+        let victim = sandbox.path().join("victim/authorized_keys");
+        std::fs::create_dir_all(victim.parent().unwrap()).unwrap();
+        std::fs::write(&victim, "original").unwrap();
+        let tarball = sandbox.path().join("input.tar.gz");
+        crafted_tarball(&tarball, &entries);
+        let store_dir = sandbox.path().join("store");
+        std::fs::create_dir(&store_dir).unwrap();
+        let before = walk_outside(sandbox.path(), &store_dir);
+
+        let mut store = PayloadStore::new(store_dir.clone());
+        let warnings = store.read_input(&tarball, &snap, "host-a");
+
+        assert_eq!(
+            walk_outside(sandbox.path(), &store_dir),
+            before,
+            "{name}: nothing outside the store changes"
+        );
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "original");
+        assert_eq!(store.holds(&sha256_hex(&x)), x_held, "{name}: X");
+        assert_eq!(store.holds(&sha256_hex(&y)), y_held, "{name}: Y");
+        match warned {
+            Some(is_expected) => {
+                assert_eq!(warnings.len(), 1, "{name}: {warnings:?}");
+                assert!(is_expected(&warnings[0]), "{name}: {warnings:?}");
+                assert!(warnings[0].to_string().contains("host-a"), "{name}");
+            }
+            None => assert!(warnings.is_empty(), "{name}: {warnings:?}"),
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&store_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let mut want: Vec<String> = [(x_held, &x), (y_held, &y)]
+            .into_iter()
+            .filter(|(held, _)| *held)
+            .map(|(_, bytes)| sha256_hex(bytes))
+            .collect();
+        want.sort();
+        assert_eq!(names, want, "{name}: the store holds only held keys");
+    }
+}
+
+/// Staging refuses a store entry that is missing or does not hash to the
+/// selected variant's key, naming the path, and a snapshot path that
+/// escapes the export root; it writes nothing outside `unmanaged/`.
+#[test]
+fn stage_fleet_unmanaged_refuses_a_missing_or_mismatched_store_entry() {
+    let x = binary(b'X');
+    let key = sha256_hex(&x);
+    let snapshot = |path: &str| InspectionSnapshot {
+        unmanaged_files: Some(UnmanagedFileSection {
+            items: vec![UnmanagedFile {
+                path: path.into(),
+                file_type: FileType::ElfBinary,
+                content_hash: key.clone(),
+                bytes_held: Some(true),
+                disposition: Disposition::included(),
+                variant_selection: VariantSelection::Only,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let store = sandbox.path().join("store");
+    std::fs::create_dir(&store).unwrap();
+    let out = sandbox.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+
+    let err = stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).unwrap_err();
+    assert!(matches!(err, StageError::Missing { .. }), "{err}");
+    assert!(err.to_string().contains(TOOL), "{err}");
+
+    std::fs::write(store.join(&key), binary(b'Z')).unwrap();
+    let err = stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).unwrap_err();
+    assert!(matches!(err, StageError::Mismatch { .. }), "{err}");
+    assert!(err.to_string().contains(TOOL), "{err}");
+    assert!(!shipped(&out, TOOL).exists());
+
+    std::fs::write(store.join(&key), &x).unwrap();
+    let err = stage_fleet_unmanaged(&snapshot("/opt/../../escaped"), &store, &out).unwrap_err();
+    assert!(matches!(err, StageError::Path { .. }), "{err}");
+    assert!(!sandbox.path().join("escaped").exists());
+
+    stage_fleet_unmanaged(&snapshot(TOOL), &store, &out).expect("a held key stages");
+    assert_eq!(std::fs::read(shipped(&out, TOOL)).unwrap(), x);
+}

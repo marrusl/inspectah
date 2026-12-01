@@ -52,6 +52,38 @@ On a case-insensitive filesystem (default macOS), `opt/x` and `opt/X` are one
 file but two seen-set keys. The on-disk checks (`create_confined_dir` and
 `create_new`) still refuse that case, which is one reason they are not optional.
 
+## A reader that writes no archive path
+
+`aggregate` reads each input tarball's `unmanaged/` entries into a
+payload store (`PayloadStore::read_input`, `crates/pipeline/src/fleet_payloads.rs`).
+Nothing there is written at a tarball path: a store file is named by the
+SHA-256 computed over its bytes, and kept only when that equals the
+snapshot row's key. It still applies the same checks, because the
+answer "held or not" must not depend on how an entry was spelled:
+
+- `confined_rel` on **every** entry's whole path, not only the part below
+  the top-level directory: an entry named `../unmanaged/x` is otherwise
+  stripped to `unmanaged/x`. A refusal refuses the whole input, with
+  nothing held from it, entries read before it included (written first
+  as `.incoming-*` files, kept only when the input completes).
+- A second entry at a keyed path (`SeenPaths`) refuses the input: which
+  of the two the hash came from would be ambiguous.
+- Only a regular entry (`EntryKind::Regular`) at a keyed path is hashed;
+  a link, hard link, directory or special file there is a warning naming
+  the host and the path, and is not held.
+- The stream is bounded (`BudgetReader`, `INPUT_STREAM_BUDGET`).
+
+The writer on the other side, `stage_fleet_unmanaged`, does write
+snapshot paths, and uses the primitives in full: `confined_rel` on
+`unmanaged/<path>`, `create_confined_dir` for the parent, `create_new`
+on the leaf (or `symlink`, which never follows a final link), and the
+store file checked with `symlink_metadata` and re-hashed before its bytes
+are copied. Its root is the aggregate's fresh render directory.
+`fleet_payload_read_refuses_non_regular_and_escaping_entries` and
+`stage_fleet_unmanaged_refuses_a_missing_or_mismatched_store_entry`
+(`crates/cli/tests/fleet_payload_store_test.rs`) are its cases, with a
+victim outside the store and a walk of the sandbox.
+
 ## Symlink targets stay unrestricted for unmanaged files
 
 The collector records an unmanaged symlink's target as `readlink` gives it, so a
@@ -100,8 +132,9 @@ handing it to `tar::Archive`, and keeps the `BudgetProbe`:
   assert the `ArchiveSafety` variant, not just an error.
 
 The bound caps memory at about the budget, not far below it: one record can
-still be most of 590 MiB. `inspectah build`'s `TarballExtractor` and
-`aggregate`'s snapshot reader do not use the wrapper yet.
+still be most of 590 MiB. `aggregate`'s payload read uses it;
+`inspectah build`'s `TarballExtractor` and `aggregate`'s snapshot reader
+do not yet.
 
 ## Trust assumption
 

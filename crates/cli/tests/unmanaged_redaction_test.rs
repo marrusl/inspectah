@@ -63,7 +63,10 @@ fn host_of(files: &[(&str, Vec<u8>)]) -> (MockExecutor, tempfile::TempDir) {
 }
 
 /// [`host_of`] over a host that already answers some commands.
-fn host_with(mut host: SysctlHost, files: &[(&str, Vec<u8>)]) -> (MockExecutor, tempfile::TempDir) {
+pub(crate) fn host_with(
+    mut host: SysctlHost,
+    files: &[(&str, Vec<u8>)],
+) -> (MockExecutor, tempfile::TempDir) {
     let root = tempfile::tempdir().expect("a host root");
     for (path, content) in files {
         host = host.file_bytes(path, content);
@@ -129,14 +132,14 @@ fn scan(exec: &MockExecutor, raw: bool, extra: Vec<Box<dyn Inspector>>) -> Inspe
 /// What one scan produced: the snapshot as the bundler left it, the scan
 /// export, and a refine session opened on the packed scan tarball, which
 /// `_packed` keeps on disk for the session's export to read.
-struct Exported {
-    snap: InspectionSnapshot,
-    scan_tree: tempfile::TempDir,
-    session: RefineSession,
-    _packed: tempfile::TempDir,
+pub(crate) struct Exported {
+    pub(crate) snap: InspectionSnapshot,
+    pub(crate) scan_tree: tempfile::TempDir,
+    pub(crate) session: RefineSession,
+    pub(crate) _packed: tempfile::TempDir,
 }
 
-fn export(exec: &MockExecutor, root: &std::path::Path, raw: bool) -> Exported {
+pub(crate) fn export(exec: &MockExecutor, root: &std::path::Path, raw: bool) -> Exported {
     export_with(exec, root, raw, Vec::new())
 }
 
@@ -528,7 +531,7 @@ const GZIP_DATA: &str = "/opt/tools/share/data.gz";
 
 /// The start of an x86-64 ELF executable: its 64-byte header and its
 /// first instructions.
-const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+pub(crate) const ELF: &[u8] = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\
     \x02\x00\x3e\x00\x01\x00\x00\x00\x40\x10\x40\x00\x00\x00\x00\x00\
     \x40\x00\x00\x00\x00\x00\x00\x00\x98\x3a\x00\x00\x00\x00\x00\x00\
     \x00\x00\x00\x00\x40\x00\x38\x00\x0d\x00\x40\x00\x1f\x00\x1e\x00\
@@ -2017,7 +2020,7 @@ fn latin1_conf() -> Vec<u8> {
     bytes
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -2025,7 +2028,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// `files` on a host named `hostname` whose `sha256sum` answers for each
 /// of them as a real host's does, so a collector that hashes the host's
 /// file gets the digest of the unredacted bytes.
-fn hashing_host(hostname: &str, files: &[(&str, Vec<u8>)]) -> (MockExecutor, tempfile::TempDir) {
+pub(crate) fn hashing_host(
+    hostname: &str,
+    files: &[(&str, Vec<u8>)],
+) -> (MockExecutor, tempfile::TempDir) {
     let mut host = SysctlHost::new().file("/etc/hostname", &format!("{hostname}\n"));
     for (path, bytes) in files {
         host = host.command(

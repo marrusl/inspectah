@@ -86,6 +86,18 @@ A second case records one upload and allows only § 5.2's difference: the
 package's `uploaded`, `repoless_cached`, `cache_path` and
 `uploaded_version`, its staged RPM, and Containerfile lines naming it.
 
+For a fleet, `unmanaged/` is not taken from a scan tarball. The aggregate
+command reads each input's payloads into a store
+(`fleet_payloads::PayloadStore`), writes the offered keys to
+`aggregate/unmanaged/<digest>`, and stages `unmanaged/` from there with
+`render::unmanaged::stage_fleet_unmanaged`, the function refine's export
+of a fleet is to call in place of re-extracting `unmanaged/` (convergence
+plan Task 28). Until it does, refine re-extracts the aggregate tarball's
+own `unmanaged/` and does not carry `aggregate/unmanaged/`, so the fleet
+parity case keeps a fixture with no unmanaged payload. A keyed row whose
+bytes no input held is withheld (`PayloadNotInInputs`): no `COPY`, no
+staged copy, on both paths.
+
 Two writers follow from it. `render::write_schema_placeholder` writes
 `schema/` for `render_all` (so the scan, `run_pipeline` and the
 aggregate) and for refine; the scan wrote none before. Refine's payload

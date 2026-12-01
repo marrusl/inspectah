@@ -7,15 +7,19 @@ use clap::Args;
 use std::path::{Path, PathBuf};
 
 use inspectah_core::aggregate::merge_snapshots;
-use inspectah_core::aggregate::validate::{AggregateValidationError, AggregateWarning};
+use inspectah_core::aggregate::validate::{
+    AggregateValidationError, AggregateWarning, HostIdentity,
+};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::renderer::RenderContext;
 use inspectah_core::types::redaction::RedactionState;
 use inspectah_core::types::verified_upload::VerifiedUploads;
 use inspectah_pipeline::defaults::decide_fleet;
+use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore};
 use inspectah_pipeline::render;
 use inspectah_pipeline::render::not_carried::not_carried_notice;
 use inspectah_pipeline::render::tarball::{create_tarball, get_output_stamp};
+use inspectah_pipeline::render::unmanaged::stage_fleet_unmanaged;
 
 #[derive(Debug, Args)]
 pub struct AggregateArgs {
@@ -62,6 +66,7 @@ pub fn run_aggregate_command(args: &AggregateArgs) -> Result<()> {
 
 /// A successfully loaded host tarball.
 struct HostInput {
+    path: PathBuf,
     snapshot: InspectionSnapshot,
 }
 
@@ -90,7 +95,10 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
 
     for path in &tarball_paths {
         match load_snapshot_from_tarball(path) {
-            Ok(snapshot) => hosts.push(HostInput { snapshot }),
+            Ok(snapshot) => hosts.push(HostInput {
+                path: path.clone(),
+                snapshot,
+            }),
             Err(e) => unparseable.push(UnparseableFile {
                 path: path.clone(),
                 reason: format!("{e:#}"),
@@ -110,16 +118,13 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         );
     }
 
-    // --- Step 3: Merge snapshots ---
-    let snapshots: Vec<InspectionSnapshot> = hosts.into_iter().map(|h| h.snapshot).collect();
-
-    // --- Step 3.5: Check for sensitive data in input snapshots ---
-    let has_sensitive = snapshots.iter().any(|s| s.sensitive_snapshot);
+    // --- Step 3: Check for sensitive data in input snapshots ---
+    let has_sensitive = hosts.iter().any(|h| h.snapshot.sensitive_snapshot);
 
     if has_sensitive && !args.ack_sensitive {
         // Collect which types of sensitive data are present
         let mut sensitive_types = std::collections::HashSet::new();
-        for snapshot in &snapshots {
+        for snapshot in hosts.iter().map(|h| &h.snapshot) {
             if snapshot.preserved_subscription {
                 sensitive_types.insert("subscription certs");
             }
@@ -144,6 +149,28 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         );
     }
 
+    // --- Step 3.5: Read each input's unmanaged payloads (spec § 6.2) ---
+    // In hostname order, so the store keeps each key's bytes from the
+    // first host that holds them. Every input's rows then record whether
+    // any input held their key's bytes, before the merge decides which
+    // entries are offered.
+    hosts.sort_by_cached_key(|h| HostIdentity::of(&h.snapshot));
+    let store_dir = tempfile::tempdir().context("failed to create temp directory")?;
+    let mut store = PayloadStore::new(store_dir.path().to_path_buf());
+    let mut payload_warnings = Vec::new();
+    for host in &hosts {
+        let name = HostIdentity::of(&host.snapshot).to_string();
+        payload_warnings.extend(store.read_input(&host.path, &host.snapshot, &name));
+    }
+    let snapshots: Vec<InspectionSnapshot> = hosts
+        .into_iter()
+        .map(|mut h| {
+            store.record_held(&mut h.snapshot);
+            h.snapshot
+        })
+        .collect();
+
+    // --- Step 3.6: Merge snapshots ---
     let (facts, warnings) = merge_snapshots(snapshots, Some(&label), args.target_image.as_deref())
         .map_err(|errors| format_validation_errors(&errors))?;
     // Both output paths, the JSON and the tarball, write exactly what the
@@ -163,6 +190,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
             uf.reason
         ));
     }
+    all_warnings.extend(payload_warnings.iter().map(ToString::to_string));
 
     // Print warnings
     for w in &all_warnings {
@@ -206,10 +234,23 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     let render_dir = tempfile::tempdir().context("failed to create temp directory")?;
 
     let render_context = RenderContext { target: None };
-    // The tree is `render_all`'s alone, so the tarball equals an untouched
-    // refine export of it (spec § 12.2). The baseline and whether it is
-    // provisional are in the audit report's aggregate summary.
+    // The tree is `render_all`'s plus the fleet's payloads, which refine's
+    // export stages with the same function, so the tarball equals an
+    // untouched refine export of it (spec § 12.2). The baseline and
+    // whether it is provisional are in the audit report's aggregate
+    // summary.
     render::render_all(&merged, &render_context, render_dir.path()).context("render failed")?;
+    // The offered payloads' store, then the fleet's `unmanaged/` staged
+    // from it by the function refine's export of a fleet calls too.
+    store
+        .write_fleet_store(&merged, render_dir.path())
+        .context("failed to write the fleet payload store")?;
+    stage_fleet_unmanaged(
+        &merged,
+        &render_dir.path().join(FLEET_PAYLOAD_STORE_DIR),
+        render_dir.path(),
+    )
+    .context("failed to stage the fleet's unmanaged payloads")?;
 
     // --- Step 7: Create tarball ---
     let stamp = get_output_stamp(&format!("aggregate-{label}"));

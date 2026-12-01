@@ -4,6 +4,7 @@ pub mod collect;
 mod default_grub;
 pub mod defaults;
 pub mod export_warning;
+pub mod fleet_payloads;
 pub mod orchestrate;
 pub mod redaction;
 pub mod render;

@@ -902,6 +902,155 @@ pub fn bundle_unmanaged_files(
     Ok(())
 }
 
+/// Why [`stage_fleet_unmanaged`] refused to stage a fleet's `unmanaged/`.
+/// Each names the unmanaged path, with control characters replaced.
+#[derive(Debug, thiserror::Error)]
+pub enum StageError {
+    /// The snapshot path is not all ordinary components, or a directory on
+    /// the way to it is not a real directory.
+    #[error("the unmanaged path {path} cannot be staged: {why}")]
+    Path { path: String, why: String },
+    /// The store holds no file for the path's key, or the row has no key.
+    #[error("the fleet payload store holds no bytes for {path} (key {key:?})")]
+    Missing { path: String, key: String },
+    /// The store's file for the path's key does not hash to the key.
+    #[error("the fleet payload store's bytes for {path} do not match its key {key}")]
+    Mismatch { path: String, key: String },
+    /// Reading the store or writing the export failed.
+    #[error("failed to stage {path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: io::Error,
+    },
+}
+
+/// Whether `key` names a store file: a SHA-256 digest in lowercase hex,
+/// the form the store writes.
+fn is_store_key(key: &str) -> bool {
+    key.len() == 64 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Stage a fleet's `unmanaged/` under `out` from the snapshot and the
+/// payload store at `store` (convergence spec § 6.2): the one function the
+/// aggregate command calls for its tarball and refine's export of a fleet
+/// calls in place of extracting `unmanaged/`.
+///
+/// Every included row the export does not withhold
+/// ([`unmanaged_file_withheld`], a key whose bytes no input held among
+/// them) is staged as the scan's bundler stages it: an offered row's bytes
+/// from `store/<key>`, their SHA-256 checked against the key before they
+/// are written, with the mode the ownership plan gives the path; a link
+/// recreated with its recorded target, never followed. In a fleet only a
+/// path's selected variant carries the include, so this is each included
+/// path's selected offered variant and each included winning link. A
+/// store file that is missing, is not a regular file or does not match
+/// refuses the staging and names the path.
+///
+/// Snapshot paths are untrusted: each is confined to `out` by component
+/// and on disk ([`create_confined_dir`]), and the leaf is created with
+/// `create_new`, so nothing outside `out/unmanaged/` is written or
+/// followed. `out` must be a directory this process alone writes.
+pub fn stage_fleet_unmanaged(
+    snapshot: &InspectionSnapshot,
+    store: &Path,
+    out: &Path,
+) -> Result<(), StageError> {
+    use crate::build::extract::{confined_rel, create_confined_dir};
+    use crate::fleet_payloads::printable;
+
+    let Some(section) = snapshot.unmanaged_files.as_ref() else {
+        return Ok(());
+    };
+    let modes = PayloadModes::of(snapshot);
+    for item in section
+        .items
+        .iter()
+        .filter(|f| f.disposition.is_included() && unmanaged_file_withheld(f).is_none())
+    {
+        let path = printable(&item.path);
+        let is_link = item.file_type == FileType::Symlink;
+        if is_link && item.link_target.is_empty() {
+            // The bundler stages nothing for a link it read no target for;
+            // the Containerfile asks for it to be recreated by hand.
+            continue;
+        }
+        let io_error = |source: io::Error| StageError::Io {
+            path: path.clone(),
+            source,
+        };
+        let rel = format!("{UNMANAGED_DIR}/{}", item.path.trim_start_matches('/'));
+        let rel = confined_rel(&rel).map_err(|v| StageError::Path {
+            path: path.clone(),
+            why: printable(&v.to_string()),
+        })?;
+        let name = rel
+            .as_path()
+            .file_name()
+            .expect("a confined path ends in an ordinary component");
+        let parent = create_confined_dir(out, rel.parent()).map_err(|e| StageError::Path {
+            path: path.clone(),
+            why: printable(&e.to_string()),
+        })?;
+        let dest = parent.join(name);
+
+        if is_link {
+            std::os::unix::fs::symlink(&item.link_target, &dest).map_err(io_error)?;
+            continue;
+        }
+
+        let key = item.content_hash.as_str();
+        let missing = || StageError::Missing {
+            path: path.clone(),
+            key: printable(key),
+        };
+        if !is_store_key(key) || !item.is_offered() {
+            return Err(missing());
+        }
+        let source = store.join(key);
+        let meta = match std::fs::symlink_metadata(&source) {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => return Err(missing()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(missing()),
+            Err(e) => return Err(io_error(e)),
+        };
+        let digest = {
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            io::copy(
+                &mut std::fs::File::open(&source).map_err(io_error)?,
+                &mut hasher,
+            )
+            .map_err(io_error)?;
+            format!("{:x}", hasher.finalize())
+        };
+        if digest != key {
+            return Err(StageError::Mismatch {
+                path: path.clone(),
+                key: key.to_owned(),
+            });
+        }
+        let mut to = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+            .map_err(io_error)?;
+        io::copy(
+            &mut std::fs::File::open(&source).map_err(io_error)?,
+            &mut to,
+        )
+        .map_err(io_error)?;
+        // The mode `COPY` gives the image file: the plan's, as the bundler
+        // sets it, or the store file's where the plan has none.
+        std::fs::set_permissions(
+            &dest,
+            std::fs::Permissions::from_mode(modes.mode(&item.path, meta.permissions().mode())),
+        )
+        .map_err(io_error)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
