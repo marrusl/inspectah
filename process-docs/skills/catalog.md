@@ -23,9 +23,11 @@ Edit the core file, then copy it over the UI one:
 ## Adding a key
 
 A new variant of `DefaultReason`, `LockReason`, `ReportAdvisoryType`,
-`CarryAdvisory`, `InputWarning` or `FleetNotice`
-(`crates/core/src/aggregate/notices.rs`), or a new value of an enum one
-of them holds, needs:
+`CarryAdvisory`, `InputWarning`, `FleetNotice`
+(`crates/core/src/aggregate/notices.rs`) or `FleetCounts`
+(`crates/core/src/types/aggregate.rs`, the fleet row's host counts the
+UI builds from the row's prevalence), or a new value of an enum one of
+them holds, needs:
 
 1. Its name in the matching `variant_names!` or `every_unit_variant!` list
    in `crates/core/src/catalog/tests.rs`. The match there is exhaustive, so

@@ -68,8 +68,10 @@ the three-host `aggregate-3` hosts and the `vendor` repo fleets in
 `software-aggregate-view.json`, whose language environments and
 unmanaged files carry the section metadata the detail pane reads, and
 `fleet-rows-aggregate-view.json`, twenty hosts with `jq` on 20/20,
-included on 15, 3 by an edit, and a drop-in file the units section
-decides),
+included on 15, 3 by an edit, a drop-in file the units section decides,
+`localtool` from no repo at `warn`, `tmux` whose hosts disagree on its
+repo, and a compose file in two versions; `fleetPackages` converts its
+packages for the fleet `PackageList` tests),
 the chrony diff (`post-responses/aggregate-diff/success.json`) and the
 `sequences/aggregate-toggle-undo/` and `sequences/repo-disagree/` steps
 through the real ops. A script-converted fleet body can hold counts no

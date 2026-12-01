@@ -55,9 +55,21 @@ control no advisory on a declined or locked row), `MachineStateGroup` and
 `ContextItem`'s advisory list. Drop-in, default-target and the other
 section rows keep their own checkboxes. The fleet consumers are
 `AggregateItemRow` and the fleet `PackageList` rows, which pass the row's
-`prevalence` as the fleet counts; the control shows them as "on 20/20,
-included on 15, 3 by an edit" (`fleetCountText`), leaving the edit
-clause out when no host edited the row.
+`prevalence` as the fleet counts. The control renders them from the
+catalog key `fleet_host_counts` (core `types::aggregate::FleetCounts`,
+built by `fleetCountsMessage`): "on 20/20, included on 15, 3 by an edit",
+whose `without` form drops the edit clause when no host edited the row.
+The fleet package list's Prevalence column sorts by them and draws no
+second copy. The detail pane beneath an expanded row keeps the counts
+in its Prevalence field but not the advisory list, which the row's
+control already shows.
+
+- **Fleet pending state.** `AggregateApp` runs every fleet toggle through
+  `usePendingGuard`, keyed by the row's JSON `item_id`, and holds the key
+  until `useAggregateMutation`'s `mutate` promise settles: after the op
+  and the view refresh that follows it, or when a failure drops the
+  queue. The rows and the package list read the keys as `pending`, and
+  the guard refuses a second activation from any path.
 
 - **Layout.** The control's root and the grid cell that holds it
   (`inspectah-decision-row__control`) are `display: contents`, so the
