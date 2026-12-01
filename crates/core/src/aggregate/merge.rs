@@ -84,36 +84,127 @@ pub trait AggregateMergeable: Clone {
 
 /// Normalized paths that are a machine-state class row on at least one
 /// host: a `config.withheld` or `unmanaged_files.withheld` row, or a
-/// `MachineState` entry. Built from rows, not from the rule table, so a
+/// machine-state entry. Built from rows, not from the rule table, so a
 /// path withheld on one host by alias or inode is in it.
+///
+/// One kind of class path is carved out (spec § 6.9): a carriable rule's
+/// own path whose every observation, on every host, is that member's own
+/// entry or that member's withheld row after a failed read, with at least
+/// one entry. It is merged by the generic merge with its content, its
+/// variants and their hosts, and is not [`Self::contains`]ed. Every other
+/// class path (an alias, an inode twin, a path withheld under another
+/// member on any host, a path some host holds in another section, or one
+/// where every read failed) stays one withheld row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClassPaths(std::collections::BTreeSet<String>);
+pub struct ClassPaths {
+    /// The class paths that stay one withheld row.
+    withheld: BTreeSet<String>,
+    /// The carriable paths § 6.9's carve-out merges.
+    carried: BTreeSet<String>,
+}
+
+/// How one host holds a class path, for the carve-out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClassObservationKind {
+    /// The carriable member's own entry, at the member's rule path.
+    OwnEntry,
+    /// The member's withheld row at its rule path: a failed read.
+    FailedRead,
+    /// Anything else at the path.
+    Other,
+}
+
+/// The destination of every row outside `config.files`, by normalized
+/// path: what the carve-out counts as another observation.
+struct OtherRows<'a>(&'a mut BTreeMap<String, Vec<ClassObservationKind>>);
+
+impl super::facts::RowVisitor for OtherRows<'_> {
+    fn rows<T: AggregateMergeable>(&mut self, kind: super::facts::RowKind, rows: &[T]) {
+        if kind == super::facts::RowKind::ConfigFile {
+            return;
+        }
+        for dest in rows.iter().filter_map(|r| r.destination()) {
+            self.0
+                .entry(class_key(dest))
+                .or_default()
+                .push(ClassObservationKind::Other);
+        }
+    }
+}
 
 impl ClassPaths {
-    /// The class paths of every host.
+    /// The class paths of every host, and the carriable paths among them
+    /// that § 6.9's carve-out merges.
     pub fn from_hosts(hosts: &[crate::snapshot::InspectionSnapshot]) -> Self {
-        let mut paths = std::collections::BTreeSet::new();
+        use crate::machine_state::{RuleTarget, classify_path};
+        let own_member = |path: &str| match classify_path(path) {
+            Some(RuleTarget::Carriable(m)) => Some(m),
+            _ => None,
+        };
+        let mut class = BTreeSet::new();
+        let mut seen: BTreeMap<String, Vec<ClassObservationKind>> = BTreeMap::new();
         for host in hosts {
             if let Some(config) = &host.config {
-                paths.extend(config.withheld.iter().map(|w| class_key(&w.path)));
-                paths.extend(
-                    config
-                        .files
-                        .iter()
-                        .filter(|f| f.disposition.is_machine_state())
-                        .map(|f| class_key(&f.path)),
-                );
+                for w in &config.withheld {
+                    let key = class_key(&w.path);
+                    let failed_read = own_member(&key)
+                        .is_some_and(|m| w.member == MachineStateMember::Carriable(m));
+                    seen.entry(key.clone()).or_default().push(if failed_read {
+                        ClassObservationKind::FailedRead
+                    } else {
+                        ClassObservationKind::Other
+                    });
+                    class.insert(key);
+                }
+                for f in &config.files {
+                    let key = class_key(&f.path);
+                    let member = f.disposition.machine_state_member();
+                    let own = member.is_some() && member == own_member(&key);
+                    seen.entry(key.clone()).or_default().push(if own {
+                        ClassObservationKind::OwnEntry
+                    } else {
+                        ClassObservationKind::Other
+                    });
+                    if member.is_some() {
+                        class.insert(key);
+                    }
+                }
             }
             if let Some(unmanaged) = &host.unmanaged_files {
-                paths.extend(unmanaged.withheld.iter().map(|w| class_key(&w.path)));
+                for w in &unmanaged.withheld {
+                    let key = class_key(&w.path);
+                    seen.entry(key.clone())
+                        .or_default()
+                        .push(ClassObservationKind::Other);
+                    class.insert(key);
+                }
             }
+            super::facts::visit_rows(host, &mut OtherRows(&mut seen));
         }
-        Self(paths)
+        let carried: BTreeSet<String> = class
+            .iter()
+            .filter(|key| {
+                let observed = seen.get(*key).map_or(&[][..], Vec::as_slice);
+                own_member(key).is_some()
+                    && observed.contains(&ClassObservationKind::OwnEntry)
+                    && !observed.contains(&ClassObservationKind::Other)
+            })
+            .cloned()
+            .collect();
+        let withheld = class.difference(&carried).cloned().collect();
+        Self { withheld, carried }
     }
 
-    /// Whether `path`, normalized, is a class path.
+    /// Whether `path`, normalized, is a class path that stays one withheld
+    /// row. A carriable path the carve-out merges is not.
     pub fn contains(&self, path: &str) -> bool {
-        self.0.contains(&class_key(path))
+        self.withheld.contains(&class_key(path))
+    }
+
+    /// Whether `path`, normalized, is a carriable path § 6.9's carve-out
+    /// merges with its content.
+    pub fn carried(&self, path: &str) -> bool {
+        self.carried.contains(&class_key(path))
     }
 }
 
@@ -2132,16 +2223,33 @@ pub fn merge_config_sections(
         return None;
     }
 
-    // The generic merge never sees a class path: its observations, class
-    // rows and ordinary ones alike, go to the class merge, so a payload
-    // every host shares cannot be included and content cannot split one
-    // path into variants.
-    let files = merge_items(
+    // The generic merge never sees a class path that stays withheld: its
+    // observations, class rows and ordinary ones alike, go to the class
+    // merge, so a payload every host shares cannot be included and content
+    // cannot split one path into variants. A carriable path the carve-out
+    // merges (spec § 6.9) is merged here with its content and variants,
+    // and each host whose read of it failed is an unread copy.
+    let mut files = merge_items(
         collect_items(&sections, |s| &s.files),
         total_hosts,
         hostnames,
         class,
     );
+    let mut unread: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (idx, section) in sections.iter().enumerate() {
+        let Some(section) = section else { continue };
+        for row in section.withheld.iter().filter(|w| class.carried(&w.path)) {
+            unread
+                .entry(class_key(&row.path))
+                .or_default()
+                .push(hostnames[idx].clone());
+        }
+    }
+    for entry in &mut files {
+        if let Some(hosts) = unread.get(&class_key(&entry.path)) {
+            count_unread_copies(entry, hosts);
+        }
+    }
 
     let mut by_path: std::collections::BTreeMap<String, Vec<ClassObservation>> =
         std::collections::BTreeMap::new();
@@ -2164,7 +2272,7 @@ pub fn merge_config_sections(
                     size: None,
                 });
         }
-        for row in &section.withheld {
+        for row in section.withheld.iter().filter(|w| !class.carried(&w.path)) {
             by_path
                 .entry(class_key(&row.path))
                 .or_default()
@@ -2195,6 +2303,29 @@ pub fn merge_config_sections(
         .collect();
 
     Some(ConfigSection { files, withheld })
+}
+
+/// Counts `unread` hosts on a carried path's merged row (spec § 6.1, § 7.1:
+/// "A failed read at a carriable path"): each is present at the path, so
+/// it joins the path's host list, holds no variant, and is listed in
+/// `unread_hosts`. It keeps no row of its own.
+fn count_unread_copies(entry: &mut ConfigFileEntry, unread: &[String]) {
+    let Some(prevalence) = entry.aggregate.as_mut() else {
+        return;
+    };
+    let mut present = prevalence
+        .aggregate_hosts
+        .clone()
+        .unwrap_or_else(|| prevalence.hosts.clone());
+    present.extend(unread.iter().cloned());
+    present.sort();
+    present.dedup();
+    let mut unread = unread.to_vec();
+    unread.sort();
+    unread.dedup();
+    prevalence.aggregate_count = Some(present.len() as i32);
+    prevalence.aggregate_hosts = Some(present);
+    prevalence.unread_hosts = unread;
 }
 
 /// One host's observation of a class path, in any form: a withheld row,
@@ -3247,7 +3378,7 @@ pub fn merge_unmanaged_file_sections(
         std::collections::BTreeMap::new();
     for (idx, section) in sections.iter().enumerate() {
         let Some(section) = section else { continue };
-        for row in &section.withheld {
+        for row in section.withheld.iter().filter(|w| !class.carried(&w.path)) {
             by_path
                 .entry(class_key(&row.path))
                 .or_default()

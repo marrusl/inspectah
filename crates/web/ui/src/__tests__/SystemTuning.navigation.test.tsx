@@ -242,8 +242,9 @@ describe("System Tuning navigation, aggregate", () => {
 });
 
 /**
- * The fleet carries every class path as a withheld row (spec § 6.4), so
- * the same block shows it with no control.
+ * The fleet keeps a carriable member with its content (spec § 6.9): the
+ * two hosts' differing hostnames are locked as the machine's identity, so
+ * the same block shows the row with no control.
  */
 describe("Machine state, aggregate", () => {
   it("shows the merged row in Configuration with no control", async () => {
@@ -261,10 +262,8 @@ describe("Machine state, aggregate", () => {
     await userEvent.click(toggle);
     const row = within(block).getByTestId("machine-state-row-/etc/hostname");
     expect(within(row).queryByRole("button")).toBeNull();
-    expect(row).toHaveTextContent("Not carried");
-    expect(row).toHaveTextContent(
-      "mode unknown · size unknown · contents not captured",
-    );
+    expect(row).toHaveTextContent("Machine identity");
+    expect(row).not.toHaveTextContent("contents not captured");
     expect(mutatingRequests).toEqual([]);
   });
 

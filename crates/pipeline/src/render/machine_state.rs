@@ -47,14 +47,23 @@ pub struct ClassRow<'a> {
     pub size: Option<u64>,
 }
 
-/// Every class row: each `MachineState` config entry, each
+/// Every class row: each machine-state config path, each
 /// `config.withheld` row and each `unmanaged_files.withheld` row, sorted
-/// by path.
+/// by path. A fleet path with several variants (spec § 6.9) is one row,
+/// standing for its included variant when one is included, else its
+/// first, so counts and notices name each path once.
 pub fn class_rows(snap: &InspectionSnapshot) -> Vec<ClassRow<'_>> {
-    let mut rows = Vec::new();
+    let mut rows: Vec<ClassRow<'_>> = Vec::new();
     if let Some(config) = &snap.config {
         for entry in &config.files {
             if let Some(member) = entry.disposition.machine_state_member() {
+                if let Some(row) = rows.iter_mut().find(|r| r.path == entry.path) {
+                    if entry.disposition.is_included() {
+                        row.included = true;
+                        row.disposition = Some(&entry.disposition);
+                    }
+                    continue;
+                }
                 rows.push(ClassRow {
                     path: &entry.path,
                     member: MachineStateMember::Carriable(member),
@@ -158,11 +167,18 @@ pub fn left_out_notice(snap: &InspectionSnapshot) -> Option<ExportWarning> {
 }
 
 /// One `notice` per `warn` member an operator included: every machine
-/// built from the image shares that identity.
+/// built from the image shares that identity. In a fleet a member that
+/// names the machine is at `warn` whatever its own level (decision 37).
 pub fn warn_override_notices(snap: &InspectionSnapshot) -> Vec<ExportWarning> {
+    let fleet = snap.aggregate_meta.is_some();
     class_rows(snap)
         .iter()
-        .filter(|r| r.included && r.member.override_level() == OverrideLevel::Warn)
+        .filter(|r| {
+            r.included
+                && r.disposition
+                    .map_or_else(|| r.member.override_level(), |d| d.level(fleet))
+                    == OverrideLevel::Warn
+        })
         .map(|r| {
             ExportWarning::notice(format!(
                 "Host identity included in the image: {}",

@@ -2381,15 +2381,21 @@ fn violation(path: &str, section: &str, why: &str) -> SnapshotError {
 /// 4. a file row (any object holding a string `path` beside a string
 ///    `content` or `raw_content`, in any section) is never at a withheld
 ///    class path, and a carriable class path has exactly one, its own
-///    machine-state entry, recognized by [`is_class_disposition`]; no path is in both `config.files` and
-///    `config.withheld`, and none is in `config.withheld` twice;
+///    machine-state entry, recognized by [`is_class_disposition`]; in a
+///    fleet it has one per variant, and every file row there is one; no
+///    path is in both `config.files` and `config.withheld`, and none is in
+///    `config.withheld` twice;
 /// 5. a path in `unmanaged_files.withheld` is in no `items` entry and is
-///    listed once.
+///    listed once;
+/// 6. in a fleet, the rows at a carriable path are all locked or none is,
+///    share one disposition kind, reason or lock, and member, and at most
+///    one is included, the selected variant (spec § 7.1 rules 11 to 13).
 ///
 /// Because rules 3 and 4 walk the serialized value, a field or section
 /// added later is checked with no list to update.
 pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
     let norm = |p: &str| normal_path(p).unwrap_or_else(|| p.to_string());
+    let fleet = snap.aggregate_meta.is_some();
     let mut withheld_paths: BTreeSet<String> = BTreeSet::new();
     let mut carriable_paths: BTreeSet<String> = BTreeSet::new();
 
@@ -2429,6 +2435,16 @@ pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
                 carriable_paths.insert(path.clone());
             }
             ordinary.insert(path);
+        }
+        if fleet {
+            for path in &carriable_paths {
+                let rows: Vec<&crate::types::config::ConfigFileEntry> = config
+                    .files
+                    .iter()
+                    .filter(|e| norm(&e.path) == *path)
+                    .collect();
+                check_fleet_class_rows(&rows)?;
+            }
         }
         for row in &config.withheld {
             let path = norm(&row.path);
@@ -2490,15 +2506,74 @@ pub fn validate(snap: &InspectionSnapshot) -> Result<(), SnapshotError> {
                 "a file row at a withheld machine-state path",
             ));
         }
-        if carriable_paths.contains(path)
-            && (rows.len() != 1 || !rows[0].1 || rows[0].0 != "config")
-        {
+        let own_entries = rows
+            .iter()
+            .all(|(section, class)| *class && section == "config");
+        if carriable_paths.contains(path) && (!own_entries || (!fleet && rows.len() != 1)) {
             return Err(violation(
                 path,
                 section,
                 "a machine-state path held by a row other than its own entry",
             ));
         }
+    }
+    Ok(())
+}
+
+/// The kind, reason or lock, and member of a machine-state row's
+/// disposition, which every row at one fleet path shares (§ 7.1 rule 11).
+fn class_form(d: &Disposition) -> Option<(&'static str, CarriableMember)> {
+    use crate::defaults::reasons::{DefaultReason, LockReason};
+    match d {
+        Disposition::Decided {
+            reason: Some(DefaultReason::MachineState { member }),
+            ..
+        } => Some(("machine_state", *member)),
+        Disposition::Decided {
+            reason: Some(DefaultReason::MachineStateVaries { member }),
+            ..
+        } => Some(("machine_state_varies", *member)),
+        Disposition::Locked {
+            reason: LockReason::MachineIdentity { member },
+        } => Some(("machine_identity", *member)),
+        _ => None,
+    }
+}
+
+/// § 7.1 rules 13, 11 and 12 on the rows at one fleet carriable path, in
+/// that order, so a lock on some variants is refused under its own name.
+fn check_fleet_class_rows(
+    rows: &[&crate::types::config::ConfigFileEntry],
+) -> Result<(), SnapshotError> {
+    use crate::types::aggregate::VariantSelection;
+    let Some(first) = rows.first() else {
+        return Ok(());
+    };
+    let refuse = |why: &str| Err(violation(&first.path, "config.files", why));
+    let locked = rows.iter().filter(|r| r.disposition.is_locked()).count();
+    if locked != 0 && locked != rows.len() {
+        return refuse(
+            "the rows at a machine-state path are locked at some variants and not others",
+        );
+    }
+    let form = class_form(&first.disposition);
+    if rows.iter().any(|r| class_form(&r.disposition) != form) {
+        return refuse(
+            "the rows at a machine-state path must share one disposition, reason and member",
+        );
+    }
+    let included: Vec<_> = rows
+        .iter()
+        .filter(|r| r.disposition.is_included())
+        .collect();
+    if included.len() > 1 {
+        return refuse("more than one row included at a machine-state path");
+    }
+    if included
+        .first()
+        .is_some_and(|r| r.variant_selection == VariantSelection::Alternative)
+    {
+        return refuse("the included row at a machine-state path is not the selected variant");
     }
     Ok(())
 }

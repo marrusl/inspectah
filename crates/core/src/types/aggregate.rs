@@ -65,6 +65,14 @@ pub struct AggregatePrevalence {
     /// reasons were first seen in host order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<ReasonHosts>,
+    /// At a carriable machine-state path a fleet merges with its content
+    /// (spec § 6.9), the hosts whose read of the file failed, sorted. Each
+    /// is present (in `aggregate_hosts`), holds no variant and keeps no
+    /// row of its own (§ 7.1, "A failed read at a carriable path").
+    /// Empty everywhere else: an unread copy at any other path keeps its
+    /// own informational row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_hosts: Vec<String>,
 }
 
 /// Serde helper: skip a zero count.

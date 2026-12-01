@@ -768,24 +768,59 @@ fn aggregate(hosts: Vec<InspectionSnapshot>) -> InspectionSnapshot {
 
 const IQN: &str = "/etc/iscsi/initiatorname.iscsi";
 
-/// Collect case 21: every class path is one withheld row with both hosts,
-/// whatever each host held: the same IQN, different IQNs, one IQN and one
-/// unreadable, a key on one host and an ordinary file on the other. No
-/// member content reaches the aggregate, and neither export stages it.
+/// Collect case 21 under § 6.9's carve-out: a carriable member's path is
+/// kept with its content, whatever each host held: the same IQN is one
+/// `machine_state` row, different IQNs are locked as the machine's
+/// identity, and one IQN beside an unreadable copy is one row with the
+/// unread host present and counted. Every other class path (a key on one
+/// host and an ordinary file on the other) stays one withheld row with
+/// both hosts, and no content of it reaches the aggregate. Neither export
+/// stages a member.
 #[test]
-fn a_fleet_aggregate_withholds_every_class_path() {
+fn a_fleet_aggregate_keeps_carriable_members_and_withholds_other_class_paths() {
+    use inspectah_core::aggregate::{ItemKey, RowKind};
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::advisory::CarryAdvisory;
     let iqn =
         |value: &'static str| move |h: SysctlHost| h.file(IQN, &format!("InitiatorName={value}\n"));
-    let cases: Vec<(&str, InspectionSnapshot, InspectionSnapshot)> = vec![
+    let member = CarriableMember::IscsiInitiatorName;
+    let state = Disposition::decided(false, Some(DefaultReason::MachineState { member }));
+    let identity = Disposition::Locked {
+        reason: LockReason::MachineIdentity { member },
+    };
+    type Case = (
+        &'static str,
+        InspectionSnapshot,
+        InspectionSnapshot,
+        Vec<(&'static str, Disposition)>,
+        Vec<&'static str>,
+    );
+    let cases: Vec<Case> = vec![
         (
             "same IQN",
             fleet_host("host-a", iqn("iqn.2000-01.com.example:same")),
             fleet_host("host-b", iqn("iqn.2000-01.com.example:same")),
+            vec![(
+                "InitiatorName=iqn.2000-01.com.example:same\n",
+                state.clone(),
+            )],
+            vec![],
         ),
         (
             "different IQNs",
             fleet_host("host-a", iqn("iqn.2000-01.com.example:a")),
             fleet_host("host-b", iqn("iqn.2000-01.com.example:b")),
+            vec![
+                (
+                    "InitiatorName=iqn.2000-01.com.example:a\n",
+                    identity.clone(),
+                ),
+                (
+                    "InitiatorName=iqn.2000-01.com.example:b\n",
+                    identity.clone(),
+                ),
+            ],
+            vec![],
         ),
         (
             "captured and unreadable",
@@ -793,28 +828,41 @@ fn a_fleet_aggregate_withholds_every_class_path() {
             fleet_host("host-b", |h| {
                 h.file_error(IQN, std::io::ErrorKind::PermissionDenied)
             }),
+            vec![("InitiatorName=iqn.2000-01.com.example:a\n", state.clone())],
+            vec!["host-b"],
         ),
     ];
-    for (name, a, b) in cases {
+    for (name, a, b, want, unread) in cases {
         let merged = aggregate(vec![a, b]);
         let config = merged.config.as_ref().expect("a config section");
-        assert!(!config.files.iter().any(|f| f.path == IQN), "{name}");
-        let row = config
-            .withheld
-            .iter()
-            .find(|w| w.path == IQN)
-            .unwrap_or_else(|| panic!("{name}: the IQN is withheld"));
-        assert_eq!(
-            row.member,
-            MachineStateMember::Carriable(CarriableMember::IscsiInitiatorName),
-            "{name}"
-        );
-        let hosts = &row.aggregate.as_ref().expect("prevalence").hosts;
-        assert_eq!(hosts, &["host-a", "host-b"], "{name}");
-        let json = serde_json::to_string(&merged).unwrap();
         assert!(
-            !json.contains("iqn.2000-01"),
-            "{name}: no IQN in the aggregate"
+            !config.withheld.iter().any(|w| w.path == IQN),
+            "{name}: no withheld row"
+        );
+        let mut rows: Vec<(&str, Disposition)> = config
+            .files
+            .iter()
+            .filter(|f| f.path == IQN)
+            .map(|f| (f.content.as_str(), f.disposition.clone()))
+            .collect();
+        rows.sort_by(|x, y| x.0.cmp(y.0));
+        assert_eq!(rows, want, "{name}");
+        for row in config.files.iter().filter(|f| f.path == IQN) {
+            let p = row.aggregate.as_ref().expect("prevalence");
+            assert_eq!(p.aggregate_count.unwrap_or(p.count), 2, "{name}: present");
+            assert_eq!(p.unread_hosts, unread, "{name}");
+        }
+        let advisories = inspectah_core::aggregate::advisories::item_advisories(
+            &merged,
+            &ItemKey {
+                kind: RowKind::ConfigFile,
+                key: IQN.into(),
+            },
+        );
+        assert_eq!(
+            advisories.contains(&CarryAdvisory::ContentNotRead { hosts: 1 }),
+            !unread.is_empty(),
+            "{name}: {advisories:?}"
         );
         for (path, tree) in [
             ("scan export", render_export(&merged)),
@@ -1722,35 +1770,60 @@ fn a_credential_edit_is_refused_and_an_edited_session_file_does_not_resume() {
     }
 }
 
-/// Collect case 21, the refine half: on a fleet aggregate every class row
-/// is `never`, and an include of a withheld configuration path is
-/// refused. Case 31's refine half, on a collected unmanaged row, is in
+/// Collect case 21, the refine half: on a fleet aggregate a withheld class
+/// row (every host's read failed) is `never`, and an include of it is
+/// refused; a carriable member whose hosts differ and that names the
+/// machine is `locked`, and an include of it is refused as locked (§ 6.9).
+/// Case 31's refine half, on a collected unmanaged row, is in
 /// `unmanaged_credentials_are_withheld_on_both_export_paths`.
 #[test]
 fn withheld_rows_are_never_overridable_in_refine() {
     use inspectah_refine::types::RefineError;
-    let merged = aggregate(vec![
-        fleet_host("host-a", |h| {
-            h.file(IQN, "InitiatorName=iqn.2000-01.com.example:a\n")
-        }),
-        fleet_host("host-b", |h| {
-            h.file(IQN, "InitiatorName=iqn.2000-01.com.example:b\n")
-        }),
-    ]);
-    let rows = inspectah_web::adapter::machine_state_rows(&merged);
-    assert!(!rows.is_empty());
-    for row in &rows {
-        assert_eq!(
-            serde_json::to_value(row).unwrap()["override"],
-            serde_json::json!("never")
+    let unread = |h: SysctlHost| h.file_error(IQN, std::io::ErrorKind::PermissionDenied);
+    let cases: [(&str, InspectionSnapshot, &str); 2] = [
+        (
+            "every read failed",
+            aggregate(vec![
+                fleet_host("host-a", unread),
+                fleet_host("host-b", unread),
+            ]),
+            "never",
+        ),
+        (
+            "differing IQNs",
+            aggregate(vec![
+                fleet_host("host-a", |h| {
+                    h.file(IQN, "InitiatorName=iqn.2000-01.com.example:a\n")
+                }),
+                fleet_host("host-b", |h| {
+                    h.file(IQN, "InitiatorName=iqn.2000-01.com.example:b\n")
+                }),
+            ]),
+            "locked",
+        ),
+    ];
+    for (name, merged, level) in cases {
+        let rows = inspectah_web::adapter::machine_state_rows(&merged);
+        let iqn: Vec<_> = rows.iter().filter(|r| r.path == IQN).collect();
+        assert!(!iqn.is_empty(), "{name}");
+        for row in &iqn {
+            assert_eq!(
+                serde_json::to_value(row).unwrap()["override"],
+                serde_json::json!(level),
+                "{name}"
+            );
+        }
+        let mut fleet = inspectah_refine::session::RefineSession::new(merged);
+        let refused = fleet.apply(set_include(IQN, true));
+        assert!(
+            matches!(
+                (&refused, level),
+                (Err(RefineError::NotCarriable(_)), "never")
+                    | (Err(RefineError::RowLocked(_)), "locked")
+            ),
+            "{name}: {refused:?}"
         );
-        assert!(row.item_id.is_none());
     }
-    let mut fleet = inspectah_refine::session::RefineSession::new(merged);
-    assert!(matches!(
-        fleet.apply(set_include(IQN, true)),
-        Err(RefineError::NotCarriable(_))
-    ));
 }
 
 /// An OpenSSH private key, the whole of a file, carrying [`MARKER`]. Not a
@@ -2536,4 +2609,385 @@ fn a_plain_override_ships_the_file_and_owes_nothing_on_both_paths() {
             "{surface}: a plain override adds no warn notice"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// § 6.9 machine state in a fleet
+// ---------------------------------------------------------------------------
+
+const HOSTNAME_PATH: &str = "/etc/hostname";
+const HOSTNQN: &str = "/etc/nvme/hostnqn";
+const IPA_CONF: &str = "/etc/ipa/default.conf";
+const SALT_MINION_ID: &str = "/etc/salt/minion_id";
+const SYSPURPOSE: &str = "/etc/rhsm/syspurpose/syspurpose.json";
+const SWITCHABLE: &str = "/etc/authselect/switchable-auth";
+
+/// A scanned host labelled `label` in the fleet, holding each file of
+/// `files` with its content, or a copy whose read fails (`None`). The
+/// label is set apart from `/etc/hostname`, so two hosts can share one.
+fn member_host(label: &str, files: &[(&str, Option<&str>)]) -> InspectionSnapshot {
+    let mut host = SysctlHost::new();
+    for (path, content) in files {
+        host = match content {
+            Some(content) => host.file(path, content),
+            None => host.file_error(path, std::io::ErrorKind::PermissionDenied),
+        };
+    }
+    let mut snap = scan_with(host, std_inspectors());
+    snap.meta
+        .insert("hostname".into(), serde_json::json!(label));
+    reload(&snap)
+}
+
+/// The rows of `snap` at `path`.
+fn member_rows<'a>(
+    snap: &'a InspectionSnapshot,
+    path: &str,
+) -> Vec<&'a inspectah_core::types::config::ConfigFileEntry> {
+    snap.config
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter(|f| f.path == path)
+        .collect()
+}
+
+fn include(path: &str, acknowledged: bool) -> inspectah_refine::types::RefinementOp {
+    inspectah_refine::types::RefinementOp::SetInclude {
+        item_id: inspectah_refine::types::ItemId::Config { path: path.into() },
+        include: true,
+        acknowledged,
+    }
+}
+
+/// Whether the session's projection includes a row at `path`.
+fn included_at(session: &inspectah_refine::session::RefineSession, path: &str) -> bool {
+    member_rows(&session.snapshot_projected(), path)
+        .iter()
+        .any(|r| r.disposition.is_included())
+}
+
+/// Decision 37: `hostname`, `nvme_host_id` and `ipa_default_conf`, each
+/// `plain` on a single host, are at `warn` in a fleet when every host that
+/// has the file holds the same content, on two hosts of three and on three
+/// of three: an include is refused without the acknowledgement and applies
+/// with it. A single host keeps each member's own level.
+#[test]
+fn identity_member_at_warn_in_fleet() {
+    use inspectah_core::types::machine_state::OverrideLevel;
+    use inspectah_refine::types::RefineError;
+    let members = [
+        (
+            HOSTNAME_PATH,
+            CarriableMember::Hostname,
+            "clone.example.test\n",
+        ),
+        (
+            HOSTNQN,
+            CarriableMember::NvmeHostId,
+            "nqn.2014-08.org.nvmexpress:uuid:clone\n",
+        ),
+        (
+            IPA_CONF,
+            CarriableMember::IpaDefaultConf,
+            "[global]\nhost = clone.example.test\nrealm = EXAMPLE.TEST\n",
+        ),
+    ];
+    for (path, member, value) in members {
+        assert_eq!(member.override_level(), OverrideLevel::Plain, "{member:?}");
+        for holders in [2, 3] {
+            let label = format!("{member:?} on {holders} of 3");
+            let hosts = ["host-a", "host-b", "host-c"]
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let files: Vec<(&str, Option<&str>)> = if i < holders {
+                        vec![(path, Some(value))]
+                    } else {
+                        Vec::new()
+                    };
+                    member_host(name, &files)
+                })
+                .collect();
+            let fleet = aggregate(hosts);
+            let rows = member_rows(&fleet, path);
+            assert_eq!(rows.len(), 1, "{label}");
+            assert_eq!(
+                rows[0].disposition,
+                Disposition::decided(false, Some(DefaultReason::MachineState { member })),
+                "{label}"
+            );
+            assert_eq!(
+                rows[0].disposition.level(true),
+                OverrideLevel::Warn,
+                "{label}"
+            );
+            let p = rows[0].aggregate.as_ref().unwrap();
+            assert_eq!((p.count, p.total), (holders as i32, 3), "{label}");
+
+            let mut refine = session(&fleet);
+            assert!(
+                matches!(
+                    refine.apply(include(path, false)),
+                    Err(RefineError::WarnUnacknowledged(_))
+                ),
+                "{label}"
+            );
+            assert!(!included_at(&refine, path), "{label}");
+            refine
+                .apply(include(path, true))
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(included_at(&refine, path), "{label}");
+        }
+
+        let single = member_host("host-a", &[(path, Some(value))]);
+        let rows = member_rows(&single, path);
+        assert_eq!(rows[0].disposition.level(false), OverrideLevel::Plain);
+        let mut refine = session(&single);
+        refine
+            .apply(include(path, false))
+            .unwrap_or_else(|e| panic!("{member:?} on a single host: {e}"));
+        assert!(included_at(&refine, path));
+    }
+}
+
+/// Decision 44: a machine-state row every host's refined tarball included,
+/// with matching content, stays excluded with its reason; the edits are
+/// counted on the row.
+#[test]
+fn machine_state_never_included_by_host_agreement() {
+    let files = [
+        (SYSPURPOSE, "{\"role\": \"server\"}\n"),
+        (HOSTNAME_PATH, "clone.example.test\n"),
+    ];
+    let hosts = ["host-a", "host-b", "host-c"]
+        .iter()
+        .map(|name| {
+            let mut snap = member_host(name, &files.map(|(path, content)| (path, Some(content))));
+            for row in &mut snap.config.as_mut().unwrap().files {
+                if row.disposition.is_machine_state() {
+                    row.disposition = row.disposition.with_edit(true);
+                }
+            }
+            reload(&snap)
+        })
+        .collect();
+    let fleet = aggregate(hosts);
+    for (path, _) in files {
+        let rows = member_rows(&fleet, path);
+        assert_eq!(rows.len(), 1, "{path}");
+        let member = rows[0].disposition.machine_state_member().expect(path);
+        assert_eq!(
+            rows[0].disposition,
+            Disposition::decided(false, Some(DefaultReason::MachineState { member })),
+            "{path}"
+        );
+        let p = rows[0].aggregate.as_ref().unwrap();
+        assert_eq!((p.included_on, p.edited_on), (3, 3), "{path}: the edits");
+    }
+}
+
+/// § 7.1: a carriable path where every host's read failed stays one
+/// withheld row, which refine cannot include.
+#[test]
+fn fleet_path_where_every_read_failed_stays_withheld() {
+    let fleet = aggregate(vec![
+        member_host("host-a", &[(IQN, None)]),
+        member_host("host-b", &[(IQN, None)]),
+    ]);
+    assert!(member_rows(&fleet, IQN).is_empty());
+    let row = withheld(&fleet, IQN).expect("one withheld row");
+    assert_eq!(
+        row.member,
+        MachineStateMember::Carriable(CarriableMember::IscsiInitiatorName)
+    );
+    assert_eq!(row.aggregate.as_ref().unwrap().hosts, ["host-a", "host-b"]);
+    let mut refine = session(&fleet);
+    assert!(refine.apply(include(IQN, true)).is_err());
+}
+
+/// A fleet with both differing-content rows of § 6.9's table: an identity
+/// member locked at each variant and a configuration member at
+/// `machine_state_varies`. Each fleet passes the validated writer, the
+/// loader and refine's load; refine refuses an op on the locked rows and
+/// takes the two-op override of the varying one, whose export holds the
+/// selected variant included with its member and loads again.
+#[test]
+fn fleet_machine_state_variants_survive_validated_write_and_load() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::aggregate::VariantSelection;
+    use inspectah_refine::types::{ContentHash, ItemId, RefineError, RefinementOp};
+    let fleet = aggregate(vec![
+        member_host(
+            "host-a",
+            &[(HOSTNQN, Some("nqn.a\n")), (SWITCHABLE, Some("sssd\n"))],
+        ),
+        member_host(
+            "host-b",
+            &[(HOSTNQN, Some("nqn.b\n")), (SWITCHABLE, Some("minimal\n"))],
+        ),
+    ]);
+    let json = fleet.to_validated_json().expect("the validated writer");
+    let loaded = InspectionSnapshot::load(&json).expect("the loader");
+    for row in member_rows(&loaded, HOSTNQN) {
+        assert_eq!(
+            row.disposition,
+            Disposition::Locked {
+                reason: LockReason::MachineIdentity {
+                    member: CarriableMember::NvmeHostId
+                }
+            }
+        );
+    }
+    let varies = Disposition::decided(
+        false,
+        Some(DefaultReason::MachineStateVaries {
+            member: CarriableMember::AuthselectSwitchable,
+        }),
+    );
+    let rows = member_rows(&loaded, SWITCHABLE);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|r| r.disposition == varies));
+    let alternative = rows
+        .iter()
+        .find(|r| r.variant_selection == VariantSelection::Alternative)
+        .expect("an alternative")
+        .content
+        .clone();
+
+    let mut refine = session(&loaded);
+    assert!(matches!(
+        refine.apply(include(HOSTNQN, true)),
+        Err(RefineError::RowLocked(_))
+    ));
+    refine
+        .apply(RefinementOp::SelectVariant {
+            item_id: ItemId::Config {
+                path: SWITCHABLE.into(),
+            },
+            target: ContentHash::from_content(alternative.as_bytes()),
+            acknowledged: false,
+        })
+        .expect("a selection on an excluded row ships nothing");
+    assert!(matches!(
+        refine.apply(include(SWITCHABLE, false)),
+        Err(RefineError::WarnUnacknowledged(_))
+    ));
+    refine
+        .apply(include(SWITCHABLE, true))
+        .expect("acknowledged");
+
+    let tree = export_session(&refine);
+    let exported = std::fs::read_to_string(tree.path().join("inspection-snapshot.json"))
+        .expect("the export holds the snapshot");
+    let exported = InspectionSnapshot::load(&exported).expect("the export loads");
+    let included: Vec<_> = member_rows(&exported, SWITCHABLE)
+        .into_iter()
+        .filter(|r| r.disposition.is_included())
+        .collect();
+    assert_eq!(included.len(), 1);
+    assert_eq!(included[0].content, alternative);
+    assert_eq!(included[0].variant_selection, VariantSelection::Selected);
+    assert_eq!(
+        included[0].disposition.machine_state_member(),
+        Some(CarriableMember::AuthselectSwitchable)
+    );
+    assert_eq!(
+        std::fs::read_to_string(tree.path().join("config").join(&SWITCHABLE[1..])).unwrap(),
+        alternative
+    );
+}
+
+/// § 7.1: a fleet's hostname variant copied into another section, at its
+/// path, is refused by the writer and the loader.
+#[test]
+fn fleet_hostname_variant_copied_elsewhere_is_refused() {
+    use inspectah_core::snapshot::SnapshotError;
+    use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+    let mut fleet = aggregate(vec![
+        member_host("host-a", &[(HOSTNAME_PATH, Some("one.example.test\n"))]),
+        member_host("host-b", &[(HOSTNAME_PATH, Some("two.example.test\n"))]),
+    ]);
+    let variant = member_rows(&fleet, HOSTNAME_PATH)[0].content.clone();
+    fleet.units = Some(UnitSection {
+        drop_ins: vec![SystemdDropIn {
+            path: HOSTNAME_PATH.into(),
+            content: variant,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    assert!(matches!(
+        fleet.to_validated_json(),
+        Err(SnapshotError::MachineState { .. })
+    ));
+    let unchecked = serde_json::to_string(&fleet).unwrap();
+    assert!(matches!(
+        InspectionSnapshot::load(&unchecked),
+        Err(SnapshotError::MachineState { .. })
+    ));
+}
+
+/// § 6.9: a fleet snapshot holds each host's carriable member content, and
+/// no report, notice, warning or Containerfile comment of either export
+/// does; a credential is in no artifact, the snapshot included.
+#[test]
+fn no_credential_or_member_content_outside_refine() {
+    const MARKERS: [&str; 6] = [
+        "hostname-marker",
+        "iqn-marker",
+        "nqn-marker",
+        "salt-marker",
+        "ipa-marker",
+        "syspurpose-marker",
+    ];
+    let host = |label: &str, own: &str| {
+        let hostname = format!("hostname-marker-{own}.example.test\n");
+        let iqn = format!("InitiatorName=iqn.2000-01.test:iqn-marker-{own}\n");
+        let nqn = format!("nqn.2014-08.org.nvmexpress:uuid:nqn-marker-{own}\n");
+        let syspurpose = format!("{{\"role\": \"syspurpose-marker-{own}\"}}\n");
+        let mut files = vec![
+            (HOSTNAME_PATH, Some(hostname.as_str())),
+            (IQN, Some(iqn.as_str())),
+            (HOSTNQN, Some(nqn.as_str())),
+            (SALT_MINION_ID, Some("salt-marker-minion\n")),
+            (IPA_CONF, Some("[global]\nhost = ipa-marker.example.test\n")),
+            (SYSPURPOSE, Some(syspurpose.as_str())),
+        ];
+        let key = encrypted_key();
+        if own == "a" {
+            files.push((SERVER_KEY, Some(key.as_str())));
+        }
+        member_host(label, &files)
+    };
+    let hosts = vec![host("host-a", "a"), host("host-b", "b")];
+    let (facts, warnings) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let fleet = reload(&inspectah_pipeline::defaults::decide_fleet(facts));
+
+    let snapshot = serde_json::to_string(&fleet).unwrap();
+    for marker in MARKERS {
+        assert!(snapshot.contains(marker), "the snapshot holds {marker}");
+    }
+    let warnings = format!("{warnings:?}");
+    let notices = format!(
+        "{:?}",
+        inspectah_pipeline::render::machine_state::export_notices(&fleet)
+    );
+    let outside: Vec<(String, Vec<u8>)> = artifacts(&fleet)
+        .into_iter()
+        .filter(|(where_, _)| {
+            // The snapshot, and the variant store a refined fleet export
+            // carries so it can be refined again, are refine's data.
+            where_ != "snapshot"
+                && !where_.ends_with("inspection-snapshot.json")
+                && !where_.contains("/aggregate/variants/")
+        })
+        .chain([
+            ("merge warnings".to_string(), warnings.into_bytes()),
+            ("export notices".to_string(), notices.into_bytes()),
+        ])
+        .collect();
+    for marker in MARKERS {
+        assert_absent(marker, &outside);
+    }
+    assert_marker_nowhere(&fleet);
 }

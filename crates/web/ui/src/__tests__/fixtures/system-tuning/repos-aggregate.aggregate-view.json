@@ -5,14 +5,28 @@
   "generation": 0,
   "machine_state": [
     {
-      "content_captured": false,
+      "advisories": [],
+      "content_captured": true,
+      "disposition": {
+        "kind": "locked",
+        "reason": {
+          "kind": "machine_identity",
+          "member": "hostname"
+        }
+      },
+      "item_id": {
+        "key": {
+          "path": "/etc/hostname"
+        },
+        "kind": "Config"
+      },
       "member": "hostname",
       "mode": null,
       "notice": {
         "by": "provisioning",
         "kind": "automatic"
       },
-      "override": "never",
+      "override": "locked",
       "path": "/etc/hostname",
       "reason": "host_identity",
       "size": null
@@ -108,7 +122,19 @@
   ],
   "session_is_sensitive": false,
   "summary": {
-    "actionable_variant_items": [],
+    "actionable_variant_items": [
+      {
+        "item_id": {
+          "key": {
+            "path": "/etc/hostname"
+          },
+          "kind": "Config"
+        },
+        "max_host_spread": 1,
+        "section_id": "configs",
+        "variant_count": 2
+      }
+    ],
     "host_count": 2,
     "informational_variant_count": 0,
     "leaf_authority_hosts": 2,

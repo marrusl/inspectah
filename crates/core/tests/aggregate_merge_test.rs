@@ -5533,3 +5533,260 @@ mod fleet_ownership {
         );
     }
 }
+
+// ===========================================================================
+// § 6.9 the class-path carve-out
+// ===========================================================================
+
+mod machine_state_carve_out {
+    use super::*;
+    use inspectah_core::aggregate::MergedRows;
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::config::ConfigFileKind;
+    use inspectah_core::types::machine_state::{
+        CarriableMember, MachineStateMember, WithheldConfigEntry, WithheldUnmanagedEntry,
+    };
+    use inspectah_core::types::nonrpm::UnmanagedFileSection;
+
+    const HOSTNAME: &str = "/etc/hostname";
+    /// Another name for `/etc/hostname`: a link or a hard link.
+    const ALIAS: &str = "/etc/app/name";
+
+    /// What one host holds at a path.
+    #[derive(Clone, Copy, Debug)]
+    enum Held {
+        /// The carriable member's own entry, with this content.
+        Member(&'static str),
+        /// A withheld config row naming this member: at the member's own
+        /// path, a failed read.
+        Withheld(MachineStateMember),
+        /// An ordinary config row.
+        Ordinary(&'static str),
+        /// An `unmanaged_files.withheld` row naming this member.
+        WithheldUnmanaged(MachineStateMember),
+    }
+
+    const HOST: MachineStateMember = MachineStateMember::Carriable(CarriableMember::Hostname);
+
+    fn host(name: &str, held: &[(&str, Held)]) -> InspectionSnapshot {
+        let mut snapshot = InspectionSnapshot::new();
+        snapshot
+            .meta
+            .insert("hostname".into(), serde_json::json!(name));
+        snapshot.os_release = Some(OsRelease {
+            version_id: "9.4".into(),
+            ..Default::default()
+        });
+        let mut config = ConfigSection::default();
+        let mut unmanaged = UnmanagedFileSection::default();
+        for (path, held) in held {
+            let withheld = |member| WithheldConfigEntry {
+                path: (*path).into(),
+                kind: ConfigFileKind::Unowned,
+                package: None,
+                member,
+                mode: Some(0o644),
+                size: Some(7),
+                aggregate: None,
+            };
+            match *held {
+                Held::Member(content) => config.files.push(ConfigFileEntry {
+                    path: (*path).into(),
+                    kind: ConfigFileKind::Unowned,
+                    content: content.into(),
+                    disposition: Disposition::decided(
+                        false,
+                        Some(DefaultReason::MachineState {
+                            member: CarriableMember::Hostname,
+                        }),
+                    ),
+                    ..Default::default()
+                }),
+                Held::Withheld(member) => config.withheld.push(withheld(member)),
+                Held::Ordinary(content) => config.files.push(ConfigFileEntry {
+                    path: (*path).into(),
+                    kind: ConfigFileKind::Unowned,
+                    content: content.into(),
+                    ..Default::default()
+                }),
+                Held::WithheldUnmanaged(member) => {
+                    unmanaged.withheld.push(WithheldUnmanagedEntry {
+                        path: (*path).into(),
+                        member,
+                        mode: None,
+                        size: None,
+                        aggregate: None,
+                    })
+                }
+            }
+        }
+        snapshot.config = Some(config);
+        snapshot.unmanaged_files = Some(unmanaged);
+        let json = snapshot.to_validated_json().expect("the host writes");
+        InspectionSnapshot::load(&json).expect("the host reads back")
+    }
+
+    fn merge(hosts: Vec<InspectionSnapshot>) -> MergedRows {
+        let (facts, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+        facts.rows().clone()
+    }
+
+    fn names(hosts: &[&str]) -> Vec<String> {
+        hosts.iter().map(|h| (*h).to_owned()).collect()
+    }
+
+    /// Both hostname orders: the first host's role goes to `alpha`, then
+    /// to `bravo`.
+    const ORDERS: [(&str, &str); 2] = [("alpha", "bravo"), ("bravo", "alpha")];
+
+    /// § 6.9's carve-out: a carriable rule path whose every observation is
+    /// the member's own entry, or the member's withheld row after a failed
+    /// read, is merged with its content. The failed read is an unread copy
+    /// (§ 6.1): its host is present, holds no variant and keeps no row of
+    /// its own, and the path has no withheld row. Both hostname orders.
+    #[test]
+    fn class_path_carve_out_and_each_withheld_case() {
+        for (first, second) in ORDERS {
+            let merged = merge(vec![
+                host(first, &[(HOSTNAME, Held::Member("node-1\n"))]),
+                host(second, &[(HOSTNAME, Held::Withheld(HOST))]),
+            ]);
+            let config = merged.config.as_ref().unwrap();
+            let label = format!("carve-out, captured on {first}");
+            assert!(
+                config.withheld.iter().all(|w| w.path != HOSTNAME),
+                "{label}: {:?}",
+                config.withheld
+            );
+            let rows: Vec<&ConfigFileEntry> =
+                config.files.iter().filter(|f| f.path == HOSTNAME).collect();
+            assert_eq!(rows.len(), 1, "{label}: {rows:#?}");
+            assert_eq!(rows[0].content, "node-1\n", "{label}");
+            assert_eq!(rows[0].variant_selection, VariantSelection::Only, "{label}");
+            let p = rows[0].aggregate.as_ref().unwrap();
+            assert_eq!(p.hosts, names(&[first]), "{label}: the variant's hosts");
+            assert_eq!(p.aggregate_count, Some(2), "{label}: present on both");
+            assert_eq!(
+                p.aggregate_hosts.as_deref(),
+                Some(names(&["alpha", "bravo"]).as_slice()),
+                "{label}"
+            );
+            assert_eq!(p.unread_hosts, names(&[second]), "{label}: the unread copy");
+
+            // Two values and an unread copy: each variant with its own
+            // hosts, the unread host present on both.
+            let third = "charlie";
+            let merged = merge(vec![
+                host(first, &[(HOSTNAME, Held::Member("node-1\n"))]),
+                host(second, &[(HOSTNAME, Held::Member("node-2\n"))]),
+                host(third, &[(HOSTNAME, Held::Withheld(HOST))]),
+            ]);
+            let rows: Vec<&ConfigFileEntry> = merged
+                .config
+                .as_ref()
+                .unwrap()
+                .files
+                .iter()
+                .filter(|f| f.path == HOSTNAME)
+                .collect();
+            assert_eq!(rows.len(), 2, "two variants, captured on {first}");
+            for row in rows {
+                let p = row.aggregate.as_ref().unwrap();
+                assert_eq!(p.count, 1);
+                assert_eq!(p.aggregate_count, Some(3));
+                assert_eq!(p.unread_hosts, names(&[third]));
+            }
+        }
+
+        // Every other class path stays one withheld row with no content
+        // and no variant, as today.
+        type Case = (&'static str, &'static str, Held, Held, MachineStateMember);
+        let cases: Vec<Case> = vec![
+            (
+                "an alias ordinary on one host and withheld on the other",
+                ALIAS,
+                Held::Withheld(HOST),
+                Held::Ordinary("ROLE=worker\n"),
+                HOST,
+            ),
+            (
+                "an inode twin on both hosts",
+                ALIAS,
+                Held::Withheld(HOST),
+                Held::Withheld(HOST),
+                HOST,
+            ),
+            (
+                "the member's path withheld under another member on one host",
+                HOSTNAME,
+                Held::Member("node-1\n"),
+                Held::Withheld(MachineStateMember::PrivateKeyFile),
+                MachineStateMember::PrivateKeyFile,
+            ),
+            (
+                "the member's path withheld as an unmanaged file on one host",
+                HOSTNAME,
+                Held::Member("node-1\n"),
+                Held::WithheldUnmanaged(HOST),
+                HOST,
+            ),
+        ];
+        for (case, path, held_first, held_second, member) in cases {
+            for (first, second) in ORDERS {
+                let label = format!("{case}, {first} first");
+                let merged = merge(vec![
+                    host(first, &[(path, held_first)]),
+                    host(second, &[(path, held_second)]),
+                ]);
+                let config = merged.config.as_ref().unwrap();
+                assert!(
+                    config.files.iter().all(|f| f.path != path),
+                    "{label}: {:#?}",
+                    config.files
+                );
+                let rows: Vec<&WithheldConfigEntry> =
+                    config.withheld.iter().filter(|w| w.path == path).collect();
+                assert_eq!(rows.len(), 1, "{label}");
+                assert_eq!(rows[0].member, member, "{label}");
+                // A config withheld row counts the hosts that hold the
+                // path in `config`; an unmanaged withheld row is its own.
+                let config_hosts = if matches!(held_second, Held::WithheldUnmanaged(_)) {
+                    names(&[first])
+                } else {
+                    names(&["alpha", "bravo"])
+                };
+                assert_eq!(
+                    rows[0].aggregate.as_ref().unwrap().hosts,
+                    config_hosts,
+                    "{label}"
+                );
+                let json = serde_json::to_string(&merged.config).unwrap();
+                assert!(!json.contains("ROLE=worker"), "{label}");
+                assert!(!json.contains("node-1"), "{label}");
+            }
+        }
+    }
+
+    /// § 7.1: a carriable path where every host's read failed stays one
+    /// withheld row with both hosts.
+    #[test]
+    fn every_read_failed_stays_one_withheld_row() {
+        let merged = merge(vec![
+            host("alpha", &[(HOSTNAME, Held::Withheld(HOST))]),
+            host("bravo", &[(HOSTNAME, Held::Withheld(HOST))]),
+        ]);
+        let config = merged.config.as_ref().unwrap();
+        assert!(config.files.iter().all(|f| f.path != HOSTNAME));
+        let rows: Vec<&WithheldConfigEntry> = config
+            .withheld
+            .iter()
+            .filter(|w| w.path == HOSTNAME)
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].member, HOST);
+        assert_eq!(
+            rows[0].aggregate.as_ref().unwrap().hosts,
+            names(&["alpha", "bravo"])
+        );
+    }
+}

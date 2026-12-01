@@ -209,14 +209,32 @@ async fn a_withheld_unmanaged_include_is_refused_over_http() {
 }
 
 /// Collect cases 21 and 27 over HTTP, on fleet aggregates: an include of
-/// a class row is refused, and so is an edit whose content is a key.
+/// a withheld class row (every host's read failed) is refused as not
+/// carried, an include of an identity member whose hosts differ is
+/// refused as locked (spec § 6.9), and an edit whose content is a key is
+/// refused.
 #[tokio::test]
 async fn fleet_class_rows_and_key_edits_are_refused_over_http() {
+    let unread = |hostname: &str| {
+        reload(&scan_with(
+            SysctlHost::new()
+                .file("/etc/hostname", &format!("{hostname}\n"))
+                .file_error(IQN, std::io::ErrorKind::PermissionDenied),
+            inspectors(),
+        ))
+    };
+    let withheld = aggregate(vec![unread("host-a"), unread("host-b")]);
+    assert_refused(
+        &app(withheld),
+        set_include(config(IQN), true),
+        "not carried:",
+    )
+    .await;
     let iqns = aggregate(vec![
         fleet_host("host-a", IQN, "InitiatorName=iqn.2000-01.com.example:a\n"),
         fleet_host("host-b", IQN, "InitiatorName=iqn.2000-01.com.example:b\n"),
     ]);
-    assert_refused(&app(iqns), set_include(config(IQN), true), "not carried:").await;
+    assert_refused(&app(iqns), set_include(config(IQN), true), "row_locked").await;
 
     let cert = |n: u8| format!("-----BEGIN CERTIFICATE-----\nMIIB{n}\n-----END CERTIFICATE-----\n");
     let certs = aggregate(vec![

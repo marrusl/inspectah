@@ -465,6 +465,37 @@ pub fn fleet_installer_platform(name: &str, anaconda_on: u32) -> Option<Candidat
         .then_some(Candidate::Lock(LockReason::InstallerPlatform))
 }
 
+/// A fleet config path whose carriable member names the machine
+/// ([`CarriableMember::names_machine`](crate::types::machine_state::CarriableMember::names_machine))
+/// and whose hosts hold more than one content (`variants`, the captured
+/// variants at the path) is locked `machine_identity` on every variant
+/// (§ 6.9, § 4.6 step 3): no one host's identity can stand for the
+/// others. Judged by path, never read from a host's own row.
+pub fn fleet_machine_identity(path: &str, variants: usize) -> Option<Candidate> {
+    match classify_path(path) {
+        Some(RuleTarget::Carriable(member)) if member.names_machine() && variants > 1 => {
+            Some(Candidate::Lock(LockReason::MachineIdentity { member }))
+        }
+        _ => None,
+    }
+}
+
+/// A fleet config path's machine-state reason (§ 6.9, § 4.6 step 4), by
+/// path: `machine_state` when its hosts hold one content, and
+/// `machine_state_varies` when they hold more than one. Step 3 has
+/// already locked a member that names the machine whose content differs,
+/// so the second is reached by configuration members only. `None` for a
+/// path no carriable rule names.
+pub fn fleet_machine_state(path: &str, variants: usize) -> Option<DefaultReason> {
+    match classify_path(path) {
+        Some(RuleTarget::Carriable(member)) if variants > 1 => {
+            Some(DefaultReason::MachineStateVaries { member })
+        }
+        Some(RuleTarget::Carriable(member)) => Some(DefaultReason::MachineState { member }),
+        _ => None,
+    }
+}
+
 /// The fewest hosts at which § 6.2's per-host content rule applies: with
 /// two, a path held one way on each host is a tie, not per-host content.
 pub const PER_HOST_MIN_HOSTS: u32 = 3;
@@ -521,7 +552,7 @@ pub fn host_agreement(contributions: &[HostContribution]) -> Disposition {
             Contribution::Included
             | Contribution::Edited { include: true }
             | Contribution::NoDecision
-            | Contribution::Final => {}
+            | Contribution::Final { .. } => {}
         }
     }
     let Some(first) = reasons.first() else {

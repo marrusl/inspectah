@@ -155,12 +155,18 @@ impl Disposition {
     /// decided row, read from its reason (`Plain` with none), and `Locked`
     /// for a row that offers no decision. Never `Never`.
     ///
-    /// `fleet` says whether the snapshot is a fleet's. It changes nothing
-    /// yet: a fleet machine-state row on a member that names the machine
-    /// goes to `Warn` once members carry that property.
-    pub fn level(&self, _fleet: bool) -> OverrideLevel {
+    /// `fleet` says whether the snapshot is a fleet's. In a fleet a
+    /// `machine_state` row on a member that names the machine is at `Warn`
+    /// whatever the member's own level (spec § 6.9, decision 37): one
+    /// click would otherwise ship one host's identity to hosts that never
+    /// held the file.
+    pub fn level(&self, fleet: bool) -> OverrideLevel {
         match self {
             Self::Decided { reason: None, .. } => OverrideLevel::Plain,
+            Self::Decided {
+                reason: Some(DefaultReason::MachineState { member }),
+                ..
+            } if fleet && member.names_machine() => OverrideLevel::Warn,
             Self::Decided {
                 reason: Some(reason),
                 ..

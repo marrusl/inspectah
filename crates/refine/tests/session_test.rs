@@ -4515,9 +4515,10 @@ fn replay_stops_at_recorded_include_batch() {
     );
 }
 
-const MINION_ID: &str = "/etc/salt/minion_id";
+/// A configuration member's path: its variants are not locked (§ 6.9).
+const MINION_ID: &str = "/etc/rhsm/syspurpose/syspurpose.json";
 
-/// A two-host fleet whose salt minion id differs: a `machine_state_varies`
+/// A two-host fleet whose syspurpose differs: a `machine_state_varies`
 /// row at `warn`, with variant `a` selected and `include` as given.
 fn varies_snapshot(include: bool) -> InspectionSnapshot {
     use inspectah_core::defaults::reasons::DefaultReason;
@@ -4526,7 +4527,7 @@ fn varies_snapshot(include: bool) -> InspectionSnapshot {
     let disposition = |include: bool| Disposition::Decided {
         include,
         reason: Some(DefaultReason::MachineStateVaries {
-            member: CarriableMember::SaltMinionId,
+            member: CarriableMember::Syspurpose,
         }),
         edited: include,
     };
@@ -4691,24 +4692,23 @@ fn edit_and_discard_on_included_warn_row_need_acknowledgement() {
     );
 
     // On replay: an unacknowledged edit or discard of the included row
-    // stops resume. The resume-time machine-state check accepts one row
-    // at a carriable path until the fleet rules for it land, so the
-    // tarball holds one host's variant only, and the acknowledged control
-    // asserts only that replay does not refuse it.
-    use inspectah_core::types::aggregate::VariantSelection;
+    // stops resume; acknowledged, the fleet's two variants resume with
+    // the edit or the discard applied.
     use inspectah_refine::types::TimelineEntry;
-    let mut one = varies_snapshot(true);
-    let files = &mut one.config.as_mut().unwrap().files;
-    files.truncate(1);
-    files[0].variant_selection = VariantSelection::Only;
     let dir = tempfile::tempdir().unwrap();
     let tarball = dir.path().join("fleet.tar.gz");
-    write_tarball(&tarball, &one);
-    let replays: Vec<Case> = vec![
-        ("edit", vec![], edit),
-        ("discard", vec![edit(true)], discard_edited),
+    write_tarball(&tarball, &varies_snapshot(true));
+    type Replay = (
+        &'static str,
+        Vec<RefinementOp>,
+        fn(bool) -> RefinementOp,
+        &'static str,
+    );
+    let replays: Vec<Replay> = vec![
+        ("edit", vec![], edit, "edited\n"),
+        ("discard", vec![edit(true)], discard_edited, "h1\n"),
     ];
-    for (name, setup, op) in replays {
+    for (name, setup, op, ships) in replays {
         let entries = |ack: bool| -> Vec<TimelineEntry> {
             setup
                 .iter()
@@ -4730,11 +4730,9 @@ fn edit_and_discard_on_included_warn_row_need_acknowledgement() {
             Ok(_) => panic!("{name}: must not resume"),
         }
         write_session(&tarball, entries(true));
-        let acknowledged = RefineSession::resume_from(&tarball);
-        assert!(
-            !matches!(acknowledged, Err(RefineError::ReplayRefused { .. })),
-            "{name} acknowledged: {:?}",
-            acknowledged.err()
-        );
+        let resumed = RefineSession::resume_from(&tarball)
+            .unwrap_or_else(|e| panic!("{name} acknowledged: {e}"))
+            .expect("a session file");
+        assert_eq!(minion_shipped(&resumed).as_deref(), Some(ships), "{name}");
     }
 }

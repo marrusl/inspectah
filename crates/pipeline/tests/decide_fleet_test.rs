@@ -232,7 +232,10 @@ fn locked_and_machine_state_rows_are_final() {
         Contribution::of(&Disposition::Locked {
             reason: LockReason::IncompatibleService
         }),
-        Contribution::Final
+        Contribution::Final {
+            included: false,
+            edited: false
+        }
     );
     let member = inspectah_core::types::machine_state::CarriableMember::Hostname;
     assert_eq!(
@@ -241,7 +244,10 @@ fn locked_and_machine_state_rows_are_final() {
             reason: Some(DefaultReason::MachineState { member }),
             edited: true,
         }),
-        Contribution::Final
+        Contribution::Final {
+            included: true,
+            edited: true
+        }
     );
 }
 
@@ -4042,4 +4048,337 @@ fn an_unrecorded_row_follows_the_package_that_owns_its_file() {
         excluded_with(DefaultReason::UnitNotInImage { package: None }),
         "no owner"
     );
+}
+
+// ---------------------------------------------------------------------------
+// § 6.9 machine state: precedence rows 3 to 5, and the lock check
+// ---------------------------------------------------------------------------
+
+const HOSTNQN: &str = "/etc/nvme/hostnqn";
+const SYSPURPOSE: &str = "/etc/rhsm/syspurpose/syspurpose.json";
+
+/// A host's machine-state row at `path` for `member`: its content and
+/// whether the host's operator included it.
+fn machine_state_row(
+    path: &str,
+    member: inspectah_core::types::machine_state::CarriableMember,
+    content: &str,
+    included: bool,
+) -> ConfigFileEntry {
+    let scan = Disposition::decided(false, Some(DefaultReason::MachineState { member }));
+    ConfigFileEntry {
+        path: path.into(),
+        kind: inspectah_core::types::config::ConfigFileKind::Unowned,
+        content: content.into(),
+        disposition: if included { scan.with_edit(true) } else { scan },
+        ..Default::default()
+    }
+}
+
+/// The fleet of one machine-state row per host (or none), each host
+/// written and read back, decided, written and read back.
+fn machine_state_fleet(
+    path: &str,
+    member: inspectah_core::types::machine_state::CarriableMember,
+    hosts: &[(&str, Option<(&str, bool)>)],
+) -> InspectionSnapshot {
+    let hosts = hosts
+        .iter()
+        .map(|(name, row)| {
+            let mut snapshot = host(name);
+            snapshot.config = Some(ConfigSection {
+                files: row
+                    .map(|(content, included)| machine_state_row(path, member, content, included))
+                    .into_iter()
+                    .collect(),
+                withheld: Vec::new(),
+            });
+            written_and_read(&snapshot)
+        })
+        .collect();
+    written_and_read(&fleet(hosts))
+}
+
+fn rows_at<'a>(fleet: &'a InspectionSnapshot, path: &str) -> Vec<&'a ConfigFileEntry> {
+    fleet
+        .config
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter(|f| f.path == path)
+        .collect()
+}
+
+/// § 12.1's precedence test, rows 3 to 5 (§ 4.6 steps 3 and 4).
+#[test]
+fn fleet_rule_precedence_matrix_machine_state() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::machine_state::{CarriableMember, OverrideLevel};
+    let nvme = CarriableMember::NvmeHostId;
+    let identity = Disposition::Locked {
+        reason: LockReason::MachineIdentity { member: nvme },
+    };
+
+    // Row 3: an identity file on two hosts of three with different
+    // values: locked, whatever its presence.
+    let fleet = machine_state_fleet(
+        HOSTNQN,
+        nvme,
+        &[
+            ("a", Some(("nqn.a\n", false))),
+            ("b", Some(("nqn.b\n", false))),
+            ("c", None),
+        ],
+    );
+    let rows = rows_at(&fleet, HOSTNQN);
+    assert_eq!(rows.len(), 2, "row 3: {rows:#?}");
+    for row in &rows {
+        assert_eq!(row.disposition, identity, "row 3");
+        let p = row.aggregate.as_ref().unwrap();
+        assert_eq!((p.aggregate_count, p.total), (Some(2), 3), "row 3: 2/3");
+    }
+
+    // Row 4: every host's refined tarball included its own differing
+    // value: locked, the edits counted and changing nothing.
+    let fleet = machine_state_fleet(
+        HOSTNQN,
+        nvme,
+        &[
+            ("a", Some(("nqn.a\n", true))),
+            ("b", Some(("nqn.b\n", true))),
+            ("c", Some(("nqn.c\n", true))),
+        ],
+    );
+    let rows = rows_at(&fleet, HOSTNQN);
+    assert_eq!(rows.len(), 3, "row 4");
+    for row in &rows {
+        assert_eq!(row.disposition, identity, "row 4");
+        let p = row.aggregate.as_ref().unwrap();
+        assert_eq!((p.included_on, p.edited_on), (3, 3), "row 4: the edits");
+    }
+
+    // Row 5: a configuration member whose three hosts hold three
+    // contents, which also meets the per-host rule: `machine_state_varies`
+    // at `warn`, with the winner advisories, not `per_host_content`.
+    let syspurpose = CarriableMember::Syspurpose;
+    let fleet = machine_state_fleet(
+        SYSPURPOSE,
+        syspurpose,
+        &[
+            ("a", Some(("{\"role\":\"a\"}\n", false))),
+            ("b", Some(("{\"role\":\"b\"}\n", false))),
+            ("c", Some(("{\"role\":\"c\"}\n", false))),
+        ],
+    );
+    let varies = excluded_with(DefaultReason::MachineStateVaries { member: syspurpose });
+    let rows = rows_at(&fleet, SYSPURPOSE);
+    assert_eq!(rows.len(), 3, "row 5");
+    for row in &rows {
+        assert_eq!(row.disposition, varies, "row 5");
+        assert_eq!(row.disposition.level(true), OverrideLevel::Warn, "row 5");
+    }
+    let item = ItemKey {
+        kind: RowKind::ConfigFile,
+        key: SYSPURPOSE.into(),
+    };
+    let advisories = inspectah_core::aggregate::advisories::item_advisories(&fleet, &item);
+    assert!(
+        matches!(
+            advisories.as_slice(),
+            [
+                CarryAdvisory::TiedWinner { .. },
+                CarryAdvisory::MinorityWinner {
+                    winner_hosts: 1,
+                    total: 3
+                },
+            ]
+        ),
+        "row 5: {advisories:?}"
+    );
+}
+
+/// § 6.9's table, through serialized host snapshots: the same content on
+/// every host that has it is `machine_state`, even where every host
+/// included its copy (decision 44); differing content is a lock on a
+/// member that names the machine, and `machine_state_varies` on a
+/// configuration member.
+#[test]
+fn fleet_machine_state_table() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::aggregate::VariantSelection;
+    use inspectah_core::types::machine_state::CarriableMember;
+    let nvme = CarriableMember::NvmeHostId;
+    let syspurpose = CarriableMember::Syspurpose;
+
+    for (member, path) in [(nvme, HOSTNQN), (syspurpose, SYSPURPOSE)] {
+        for included in [false, true] {
+            let label = format!("{member:?}, same content, included {included}");
+            let fleet = machine_state_fleet(
+                path,
+                member,
+                &[
+                    ("a", Some(("same\n", included))),
+                    ("b", Some(("same\n", included))),
+                    ("c", None),
+                ],
+            );
+            let rows = rows_at(&fleet, path);
+            assert_eq!(rows.len(), 1, "{label}");
+            assert_eq!(
+                rows[0].disposition,
+                excluded_with(DefaultReason::MachineState { member }),
+                "{label}"
+            );
+            assert_eq!(rows[0].variant_selection, VariantSelection::Only, "{label}");
+            let p = rows[0].aggregate.as_ref().unwrap();
+            assert_eq!((p.count, p.total), (2, 3), "{label}: offered at 2/3");
+            assert_eq!(p.included_on, if included { 2 } else { 0 }, "{label}");
+        }
+    }
+
+    let differ = |member, path| {
+        machine_state_fleet(
+            path,
+            member,
+            &[
+                ("a", Some(("one\n", false))),
+                ("b", Some(("one\n", false))),
+                ("c", Some(("two\n", false))),
+            ],
+        )
+    };
+    let fleet = differ(nvme, HOSTNQN);
+    let rows = rows_at(&fleet, HOSTNQN);
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(
+            row.disposition,
+            Disposition::Locked {
+                reason: LockReason::MachineIdentity { member: nvme }
+            }
+        );
+    }
+    let fleet = differ(syspurpose, SYSPURPOSE);
+    let rows = rows_at(&fleet, SYSPURPOSE);
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(
+            row.disposition,
+            excluded_with(DefaultReason::MachineStateVaries { member: syspurpose })
+        );
+    }
+    let selected: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.variant_selection == VariantSelection::Selected)
+        .map(|r| r.content.as_str())
+        .collect();
+    assert_eq!(
+        selected,
+        ["one\n"],
+        "the most prevalent variant is selected"
+    );
+}
+
+/// § 9.1's lock check, the path-wide and identity checks: the decided
+/// fleet passes; a path locked at some variants and not at others, a
+/// machine-identity path whose differing variants are not locked, and an
+/// identity lock no rule gives (one variant, a configuration member, a
+/// single host) are each refused.
+#[test]
+fn check_locks_path_wide_and_identity() {
+    use inspectah_core::defaults::reasons::LockReason;
+    use inspectah_core::types::machine_state::CarriableMember;
+    use inspectah_pipeline::defaults::{LockViolation, LockedRow, check_locks};
+    let nvme = CarriableMember::NvmeHostId;
+    let differing = machine_state_fleet(
+        HOSTNQN,
+        nvme,
+        &[
+            ("a", Some(("nqn.a\n", false))),
+            ("b", Some(("nqn.b\n", false))),
+        ],
+    );
+    assert_eq!(check_locks(&differing), Ok(()));
+
+    let varies = excluded_with(DefaultReason::MachineStateVaries { member: nvme });
+    let with_rows = |dispositions: &[Disposition]| {
+        let mut snap = differing.clone();
+        for (row, d) in snap
+            .config
+            .as_mut()
+            .unwrap()
+            .files
+            .iter_mut()
+            .zip(dispositions)
+        {
+            row.disposition = d.clone();
+        }
+        snap
+    };
+    let lock = Disposition::Locked {
+        reason: LockReason::MachineIdentity { member: nvme },
+    };
+    assert_eq!(
+        check_locks(&with_rows(&[lock.clone(), varies.clone()])),
+        Err(LockViolation::MixedLockAtPath {
+            path: HOSTNQN.into()
+        })
+    );
+    assert_eq!(
+        check_locks(&with_rows(&[varies.clone(), varies.clone()])),
+        Err(LockViolation::IdentityVariantsUnlocked {
+            path: HOSTNQN.into()
+        })
+    );
+
+    // One variant: no rule locks it.
+    let same = machine_state_fleet(
+        HOSTNQN,
+        nvme,
+        &[
+            ("a", Some(("nqn.a\n", false))),
+            ("b", Some(("nqn.a\n", false))),
+        ],
+    );
+    assert_eq!(check_locks(&same), Ok(()));
+    let mut locked_same = same.clone();
+    locked_same.config.as_mut().unwrap().files[0].disposition = lock.clone();
+    let refused = Err(LockViolation::LockedWithoutRule {
+        item: LockedRow::Config {
+            path: HOSTNQN.into(),
+        },
+    });
+    assert_eq!(check_locks(&locked_same), refused);
+
+    // A configuration member whose variants differ is not locked.
+    let syspurpose = CarriableMember::Syspurpose;
+    let mut config_lock = machine_state_fleet(
+        SYSPURPOSE,
+        syspurpose,
+        &[("a", Some(("one\n", false))), ("b", Some(("two\n", false)))],
+    );
+    assert_eq!(check_locks(&config_lock), Ok(()));
+    for row in &mut config_lock.config.as_mut().unwrap().files {
+        row.disposition = Disposition::Locked {
+            reason: LockReason::MachineIdentity { member: syspurpose },
+        };
+    }
+    assert!(
+        matches!(
+            check_locks(&config_lock),
+            Err(LockViolation::LockedWithoutRule { .. })
+        ),
+        "{:?}",
+        check_locks(&config_lock)
+    );
+
+    // A single host has one variant: an identity lock there is refused.
+    let mut single = host("a");
+    single.config = Some(ConfigSection {
+        files: vec![ConfigFileEntry {
+            disposition: lock,
+            ..machine_state_row(HOSTNQN, nvme, "nqn.a\n", false)
+        }],
+        withheld: Vec::new(),
+    });
+    assert_eq!(check_locks(&single), refused);
 }

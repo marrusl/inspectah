@@ -357,17 +357,52 @@ fn level_per_disposition() {
             OverrideLevel::Locked,
         ),
     ];
-    for (case, d, want) in cases {
-        // Until the fleet's names-the-machine property exists, `fleet`
-        // does not change the level.
-        for fleet in [false, true] {
-            assert_eq!(d.level(fleet), want, "{case}, fleet {fleet}");
-        }
+    for (case, d, want) in &cases {
+        assert_eq!(d.level(false), *want, "{case}, single host");
+    }
+    // In a fleet a `machine_state` row on a member that names the machine
+    // is at `warn` whatever the member's own level (decision 37); every
+    // other row keeps its level.
+    for member in CarriableMember::ALL.iter().copied() {
+        let d = ms(member);
+        let want = if member.names_machine() {
+            OverrideLevel::Warn
+        } else {
+            member.override_level()
+        };
+        assert_eq!(d.level(true), want, "{member:?} in a fleet");
+        assert_eq!(d.level(false), member.override_level(), "{member:?}");
+    }
+    for (case, d, want) in cases.into_iter().filter(|(_, d, _)| {
+        !d.machine_state_member()
+            .is_some_and(CarriableMember::names_machine)
+    }) {
+        assert_eq!(d.level(true), want, "{case}, fleet");
     }
     for d in every_disposition() {
         for fleet in [false, true] {
             assert_ne!(d.level(fleet), OverrideLevel::Never, "{d:?}");
         }
+    }
+}
+
+/// Decision 49: which carriable members name the machine.
+#[test]
+fn names_machine_assignment() {
+    use CarriableMember::*;
+    let cases = [
+        (Hostname, true),
+        (IscsiInitiatorName, true),
+        (SaltMinionId, true),
+        (NvmeHostId, true),
+        (IpaDefaultConf, true),
+        (Syspurpose, false),
+        (AuthselectSwitchable, false),
+        (GrubTuned, false),
+    ];
+    assert_eq!(cases.len(), CarriableMember::ALL.len());
+    for (member, names) in cases {
+        assert_eq!(member.names_machine(), names, "{member:?}");
     }
 }
 

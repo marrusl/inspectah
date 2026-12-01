@@ -712,3 +712,145 @@ fn preserved_subscription_survives_validation() {
     assert!(loaded.preserved_subscription);
     assert_eq!(loaded.subscription, snap.subscription);
 }
+
+/// `snap` as a two-host fleet's aggregate.
+fn as_fleet(mut snap: InspectionSnapshot) -> InspectionSnapshot {
+    snap.aggregate_meta = Some(inspectah_core::types::aggregate::AggregateSnapshotMeta {
+        label: "fleet".into(),
+        host_count: 2,
+        hostnames: vec!["a".into(), "b".into()],
+        merged_at: String::new(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+    });
+    snap
+}
+
+/// One fleet variant row at [`ISCSI`].
+fn variant(
+    content: &str,
+    disposition: Disposition,
+    selection: inspectah_core::types::aggregate::VariantSelection,
+) -> ConfigFileEntry {
+    ConfigFileEntry {
+        content: content.into(),
+        variant_selection: selection,
+        ..config_row(ISCSI, disposition)
+    }
+}
+
+/// § 7.1 rules 8, 11, 12 and 13 on a fleet: a carriable path holds one
+/// class row per variant, every row with one disposition kind, reason or
+/// lock, and member; at most one is included, the selected one; and a
+/// lock on one row is a lock on all, refused under its own name. A single
+/// host still refuses a second row at the path.
+#[test]
+fn validate_rules_fleet() {
+    use Want::{Accepted, Refused};
+    use inspectah_core::types::aggregate::VariantSelection::{Alternative, Only, Selected};
+    let member = CarriableMember::IscsiInitiatorName;
+    let varies = |include: bool| {
+        Disposition::decided(false, Some(DefaultReason::MachineStateVaries { member }))
+            .with_edit(include)
+    };
+    let lock = || Disposition::Locked {
+        reason: LockReason::MachineIdentity { member },
+    };
+    let fleet = |rows: Vec<ConfigFileEntry>| as_fleet(config_only(rows));
+    let cases: Vec<(u8, &str, InspectionSnapshot, Want)> = vec![
+        (
+            8,
+            "two variant rows in a fleet",
+            fleet(vec![
+                variant("a\n", varies(false), Selected),
+                variant("b\n", varies(false), Alternative),
+            ]),
+            Accepted,
+        ),
+        (
+            8,
+            "two locked variant rows in a fleet",
+            fleet(vec![
+                variant("a\n", lock(), Selected),
+                variant("b\n", lock(), Alternative),
+            ]),
+            Accepted,
+        ),
+        (
+            8,
+            "two rows on a single host",
+            config_only(vec![
+                variant("a\n", varies(false), Selected),
+                variant("b\n", varies(false), Alternative),
+            ]),
+            Refused(ISCSI, "config", "held by a row other than its own entry"),
+        ),
+        (
+            8,
+            "a fleet variant row beside an ordinary row",
+            fleet(vec![
+                variant("a\n", varies(false), Selected),
+                variant("b\n", Disposition::excluded(), Alternative),
+            ]),
+            Refused(ISCSI, "config.files", "must be a machine_state entry"),
+        ),
+        (
+            11,
+            "two reasons at one path",
+            fleet(vec![
+                variant("a\n", varies(false), Selected),
+                variant(
+                    "b\n",
+                    Disposition::decided(false, Some(DefaultReason::MachineState { member })),
+                    Alternative,
+                ),
+            ]),
+            Refused(ISCSI, "config.files", "one disposition"),
+        ),
+        (
+            12,
+            "the selected variant included",
+            fleet(vec![
+                variant("a\n", varies(true), Selected),
+                variant("b\n", varies(false), Alternative),
+            ]),
+            Accepted,
+        ),
+        (
+            12,
+            "an only variant included",
+            fleet(vec![variant("a\n", varies(true), Only)]),
+            Accepted,
+        ),
+        (
+            12,
+            "two variants included",
+            fleet(vec![
+                variant("a\n", varies(true), Selected),
+                variant("b\n", varies(true), Alternative),
+            ]),
+            Refused(ISCSI, "config.files", "more than one row included"),
+        ),
+        (
+            12,
+            "an alternative included",
+            fleet(vec![
+                variant("a\n", varies(false), Selected),
+                variant("b\n", varies(true), Alternative),
+            ]),
+            Refused(ISCSI, "config.files", "not the selected variant"),
+        ),
+        (
+            13,
+            "one row locked and one not",
+            fleet(vec![
+                variant("a\n", lock(), Selected),
+                variant("b\n", varies(false), Alternative),
+            ]),
+            Refused(ISCSI, "config.files", "locked at some variants"),
+        ),
+    ];
+    for (rule, name, snap, want) in cases {
+        check(rule, name, &snap, &want);
+    }
+}

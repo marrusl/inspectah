@@ -52,7 +52,8 @@ impl ItemTally {
     /// was read, or, where the winner has no key (an unmanaged path where
     /// no entry is offered), the other entries compared by value. A host
     /// whose copy could not be read holds no variant and is counted in
-    /// `unread`; a placeholder holds none and is only present.
+    /// `unread`, as is a host its row lists in `unread_hosts`; a
+    /// placeholder holds none and is only present.
     pub fn of_rows<T: AggregateMergeable>(rows: &[T]) -> Self {
         let read: Vec<(Option<AggregatePrevalence>, Option<VariantSelection>)> = rows
             .iter()
@@ -95,12 +96,15 @@ impl ItemTally {
         }
 
         let has_payload = |row: &T| row.content_variant_key().is_some() && row.content_captured();
+        // An unread copy keeps its own row, except at a carriable path
+        // the machine-state carve-out merges, where it is only listed.
         let unread = rows
             .iter()
             .zip(&read)
             .filter(|(row, _)| row.content_variant_key().is_some() && !row.content_captured())
             .map(|(_, (p, _))| p.as_ref().map_or(0, |p| u32_of(p.count)))
-            .sum();
+            .sum::<u32>()
+            + u32_of(first.unread_hosts.len());
         let winner = read.iter().position(|(_, s)| {
             matches!(s, Some(VariantSelection::Selected | VariantSelection::Only))
         });

@@ -84,6 +84,22 @@ impl CarriableMember {
             | Self::GrubTuned => OverrideLevel::Plain,
         }
     }
+
+    /// Whether the member names the machine (decision 49): one host's copy
+    /// stands for that host alone. In a fleet such a member is at `warn`
+    /// when its hosts agree and locked when they differ (spec § 6.9); the
+    /// others are configuration. `MachineStateReason` does not answer
+    /// this: it classes syspurpose as host identity.
+    pub const fn names_machine(self) -> bool {
+        match self {
+            Self::Hostname
+            | Self::IscsiInitiatorName
+            | Self::SaltMinionId
+            | Self::NvmeHostId
+            | Self::IpaDefaultConf => true,
+            Self::Syspurpose | Self::AuthselectSwitchable | Self::GrubTuned => false,
+        }
+    }
 }
 
 /// Every class member. A withheld row names one of these.

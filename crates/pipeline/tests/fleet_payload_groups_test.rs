@@ -4,7 +4,7 @@
 
 use inspectah_core::aggregate::validate::{AggregateWarning, InputWarning};
 use inspectah_core::aggregate::{ItemKey, RowKind, merge_snapshots};
-use inspectah_core::defaults::reasons::DefaultReason;
+use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::{ValueEntry, VariantSelection};
@@ -12,6 +12,7 @@ use inspectah_core::types::config::{ConfigFileEntry, ConfigSection};
 use inspectah_core::types::containers::{ContainerSection, FlatpakApp};
 use inspectah_core::types::hash::{ContentHash, value_hash};
 use inspectah_core::types::kernelboot::KernelBootSection;
+use inspectah_core::types::machine_state::CarriableMember;
 use inspectah_core::types::nonrpm::{
     FileType, PayloadRedaction, ProvenanceSignals, UncheckedPayload, UnmanagedFile,
     UnmanagedFileSection,
@@ -898,12 +899,13 @@ fn placeholders_numbered_per_text() {
     assert_eq!(rows[0].aggregate.as_ref().unwrap().count, 2);
 }
 
-/// A file that holds a node id. Not `/etc/salt/minion_id`: that path is a
-/// machine-state member, which the merge leaves to its own pass.
-const NODE_ID_PATH: &str = "/etc/app/node-id";
+/// The salt minion id: a carriable member that names the machine, which
+/// § 6.9's carve-out merges with its content and variants.
+const NODE_ID_PATH: &str = "/etc/salt/minion_id";
 
-/// § 6.2: literal text spelled like a placeholder is compared as written,
-/// with redaction on and off: two hosts' literal ids are two variants.
+/// § 6.2, § 12.1: literal text spelled like a placeholder is compared as
+/// written, with redaction on and off: two hosts' literal minion ids are
+/// two variants, and the path is locked as the machine's identity.
 #[test]
 fn literal_redacted_tokens_are_two_variants() {
     for redaction_on in [true, false] {
@@ -919,7 +921,12 @@ fn literal_redacted_tokens_are_two_variants() {
                 ConfigFileEntry {
                     path: NODE_ID_PATH.into(),
                     content: id.to_string(),
-                    disposition: Disposition::included(),
+                    disposition: Disposition::decided(
+                        false,
+                        Some(DefaultReason::MachineState {
+                            member: CarriableMember::SaltMinionId,
+                        }),
+                    ),
                     ..cross_tree_placeholder()
                 },
             );
@@ -944,6 +951,24 @@ fn literal_redacted_tokens_are_two_variants() {
         assert_eq!(contents.len(), 2, "redaction on: {redaction_on}");
         assert!(contents.contains(&"REDACTED_NODE_1\n"));
         assert!(contents.contains(&"REDACTED_NODE_2\n"));
+        for row in fleet
+            .config
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .filter(|f| f.path == NODE_ID_PATH)
+        {
+            assert_eq!(
+                row.disposition,
+                Disposition::Locked {
+                    reason: LockReason::MachineIdentity {
+                        member: CarriableMember::SaltMinionId
+                    }
+                },
+                "redaction on: {redaction_on}"
+            );
+        }
     }
 }
 

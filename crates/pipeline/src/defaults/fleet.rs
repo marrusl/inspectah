@@ -22,9 +22,9 @@ use inspectah_core::defaults::reasons::{DefaultReason, LockReason};
 use inspectah_core::defaults::rules::{
     ArgumentValue, Candidate, ConfigFacts, ContentFacts, PackageFacts, PackageFile, RepoFileFacts,
     UnitFacts, UnitFileSource, content_and_presence, decide_fleet_unit_state,
-    fleet_installer_platform, fleet_kernel_argument, fleet_package_rules, host_agreement,
-    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file, stock_tuned_profile,
-    unknown_provenance,
+    fleet_installer_platform, fleet_kernel_argument, fleet_machine_identity, fleet_machine_state,
+    fleet_package_rules, host_agreement, incompatible_service, inspectah_own_repo_config,
+    inspectah_own_repo_file, stock_tuned_profile, unknown_provenance,
 };
 use inspectah_core::repo_ownership::settle_repo_ownership;
 use inspectah_core::snapshot::InspectionSnapshot;
@@ -139,11 +139,14 @@ enum Stage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Verdict {
     /// The item's rows keep the dispositions they have: nothing to carry
-    /// (step 1), a machine-state row (step 4), or a row that offers no
-    /// decision.
+    /// (step 1), or a row that offers no decision.
     Keep,
     /// Step 3: locked, final.
     Lock(LockReason),
+    /// Step 4: a carriable machine-state path, excluded with
+    /// `machine_state` or `machine_state_varies`, final. No host's include
+    /// or edit reaches it (decision 44).
+    MachineState(DefaultReason),
     /// Step 5: excluded with this reason, final.
     Exclude(DefaultReason),
     /// Step 6: what host agreement gives, and whether a host edited it.
@@ -158,7 +161,7 @@ enum Verdict {
 impl Verdict {
     fn stage(&self) -> Stage {
         match self {
-            Self::Keep | Self::Lock(_) | Self::Exclude(_) => Stage::Final,
+            Self::Keep | Self::Lock(_) | Self::MachineState(_) | Self::Exclude(_) => Stage::Final,
             Self::Agreed { edited, .. } => Stage::HostAgreement { edited: *edited },
             Self::UnitState => Stage::UnitState,
         }
@@ -173,6 +176,9 @@ struct ItemFacts<'a> {
     contributions: &'a [HostContribution],
     /// Step 3's lock for the item, judged on its key and winning payload.
     lock: Option<LockReason>,
+    /// Step 4's reason, on a carriable machine-state path (§ 6.9), judged
+    /// by path and the number of variants.
+    machine_state: Option<DefaultReason>,
     /// A file-context rule whose hosts hold more than one value (§ 6.8).
     values_differ: bool,
     /// An unmanaged path where some entries are offered and others not
@@ -195,8 +201,8 @@ fn decide_item(f: &ItemFacts<'_>) -> Verdict {
     if let Some(reason) = f.lock.clone() {
         return Verdict::Lock(reason);
     }
-    if machine_state(f) {
-        return Verdict::Keep;
+    if let Some(reason) = f.machine_state.clone() {
+        return Verdict::MachineState(reason);
     }
     if let Some(reason) = content_and_presence(&ContentFacts {
         values_differ: f.values_differ,
@@ -217,12 +223,6 @@ fn decide_item(f: &ItemFacts<'_>) -> Verdict {
 /// nothing to decide either.
 fn nothing_to_carry(f: &ItemFacts<'_>) -> bool {
     f.tally.winner.is_none() || f.carried.is_informational()
-}
-
-/// Step 4: a machine-state row is final as it is (§ 6.9). The fleet's
-/// machine-state rules are written with the class-path merge.
-fn machine_state(f: &ItemFacts<'_>) -> bool {
-    f.carried.is_machine_state()
 }
 
 /// Step 6, or the hand-off to step 8: a unit state row takes host
@@ -255,7 +255,9 @@ fn host_agreement_or_unit_step(f: &ItemFacts<'_>) -> Verdict {
 /// `inspectah_own_repo` by path, and `installer_platform` on a package
 /// any host installed with the anaconda installer and whose name is
 /// platform plumbing, read from every host's row through the merge's
-/// count, whichever payload won. An incompatible unit's enabled inventory
+/// count, whichever payload won; and `machine_identity` on every variant
+/// of a carriable path whose member names the machine and whose hosts
+/// hold more than one content (§ 6.9). An incompatible unit's enabled inventory
 /// entries stay (§ 6.5, decision 57): the package-owner rule filters them.
 fn fleet_locks(snapshot: &InspectionSnapshot) -> BTreeMap<ItemKey, LockReason> {
     let mut locks = BTreeMap::new();
@@ -283,10 +285,24 @@ fn fleet_locks(snapshot: &InspectionSnapshot) -> BTreeMap<ItemKey, LockReason> {
             );
         }
     }
+    let mut variants: BTreeMap<String, usize> = BTreeMap::new();
     for entry in snapshot.config.iter().flat_map(|c| c.files.iter()) {
+        if entry.content_captured() {
+            *variants
+                .entry(entry.identity_key().into_owned())
+                .or_default() += 1;
+        }
+    }
+    for entry in snapshot.config.iter().flat_map(|c| c.files.iter()) {
+        let key = entry.identity_key().into_owned();
         lock(
             RowKind::ConfigFile,
-            entry.identity_key().into_owned(),
+            key.clone(),
+            fleet_machine_identity(&entry.path, variants.get(&key).copied().unwrap_or(0)),
+        );
+        lock(
+            RowKind::ConfigFile,
+            key,
             inspectah_own_repo_config(&ConfigFacts {
                 path: &entry.path,
                 kind: entry.kind.clone(),
@@ -408,6 +424,7 @@ impl ItemPass<'_> {
             carried,
             contributions: self.contributions.of(item),
             lock: None,
+            machine_state: None,
             values_differ,
             entry_kinds_differ: false,
             unit_state: false,
@@ -438,11 +455,21 @@ impl RowVisitorMut for ItemPass<'_> {
                 .winner
                 .and_then(|w| group[w].disposition().cloned())
                 .unwrap_or_else(Disposition::informational);
+            let machine_state = (kind == RowKind::ConfigFile)
+                .then(|| {
+                    let variants = group
+                        .iter()
+                        .filter(|r| r.content_variant_key().is_some() && r.content_captured())
+                        .count();
+                    fleet_machine_state(&item.key, variants)
+                })
+                .flatten();
             let verdict = decide_item(&ItemFacts {
                 tally: &tally,
                 carried: &carried,
                 contributions: self.contributions.of(&item),
                 lock: self.locks.get(&item).cloned(),
+                machine_state,
                 values_differ: false,
                 entry_kinds_differ: entry_kinds_differ(&group),
                 unit_state: kind == RowKind::UnitState,
@@ -494,7 +521,9 @@ fn write_row<T: AggregateMergeable>(row: &mut T, winner: bool, verdict: &Verdict
             }
             return;
         }
-        Verdict::Exclude(reason) => Disposition::decided(false, Some(reason.clone())),
+        Verdict::MachineState(reason) | Verdict::Exclude(reason) => {
+            Disposition::decided(false, Some(reason.clone()))
+        }
         Verdict::Agreed { disposition, .. } => disposition.clone(),
     };
     *slot = if winner {
@@ -513,7 +542,9 @@ fn write_single(slot: &mut Disposition, verdict: &Verdict) {
                 reason: reason.clone(),
             }
         }
-        Verdict::Exclude(reason) => *slot = Disposition::decided(false, Some(reason.clone())),
+        Verdict::MachineState(reason) | Verdict::Exclude(reason) => {
+            *slot = Disposition::decided(false, Some(reason.clone()))
+        }
         Verdict::Agreed { disposition, .. } => *slot = disposition.clone(),
     }
 }

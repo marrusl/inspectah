@@ -6,12 +6,13 @@
 //! refuses a snapshot that contradicts a rule and never repairs one, so
 //! refine still decides no default.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use inspectah_core::defaults::reasons::LockReason;
 use inspectah_core::defaults::rules::{
     AnacondaClass, Candidate, ConfigFacts, RepoFileFacts, UnitFacts, fleet_installer_platform,
-    incompatible_service, inspectah_own_repo_config, inspectah_own_repo_file,
+    fleet_machine_identity, incompatible_service, inspectah_own_repo_config,
+    inspectah_own_repo_file,
 };
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
@@ -61,12 +62,12 @@ pub enum LockViolation {
     /// The row is locked, and no rule locks it, or none with its reason.
     #[error("{item} is locked, and no lock rule locks it")]
     LockedWithoutRule { item: LockedRow },
-    /// A fleet path where one row is locked and another is not. Checked
-    /// once the fleet pass writes path-wide locks.
+    /// A fleet path where one row is locked and another is not: a lock is
+    /// written on every variant of a path, never on some.
     #[error("the rows at {path} are locked at some variants and not at others")]
     MixedLockAtPath { path: String },
     /// A fleet machine-identity path whose variants differ and are not
-    /// locked. Checked once the fleet pass writes identity locks.
+    /// locked (spec § 6.9).
     #[error("the differing variants at machine-identity path {path} are not locked")]
     IdentityVariantsUnlocked { path: String },
 }
@@ -87,9 +88,16 @@ pub enum LockViolation {
 /// of hosts that installed the package with the installer
 /// (`AggregatePrevalence::anaconda_on`), as the fleet pass does, not the
 /// classification of whichever payload won the merge.
-/// The fleet's path-wide and machine-identity locks are not written yet,
-/// so [`LockViolation::MixedLockAtPath`] and
-/// [`LockViolation::IdentityVariantsUnlocked`] are not yet checked.
+///
+/// On a fleet snapshot, before any row is judged, each config path and
+/// each repo file path is checked whole, each list on its own: a path where some rows offering a decision
+/// are locked and others are not is [`LockViolation::MixedLockAtPath`],
+/// and a carriable path whose member names the machine, with more than
+/// one captured variant, whose rows are not locked is
+/// [`LockViolation::IdentityVariantsUnlocked`]. The identity rule then
+/// covers each config row like any other: a `machine_identity` lock where
+/// the path has one variant, or names a configuration member, is
+/// `LockedWithoutRule`.
 ///
 /// Writes nothing.
 pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
@@ -140,12 +148,39 @@ pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
         }
     }
 
-    for (i, entry) in snapshot
-        .config
-        .iter()
-        .flat_map(|c| c.files.iter())
-        .enumerate()
-    {
+    let config_files: &[inspectah_core::types::config::ConfigFileEntry] =
+        snapshot.config.as_ref().map_or(&[], |c| &c.files);
+    let mut variants: BTreeMap<&str, usize> = BTreeMap::new();
+    for entry in config_files.iter().filter(|e| e.content_captured()) {
+        *variants.entry(entry.path.as_str()).or_default() += 1;
+    }
+    if fleet {
+        check_path_wide(
+            config_files
+                .iter()
+                .map(|e| (e.path.as_str(), &e.disposition)),
+        )?;
+        check_path_wide(
+            snapshot
+                .rpm
+                .iter()
+                .flat_map(|r| &r.repo_files)
+                .map(|f| (f.path.as_str(), &f.disposition)),
+        )?;
+        for (path, &count) in &variants {
+            let identity = lock_of(fleet_machine_identity(path, count)).is_some();
+            let unlocked = config_files
+                .iter()
+                .any(|e| e.path == *path && e.disposition.is_decided());
+            if identity && unlocked {
+                return Err(LockViolation::IdentityVariantsUnlocked {
+                    path: (*path).to_owned(),
+                });
+            }
+        }
+    }
+
+    for (i, entry) in config_files.iter().enumerate() {
         covered.insert(format!("/config/files/{i}"));
         let facts = ConfigFacts {
             path: &entry.path,
@@ -154,9 +189,13 @@ pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
             unresolved_hint: false,
             captured: entry.content_captured(),
         };
+        let identity = fleet_machine_identity(
+            &entry.path,
+            variants.get(entry.path.as_str()).copied().unwrap_or(0),
+        );
         judge(
             &entry.disposition,
-            lock_of(inspectah_own_repo_config(&facts)),
+            lock_of(inspectah_own_repo_config(&facts)).or_else(|| lock_of(identity)),
             LockedRow::Config {
                 path: entry.path.clone(),
             },
@@ -190,6 +229,37 @@ pub fn check_locks(snapshot: &InspectionSnapshot) -> Result<(), LockViolation> {
         });
     }
     Ok(())
+}
+
+/// [`LockViolation::MixedLockAtPath`] for the first path, in the order
+/// given, where one row that is not informational is locked and another is
+/// not. An informational row (an unread copy) offers no decision and has
+/// nothing to lock.
+fn check_path_wide<'a>(
+    rows: impl IntoIterator<Item = (&'a str, &'a Disposition)>,
+) -> Result<(), LockViolation> {
+    let mut seen: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
+    let mut order: Vec<&str> = Vec::new();
+    for (path, disposition) in rows {
+        if disposition.is_informational() {
+            continue;
+        }
+        let (locked, open) = seen.entry(path).or_insert_with(|| {
+            order.push(path);
+            (false, false)
+        });
+        if disposition.is_locked() {
+            *locked = true;
+        } else {
+            *open = true;
+        }
+    }
+    match order.into_iter().find(|p| seen[p] == (true, true)) {
+        Some(path) => Err(LockViolation::MixedLockAtPath {
+            path: path.to_owned(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// A rule's lock, when it gives one.

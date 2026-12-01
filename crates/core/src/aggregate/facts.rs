@@ -314,8 +314,10 @@ pub struct ItemKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Contribution {
     /// `Locked`, or a machine-state reason, whatever its edit: decided
-    /// before host agreement, and final.
-    Final,
+    /// before host agreement, and final. It changes no default; the row's
+    /// include and edit are only counted on the fleet row (spec § 6.9:
+    /// "the edited count is shown on the row").
+    Final { included: bool, edited: bool },
     /// An informational row: the host made no decision.
     NoDecision,
     /// An operator's edit: its include.
@@ -332,10 +334,16 @@ impl Contribution {
     /// What a host's row with `disposition` contributes.
     pub fn of(disposition: &Disposition) -> Self {
         if disposition.is_machine_state() {
-            return Self::Final;
+            return Self::Final {
+                included: disposition.is_included(),
+                edited: matches!(disposition, Disposition::Decided { edited: true, .. }),
+            };
         }
         match disposition {
-            Disposition::Locked { .. } => Self::Final,
+            Disposition::Locked { .. } => Self::Final {
+                included: false,
+                edited: false,
+            },
             Disposition::Informational { .. } => Self::NoDecision,
             Disposition::Decided {
                 include,
@@ -705,10 +713,18 @@ fn write_tally(prevalence: &mut AggregatePrevalence, contributions: &[HostContri
     for c in contributions {
         match &c.contribution {
             Contribution::Included => included_on += 1,
-            Contribution::Edited { include: true } => {
+            Contribution::Edited { include: true }
+            | Contribution::Final {
+                included: true,
+                edited: true,
+            } => {
                 included_on += 1;
                 edited_on += 1;
             }
+            Contribution::Final {
+                included: true,
+                edited: false,
+            } => included_on += 1,
             Contribution::NoDecision => no_decision += 1,
             Contribution::Excluded { reason } => {
                 match reasons.iter_mut().find(|r| &r.reason == reason) {
@@ -719,7 +735,10 @@ fn write_tally(prevalence: &mut AggregatePrevalence, contributions: &[HostContri
                     }),
                 }
             }
-            Contribution::Edited { include: false } | Contribution::Final => {}
+            Contribution::Edited { include: false }
+            | Contribution::Final {
+                included: false, ..
+            } => {}
         }
     }
     prevalence.included_on = included_on;
