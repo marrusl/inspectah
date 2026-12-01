@@ -41,10 +41,10 @@ import { AppShell } from "./AppShell";
 import {
   MACHINE_STATE_ITEM_PREFIX,
   MachineStateGroup,
-  machineStateConfirmation,
   machineStateItemId,
   revealMachineStateRow,
   rowIncluded,
+  versionChoiceConfirmation,
 } from "./MachineStateGroup";
 import { WarnConfirmDialog } from "./WarnConfirmDialog";
 import { FleetAccounts } from "./aggregate/FleetAccounts";
@@ -969,7 +969,10 @@ export function AggregateApp({
                     )}
                     {selectionToConfirm !== null && (
                       <WarnConfirmDialog
-                        {...machineStateConfirmation(selectionToConfirm.row)}
+                        {...versionChoiceConfirmation(
+                          selectionToConfirm.row,
+                          selectionToConfirm.hash,
+                        )}
                         confirmLabel={SELECT_VERSION_LABEL}
                         restoreFocus
                         onConfirm={() => {

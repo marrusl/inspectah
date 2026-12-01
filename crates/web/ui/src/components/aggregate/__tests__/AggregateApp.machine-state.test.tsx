@@ -265,6 +265,24 @@ describe("a version chosen on a warn row (carried item 2)", () => {
   it("on an included row, waits on the confirmation: cancel sends nothing", async () => {
     await chooseOtherVersion(syspurposeIncludedView);
     const dialog = await screen.findByRole("dialog");
+    // A configuration file (`names_machine: false`): the dialog says what
+    // the choice changes and who holds that version, not that an identity
+    // is shared.
+    const row = rowOf(syspurposeIncludedView, SYSPURPOSE);
+    expect(row.names_machine).toBe(false);
+    const chosen = row.variants!.options.find((o) => !o.selected)!;
+    expect(within(dialog).getByRole("heading")).toHaveTextContent(
+      "Change the version in the image?",
+    );
+    expect(within(dialog).getByTestId("confirm-version-change")).toHaveTextContent(
+      "This file is in the image. Choosing this version changes the copy that every machine built from the image gets, whichever version its host held.",
+    );
+    expect(within(dialog).getByTestId("confirm-version-hosts")).toHaveTextContent(
+      `Held by 1 host. ${chosen.hosts.join(", ")}`,
+    );
+    expect(chosen.hosts).toEqual([C]);
+    expect(dialog).not.toHaveTextContent(/identity/i);
+    expect(within(dialog).queryByTestId("confirm-shared-hosts")).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(applyOp).not.toHaveBeenCalled();
@@ -314,7 +332,11 @@ describe("System accounts with differing ids", () => {
     const { unmount } = render(<AggregateApp aggregate={AGGREGATE} health={HEALTH} />);
     let sidebar = await screen.findByTestId("aggregate-sidebar");
     await within(sidebar).findByText("System Configuration");
-    await userEvent.click(within(sidebar).getByRole("link", { name: /^Users & Groups/ }));
+    const link = within(sidebar).getByRole("link", { name: /^Users & Groups/ });
+    // A reference listing: no row count badge, which would read "0 / 0".
+    expect(link).toHaveAccessibleName("Users & Groups");
+    expect(link.querySelector(".pf-v6-c-badge")).toBeNull();
+    await userEvent.click(link);
     expect(
       await screen.findByRole("heading", { name: "System accounts with differing ids" }),
     ).toBeInTheDocument();

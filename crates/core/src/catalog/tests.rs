@@ -427,7 +427,8 @@ fn variant_detail_variant(d: &VariantDetail) -> (&'static str, &'static [&'stati
             PayloadNotInInputs,
             ValueSharedHosts,
             CopyNotReadHosts,
-            FileNeverHeldHosts
+            FileNeverHeldHosts,
+            VersionChangeShips
         }
     )
 }
@@ -444,6 +445,7 @@ fn variant_detail_examples() -> Vec<VariantDetail> {
             target: "/opt/tool/releases/1".into(),
         },
         VariantDetail::PayloadNotInInputs {},
+        VariantDetail::VersionChangeShips {},
     ];
     for hosts in [1, 3] {
         out.push(VariantDetail::VersionHosts { hosts });

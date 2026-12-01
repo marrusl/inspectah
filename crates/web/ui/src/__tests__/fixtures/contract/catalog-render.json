@@ -942,6 +942,12 @@
     },
     {
       "message": {
+        "kind": "version_change_ships"
+      },
+      "sentence": "This file is in the image. Choosing this version changes the copy that every machine built from the image gets, whichever version its host held."
+    },
+    {
+      "message": {
         "kind": "payload_not_in_inputs"
       },
       "sentence": "A version whose bytes no input tarball holds, so it cannot ship."

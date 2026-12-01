@@ -66,6 +66,13 @@ export function sidebarSectionIds(
 }
 
 /**
+ * Sections that list reference text and no rows: Users & Groups holds only
+ * the accounts whose ids differ, which are not decisions, so a count of
+ * its rows ("0 / 0") would say nothing true about it.
+ */
+const REFERENCE_LISTINGS: ReadonlySet<string> = new Set(["users_groups"]);
+
+/**
  * Badge text from the server's stats: the total alone for a section that
  * has rows and all of them informational, "N / M" (included of all rows)
  * for any other, an empty one included.
@@ -129,7 +136,13 @@ export function AggregateSidebar({
       aria-current={activeSection === entry.id ? "page" : undefined}
       onClick={() => onSelect(entry.id)}
     >
-      {entry.label} <Badge isRead>{badgeText(stats[entry.id])}</Badge>
+      {entry.label}
+      {!REFERENCE_LISTINGS.has(entry.id) && (
+        <>
+          {" "}
+          <Badge isRead>{badgeText(stats[entry.id])}</Badge>
+        </>
+      )}
     </NavItem>
   );
 

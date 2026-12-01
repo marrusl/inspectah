@@ -96,6 +96,10 @@ pub enum VariantDetail {
     CopyNotReadHosts { hosts: u32 },
     /// How many of the fleet's hosts never held the file (spec § 9.1).
     FileNeverHeldHosts { hosts: u32 },
+    /// A version chosen on a configuration file the image carries changes
+    /// what every machine built from it gets: the confirmation's sentence
+    /// (spec § 9.1), its label the confirmation's title.
+    VersionChangeShips {},
 }
 
 /// Why an unmanaged entry's payload ships nothing (spec § 6.2's table of

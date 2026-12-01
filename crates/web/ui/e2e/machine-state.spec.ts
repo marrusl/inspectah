@@ -331,6 +331,9 @@ test.describe("Machine state, fleet", () => {
     await other.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("heading")).toContainText("Change the version in the image?");
+    await expect(dialog.getByTestId("confirm-version-hosts")).toContainText("ms-c.example.com");
+    await expect(dialog).not.toContainText("identity");
     await expectClean(page, '[role="dialog"]');
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toHaveCount(0);

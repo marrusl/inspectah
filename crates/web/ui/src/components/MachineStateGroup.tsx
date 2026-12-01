@@ -13,7 +13,7 @@ import type {
   MachineStateRowDto,
   VariantDetailMessage,
 } from "../api/types";
-import { catalogSentence } from "../catalog/catalog";
+import { catalogLabel, catalogSentence } from "../catalog/catalog";
 import {
   DispositionControl,
   type DispositionConfirmation,
@@ -303,6 +303,38 @@ export function machineStateConfirmation(row: MachineStateRowDto): DispositionCo
           </>
         )}
         <p>{warnAlternative(row)}</p>
+      </>
+    ),
+  };
+}
+
+/**
+ * The confirmation a version chosen on an included `warn` row waits on
+ * (spec § 9.1). Only a configuration member offers versions (a member
+ * that names the machine is locked when its hosts differ), so it says
+ * what the choice changes, not that an identity is shared, and names the
+ * hosts that hold the chosen version.
+ */
+export function versionChoiceConfirmation(
+  row: MachineStateRowDto,
+  hash: string,
+): DispositionConfirmation {
+  const message: VariantDetailMessage = { kind: "version_change_ships" };
+  const hosts = row.variants?.options.find((o) => o.hash === hash)?.hosts ?? [];
+  return {
+    title: catalogLabel(message.kind, "reason"),
+    body: (
+      <>
+        <p data-testid="confirm-version-change">{catalogSentence(message)}</p>
+        <p>
+          <code className="inspectah-machine-state__path">{row.path}</code>
+        </p>
+        {hosts.length > 0 && (
+          <p data-testid="confirm-version-hosts">
+            {catalogSentence({ kind: "version_hosts", hosts: hosts.length })}{" "}
+            <span className="inspectah-machine-state__hosts">{hosts.join(", ")}</span>
+          </p>
+        )}
       </>
     ),
   };

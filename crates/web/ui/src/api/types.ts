@@ -1747,7 +1747,8 @@ export type VariantDetailMessage =
   | { kind: "payload_not_in_inputs" }
   | { kind: "value_shared_hosts"; hosts: number }
   | { kind: "copy_not_read_hosts"; hosts: number }
-  | { kind: "file_never_held_hosts"; hosts: number };
+  | { kind: "file_never_held_hosts"; hosts: number }
+  | { kind: "version_change_ships" };
 
 /**
  * The hosts of a row merged to one representative payload: those that

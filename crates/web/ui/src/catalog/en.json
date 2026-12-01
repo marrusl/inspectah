@@ -434,6 +434,10 @@
     },
     "plural_on": "hosts"
   },
+  "version_change_ships": {
+    "label": "Change the version in the image?",
+    "sentence": "This file is in the image. Choosing this version changes the copy that every machine built from the image gets, whichever version its host held."
+  },
   "unit_state_hosts": {
     "label": "Kept state",
     "sentence": {
