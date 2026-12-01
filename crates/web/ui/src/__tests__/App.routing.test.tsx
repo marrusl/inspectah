@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
+import { aggregate3View } from "../components/aggregate/__tests__/recordedRows";
 
 // Track whether fetchView was called — must be declared BEFORE vi.mock
 const mockFetchView = vi.fn();
@@ -69,28 +70,8 @@ describe("App router", () => {
       session_is_sensitive: false,
     });
 
-    // Aggregate view for AggregateApp to render
-    mockFetchAggregateView.mockResolvedValue({
-      generation: 1,
-      can_undo: false,
-      can_redo: false,
-      containerfile_preview: "FROM ubi9",
-      session_is_sensitive: false,
-      summary: {
-        host_count: 3,
-        actionable_variant_items: [],
-        informational_variant_count: 0,
-      },
-      sections: [
-        {
-          id: "packages",
-          display_name: "Packages",
-          items: [],
-        },
-      ],
-      repo_groups: [],
-      repo_conflict_count: 0,
-    });
+    // The recorded `aggregate-3` view, as the real handler sends it.
+    mockFetchAggregateView.mockResolvedValue(structuredClone(aggregate3View));
 
     render(<App />);
 

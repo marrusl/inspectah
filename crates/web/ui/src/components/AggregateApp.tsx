@@ -24,7 +24,6 @@ import type {
   UnmanagedFileMetadata,
 } from "../api/types";
 import { fetchAggregateView } from "../api/aggregate-client";
-import { isIncluded } from "../api/disposition";
 import "../aggregate.css";
 import { useAggregateMutation } from "../hooks/useAggregateMutation";
 import { usePendingGuard } from "../hooks/usePendingGuard";
@@ -60,6 +59,16 @@ import {
 import { SysctlPanel } from "./SysctlPanel";
 import { PackageList } from "./PackageList";
 import type { PackageListPackage } from "./PackageList";
+
+/**
+ * The stats `kind` the toolbar and the Export dialog look up, for the two
+ * fleet section ids that differ from it. The registry's `config` is its
+ * own kind already.
+ */
+const STATS_KIND_OF_SECTION: Record<string, string> = {
+  packages: "package",
+  configs: "config",
+};
 
 export interface AggregateAppProps {
   aggregate: AggregateHealthInfo;
@@ -618,52 +627,16 @@ export function AggregateApp({
     aggregateView.sections,
   );
 
-  // Compute aggregate-level stats from section data
-  const aggregateSectionCounts = aggregateView.sections.reduce(
-    (acc, section) => {
-      const items = sectionItems(section);
-      const included = items.filter((i) => isIncluded(i.disposition)).length;
-      const excluded = items.length - included;
-      if (section.id === "packages") {
-        acc.totalPkg = items.length;
-        acc.inclPkg = included;
-        acc.exclPkg = excluded;
-      } else if (section.id === "config_files") {
-        acc.totalCfg = items.length;
-        acc.inclCfg = included;
-        acc.exclCfg = excluded;
-      }
-      return acc;
-    },
-    {
-      totalPkg: 0,
-      inclPkg: 0,
-      exclPkg: 0,
-      totalCfg: 0,
-      inclCfg: 0,
-      exclCfg: 0,
-    },
-  );
-
+  // Every count is the server's, built with core's `bucket` per section
+  // (spec § 9.3 item 1). The toolbar and the Export dialog find the
+  // package and config sections by `kind`, so those two take the
+  // single-host kinds; every section is passed so the dialog's
+  // informational sum covers the whole fleet.
   const aggregateStats: RefineStats = {
-    sections: [
-      {
-        kind: "package",
-        total: aggregateSectionCounts.totalPkg,
-        included: aggregateSectionCounts.inclPkg,
-        excluded: aggregateSectionCounts.exclPkg,
-        // The aggregate rows carry no disposition yet, so none is
-        // informational here; the aggregate's own stats replace this.
-        informational: 0,
-      },
-      {
-        kind: "config",
-        total: aggregateSectionCounts.totalCfg,
-        included: aggregateSectionCounts.inclCfg,
-        excluded: aggregateSectionCounts.exclCfg,
-        informational: 0,
-      },
-    ],
+    sections: Object.entries(aggregateView.stats).map(([id, counts]) => ({
+      kind: STATS_KIND_OF_SECTION[id] ?? id,
+      ...counts,
+    })),
     needs_review_count: ack.unackedCount,
     ops_applied: 0,
     baseline_available: false,

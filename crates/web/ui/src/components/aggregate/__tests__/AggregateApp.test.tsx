@@ -7,10 +7,12 @@ import { AggregateSidebar } from "../AggregateSidebar";
 import {
   aggregate3View,
   fleetRowsView,
+  noSelectionView,
   recordedRow,
   reposView,
   rowsOf,
   softwareView,
+  twoHostView,
 } from "./recordedRows";
 import { applyOp } from "../../../api/client";
 import { sectionHref } from "../../sectionHref";
@@ -329,6 +331,82 @@ describe("AggregateApp", () => {
     const redoBtn = screen.getByRole("button", { name: /redo/i });
     expect(undoBtn).toBeInTheDocument();
     expect(redoBtn).toBeInTheDocument();
+  });
+
+  // Every recorded fleet view, by name. The two-host sysctl fleet with no
+  // selected version holds an excluded config, the twenty-host fleet an
+  // informational config and the repo fleet two informational ones.
+  const recordedViews: [string, AggregateViewResponse][] = [
+    ["aggregate-3", aggregate3View],
+    ["software", softwareView],
+    ["fleet-rows", fleetRowsView],
+    ["repos", reposView],
+    ["two-host", twoHostView],
+    ["no-selected-variant", noSelectionView],
+  ];
+
+  it.each(recordedViews)(
+    "the %s fleet's Export dialog says the server's excluded and informational counts",
+    async (_name, recorded) => {
+      mockFetchAggregateView.mockResolvedValue(structuredClone(recorded));
+      renderAggregateApp();
+      await waitFor(() => {
+        expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: /^export$/i }));
+      const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
+
+      const packages = recorded.stats.packages?.excluded ?? 0;
+      const configs = recorded.stats.configs?.excluded ?? 0;
+      expect(dialog).toHaveTextContent(
+        `${packages} ${packages === 1 ? "package" : "packages"} excluded, ` +
+          `${configs} ${configs === 1 ? "config" : "configs"} excluded`,
+      );
+      const informational = Object.values(recorded.stats).reduce(
+        (sum, s) => sum + s.informational,
+        0,
+      );
+      if (informational > 0) {
+        expect(dialog).toHaveTextContent(
+          `Informational rows (${informational}) are listed in the audit report.`,
+        );
+      } else {
+        expect(dialog).not.toHaveTextContent(/Informational rows/);
+      }
+    },
+  );
+
+  it("says the fleet's excluded config, which the dialog once read as 0", async () => {
+    mockFetchAggregateView.mockResolvedValue(structuredClone(noSelectionView));
+    renderAggregateApp();
+    await waitFor(() => {
+      expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^export$/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
+    // The recording's one config is excluded: no version is selected.
+    expect(noSelectionView.stats.configs).toMatchObject({ excluded: 1, total: 1 });
+    expect(dialog).toHaveTextContent("0 packages excluded, 1 config excluded");
+  });
+
+  it("reads each count from the server's stats, not from the rows", async () => {
+    // The rows say 2 included of 4, so a remainder reads 2 excluded. The
+    // server's count is what shows, so no surface rebuilds it from the rows.
+    const view = makeAggregateView();
+    expect(view.stats.packages).toMatchObject({ included: 2, excluded: 2, total: 4 });
+    view.stats.packages = { total: 4, included: 2, excluded: 1, informational: 1 };
+    mockFetchAggregateView.mockResolvedValue(view);
+    renderAggregateApp();
+    await waitFor(() => {
+      expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^export$/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
+    expect(dialog).toHaveTextContent("1 package excluded, 0 configs excluded");
+    expect(dialog).toHaveTextContent(
+      "Informational rows (1) are listed in the audit report.",
+    );
   });
 
   it("shows refetch error with retry button", async () => {
