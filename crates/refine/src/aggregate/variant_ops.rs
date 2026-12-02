@@ -49,6 +49,11 @@ pub struct VariantProjectionState {
     /// row and a `SetInclude` name. Applied after replay to one variant
     /// only (`materialize_language_env_variants`).
     pub language_env_include: HashMap<(String, String), bool>,
+    /// The language environments a `SelectVariant` named, as
+    /// `(ecosystem, path)`. A selection keeps the environment's include
+    /// (spec § 6.2); materialization gives that include to the selected
+    /// variant and marks the path edited when the selection moved it.
+    pub language_env_selected: HashSet<(String, String)>,
     /// selected_repo_file[path] = content hash of the selected repo-file
     /// variant. Kept apart from `selected`: a `.repo` file is also a config
     /// row at the same path, and a repo-file selection must not reselect
@@ -218,8 +223,9 @@ pub fn item_path(item_id: &ItemId) -> Option<&str> {
 /// Apply a SelectVariant op to the projection state.
 ///
 /// Records which variant hash should be Selected for the given path, or,
-/// for a language environment, for its ecosystem at that path. Selecting
-/// a language environment also includes it.
+/// for a language environment, for its ecosystem at that path. A
+/// selection keeps the path's include (spec § 6.2): selecting a variant
+/// of an excluded language environment ships nothing.
 pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target: &ContentHash) {
     if let ItemId::DefaultTarget = item_id {
         state.selected_default_target = Some(target.clone());
@@ -229,8 +235,8 @@ pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target
         let identity = language_env_identity(ecosystem, path);
         state.selected_language_env.insert(identity, target.clone());
         state
-            .language_env_include
-            .insert((ecosystem.clone(), path.clone()), true);
+            .language_env_selected
+            .insert((ecosystem.clone(), path.clone()));
     } else if let ItemId::RepoFile { path } = item_id {
         state
             .selected_repo_file
@@ -718,6 +724,7 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
     {
         return;
     }
+    let before = PathSelections::of(snap, &affected_paths);
 
     // --- Config section ---
     materialize_config_variants(snap, state, &affected_paths);
@@ -736,6 +743,158 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
 
     // --- UnmanagedFile section (select-only) ---
     materialize_unmanaged_file_variants(snap, state, &affected_paths);
+
+    // A selection or a content edit that changed what a path ships is an
+    // operator's edit of the path (spec § 6.2).
+    mark_changed_selections_edited(snap, &before, &PathSelections::of(snap, &affected_paths));
+}
+
+/// The content key of the entry each path ships, per variant-capable
+/// section: the `Selected` entry where there is one, else the `Only` one.
+/// `None` for a path with neither.
+#[derive(Debug, PartialEq, Eq)]
+struct PathSelections {
+    config: HashMap<String, Option<String>>,
+    drop_ins: HashMap<String, Option<String>>,
+    quadlets: HashMap<String, Option<String>>,
+    compose: HashMap<String, Option<String>>,
+    unmanaged: HashMap<String, Option<String>>,
+}
+
+impl PathSelections {
+    fn of(snap: &InspectionSnapshot, paths: &HashSet<String>) -> Self {
+        fn of_rows<T: inspectah_core::aggregate::merge::AggregateMergeable>(
+            rows: &[T],
+            paths: &HashSet<String>,
+            path_of: impl Fn(&T) -> &str,
+            selection: impl Fn(&T) -> VariantSelection,
+        ) -> HashMap<String, Option<String>> {
+            paths
+                .iter()
+                .map(|path| {
+                    let at_path = || rows.iter().filter(|r| path_of(r) == path);
+                    let shipped = at_path()
+                        .find(|r| selection(r) == VariantSelection::Selected)
+                        .or_else(|| at_path().find(|r| selection(r) == VariantSelection::Only));
+                    let key = shipped.and_then(|r| r.content_variant_key().map(|k| k.into_owned()));
+                    (path.clone(), key)
+                })
+                .collect()
+        }
+        let empty: &[ConfigFileEntry] = &[];
+        Self {
+            config: of_rows(
+                snap.config.as_ref().map_or(empty, |c| &c.files),
+                paths,
+                |e| &e.path,
+                |e| e.variant_selection,
+            ),
+            drop_ins: of_rows(
+                snap.units.as_ref().map_or(&[][..], |u| &u.drop_ins),
+                paths,
+                |e| &e.path,
+                |e| e.variant_selection,
+            ),
+            quadlets: of_rows(
+                snap.containers
+                    .as_ref()
+                    .map_or(&[][..], |c| &c.quadlet_units),
+                paths,
+                |e| &e.path,
+                |e| e.variant_selection,
+            ),
+            compose: of_rows(
+                snap.containers
+                    .as_ref()
+                    .map_or(&[][..], |c| &c.compose_files),
+                paths,
+                |e| &e.path,
+                |e| e.variant_selection,
+            ),
+            unmanaged: of_rows(
+                snap.unmanaged_files.as_ref().map_or(&[][..], |u| &u.items),
+                paths,
+                |e| &e.path,
+                |e| e.variant_selection,
+            ),
+        }
+    }
+}
+
+/// Mark every decided entry `edited` at each path whose shipped variant
+/// differs between `before` and `after`, keeping its include and reason;
+/// `carry_path_include` then hands the path's disposition to the selected
+/// entry with `edited` kept. A config row another section carries
+/// (`shadowed_by`) is that section's, and is left as it is.
+fn mark_changed_selections_edited(
+    snap: &mut InspectionSnapshot,
+    before: &PathSelections,
+    after: &PathSelections,
+) {
+    fn mark<T>(
+        rows: &mut [T],
+        before: &HashMap<String, Option<String>>,
+        after: &HashMap<String, Option<String>>,
+        path_of: impl Fn(&T) -> &str,
+        disposition: impl Fn(&mut T) -> Option<&mut Disposition>,
+    ) {
+        let changed: HashSet<&str> = after
+            .iter()
+            .filter(|(path, key)| before.get(*path) != Some(*key))
+            .map(|(path, _)| path.as_str())
+            .collect();
+        for row in rows.iter_mut() {
+            if !changed.contains(path_of(row)) {
+                continue;
+            }
+            if let Some(Disposition::Decided { edited, .. }) = disposition(row) {
+                *edited = true;
+            }
+        }
+    }
+    if let Some(config) = snap.config.as_mut() {
+        mark(
+            &mut config.files,
+            &before.config,
+            &after.config,
+            |e| &e.path,
+            |e| e.shadowed_by.is_none().then_some(&mut e.disposition),
+        );
+    }
+    if let Some(units) = snap.units.as_mut() {
+        mark(
+            &mut units.drop_ins,
+            &before.drop_ins,
+            &after.drop_ins,
+            |e| &e.path,
+            |e| Some(&mut e.disposition),
+        );
+    }
+    if let Some(containers) = snap.containers.as_mut() {
+        mark(
+            &mut containers.quadlet_units,
+            &before.quadlets,
+            &after.quadlets,
+            |e| &e.path,
+            |e| Some(&mut e.disposition),
+        );
+        mark(
+            &mut containers.compose_files,
+            &before.compose,
+            &after.compose,
+            |e| &e.path,
+            |e| Some(&mut e.disposition),
+        );
+    }
+    if let Some(unmanaged) = snap.unmanaged_files.as_mut() {
+        mark(
+            &mut unmanaged.items,
+            &before.unmanaged,
+            &after.unmanaged,
+            |e| &e.path,
+            |e| Some(&mut e.disposition),
+        );
+    }
 }
 
 /// Apply one repo-file selection to `rpm`: at `path`, when it has more
@@ -1112,7 +1271,13 @@ fn materialize_language_env_variants(
         return;
     };
 
-    for ((ecosystem, path), include) in &state.language_env_include {
+    let named: HashSet<&(String, String)> = state
+        .language_env_include
+        .keys()
+        .chain(&state.language_env_selected)
+        .collect();
+    for key in named {
+        let (ecosystem, path) = key;
         let variants: Vec<usize> = nrs
             .items
             .iter()
@@ -1123,6 +1288,23 @@ fn materialize_language_env_variants(
         if variants.len() < 2 {
             continue;
         }
+        // A selection alone keeps the path's include (spec § 6.2).
+        let path_included = variants
+            .iter()
+            .any(|&i| nrs.items[i].disposition.is_included());
+        let include = state
+            .language_env_include
+            .get(key)
+            .copied()
+            .unwrap_or(path_included);
+        // The variant that carried the path's include before this pass:
+        // the included one, or with none the first, the merge's most
+        // prevalent.
+        let default_carrier = variants
+            .iter()
+            .copied()
+            .find(|&i| nrs.items[i].disposition.is_included())
+            .or_else(|| variants.first().copied());
 
         let identity = language_env_identity(ecosystem, path);
         let carrier = match state.selected_language_env.get(&identity) {
@@ -1141,13 +1323,13 @@ fn materialize_language_env_variants(
             .filter(|(idx, _)| variants.contains(idx))
             .map(|(_, item)| &mut item.disposition)
             .collect();
+        // The include here is always an operator's (a `SetInclude`), and a
+        // selection that moves the carrier changes what ships, so either
+        // is an edit, even when no row was edited before.
+        let moved = state.language_env_selected.contains(key) && carrier != default_carrier;
+        let edit = path_included != include || moved;
         let carrier = carrier.and_then(|c| variants.iter().position(|&idx| idx == c));
-        // The include here is always an operator's (a `SetInclude` or a
-        // `SelectVariant`), so when it changes the path's include it is
-        // an edit, even when no row was edited before.
-        let path_included = dispositions.iter().any(|d| d.is_included());
-        let edit = path_included != *include;
-        move_path_disposition(&mut dispositions, *include, carrier, edit);
+        move_path_disposition(&mut dispositions, include, carrier, edit);
     }
 }
 

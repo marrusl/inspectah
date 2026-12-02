@@ -44,7 +44,13 @@ So every writer of a variant-kind disposition sets the **path**:
 - A no-op or already-held check reads the path's include (any entry), not
   the first entry: `config_path_included` in `session.rs`.
 - `SelectVariant` only changes `variant_selection`; the pass moves the
-  include. Both op orders give the same projection.
+  include. Both op orders give the same projection. A selection or a
+  content edit that changes which variant a path ships marks every
+  decided entry there `edited`, keeping its include and reason
+  (`mark_changed_selections_edited`, comparing the shipped variant before
+  and after `materialize_variants`); selecting the default back changes
+  nothing and leaves the path unedited. Test:
+  `session_test::operator_writes::variant_changes_mark_the_path_edited`.
 - A repo-file `SelectVariant` is applied **as it is replayed**
   (`variant_ops::select_repo_file`), not after replay, and the replay then
   rebuilds its `RepoIndex` from the selected versions: two versions of a
@@ -64,13 +70,14 @@ So every writer of a variant-kind disposition sets the **path**:
   `aggregate_variant_ops_test::repo_toggles_follow_the_selected_repo_file_version`.
 
 Language environments have no `variant_selection` field. Their include
-is one decision per environment, the last `SetInclude` or `SelectVariant`
-on it (selecting one includes it), recorded in
-`VariantProjectionState::language_env_include`. After replay,
+is one decision per environment, the last `SetInclude` on it, recorded in
+`VariantProjectionState::language_env_include`; a `SelectVariant` keeps
+it (spec § 6.2), recorded in `language_env_selected`, so selecting a
+variant of an excluded environment installs nothing. After replay,
 `materialize_language_env_variants` gives that include to exactly one
 variant, the selected one or, with no selection, the first (the merge's
 most prevalent), and excludes the rest, moving the reason and `edited`
-the same way. So an include never installs two
+the same way; a selection that moved the include is an edit. So an include never installs two
 variants over the same staged manifests, and an explicit exclusion holds
 even when a selection was made earlier. The variants are the items
 `is_language_env_at` matches, the item whose `language_ecosystem()` (the

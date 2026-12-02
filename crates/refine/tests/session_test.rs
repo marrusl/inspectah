@@ -3882,6 +3882,246 @@ mod operator_writes {
         );
     }
 
+    /// A selection of another variant, and a content edit, change what a
+    /// path ships, so each marks the path `edited`, keeping its include
+    /// and reason, on every kind with content variants: config, drop-in,
+    /// quadlet, compose and unmanaged file. Selecting the default back
+    /// changes nothing, so the path is unedited again (spec § 6.2).
+    #[test]
+    fn variant_changes_mark_the_path_edited() {
+        use inspectah_core::types::containers::{ComposeFile, ComposeService};
+        use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+        use inspectah_refine::types::ContentHash;
+
+        const CONFIG: &str = "/etc/app.conf";
+        const COMPOSE: &str = "opt/app/docker-compose.yml";
+        const TOOL: &str = "/opt/app/tool";
+        let both = |a: VariantSelection| (a, Disposition::decided(true, reason()));
+        let hash = |content: &str| ContentHash::from_content(content.as_bytes());
+        let compose_hash = |image: &str| {
+            let images = vec![ComposeService {
+                service: "web".into(),
+                image: image.into(),
+            }];
+            ContentHash::from_content(serde_json::to_string(&images).unwrap().as_bytes())
+        };
+        let digest = |c: char| c.to_string().repeat(64);
+
+        let mut snap = drop_in_variant_snapshot();
+        let config = |content: &str, selection| {
+            let (variant_selection, disposition) = both(selection);
+            ConfigFileEntry {
+                path: CONFIG.into(),
+                content: content.into(),
+                variant_selection,
+                disposition,
+                ..Default::default()
+            }
+        };
+        snap.config = Some(ConfigSection {
+            files: vec![
+                config("a=1\n", VariantSelection::Selected),
+                config("a=2\n", VariantSelection::Alternative),
+            ],
+            ..Default::default()
+        });
+        let quadlet = |content: &str, selection| {
+            let (variant_selection, disposition) = both(selection);
+            QuadletUnit {
+                name: "web.container".into(),
+                path: QUADLET.into(),
+                content: content.into(),
+                variant_selection,
+                disposition,
+                ..Default::default()
+            }
+        };
+        let compose = |image: &str, selection| {
+            let (variant_selection, disposition) = both(selection);
+            ComposeFile {
+                path: COMPOSE.into(),
+                images: vec![ComposeService {
+                    service: "web".into(),
+                    image: image.into(),
+                }],
+                variant_selection,
+                disposition,
+                ..Default::default()
+            }
+        };
+        snap.containers = Some(ContainerSection {
+            quadlet_units: vec![
+                quadlet("[Container]\nImage=a\n", VariantSelection::Selected),
+                quadlet("[Container]\nImage=b\n", VariantSelection::Alternative),
+            ],
+            compose_files: vec![
+                compose("app:1", VariantSelection::Selected),
+                compose("app:2", VariantSelection::Alternative),
+            ],
+            ..Default::default()
+        });
+        let unmanaged = |key: char, selection| {
+            let (variant_selection, disposition) = both(selection);
+            UnmanagedFile {
+                path: TOOL.into(),
+                content_hash: digest(key),
+                bytes_held: Some(true),
+                variant_selection,
+                disposition,
+                ..Default::default()
+            }
+        };
+        snap.unmanaged_files = Some(UnmanagedFileSection {
+            items: vec![
+                unmanaged('a', VariantSelection::Selected),
+                unmanaged('b', VariantSelection::Alternative),
+            ],
+            ..Default::default()
+        });
+
+        // Each kind: its id, the other variant's hash, the default's hash,
+        // and the shipped entry's disposition after a projection.
+        type Shipped = fn(&InspectionSnapshot) -> Disposition;
+        let cases: Vec<(ItemId, ContentHash, ContentHash, Shipped)> = vec![
+            (
+                ItemId::Config {
+                    path: CONFIG.into(),
+                },
+                hash("a=2\n"),
+                hash("a=1\n"),
+                |s| {
+                    s.config
+                        .as_ref()
+                        .unwrap()
+                        .files
+                        .iter()
+                        .find(|e| e.variant_selection == VariantSelection::Selected)
+                        .unwrap()
+                        .disposition
+                        .clone()
+                },
+            ),
+            (
+                ItemId::DropIn {
+                    path: DROP_IN.into(),
+                },
+                hash("[Service]\nB=1\n"),
+                hash("[Service]\nA=1\n"),
+                |s| {
+                    s.units
+                        .as_ref()
+                        .unwrap()
+                        .drop_ins
+                        .iter()
+                        .find(|e| e.variant_selection == VariantSelection::Selected)
+                        .unwrap()
+                        .disposition
+                        .clone()
+                },
+            ),
+            (
+                ItemId::Quadlet {
+                    path: QUADLET.into(),
+                },
+                hash("[Container]\nImage=b\n"),
+                hash("[Container]\nImage=a\n"),
+                |s| {
+                    s.containers
+                        .as_ref()
+                        .unwrap()
+                        .quadlet_units
+                        .iter()
+                        .find(|e| e.variant_selection == VariantSelection::Selected)
+                        .unwrap()
+                        .disposition
+                        .clone()
+                },
+            ),
+            (
+                ItemId::Compose {
+                    path: COMPOSE.into(),
+                },
+                compose_hash("app:2"),
+                compose_hash("app:1"),
+                |s| {
+                    s.containers
+                        .as_ref()
+                        .unwrap()
+                        .compose_files
+                        .iter()
+                        .find(|e| e.variant_selection == VariantSelection::Selected)
+                        .unwrap()
+                        .disposition
+                        .clone()
+                },
+            ),
+            (
+                ItemId::UnmanagedFile { path: TOOL.into() },
+                ContentHash::new(digest('b')).unwrap(),
+                ContentHash::new(digest('a')).unwrap(),
+                |s| {
+                    s.unmanaged_files
+                        .as_ref()
+                        .unwrap()
+                        .items
+                        .iter()
+                        .find(|e| e.variant_selection == VariantSelection::Selected)
+                        .unwrap()
+                        .disposition
+                        .clone()
+                },
+            ),
+        ];
+        let select = |item_id: &ItemId, target: &ContentHash| RefinementOp::SelectVariant {
+            item_id: item_id.clone(),
+            target: target.clone(),
+            acknowledged: false,
+        };
+        for (item_id, other, default, shipped) in &cases {
+            let mut session = RefineSession::new(snap.clone());
+            session.apply(select(item_id, other)).unwrap();
+            assert_eq!(
+                shipped(&session.snapshot_projected()),
+                Disposition::decided(true, reason()).with_edit(true),
+                "{item_id:?}: another variant selected"
+            );
+            session.apply(select(item_id, default)).unwrap();
+            assert_eq!(
+                shipped(&session.snapshot_projected()),
+                Disposition::decided(true, reason()),
+                "{item_id:?}: the default selected back"
+            );
+        }
+
+        // A content edit selects a new variant made from the template.
+        let mut session = RefineSession::new(snap);
+        session
+            .apply(RefinementOp::EditVariant {
+                item_id: ItemId::Config {
+                    path: CONFIG.into(),
+                },
+                content: "a=3\n".into(),
+                based_on: None,
+                acknowledged: false,
+            })
+            .unwrap();
+        let projected = session.snapshot_projected();
+        let edited = projected
+            .config
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .find(|e| e.content == "a=3\n")
+            .expect("the edited variant");
+        assert_eq!(edited.variant_selection, VariantSelection::Selected);
+        assert_eq!(
+            edited.disposition,
+            Disposition::decided(true, reason()).with_edit(true),
+            "a content edit is an edit of the path"
+        );
+    }
+
     /// A fleet path with two drop-in variants, both included and unedited
     /// with a reason, as the merge leaves them, the first selected.
     fn drop_in_variant_snapshot() -> InspectionSnapshot {
@@ -3953,10 +4193,11 @@ mod operator_writes {
         );
     }
 
-    /// Selecting a language environment variant includes it. From two
-    /// excluded, unedited variants, that is an operator's change of the
-    /// path's include: the selected variant is included with its reason
-    /// and `edited` set, the other excluded with both.
+    /// Selecting a language environment variant keeps the environment's
+    /// include (spec § 6.2). From two excluded, unedited variants, the
+    /// selection ships nothing: both stay excluded with their reason, and
+    /// both are `edited`, since the operator chose which variant the
+    /// environment carries.
     #[test]
     fn selecting_a_language_variant_records_the_edit() {
         use inspectah_core::aggregate::merge::AggregateMergeable;
@@ -4021,8 +4262,8 @@ mod operator_writes {
         let projected = items(&session.snapshot_projected());
         assert_eq!(
             projected[1].disposition,
-            Disposition::decided(false, reason()).with_edit(true),
-            "the selected variant"
+            Disposition::decided(false, reason()).with_edit(false),
+            "the selected variant stays excluded"
         );
         assert_eq!(
             projected[0].disposition,
