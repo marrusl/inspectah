@@ -17,8 +17,8 @@ a platform package is `Locked { installer_platform }`, an installer
 default is excluded with `installer_default`, a promoted or ambiguous one
 is included with no reason, and a repo-less one of either of the last two
 kinds takes `unknown_provenance` at `warn`. Refine opens a single host
-with these and recomputes none; its fleet normalizer maps the class the
-same way until `decide_fleet` replaces it. The classifier examines each
+or a fleet with these and recomputes none; on a fleet `decide_fleet`
+writes the platform lock from the merge's `anaconda_on` count. The classifier examines each
 package's `source_repo` field:
 
 1. **`source_repo == "anaconda"`** triggers classification

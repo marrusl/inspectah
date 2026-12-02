@@ -58,7 +58,7 @@ system did not have the relevant configuration.
 | File / Directory | Condition | Description |
 |------------------|-----------|-------------|
 | `config/etc/` | Config files with `include: true` exist | Modified configs, repo files, GPG keys, firewall zones, audit rules, PAM configs, kernel modules, modprobe, dracut conf, sysctl files (`etc/sysctl.conf` and `etc/sysctl.d/*.conf`, copied as the host had them), and custom tuned profiles (`etc/tuned/<profile>/`), each by its own row's include, whatever the active profile row decides. |
-| `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml` | Kernel cmdline has operator kargs whose values were not redacted | Kernel argument drop-in for bootc, a top-level `kargs = [...]` array. An argument whose value was redacted is left out, and the audit report's Provisioning steps names it for `bootc install to-disk --karg`. |
+| `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml` | Kernel cmdline has operator kargs whose values were not redacted | Kernel argument drop-in for bootc, a top-level `kargs = [...]` array. Each entry is spelled to stand beside the arguments bootc adds after it, so an unclosed quote the host wrote last (`audit="1`) is written closed. An argument whose value was redacted is left out, and the audit report's Provisioning steps names it for `bootc install to-disk --karg`. An argument whose value holds an unclosed double quote no spelling can close is left out, and the export notices count it. |
 | `config/usr/lib/tmpfiles.d/inspectah-var.conf` | The storage inspector found `/var` directories the image must provision, and they carry an owner and mode | tmpfiles.d fragment that creates those directories. See [`/var` provisioning](#var-provisioning). |
 | `env-files/` | `non_rpm_software.env_files` has included entries | `.env` files, separated from `config/` because they are high-probability secret carriers. |
 | `quadlet/` | `containers.quadlet_units` has included entries | Quadlet unit files for container workloads. One file per unit. |
@@ -287,8 +287,10 @@ capture. A real name from a directory input is
 same always-written and conditional artifacts as `inspectah scan` (see
 above).
 
-The Containerfile receives a prepended header with aggregate metadata (host
-count, baseline image, provisionality note). Under image delivery it creates
+The Containerfile has no aggregate header, so it equals an untouched refine
+export's. The aggregate's metadata (host count, baseline image,
+provisionality note) is in `audit-report.md`'s summary and in the command's
+output. Under image delivery the Containerfile creates
 every account the build needs, system accounts and local users and their
 groups, in one phase before the packages section: groups with a fixed gid,
 then the other groups, then users with a fixed uid, then the rest. A comment

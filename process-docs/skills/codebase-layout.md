@@ -222,7 +222,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 - `classify.rs`: builds the `Refined*` display rows from the pipeline classifier's result, adding ownership; decides nothing
 - `session.rs` — Session state persistence and loading
 - `aggregate/` — Aggregate-specific logic (classify, diff, variant operations)
-- `normalize.rs`: `load_for_refine` (core's loader, the fleet incompatible-service pass, then the lock check) and the fleet-only default normalizers
+- `normalize.rs`: `load_for_refine`, core's loader then the lock check (`defaults::locks::check_locks` in pipeline); refine writes no default on load, a single host's or a fleet's
 - `autosave.rs` — Periodic auto-save during interactive triage
 - `projection/` — Decision projection for renderer consumption
 - `tarball.rs`, `repo_index.rs` — Snapshot archive I/O
@@ -237,7 +237,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 | `crates/cli/tests/staged_writes_parity_test.rs` | The scan and refine exports stage the same files from one snapshot |
 | `crates/collect/tests/units_test.rs` | The units inspector over `MockExecutor` |
 | `crates/pipeline/tests/unit_plan_test.rs` | `plan_units` and the unit state section on hand-built `UnitSection`s |
-| `crates/web/ui/e2e/` | Playwright browser tests (React UI). Fixtures under `e2e/fixtures/` are hand-maintained, not generated — see `e2e-fixtures-are-hand-maintained.md`. |
+| `crates/web/ui/e2e/` | Playwright browser tests (React UI). The single-host presets' and the aggregate fixtures under `e2e/fixtures/` are recorded from the real router by `e2e_fixtures_test`; the few still written by hand are named in `e2e-fixtures-are-hand-maintained.md`. |
 | `crates/web/ui/src/**/__tests__/` | Vitest unit tests (React components and hooks) |
 | `tests/e2e/fixtures/` | Fixture tarballs (`factor-topology/`); no test code at the top level |
 | `testdata/` | Fixtures for integration tests |

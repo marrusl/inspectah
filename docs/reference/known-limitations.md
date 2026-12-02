@@ -157,9 +157,9 @@ hosts may be replaced.
 ## Fleet refine has no controls for users and groups
 
 **Symptom.** In fleet refine, Users & Groups appears only when some
-account's ids differ between hosts, and lists those accounts read-only: the
-pinned id, each other id with its hosts, and the directories recorded as the
-account's. There is no switch for a user or group, and no setting for local
+account's ids differ between hosts or an account is left unpinned, and lists
+those accounts read-only: the pinned id, if any, each other id with its
+hosts, and the directories recorded as the account's. There is no switch for a user or group, and no setting for local
 user delivery.
 
 **Cause.** A fleet merges users and groups by name, and decides which ids to

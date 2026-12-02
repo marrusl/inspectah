@@ -224,15 +224,16 @@ rather than the screen alone. Stop the server with Ctrl-C.
   the rest are not checked against it.** `e2e_fixtures_test` builds each
   single-host preset's small snapshot, sends the requests the UI sends,
   and fails when a committed body differs from the response. It records
-  the single-host views, the units views, the `post-responses/` bodies and
-  the single-host sequences. After a deliberate change, re-record with
+  the single-host views, the units views, the `post-responses/` bodies,
+  the single-host sequences and the aggregate views and sequences. After a deliberate change, re-record with
   `UPDATE_E2E_FIXTURES=1 cargo test -p inspectah-web --test integration e2e_fixtures_test::`
   and read the diff. `fixture_round_trip_test` also deserializes every
-  single-host fixture into its response type and serializes it again, so a
-  missing or retired field fails there. The aggregate fixtures, `errors/`
-  and `single-host/sections.json` are still written by hand and describe
-  an API the server may not serve, so a passing e2e run does not show they
-  match what ships.
+  single-host and aggregate fixture into its response type and serializes
+  it again, so a missing or retired field fails there. The aggregate
+  fixtures are recorded too, through the real merge, `decide_fleet` and
+  the router. `errors/` and `single-host/sections.json` are still written
+  by hand and describe an API the server may not serve, so a passing e2e
+  run does not show they match what ships.
 - **An unmocked route falls through to whatever is listening on port
   8642.** `e2e/helpers/mock-api.ts` registers only its preset route map,
   and `vite.config.ts` proxies every other `/api/*` request to

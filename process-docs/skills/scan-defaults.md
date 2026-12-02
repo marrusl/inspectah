@@ -56,10 +56,14 @@ route; not 409, which the client reads as a stale generation):
   serialized snapshot for any `disposition` or `*_disposition` field of
   kind `locked`, and named by its JSON pointer (`LockedRow::Other`), so a
   new section with a disposition is covered without a change here.
-- On a fleet the anaconda platform rule is not checked: refine's own
-  fleet normalizer still writes those locks after load, from the merged
-  classification. `MixedLockAtPath` and `IdentityVariantsUnlocked` are
-  declared and not yet evaluated: no fleet pass writes those locks yet.
+- On a fleet the anaconda platform rule reads the merge's count of
+  hosts that installed the package with the installer
+  (`AggregatePrevalence::anaconda_on`), as `decide_fleet` does. Each
+  fleet config path and repo file path is also checked whole first:
+  `MixedLockAtPath` when some of its decided rows are locked and others
+  not, and `IdentityVariantsUnlocked` when a carriable path whose member
+  names the machine has more than one captured host variant and is not
+  locked.
 - Core's loader runs first and refuses an own-repo config row and repo
   file at one path that are not locked alike, so a test of a single
   own-repo contradiction keeps only one of the two rows.

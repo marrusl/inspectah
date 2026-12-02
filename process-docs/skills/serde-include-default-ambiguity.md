@@ -40,7 +40,8 @@ not "included" it would have disagreed with the field.
 absent key the same answer: the field's named serde default
 ([finding-disposition-serde-defaults](finding-disposition-serde-defaults.md)).
 **Any code that loads snapshots for refine still uses `load_for_refine()`**,
-because it runs refine's load-time normalizers.
+because it runs the lock check that refuses a snapshot whose locks
+contradict the lock rules; refine writes no default on load.
 
 ## Why This Matters
 
