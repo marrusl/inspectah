@@ -9,3 +9,27 @@ rows. How to take a time and what each row needs is in
 |---|---|---|---|---|---|---|
 | 2026-11-29 | `cf5acd1a` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 57 | No drift profile; three small probe packages installed. First scan after a revert, so it includes pulling `rhel9/rhel-bootc:9.8`. The scan printed `Inspected in 13s`. `rpm -Va` alone took 3.2 s. |
 | 2026-11-29 | `cf5acd1a` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 42 | No drift profile; three small probe packages installed. First scan after a revert, so it includes pulling `rhel10/rhel-bootc:10.2`. The scan printed `Inspected in 7s`. `rpm -Va` alone took 3.0 s. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 34 | Gate B fleet host A: driftify `standard` plus seven recorded extra changes, `--include-unmanaged`, 4 repo sections. Base image already in root's storage. Both test guests scanned at the same time on one Mac. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 34 | Gate B fleet host B: host A's state plus five more changes, same flags and conditions. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 43 | Same host state as the `25b66e48` host A row, scanned right after it. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 45 | Same host state as the `25b66e48` host B row. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 42 | Gate B fleet host A: driftify `standard` plus seven recorded extra changes, `--include-unmanaged`, 4 repo sections. Base image already in root's storage. Both test guests scanned at the same time on one Mac. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 39 | Gate B fleet host B: host A's state plus five more changes, same flags and conditions. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 37 | Same host state as the `25b66e48` host A row, scanned right after it. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 38 | Same host state as the `25b66e48` host B row. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `aggregate` | 1.6 | 2 hosts (the two scans above). Second run; the first took 2.8. Tarball 12.0 MB, 233 packages and 74 config files merged. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `aggregate` | 0.24 | 2 hosts, beta.8's own scans. Runs took 0.33 and 0.24. Tarball 0.74 MB, 29 packages and 66 config files merged. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `aggregate` | 1.5 | 2 hosts. Runs took 1.57 and 1.45. Tarball 12.0 MB, 225 packages and 73 config files merged. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `aggregate` | 0.26 | 2 hosts, beta.8's own scans. Runs took 0.24 and 0.28. Tarball 0.76 MB, 30 packages and 65 config files merged. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.37 | The 2-host aggregate above, `--fresh`, to the first `200` from `/api/aggregate/view` (50 ms poll). Two runs, 0.37 and 0.36. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.19 | beta.8's 2-host aggregate, same method. Two runs, 0.19 and 0.18. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.31 | Same method. Two runs, both 0.31. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.13 | Same method. Two runs, both 0.13. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.22 | `SetInclude` of one package (`expect`) on the 2-host aggregate, `curl` `time_total`. Two runs, 0.22 and 0.21. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.08 | Same op on beta.8's aggregate. Two runs, both 0.08. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.17 | Same op. Two runs, 0.17 and 0.18. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.07 | Same op. Two runs, both 0.07. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 1.26 | Untouched export of the 2-host aggregate, `/api/tarball`, `curl` `time_total`. Two runs, 1.27 and 1.25. Tarball 11.8 MB. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.15 | Same request on beta.8's aggregate. Two runs, 0.15 and 0.15. Tarball 0.56 MB. |
+| 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 1.21 | Same request. Two runs, both 1.21. Tarball 11.8 MB. |
+| 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.14 | Same request on beta.8's aggregate. Two runs, 0.14 and 0.14. Tarball 0.58 MB. |
