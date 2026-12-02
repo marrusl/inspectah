@@ -69,5 +69,5 @@ multiarch packages no longer collapse.
 
 - `crates/refine/src/session.rs` -- `canonical_package_id()`
 - `crates/collect/src/inspectors/rpm/mod.rs` -- collector leaf output
-- `crates/refine/src/normalize.rs` -- `collect_dep_tree_names()`
+- `crates/core/src/defaults/leaves.rs` -- `leaf_facts()`, which reads `leaf_dep_tree` by `name.arch` to tell explicit packages from pulled-in ones
 - `serde-include-default-ambiguity.md` -- related deserialization pitfall
