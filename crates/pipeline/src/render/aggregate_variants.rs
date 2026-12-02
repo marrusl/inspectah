@@ -1,8 +1,9 @@
 //! `aggregate/variants/`: the content of every alternative variant of a
-//! fleet's config files, drop-ins and quadlets, one file per variant.
+//! fleet's config files, drop-ins, quadlets and compose files, one file
+//! per variant.
 //!
 //! The selected variant of a path is materialized where it ships (`config/`,
-//! `drop-ins/`, `quadlet/`); the alternatives are kept here so a fleet's
+//! `drop-ins/`, `quadlet/`, `compose/`); the alternatives are kept here so a fleet's
 //! output holds every variant's content. The aggregate command and refine's
 //! export both write it, so the aggregate tarball equals an untouched
 //! refine export of it (spec § 12.2).
@@ -22,7 +23,7 @@ pub const AGGREGATE_VARIANTS_DIR: &str = "aggregate/variants";
 const SHORT_HASH_LEN: usize = 12;
 
 /// Write `aggregate/variants/<path>/<hash>.content` for every alternative
-/// config entry, drop-in and quadlet unit of `snap`. A snapshot that is not
+/// config entry, drop-in, quadlet unit and compose file of `snap`. A snapshot that is not
 /// a fleet has no alternative, and nothing is written.
 ///
 /// Each path is an absolute host path from the snapshot, so it is confined
@@ -79,6 +80,16 @@ pub fn write_aggregate_variants(snap: &InspectionSnapshot, out: &Path) -> std::i
         for quadlet in &containers.quadlet_units {
             if quadlet.variant_selection == VariantSelection::Alternative {
                 write(&quadlet.path, &quadlet.content)?;
+            }
+        }
+        // A compose file ships its captured content
+        // ([`super::compose::compose_content`]); one with none has
+        // nothing to preserve.
+        for compose in &containers.compose_files {
+            if compose.variant_selection == VariantSelection::Alternative
+                && let Some(content) = super::compose::compose_content(snap, compose)
+            {
+                write(&compose.path, &content)?;
             }
         }
     }

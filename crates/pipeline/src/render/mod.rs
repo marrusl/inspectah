@@ -16,6 +16,7 @@ pub mod aggregate_variants;
 pub mod audit;
 pub mod authselect;
 pub mod comment;
+pub mod compose;
 pub mod configtree;
 pub mod containerfile;
 pub mod fleet_notices;
@@ -145,6 +146,11 @@ pub fn render_all(
     // 8c'. aggregate/variants/ — a fleet's alternative variants, which
     //     refine's export writes too (spec § 12.2).
     aggregate_variants::write_aggregate_variants(snap, output_dir)?;
+
+    // 8c''. compose/ — each included compose file's shipped content,
+    //     which the Containerfile's compose note points at; refine's export
+    //     calls the same writer (spec § 12.2).
+    compose::write_compose_files(snap, output_dir)?;
 
     // 8d. language-packages/ — pip/npm/gem manifests the Containerfile's
     //     language sections COPY. Staged on the same condition the

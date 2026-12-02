@@ -30,6 +30,7 @@ mod manifest_parity {
     use inspectah_core::snapshot::InspectionSnapshot;
     use inspectah_core::traits::renderer::RenderContext;
     use inspectah_core::types::Disposition;
+    use inspectah_core::types::containers::ComposeFile;
     use inspectah_core::types::nonrpm::{
         FileType, NonRpmItem, NonRpmSoftwareSection, UnmanagedFile,
     };
@@ -490,6 +491,18 @@ mod manifest_parity {
         payloads: &[(&str, &[u8])],
         extra: impl Fn(UnitHost) -> UnitHost,
     ) -> (InspectionSnapshot, PathBuf) {
+        fleet_input_edited(hostname, dir, payloads, extra, |_| {})
+    }
+
+    /// [`fleet_input`], with `edit` applied to the scanned snapshot before
+    /// redaction, for a row the mock host has no collector for.
+    fn fleet_input_edited(
+        hostname: &str,
+        dir: &Path,
+        payloads: &[(&str, &[u8])],
+        extra: impl Fn(UnitHost) -> UnitHost,
+        edit: impl Fn(&mut InspectionSnapshot),
+    ) -> (InspectionSnapshot, PathBuf) {
         let cache = tempfile::tempdir().expect("the dnf cache");
         let rpm = cache.path().join(CACHED_RPM);
         std::fs::write(&rpm, b"cached RPM bytes\n").expect("the cached RPM");
@@ -515,6 +528,7 @@ mod manifest_parity {
                     ..Default::default()
                 });
         }
+        edit(&mut snap);
         redact(&mut snap, &RedactOptions::default());
         inspectah_pipeline::orchestrate::finish_scan(&mut snap, &host().build());
         let case = dir.join(hostname);
@@ -632,6 +646,114 @@ mod manifest_parity {
             .filter(|p| p.starts_with("aggregate/unmanaged/"))
             .count();
         assert_eq!(stored, 2, "the store holds both offered keys");
+        let differences = manifest_differences(&aggregate_members, &members(&export));
+        assert!(
+            differences.is_empty(),
+            "the aggregate tarball and its untouched export differ:\n{}",
+            differences.join("\n")
+        );
+    }
+
+    /// A compose file as the containers collector records it: its path
+    /// relative to the host root, its images and its captured content.
+    fn compose_file(content: &str, image: &str) -> ComposeFile {
+        ComposeFile {
+            path: COMPOSE.into(),
+            images: vec![inspectah_core::types::containers::ComposeService {
+                service: "web".into(),
+                image: image.into(),
+            }],
+            disposition: Disposition::included(),
+            raw_content: Some(content.into()),
+            ..Default::default()
+        }
+    }
+
+    const COMPOSE: &str = "opt/app/docker-compose.yml";
+
+    fn add_compose(snap: &mut InspectionSnapshot, file: ComposeFile) {
+        snap.containers
+            .get_or_insert_with(Default::default)
+            .compose_files
+            .push(file);
+    }
+
+    /// § 12.2 over `compose/`: a scan with a compose file and a fleet
+    /// whose hosts hold two versions of one each write `compose/` as their
+    /// untouched refine export does, the fleet's from the winning version,
+    /// with the other under `aggregate/variants/`.
+    #[test]
+    fn untouched_parity_with_compose_files() {
+        const WINNER: &str = "services:\n  web:\n    image: app:2\n";
+        const OTHER: &str = "services:\n  web:\n    image: app:1\n";
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        let (mut snap, _cache) = defaults_scan();
+        add_compose(&mut snap, compose_file(WINNER, "app:2"));
+        let case = dir.path().join("single");
+        std::fs::create_dir_all(&case).expect("case dir");
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, &case);
+        let export = export_untouched(&open(&scan), &case);
+        assert!(
+            matches!(
+                members(&scan).get(&format!("compose/{COMPOSE}")),
+                Some(Member::File { bytes, .. }) if bytes == WINNER.as_bytes()
+            ),
+            "the scan's compose file is the case under test"
+        );
+        assert_parity("single host with compose", &scan, &export);
+
+        // The other version is listed last, where the export's old writer
+        // let it overwrite the winner.
+        let hosts = vec![
+            fleet_input_edited(
+                "web01",
+                dir.path(),
+                &[],
+                |h| h,
+                |s| {
+                    add_compose(s, compose_file(WINNER, "app:2"));
+                },
+            ),
+            fleet_input_edited(
+                "web02",
+                dir.path(),
+                &[],
+                |h| h,
+                |s| {
+                    add_compose(s, compose_file(WINNER, "app:2"));
+                },
+            ),
+            fleet_input_edited(
+                "web03",
+                dir.path(),
+                &[],
+                |h| h,
+                |s| {
+                    add_compose(s, compose_file(OTHER, "app:1"));
+                },
+            ),
+        ];
+        let fleet_dir = dir.path().join("fleet");
+        std::fs::create_dir_all(&fleet_dir).expect("fleet dir");
+        let aggregate = aggregate_tarball(hosts, &fleet_dir);
+        let export = export_untouched(&open(&aggregate), &fleet_dir);
+        let aggregate_members = members(&aggregate);
+        assert!(
+            matches!(
+                aggregate_members.get(&format!("compose/{COMPOSE}")),
+                Some(Member::File { bytes, .. }) if bytes == WINNER.as_bytes()
+            ),
+            "the winning version ships"
+        );
+        assert!(
+            aggregate_members.iter().any(|(p, m)| p
+                .starts_with(&format!("aggregate/variants/{COMPOSE}/"))
+                && matches!(m, Member::File { bytes, .. } if bytes == OTHER.as_bytes())),
+            "the other version is kept under aggregate/variants/"
+        );
         let differences = manifest_differences(&aggregate_members, &members(&export));
         assert!(
             differences.is_empty(),

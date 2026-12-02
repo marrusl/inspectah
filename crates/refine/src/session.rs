@@ -5438,7 +5438,8 @@ pub fn should_include_in_containerfile(disposition: &Disposition) -> bool {
 ///           secrets-review.md, schema/snapshot.schema.json
 /// Conditional: config/ (when snapshot has included config files),
 ///              env-files/ (when snapshot has env-file data),
-///              compose/ (when snapshot has compose files with raw content)
+///              compose/ (when snapshot has included compose files with
+///              captured content, `render::compose`)
 /// Excluded: report.html, README.md, kickstart-suggestion.ks,
 ///           original-inspection-snapshot.json
 ///
@@ -5653,50 +5654,11 @@ pub fn render_refine_export(
     //     alongside cached RPMs from the source tarball.
     copy_proved_uploads(proved, out)?;
 
-    // 2g. Materialize compose files (conditional — only when compose files
-    //     have raw_content populated by the collector).
-    if let Some(ref containers) = snap.containers {
-        let compose_files: Vec<_> = containers
-            .compose_files
-            .iter()
-            .filter(|c| c.raw_content.is_some())
-            .collect();
-        if !compose_files.is_empty() {
-            let compose_root = out.join("compose");
-            let is_redacted = snap
-                .redaction_state
-                .as_ref()
-                .map(|r| !matches!(r, RedactionState::Raw))
-                .unwrap_or(false);
-
-            for cf in &compose_files {
-                // Validate compose path: reject absolute paths and
-                // traversal components to prevent directory escape.
-                if !is_safe_compose_path(&cf.path) {
-                    eprintln!(
-                        "compose export: skipping hostile path: {}",
-                        sanitize_path_for_log(&cf.path)
-                    );
-                    continue;
-                }
-                // Mirror directory structure: compose/opt/myapp/docker-compose.yml
-                let dest = compose_root.join(&cf.path);
-                if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|e| RefineError::TarballError(e.to_string()))?;
-                }
-                let content = if is_redacted {
-                    inspectah_core::redaction::scrub_compose_secrets(
-                        cf.raw_content.as_deref().unwrap_or(""),
-                    )
-                } else {
-                    cf.raw_content.clone().unwrap_or_default()
-                };
-                std::fs::write(&dest, content)
-                    .map_err(|e| RefineError::TarballError(e.to_string()))?;
-            }
-        }
-    }
+    // 2g. compose/: each included compose file's shipped content, with the
+    //     writer the scan and the aggregate command call, so an untouched
+    //     export equals their tarball (convergence spec § 12.2).
+    inspectah_pipeline::render::compose::write_compose_files(snap, out)
+        .map_err(|e| RefineError::TarballError(format!("write compose files: {e}")))?;
 
     // 2h. Remove any top-level artifacts outside the approved export contract.
     //     Every name here is one the Containerfile renderer can emit a COPY
@@ -5809,28 +5771,6 @@ pub fn render_refine_export(
         .map_err(|e| RefineError::TarballError(e.to_string()))?;
 
     Ok(warnings)
-}
-
-/// Check whether a compose file path is safe for export writes.
-///
-/// Rejects absolute paths and paths containing `..` components that
-/// could escape the export root directory.
-fn is_safe_compose_path(path: &str) -> bool {
-    if path.is_empty() {
-        return false;
-    }
-    // Reject absolute paths
-    if path.starts_with('/') || path.starts_with('\\') {
-        return false;
-    }
-    // Reject path traversal components
-    for component in std::path::Path::new(path).components() {
-        if matches!(component, std::path::Component::ParentDir) {
-            return false;
-        }
-    }
-    // Reject control characters and newlines
-    !path.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
 /// Sanitize a path for safe logging by replacing control characters.
@@ -8935,36 +8875,6 @@ mod tests {
     }
 
     // -- Compose path validation tests ----------------------------------------
-
-    #[test]
-    fn compose_path_traversal_rejected() {
-        assert!(!is_safe_compose_path("../../../etc/passwd"));
-        assert!(!is_safe_compose_path("foo/../../../etc/shadow"));
-    }
-
-    #[test]
-    fn compose_path_absolute_rejected() {
-        assert!(!is_safe_compose_path("/etc/shadow"));
-        assert!(!is_safe_compose_path("/opt/myapp/docker-compose.yml"));
-    }
-
-    #[test]
-    fn compose_path_valid_accepted() {
-        assert!(is_safe_compose_path("opt/myapp/docker-compose.yml"));
-        assert!(is_safe_compose_path("docker-compose.yml"));
-        assert!(is_safe_compose_path("app/compose/prod.yml"));
-    }
-
-    #[test]
-    fn compose_path_empty_rejected() {
-        assert!(!is_safe_compose_path(""));
-    }
-
-    #[test]
-    fn compose_path_control_chars_rejected() {
-        assert!(!is_safe_compose_path("foo\nbar.yml"));
-        assert!(!is_safe_compose_path("foo\x00bar.yml"));
-    }
 
     // -- upload matching, recording, and staging directory tests ----------------
 

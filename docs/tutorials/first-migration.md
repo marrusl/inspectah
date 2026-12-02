@@ -341,10 +341,9 @@ download directory (often `~/Downloads`) on the machine that runs the
 browser, which is your workstation. Copy the file to the host where you
 will build, for example with `scp`.
 
-The export is a different tree from the scan tarball. It has no
-`README.md`, `audit-report.html`, `secrets-review.md`, or
-`kickstart-suggestion.ks`. It adds a `compose/` directory and a
-`schema/` directory, and it unpacks into a single directory named
+The export holds the scan tarball's tree, with your decisions applied,
+apart from `README.md`, `audit-report.html` and `kickstart-suggestion.ks`,
+which only the scan writes. It unpacks into a single directory named
 `inspectah-<hostname>-refined/`.
 
 When you are done, stop the refine server with Ctrl-C in the terminal.

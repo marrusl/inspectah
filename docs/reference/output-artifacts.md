@@ -71,10 +71,7 @@ system did not have the relevant configuration.
 | `language-packages/` | `non_rpm_software.language_packages` has included entries | Manifest files for pip/npm/gem language package environments. |
 | `unmanaged/` | `--include-unmanaged` was used and `unmanaged_files` has included entries | Files from `/opt`, `/srv`, `/usr/local` not owned by RPM or language packages. Symlinks preserved as tar symlink entries. Findings under `/srv` are bundled here too, but the Containerfile emits no `COPY` for them: it carries a comment block, and `audit-report.md` a note, saying to carry them with your `/var` strategy (restore them into `/var/srv` after deployment, or give them their own mount). |
 | `repoless-packages/` | Repo-less RPMs detected with cached or uploaded `.rpm` files | RPM files for packages with no repository source. Used by `dnf localinstall` in the Containerfile. |
-
-The scan tarball does not contain `compose/`. Compose files found on the
-host are recorded in `inspection-snapshot.json`, and the refine export
-writes them out (see [`inspectah refine` export](#inspectah-refine-export)).
+| `compose/` | `containers.compose_files` has included entries with captured content | Each compose file at its host path, for the Containerfile's compose note. A fleet writes the selected version of each path and keeps the others under `aggregate/variants/`. |
 
 ### `/var` provisioning
 
@@ -321,8 +318,7 @@ rendered artifacts.
 ## `inspectah refine` export
 
 The refine UI export of an untouched scan equals the scan tarball, except
-for three files only the scan writes and `compose/`, which only the export
-writes. It excludes artifacts that are not part of the approved export
+for three files only the scan writes. It excludes artifacts that are not part of the approved export
 contract.
 
 ### Tarball structure
@@ -343,7 +339,7 @@ file `inspectah-<hostname>-refined.tar.gz` instead.
 
 ### Conditional artifacts
 
-Same conditions as scan, except for `compose/`, which only the export writes:
+Same conditions as scan:
 
 | File / Directory | Condition |
 |------------------|-----------|
@@ -359,7 +355,7 @@ Same conditions as scan, except for `compose/`, which only the export writes:
 | `unmanaged/` | Unmanaged files with `include: true` exist. Carried over from the scan tarball, so it is present only if the scan used `--include-unmanaged`. `/srv` findings are bundled but get no `COPY`, as in scan. For a fleet, staged from the aggregate's payload store instead: the selected version of each included path. |
 | `aggregate/unmanaged/` | A fleet export only: the aggregate tarball's payload store, carried unchanged, so a re-opened export can select another version. |
 | `repoless-packages/` | Repo-less RPMs detected (cached or uploaded). |
-| `compose/` | Included compose files exist. Written by the export only. |
+| `compose/` | Included compose files exist. |
 
 ### RPM-modified config files
 
@@ -384,8 +380,8 @@ it. Review the Configuration Files section in refine and exclude any you
 do not want in the image.
 
 An export with no decisions equals the scan tarball it came from, apart
-from the three files only the scan writes, `compose/`, which only the
-export writes, and a repo-less RPM you uploaded.
+from the three files only the scan writes and a repo-less RPM you
+uploaded.
 
 ### Excluded from refine export
 
@@ -485,12 +481,14 @@ rhel9-20261104-223931/unmanaged/usr/local/bin/tsc
 
 *Sample output from a RHEL 9.8 test host. Command: `tar tzf
 rhel9-20261104-223931.tar.gz`, from `sudo inspectah -y scan
---include-unmanaged`, with one file added under `/srv`.*
+--include-unmanaged`, with one file added under `/srv`.* The listing was
+taken before the scan wrote `compose/`: a scan of this host also holds
+`compose/opt/myapp/docker-compose.yml`, as the export below does.
 
 ### Refine export tarball
 
 The export has a prefix directory. It has no `README.md`,
-`audit-report.html` or `kickstart-suggestion.ks`, and it adds `compose/`. This export
+`audit-report.html` or `kickstart-suggestion.ks`. This export
 has no `unmanaged/` because the scan it came from did not use
 `--include-unmanaged`.
 
