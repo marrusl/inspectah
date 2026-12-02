@@ -272,7 +272,24 @@ same always-written and conditional artifacts as `inspectah scan` (see
 above).
 
 The Containerfile receives a prepended header with aggregate metadata (host
-count, baseline image, provisionality note).
+count, baseline image, provisionality note). Under image delivery it creates
+every account the build needs, system accounts and local users and their
+groups, in one phase before the packages section: groups with a fixed gid,
+then the other groups, then users with a fixed uid, then the rest. A comment
+beside each pinned id lists the other ids the hosts gave that account.
+
+Beyond what a scan writes, an aggregate tarball holds:
+
+| Path | Contents |
+|---|---|
+| `aggregate/unmanaged/<sha256>` | The payload store: one file per unmanaged file version the aggregate offers, read from the input tarballs, named by its SHA-256 and checked against it. The bytes come from the first host, in hostname order, that holds them. |
+| `unmanaged/` | Staged from the store: the selected version of each included unmanaged path, and each included link that wins its path. A version no input held is never staged. |
+
+The snapshot and the store hold member content: every host's hostname,
+iSCSI initiator name, Salt minion id and NVMe host ids, each host's version
+of the other carriable machine-state files, and the unmanaged files the
+member scans shipped. Treat an aggregate tarball, and any refine export of
+it, as private fleet inventory.
 
 ### `--json-only` mode
 
@@ -321,7 +338,8 @@ Same conditions as scan, except for `compose/`, which only the export writes:
 | `inspectah-users.ks` | Included users or custom groups exist. |
 | `inspectah-users.toml` | Included users or custom groups exist. |
 | `language-packages/` | Included language package manifests exist. |
-| `unmanaged/` | Unmanaged files with `include: true` exist. Carried over from the scan tarball, so it is present only if the scan used `--include-unmanaged`. `/srv` findings are bundled but get no `COPY`, as in scan. |
+| `unmanaged/` | Unmanaged files with `include: true` exist. Carried over from the scan tarball, so it is present only if the scan used `--include-unmanaged`. `/srv` findings are bundled but get no `COPY`, as in scan. For a fleet, staged from the aggregate's payload store instead: the selected version of each included path. |
+| `aggregate/unmanaged/` | A fleet export only: the aggregate tarball's payload store, carried unchanged, so a re-opened export can select another version. |
 | `repoless-packages/` | Repo-less RPMs detected (cached or uploaded). |
 | `compose/` | Included compose files exist. Written by the export only. |
 
@@ -557,4 +575,7 @@ aggregate-scans-20261104-234031/secrets-review.md
 aggregate-scans-20261104-234031.tar.gz`, from `inspectah aggregate scans/`
 over two scans of the sample host.*
 
-An aggregate tarball has the same structure as a scan tarball.
+An aggregate tarball has the same structure as a scan tarball, plus
+`aggregate/unmanaged/` when any input carried unmanaged files. This sample
+was recorded before aggregates carried unmanaged files, from scans taken
+without `--include-unmanaged`, so it has neither `unmanaged/` nor the store.

@@ -38,14 +38,16 @@ services, containers, kernel parameters, and other system artifacts.
 
 The merge step combines these snapshots into a single aggregate snapshot.
 For every item that appears across the hosts, the merge records its
-**prevalence**: how many hosts have it, which hosts those are, and (for
-configuration files with content variants) what the different versions look
-like.
+**prevalence**: how many hosts have it, which hosts those are, how many of
+them included it and how many of those by an edit in refine, and which hosts
+excluded it for each reason. For an item with content versions it records
+each version with its own hosts.
 
-The merge is purely mechanical. It does not interpret or classify -- it counts.
-A package that appears on 10 out of 10 hosts gets `count: 10, total: 10`. A
-config file with two different versions across the hosts gets separate entries
-for each variant, each with its own prevalence count.
+The merge records facts and decides nothing. A second step, the fleet pass,
+reads those facts and sets each row's default, with the reason when the
+default is not "included". The rules it applies are in
+[How a fleet decides defaults](#how-a-fleet-decides-defaults). Refine opens
+the aggregate as the pass left it and applies only your edits.
 
 ## Prevalence zones
 
@@ -68,6 +70,10 @@ configuration.
 Zone classification activates automatically when aggregating two or more
 hosts. The merge code does not enforce a minimum host count -- any multi-host
 aggregate gets prevalence zones.
+
+Zones group rows for review. They do not decide whether a row goes into the
+image: a NearConsensus row is excluded by default like any row that is not
+on every host.
 
 ## Aggregate buckets: consensus meets triage
 
@@ -121,24 +127,163 @@ as uniform as it appears at the package level, and you need to decide which
 configuration variant goes into your target image.
 
 Inspectah handles this through **variant tracking**. When a config file path
-appears with multiple content versions across the hosts, each variant gets its
-own prevalence count. The path-level zone is set to the most divergent variant
--- if any variant of `/etc/sshd/sshd_config` is Divergent, the path as a whole
-is classified as Divergent. This conservative approach ensures that config
-differences surface for review rather than being hidden behind an aggregate
-count.
+appears with multiple content versions across the hosts, each version gets its
+own host count and host list, and one row stands for the path. A version is
+identified by the SHA-256 of the content the snapshot stores, after
+redaction, so two hosts whose file differs only in a redacted secret hold one
+version.
 
 A host whose copy of the file the scan could not read (over 256 KiB,
-permission denied, or not text) is not a variant. It says nothing about the
-content, so it does not count toward any variant, and it is listed as its own
-`content_not_captured` entry with the reason and the hosts it came from. Since
-that host still has the file, no variant reaches every host, and none is
-included by default.
+permission denied, or not text) has the file but holds no version. It does
+not count toward any version, it does not stop the row from being on every
+host, and the row carries the advisory "Content not read" with the number
+of such hosts.
 
 This is why inspectah prioritizes config findings in aggregate mode. An infrastructure where
 every host has the same packages but different `/etc/sysctl.conf` values is not
 really converged -- and the migration plan needs to account for those
 differences.
+
+## How a fleet decides defaults
+
+One rule runs through every section: **a row is included by default only
+when every host has it and every host that decided on it included it.** A
+host that never decided, because the row is informational there, does not
+count against it. A row that fails the rule is excluded and says why, and
+one edit in refine includes it. A single host can therefore keep a row out
+of the fleet image; the row shows both counts so you can see when that
+happened.
+
+### Presence
+
+A host has an item when its scan recorded a row for it, with any content. A
+row present on fewer hosts than the fleet is excluded with the reason "Not on
+every host" and shows its count, such as 2/3. A config file some hosts
+changed and others left as packaged is not on every host, because the
+unchanged hosts have no row for it.
+
+### Versions and the winner
+
+Every path with versions has a winner, whatever its presence: the version
+the most hosts hold. A tie goes to the lower content hash and the row carries the
+advisory "Tied winner"; a winner held by fewer than half the hosts carries
+"Minority winner". You can select another version in refine. A selection
+keeps the row's include as it was, so selecting a version of an excluded path
+leaves it excluded.
+
+On a fleet of three or more hosts, a path every host has where every host
+holds a different version is excluded as per-host content: static network
+files, host certificates and files holding the host's name all meet this
+rule.
+
+The same rules apply to the kinds that have one payload and no version
+picker (cron jobs, timers, module streams, version locks, flatpaks, SELinux
+port labels): the most common payload wins, and the row says how many hosts
+have it.
+
+### Values: the default target and the tuned profile
+
+The default target and the active tuned profile take the value the most
+hosts set. In refine the row's switch decides whether the image sets a value
+at all, and its radio group chooses which value, among those the hosts set.
+Turning the switch off leaves the target image's own default. A stock tuned
+profile is excluded by default, with its reason.
+
+### SELinux file-context rules
+
+A file-context rule that hosts set differently is excluded by default, with
+the reason "Value differs across hosts", whether or not every host has it.
+It does not take the most common value on its own, because a host that
+tightened a context should not be outvoted silently. Including it ships the
+most common value, and refine asks first, naming which hosts set which value.
+
+### Packages
+
+A package is named on the install line only when it is explicit
+(user-installed) on every host. A package every host has, but that some
+installed as a dependency, keeps its row, excluded, with how many hosts
+installed it explicitly and the packages that pull it in. A package that
+owns a unit enabled on any host is carried, unless the image cannot install
+it.
+
+### Units
+
+A unit takes the state the most hosts have. A host whose unit is at its
+preset has no state row, so its vote comes from its unit inventory. A tie
+goes to enabled, then disabled, then masked. The state row is included when
+the unit will exist in the image: its package is installed, or its own unit
+file is carried. Only a winning state that enables `dnf-makecache.service`,
+`dnf-makecache.timer` or `packagekit.service` is locked.
+
+### Kernel arguments
+
+Arguments merge one by one. Each operator argument every host has is
+carried, with its most common value; an argument on only some hosts is left
+out, and so is one with a different value on every host of three or more. A
+bare flag and an empty assignment (`printk.time` and `printk.time=`) are
+different values. In this release refine shows each argument, its values
+and hosts and whether it is carried, read-only.
+
+### Machine-state files
+
+A carriable machine-state file, such as `/etc/hostname` or
+`syspurpose.json`, keeps each host's version in a fleet. Files the scan
+withholds, such as keys and keytabs, still hold no content.
+
+| The file in the fleet | Default |
+|---|---|
+| Same content on every host that has it | Excluded. Including a file that names the machine asks first, naming the hosts known to share the value, the hosts whose copy could not be read, and the hosts that never held the file. |
+| Content differs, and the file names the machine (hostname, iSCSI initiator name, Salt minion id, NVMe host id, IPA `default.conf`) | Locked. Refine shows each host's value read-only. |
+| Content differs, and the file is configuration (syspurpose, authselect, `/etc/grub.d/00_tuned`) | Excluded, with its versions. Including it asks first. |
+
+### Unmanaged files
+
+An unmanaged path is offered only where an input tarball holds the bytes of
+a version. A path where some hosts ship a copy and others hold a link, a
+withheld file or a copy no input holds is excluded, with the reason "Entry
+kinds differ"; including it ships the most common offered copy to every
+host.
+
+### Ownership and accounts
+
+Each version of a file carries the owner and group most of its own hosts
+recorded, and only the mode bits all of them grant. The image takes the
+selected version's owner, group and mode, so selecting another version
+changes them too. The row says when that version's hosts disagreed on owner
+and group ("Ownership differs"), or when a host outside the chosen owner and
+group had a narrower mode ("Narrower mode elsewhere").
+
+An account whose id differs between hosts is pinned to its most common id,
+the lowest on a tie, and never to an id another account already took. An
+account that a directory service answers for on any host is treated as a
+directory account and is never created. Under image delivery the
+Containerfile creates every account in one phase before the packages, fixed
+ids first, so no package scriptlet can take a pinned id. Under provisioning
+delivery the installer decides the order. The audit report, the
+Containerfile and refine's Users & Groups section list each account whose
+ids differ.
+
+### `/etc/hosts`
+
+`/etc/hosts` is ordinary configuration: its versions follow the rules above.
+The kickstart no longer lists every host's added lines.
+
+### What the fleet leaves out, said out loud
+
+`inspectah aggregate` and refine's export print a warning that counts the
+rows where a host's own version is not in the image, by reason, with the
+first few paths. The audit report lists each with its hosts, so a hardened
+host in a minority is not dropped silently.
+
+## A fleet tarball is private fleet inventory
+
+A fleet tarball holds every host's hostname, iSCSI initiator name, Salt
+minion id and NVMe host ids, each with the hosts that hold it, and its
+`aggregate/unmanaged/` store holds the unmanaged files the member scans
+shipped. Reports, notices, warnings and Containerfile comments name the
+path, the file and the hosts, never these values; refine shows them. Store
+and share a fleet tarball, and any export of it, as you would an inventory
+of those machines.
 
 ## Practical implications
 

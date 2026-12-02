@@ -67,21 +67,6 @@ file capabilities are not carried either way.
 
 **Status.** By design for this release.
 
-## A fleet aggregate renders carried files as `0600 root:root` and keeps no directory ownership
-
-**Symptom.** Carried regular files in an aggregate's export are `root:root`
-and `0600`, whatever the hosts held. Carried directories are not restored:
-the aggregate has no directory records, so a directory can stay at the
-tarball's `0755`.
-
-**Cause.** An aggregate does not yet merge the hosts' ownership records, so
-every carried path has no record and takes the fallback.
-
-**Workaround.** Export from a single-host scan, or set the owner and mode in
-the Containerfile by hand.
-
-**Status.** Interim. A planned fleet convergence spec merges the records.
-
 ## A redacted quoted or XML value loses its closing quote or tag
 
 **Symptom.** A configuration file in the export no longer parses where
@@ -109,3 +94,113 @@ file. The secret has to be supplied at deploy time in any case.
 
 **Status.** Planned for a later release, which reads each file by its
 format.
+
+## A fleet's kernel arguments cannot be edited
+
+**Symptom.** In fleet refine, System Tuning lists each kernel argument with
+its values, hosts and whether it is carried, but offers no switch and no
+value choice.
+
+**Cause.** Fleet arguments merge one by one, and the controls to include,
+exclude or choose a value for one are not built yet. A single host shows its
+command line read-only too.
+
+**Workaround.** Edit `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml`
+in the export by hand.
+
+**Status.** Planned for a later release.
+
+## Some fleet choices are limited to what the hosts have
+
+**Symptom.** The default target and the tuned profile offer only the values
+the hosts set, or the image's own default. A SELinux file-context rule that
+hosts set differently can only be left out or included with its most common
+value.
+
+**Cause.** Free-text values and a value chooser for file-context rules are
+not built.
+
+**Workaround.** Set another value in the exported Containerfile.
+
+**Status.** By design for this release.
+
+## SELinux booleans that hosts set differently are not carried
+
+**Symptom.** A boolean set on some hosts and not others has no row in fleet
+refine and is not in the image.
+
+**Cause.** A fleet lists such booleans as conflicts (`selinux.boolean_conflicts`)
+and decides nothing for them.
+
+**Workaround.** Set the boolean in the Containerfile with `setsebool -P`.
+
+**Status.** By design for this release.
+
+## A config most hosts changed is excluded when a few kept the packaged copy
+
+**Symptom.** A fleet row for a modified package file shows, for example,
+18/20 and is excluded with "Not on every host", although the other hosts
+hold the file as the package ships it.
+
+**Cause.** A host is counted only where its scan recorded a row, and a scan
+records no row for an unchanged package file. The count does not say whether
+the remaining hosts hold the packaged file or no file.
+
+**Workaround.** Include the row in refine if the packaged copy on the other
+hosts may be replaced.
+
+**Status.** By design for this release.
+
+## Fleet users and groups merge by name
+
+**Symptom.** Fleet refine offers each local user and group the hosts have,
+by name, with a per-user include, as earlier releases did.
+
+**Cause.** This release changes how a fleet pins account ids and treats
+directory accounts, not which users it offers.
+
+**Workaround.** Exclude in refine the users an image should not carry.
+
+**Status.** By design for this release.
+
+## Provisioning delivery does not order fixed-id account creation
+
+**Symptom.** With local user delivery set to Provisioning, a kickstart or
+blueprint account created at a fixed id can fail, or take an id another
+account needed, on install.
+
+**Cause.** The installer decides the order it creates accounts in (osbuild,
+for example, creates blueprint users in name order), so an account it
+allocates automatically can take an id a later account is pinned to. Image
+delivery creates every account before the packages, fixed ids first, and
+avoids this. The account notice says so.
+
+**Workaround.** Use image delivery, or create the pinned accounts first in
+your own provisioning.
+
+**Status.** By design for this release.
+
+## Fleet refine refetches the view after every edit
+
+**Symptom.** After each edit in fleet refine, the page makes a second
+request before it updates.
+
+**Cause.** The `/api/op` response carries the single-host view, not the
+fleet's. The fleet page ignores it and fetches `/api/aggregate/view` again.
+A client of the API must do the same.
+
+**Status.** Interim.
+
+## "Exclude all" on SELinux also excludes file-context rules on a single host
+
+**Symptom.** On a single host, "Exclude all" on the SELinux section also
+excludes the host's file-context rules, which that view shows read-only, so
+they cannot be turned back on one by one.
+
+**Cause.** The section's bulk exclude covers every decided row in it, and
+the single-host view has no switch for a file-context rule.
+
+**Workaround.** Undo the "Exclude all", which restores them, then exclude
+the other rows one at a time.
+
+**Status.** Interim.

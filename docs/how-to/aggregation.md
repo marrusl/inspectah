@@ -268,6 +268,21 @@ than pass on dates it never compared. The other warnings are a baseline
 conflict (hosts scanned against different images), a spread of minor
 versions, and a mix of system types.
 
+### Notices after the summary
+
+After the `Output:` line, `inspectah aggregate` prints the same notices
+refine's export of the fleet gives: packages not carried, machine-state
+files, repository notices, a count by reason of the rows where a host's own
+version of a file is not in the image (with the first few paths), and each
+account whose ids differ between hosts, with the id the fleet pins. The
+audit report in the tarball lists all of them with their hosts.
+
+`aggregate` also reads each input tarball's `unmanaged/` files, from scans
+taken with `--include-unmanaged`. A file whose SHA-256 does not match the
+hash its scan recorded, or that is not a regular file, is not used, and a
+warning names the host, the tarball and the path. `--strict` refuses on
+these warnings like any other.
+
 ## Refine aggregate data
 
 Open the aggregate tarball in the refine UI to get the cross-host view:
@@ -277,23 +292,94 @@ inspectah refine aggregate-scans-20261104-234031.tar.gz
 ```
 
 The aggregate tarball loads only in the inspectah release that wrote it, like
-any other snapshot.
-
-The aggregate view adds consensus information to each finding, showing how many
-hosts share a given package, config change, or service. This helps you
-prioritize what to include in your target image by focusing on items common
-across the infrastructure.
+any other snapshot. Refine opens it as `aggregate` decided it: the defaults,
+their reasons and the selected versions are the ones in the tarball, and
+refine changes only what you edit.
 
 For details on using the refine UI, see the
 [Review and Refine Findings](review-and-refine.md) guide.
 
+### What the fleet view shows
+
+The sidebar lists the same groups and section names as a single host, such
+as Systemd units and Security & Access Control, and leaves out a section the
+fleet has nothing in. Each badge is the server's count for that section.
+
+Each row that offers a decision has its switch. Beside the switch it shows
+how many hosts have it, how many included it, and how many of those
+included it by an edit in refine, for example "on 3/3, included on 3, 1 by
+an edit". A row
+that is not included by default shows its reason, such as "Not on every
+host" or "Per-host content", and every row lists its advisories, such as
+"Tied winner" or "Content not read". A row the server marks read-only has
+no switch.
+
+[How a fleet decides defaults](../explanation/aggregate-consensus.md#how-a-fleet-decides-defaults)
+gives the rules behind each default.
+
+### Choose a version or a value
+
+A configuration file, drop-in, quadlet, repository file or unmanaged file
+whose hosts hold different versions lists each version with its hosts.
+Select one to make it the version the export ships, with the owner, group
+and mode that version's hosts recorded. A selection does not change the
+row's switch: a path that is excluded stays excluded until you include it.
+
+The default target (under Systemd units) and the tuned profile (under
+System Tuning) list each value the hosts set. The switch decides whether
+the image sets a value; the radio group chooses which one. With the switch
+off, the image keeps its own default, and the value you chose applies once
+you include the row.
+
+Kernel arguments, under System Tuning, are read-only in this release: each
+shows its values with their hosts and whether it is carried.
+
+### Confirm an include that ships one host's value
+
+Some includes ask first, because the value they ship was not chosen by
+every host:
+
+- A machine-state file that names the machine, such as `/etc/hostname`, even
+  when every host that has it holds the same value. The confirmation names
+  the hosts known to share the value, the hosts whose copy could not be
+  read, and the hosts that never held the file.
+- A machine-state configuration file whose hosts hold different versions.
+- A SELinux file-context rule that hosts set differently. Including it ships
+  the most common value, and the confirmation names which hosts set which
+  value.
+- A package with no repository source, as on a single host.
+
+A machine-state file that names the machine and differs between hosts is
+locked. Its row shows each host's value read-only, behind a disclosure.
+
+Turning on a repository or a section group never includes these rows: it
+leaves them as they were and lists them.
+
+### Export the fleet
+
+The Export button saves `inspectah-<label>-refined.tar.gz`, named after the
+aggregate's label. The export stages `unmanaged/` from the aggregate
+tarball's payload store, writing only the selected version of each included
+path, and carries the store under `aggregate/unmanaged/`, so a re-opened
+export can still select another version. See
+[Output Artifacts](../reference/output-artifacts.md#aggregate-tarball).
+
 ## Understand consensus
 
 In the aggregate view, each item shows a host count indicating how many hosts
-share that finding. Items present on every host represent
-strong consensus candidates for your target image. Items unique to one or
-two hosts may be host-specific customizations.
+share that finding. A row is included by default only when every host has it
+and every host that decided on it included it. Items unique to one or two
+hosts may be host-specific customizations.
 
 For details on how items are classified during triage, see the
 [Triage Classification](../reference/triage-classification.md) reference.
 
+## Keep the fleet tarball private
+
+A fleet tarball holds every host's hostname, iSCSI initiator name, Salt
+minion id and NVMe host ids, and its `aggregate/unmanaged/` store holds the
+unmanaged files the member scans shipped. Reports, warnings and
+Containerfile comments name the file and the hosts but never these values.
+Treat the aggregate tarball, and every refine export of it, as private
+inventory of those machines: store and share it the way you would the hosts'
+own records.
