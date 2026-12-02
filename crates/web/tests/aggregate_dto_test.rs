@@ -875,3 +875,160 @@ async fn exclude_all_on_selinux_excludes_the_file_context_rules() {
     let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
     assert_eq!(included(&view), true, "one undo step restores it");
 }
+
+/// A host with one SELinux port label and one compose file, both carried.
+fn port_and_compose_host(name: &str) -> InspectionSnapshot {
+    use inspectah_core::types::containers::{ComposeFile, ComposeService, ContainerSection};
+    use inspectah_core::types::selinux::SelinuxPortLabel;
+    let mut h = host(name);
+    h.selinux = Some(SelinuxSection {
+        port_labels: vec![SelinuxPortLabel {
+            protocol: "tcp".into(),
+            port: "8080".into(),
+            label_type: "http_port_t".into(),
+            disposition: Disposition::included(),
+            aggregate: None,
+        }],
+        ..Default::default()
+    });
+    h.containers = Some(ContainerSection {
+        compose_files: vec![ComposeFile {
+            path: "opt/app/docker-compose.yml".into(),
+            images: vec![ComposeService {
+                service: "web".into(),
+                image: "app:2".into(),
+            }],
+            disposition: Disposition::included(),
+            raw_content: Some("services:\n  web:\n    image: app:2\n".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    h
+}
+
+/// The fleet's SELinux port and compose switches change what ships: each
+/// `SetInclude` is accepted under the id the view sends, the refreshed
+/// view shows the row excluded by an edit, the Containerfile and the
+/// export drop it, a repeat is a no-op that records nothing, and an id
+/// in another spelling is refused (spec § 9.1). "Exclude all" on SELinux
+/// names the port by the same id.
+#[tokio::test]
+async fn port_and_compose_switches_change_the_export() {
+    let state = Arc::new(AppState {
+        session: Arc::new(Mutex::new(RefineSession::new(fleet(vec![
+            port_and_compose_host("host-a"),
+            port_and_compose_host("host-b"),
+        ])))),
+    });
+    let app = inspectah_web::router(state.clone(), "http://localhost:8642");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let port_id = row(&view, "selinux", "SelinuxPort", Value::Null)["item_id"].clone();
+    assert_eq!(port_id["key"], json!({"protocol_port": "tcp:8080"}));
+    let compose_id = row(&view, "containers", "Compose", Value::Null)["item_id"].clone();
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert!(
+        preview.contains("RUN semanage port -a -t http_port_t -p tcp 8080"),
+        "{preview}"
+    );
+    assert!(preview.contains("Compose stacks detected"), "{preview}");
+
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": port_id, "include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": compose_id, "include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let excluded = json!({"kind": "decided", "include": false, "edited": true});
+    for (section_id, kind) in [("selinux", "SelinuxPort"), ("containers", "Compose")] {
+        assert_eq!(
+            row(&view, section_id, kind, Value::Null)["disposition"],
+            excluded,
+            "{kind}"
+        );
+    }
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert!(!preview.contains("semanage port"), "{preview}");
+    assert!(!preview.contains("Compose stacks detected"), "{preview}");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tarball = dir.path().join("export.tar.gz");
+    {
+        let session = state.session.lock().unwrap();
+        session
+            .export_plan(session.generation())
+            .expect("the generation matches")
+            .render(&tarball)
+            .expect("the export writes");
+    }
+    let file = std::fs::File::open(&tarball).expect("the tarball");
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let mut containerfile = String::new();
+    let mut names = Vec::new();
+    for entry in archive.entries().expect("entries") {
+        let mut entry = entry.expect("an entry");
+        let path = entry.path().expect("a path").to_string_lossy().into_owned();
+        if path.ends_with("/Containerfile") {
+            std::io::Read::read_to_string(&mut entry, &mut containerfile).expect("read");
+        }
+        names.push(path);
+    }
+    assert!(!containerfile.contains("semanage port"), "{containerfile}");
+    assert!(
+        !names.iter().any(|n| n.contains("/compose/")),
+        "an excluded compose file is not exported: {names:?}"
+    );
+
+    // A repeat changes nothing and records nothing.
+    let generation = view["generation"].clone();
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": port_id, "include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(view["generation"], generation, "a no-op records nothing");
+
+    // The batch spelling and any other are refused, not accepted silently.
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": {"kind": "SelinuxPort", "key": {"protocol_port": "tcp/8080"}},
+               "include": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // "Exclude all" names the port as the view does: back on, then off.
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": port_id, "include": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/batch-toggle/selinux",
+        json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(
+        row(&view, "selinux", "SelinuxPort", Value::Null)["disposition"]["include"],
+        false
+    );
+}

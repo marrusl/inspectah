@@ -37,8 +37,8 @@ use crate::types::{
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::machine_state::OverrideLevel;
 use inspectah_core::types::nonrpm::{NonRpmIdentity, NonRpmItem};
-use inspectah_core::types::rpm::{PackageEntry, RpmSection};
-use inspectah_core::types::selinux::{FcontextRule, FcontextRuleKey};
+use inspectah_core::types::rpm::{EnabledModuleStream, PackageEntry, RpmSection, VersionLockEntry};
+use inspectah_core::types::selinux::{FcontextRule, FcontextRuleKey, SelinuxPortLabel};
 use inspectah_core::types::verified_upload::{VerifiedUpload, VerifiedUploads};
 use inspectah_pipeline::classify::{TriageBucket, TriageReason};
 use inspectah_pipeline::defaults::check_locks;
@@ -672,6 +672,20 @@ fn is_item_locked(snapshot: &InspectionSnapshot, item_id: &ItemId) -> bool {
         ItemId::FcontextRule { key } => fcontext_rule(snapshot, key)
             .and_then(FcontextRule::disposition)
             .is_some_and(Disposition::is_locked),
+        ItemId::Compose { path } => snapshot.containers.as_ref().is_some_and(|c| {
+            c.compose_files
+                .iter()
+                .any(|f| f.path == *path && f.disposition.is_locked())
+        }),
+        ItemId::SelinuxPort { protocol_port } => {
+            port_labels(snapshot, protocol_port).any(|l| l.disposition.is_locked())
+        }
+        ItemId::ModuleStream { module_stream } => {
+            module_streams(snapshot, module_stream).any(|m| m.disposition.is_locked())
+        }
+        ItemId::VersionLock { name_arch } => {
+            version_locks(snapshot, name_arch).any(|l| l.disposition.is_locked())
+        }
         // Item kinds not yet handled: not lockable
         _ => false,
     }
@@ -703,6 +717,52 @@ fn fcontext_rule<'a>(
         .fcontext_rules
         .iter()
         .find(|r| r.key().as_ref() == Some(key))
+}
+
+/// The SELinux port labels `protocol_port` names: `<protocol>:<port>`,
+/// the key the fleet merge groups a label by, which every request that
+/// names one sends. A fleet keeps one row per key; a single host records
+/// each once.
+fn port_labels<'a>(
+    snapshot: &'a InspectionSnapshot,
+    protocol_port: &'a str,
+) -> impl Iterator<Item = &'a SelinuxPortLabel> {
+    snapshot
+        .selinux
+        .iter()
+        .flat_map(|s| &s.port_labels)
+        .filter(move |l| port_label_key(l) == protocol_port)
+}
+
+/// The key a port label's item id names it by ([`port_labels`]).
+pub fn port_label_key(label: &SelinuxPortLabel) -> String {
+    format!("{}:{}", label.protocol, label.port)
+}
+
+/// The enabled module streams `module_stream` (`<module>:<stream>`, the
+/// fleet merge's key) names.
+fn module_streams<'a>(
+    snapshot: &'a InspectionSnapshot,
+    module_stream: &'a str,
+) -> impl Iterator<Item = &'a EnabledModuleStream> {
+    snapshot
+        .rpm
+        .iter()
+        .flat_map(|r| &r.module_streams)
+        .filter(move |m| format!("{}:{}", m.module_name, m.stream) == module_stream)
+}
+
+/// The version locks `name_arch` (`<name>.<arch>`, the fleet merge's key)
+/// names.
+fn version_locks<'a>(
+    snapshot: &'a InspectionSnapshot,
+    name_arch: &'a str,
+) -> impl Iterator<Item = &'a VersionLockEntry> {
+    snapshot
+        .rpm
+        .iter()
+        .flat_map(|r| &r.version_locks)
+        .filter(move |l| format!("{}.{}", l.name, l.arch) == name_arch)
 }
 
 /// The repo index in force at each point of a replay of the timeline: the
@@ -2741,15 +2801,51 @@ impl RefineSession {
                             return Err(RefineError::UnknownTarget(identity.to_string()));
                         }
                     }
+                    ItemId::Compose { path } => {
+                        let found = self
+                            .original
+                            .containers
+                            .as_ref()
+                            .is_some_and(|c| c.compose_files.iter().any(|f| f.path == *path));
+                        if !found {
+                            return Err(RefineError::UnknownTarget(path.clone()));
+                        }
+                    }
+                    ItemId::SelinuxPort { protocol_port } => {
+                        if port_labels(&self.original, protocol_port).next().is_none() {
+                            return Err(RefineError::UnknownTarget(format!(
+                                "SELinux port label {protocol_port} (named <protocol>:<port>)"
+                            )));
+                        }
+                    }
+                    ItemId::ModuleStream { module_stream } => {
+                        if module_streams(&self.original, module_stream)
+                            .next()
+                            .is_none()
+                        {
+                            return Err(RefineError::UnknownTarget(module_stream.clone()));
+                        }
+                    }
+                    ItemId::VersionLock { name_arch } => {
+                        if version_locks(&self.original, name_arch).next().is_none() {
+                            return Err(RefineError::UnknownTarget(name_arch.clone()));
+                        }
+                    }
+                    // A path the scan recorded, as a file or as a withheld
+                    // machine-state row; anything else changes nothing.
+                    ItemId::UnmanagedFile { path } => {
+                        let found = self.original.unmanaged_files.as_ref().is_some_and(|u| {
+                            u.items.iter().any(|f| f.path == *path)
+                                || u.withheld.iter().any(|w| w.path == *path)
+                        });
+                        if !found {
+                            return Err(RefineError::UnknownTarget(path.clone()));
+                        }
+                    }
                     // Phase 2-3 item kinds: not yet handled, accept without validation
-                    ItemId::Compose { .. }
-                    | ItemId::SelinuxPort { .. }
-                    | ItemId::Fstab { .. }
+                    ItemId::Fstab { .. }
                     | ItemId::LanguageEnv { .. }
                     | ItemId::LanguagePackage { .. }
-                    | ItemId::UnmanagedFile { .. }
-                    | ItemId::ModuleStream { .. }
-                    | ItemId::VersionLock { .. }
                     | ItemId::Group { .. } => {
                         if let ItemId::Group { name } = item_id {
                             let found = self.installed_groups().iter().any(|g| g.name == *name);
@@ -3123,7 +3219,12 @@ impl RefineSession {
                 | ItemId::CronJob { .. }
                 | ItemId::GeneratedTimer { .. }
                 | ItemId::LanguageEnv { .. }
-                | ItemId::NonRpm(_) => projected == self.project_ops(Some(op)),
+                | ItemId::NonRpm(_)
+                | ItemId::Compose { .. }
+                | ItemId::SelinuxPort { .. }
+                | ItemId::ModuleStream { .. }
+                | ItemId::VersionLock { .. }
+                | ItemId::UnmanagedFile { .. } => projected == self.project_ops(Some(op)),
                 // Other item kinds: never noop for now
                 _ => false,
             },
@@ -3697,6 +3798,51 @@ impl RefineSession {
                                         nrs.items.iter_mut().filter(|i| i.identity() == *identity)
                                     {
                                         edit_include(&mut item.disposition, *include);
+                                    }
+                                }
+                            }
+                            // Every variant at the path; on a fleet
+                            // `carry_path_include` then leaves the include
+                            // on the selected one alone.
+                            ItemId::Compose { path } => {
+                                if let Some(ref mut containers) = snap.containers {
+                                    for compose in containers
+                                        .compose_files
+                                        .iter_mut()
+                                        .filter(|c| c.path == *path)
+                                    {
+                                        edit_include(&mut compose.disposition, *include);
+                                    }
+                                }
+                            }
+                            ItemId::SelinuxPort { protocol_port } => {
+                                if let Some(ref mut selinux) = snap.selinux {
+                                    for label in selinux
+                                        .port_labels
+                                        .iter_mut()
+                                        .filter(|l| port_label_key(l) == *protocol_port)
+                                    {
+                                        edit_include(&mut label.disposition, *include);
+                                    }
+                                }
+                            }
+                            ItemId::ModuleStream { module_stream } => {
+                                if let Some(ref mut rpm) = snap.rpm {
+                                    for stream in rpm.module_streams.iter_mut().filter(|m| {
+                                        format!("{}:{}", m.module_name, m.stream) == *module_stream
+                                    }) {
+                                        edit_include(&mut stream.disposition, *include);
+                                    }
+                                }
+                            }
+                            ItemId::VersionLock { name_arch } => {
+                                if let Some(ref mut rpm) = snap.rpm {
+                                    for lock in rpm
+                                        .version_locks
+                                        .iter_mut()
+                                        .filter(|l| format!("{}.{}", l.name, l.arch) == *name_arch)
+                                    {
+                                        edit_include(&mut lock.disposition, *include);
                                     }
                                 }
                             }

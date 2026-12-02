@@ -935,7 +935,7 @@ pub async fn batch_toggle_group(
                     if !port.disposition.is_decided() {
                         continue;
                     }
-                    let protocol_port = format!("{}/{}", port.protocol, port.port);
+                    let protocol_port = inspectah_refine::session::port_label_key(port);
                     ops.push(inspectah_refine::types::RefinementOp::SetInclude {
                         item_id: inspectah_refine::types::ItemId::SelinuxPort { protocol_port },
                         include: false,

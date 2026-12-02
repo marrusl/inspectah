@@ -1927,7 +1927,7 @@ fn build_reference_sections(
                     variant_payload: payloads(fp),
                     ..AggregateItem::new(
                         ItemId::SelinuxPort {
-                            protocol_port: format!("{}:{}", port.protocol, port.port),
+                            protocol_port: inspectah_refine::session::port_label_key(port),
                         },
                         &port.disposition,
                         advisories.row(Vec::new(), RowKind::PortLabel, port, None),

@@ -565,7 +565,14 @@ an operator sees them.
   file-context rows too (`build_stats`): a rule by its disposition, an
   unparsed line as informational. "Exclude all" on SELinux
   (`batch_toggle_group`) adds every keyed, decided rule beside the port
-  labels, a `warn` rule included, in the one batch.
+  labels, a `warn` rule included, in the one batch. A port label's id is
+  `ItemId::SelinuxPort { protocol_port: "<protocol>:<port>" }`, the
+  merge's key, built by `session::port_label_key` for the view and the
+  batch alike; refine refuses any other spelling with 422. Every id kind
+  a switch sends (ports, compose files, module streams and version locks
+  included) has a validation arm, a projection arm and a no-op check in
+  `session.rs`: a kind that falls through to `_ => {}` records history
+  and changes nothing.
 - The default target and the tuned row are value rows (spec § 9.2): the
   view sends their values as `variants`, one option per value in the
   merge's rank order, `hash` the SHA-256 of the stored value's JSON

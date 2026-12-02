@@ -133,6 +133,39 @@ fn apply_unknown_target_returns_error() {
     assert!(matches!(result, Err(RefineError::UnknownTarget(_))));
 }
 
+/// An unmanaged path the scan never recorded is refused and records
+/// nothing; a recorded one is accepted.
+#[test]
+fn set_include_on_an_unknown_unmanaged_path_is_refused() {
+    use inspectah_core::types::nonrpm::{UnmanagedFile, UnmanagedFileSection};
+    let mut snap = test_snapshot();
+    snap.unmanaged_files = Some(UnmanagedFileSection {
+        items: vec![UnmanagedFile {
+            path: "/opt/app/tool".into(),
+            disposition: Disposition::included(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut session = RefineSession::new(snap);
+    let generation = session.generation();
+    let set = |path: &str| RefinementOp::SetInclude {
+        item_id: ItemId::UnmanagedFile { path: path.into() },
+        include: false,
+        acknowledged: false,
+    };
+    let result = session.apply(set("/opt/app/nope"));
+    assert!(
+        matches!(&result, Err(RefineError::UnknownTarget(p)) if p == "/opt/app/nope"),
+        "{result:?}"
+    );
+    assert_eq!(session.generation(), generation, "nothing is recorded");
+    session
+        .apply(set("/opt/app/tool"))
+        .expect("a recorded path");
+    assert_eq!(session.generation(), generation + 1);
+}
+
 #[test]
 fn apply_wrong_arch_returns_error() {
     let mut session = RefineSession::new(test_snapshot());
