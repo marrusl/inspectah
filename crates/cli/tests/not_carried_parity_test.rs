@@ -1646,6 +1646,25 @@ fn fleet_not_carried_notice_parity() {
         Some(notice.clone()),
         "refine's view of the aggregate"
     );
+    // The page reads the served fleet view, which carries the same notice
+    // and rows the export does.
+    let served = served_aggregate_view(&aggregate);
+    assert_eq!(
+        served["not_carried_notice"],
+        serde_json::to_value(&notice).expect("the notice serializes"),
+        "the served fleet view"
+    );
+    let served_names: Vec<&str> = served["not_carried_packages"]
+        .as_array()
+        .expect("the served fleet view sends not_carried_packages")
+        .iter()
+        .map(|row| row["display_name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        served_names,
+        [PARTIAL_OWNER, "dracut-config-rescue"],
+        "the served fleet view lists the rows the export lists"
+    );
     assert_eq!(
         all_export_warnings(&session).first(),
         Some(&notice),
@@ -1687,6 +1706,29 @@ fn fleet_not_carried_notice_parity() {
             fleet.containerfile
         );
     }
+}
+
+/// `GET /api/aggregate/view` from a refine server over `aggregate`, as
+/// the fleet page reads it.
+fn served_aggregate_view(aggregate: &Path) -> serde_json::Value {
+    use axum::response::IntoResponse;
+    let session =
+        inspectah_refine::tarball::from_tarball(aggregate).expect("refine opens the aggregate");
+    let state = std::sync::Arc::new(inspectah_web::handlers::AppState {
+        session: std::sync::Arc::new(std::sync::Mutex::new(session)),
+    });
+    tokio::runtime::Runtime::new()
+        .expect("a runtime")
+        .block_on(async {
+            let response =
+                inspectah_web::aggregate_handlers::aggregate_view(axum::extract::State(state))
+                    .await
+                    .into_response();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("the body reads");
+            serde_json::from_slice(&body).expect("the view is JSON")
+        })
 }
 
 // ── A config the collector could not capture ─────────────────────────

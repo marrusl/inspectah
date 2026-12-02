@@ -31,6 +31,8 @@ import type {
 } from "../../../api/types";
 import { ApiError } from "../../../api/types";
 import healthJson from "../../../../e2e/fixtures/aggregate/health.json";
+import opResponseJson from "../../../../e2e/fixtures/post-responses/op/success.json";
+import fleetRowsJson from "../../../../e2e/fixtures/aggregate/fleet-rows-aggregate-view.json";
 
 const mockFetchAggregateView = vi.fn<() => Promise<AggregateViewResponse>>();
 vi.mock("../../../api/aggregate-client", () => ({
@@ -357,5 +359,68 @@ describe("A fleet Configuration row a repo decides", () => {
     await waitFor(() =>
       expect(within(repoRow).getByRole("switch")).toHaveFocus(),
     );
+  });
+});
+
+describe("a fleet repo cascade that leaves warn packages says so (spec § 9.1)", () => {
+  beforeEach(() => {
+    for (const mock of [mockFetchAggregateView, mockApplyOp, mockUndo, mockRedo]) {
+      mock.mockReset();
+    }
+  });
+
+  /** The recorded fleet-rows `localtool` row's id: a repo-less leaf at `warn`. */
+  function localtoolId() {
+    const view = fleetRowsJson as unknown as AggregateViewResponse;
+    const rows = view.sections.flatMap((s) => [
+      ...(s.items ?? []),
+      ...Object.values(s.zones ?? {}).flatMap((z) => z?.items ?? []),
+    ]);
+    const row = rows.find(
+      (r) => r.item_id.kind === "Package" && r.item_id.key.name === "localtool",
+    );
+    if (!row) throw new Error("the recording holds localtool");
+    return row.item_id;
+  }
+
+  it("announces the rows an applied include left unchanged, as single-host does", async () => {
+    serveSequence(["00-enabled-all-excluded", "01-after-include-all"]);
+    // The recorded op answer with `left_unchanged` set by hand: no recorded
+    // fleet produces one, since a fleet merges no package groups and the
+    // presets' repo members are not repo-less, so no cascade there reaches
+    // a `warn` row. The id is a recorded `warn` row's.
+    const left = [localtoolId()];
+    mockApplyOp.mockImplementation(async () => {
+      mockFetchAggregateView.mockImplementation(() =>
+        Promise.resolve(step("01-after-include-all")),
+      );
+      return { ...structuredClone(opResponseJson), left_unchanged: left };
+    });
+    renderAggregateApp();
+    await waitForContent();
+    fireEvent.click(screen.getByRole("switch"));
+    expect(
+      await screen.findByText(
+        "1 package needs confirmation and stayed excluded: localtool.x86_64. Include each from its row.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("announces the rows a refused include names", async () => {
+    serveSequence(["00-enabled-all-excluded"]);
+    mockApplyOp.mockRejectedValue(
+      new ApiError(422, {
+        error: "warn_rows_left_unchanged",
+        item_ids: [localtoolId()],
+      } as { error: string }),
+    );
+    renderAggregateApp();
+    await waitForContent();
+    fireEvent.click(screen.getByRole("switch"));
+    expect(
+      await screen.findByText(
+        "1 package needs confirmation and stayed excluded: localtool.x86_64. Include each from its row.",
+      ),
+    ).toBeInTheDocument();
   });
 });

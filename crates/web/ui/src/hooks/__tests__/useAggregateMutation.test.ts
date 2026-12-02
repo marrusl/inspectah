@@ -27,6 +27,8 @@ const MOCK_AGGREGATE_VIEW: AggregateViewResponse = {
   machine_state_steps: [],
   machine_state_notices: [],
   users_groups: [],
+  not_carried_packages: [],
+  not_carried_notice: null,
   sysctl: { state: "aggregate" },
 };
 

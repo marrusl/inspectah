@@ -8,6 +8,22 @@
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [
+    {
+      "display_name": "jq",
+      "enabled_units": [],
+      "item_id": {
+        "key": {
+          "arch": "x86_64",
+          "name": "jq"
+        },
+        "kind": "Package"
+      },
+      "owns_enabled_unit": false,
+      "source_repo": "rhel-9-for-x86_64-appstream-rpms"
+    }
+  ],
   "repo_conflict_count": 1,
   "repo_files": [],
   "repo_groups": [

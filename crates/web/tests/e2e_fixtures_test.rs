@@ -718,6 +718,31 @@ async fn aggregate_unit_states_preset() {
     record("aggregate/unit-states-aggregate-view.json", view, None);
 }
 
+/// A two-host fleet that leaves out `rhc`, the owner of a unit enabled on
+/// one host: the served view carries the not-carried rows and the notice
+/// the export carries (spec § 10), which the fleet page's export dialog
+/// shows.
+#[tokio::test]
+async fn aggregate_not_carried_preset() {
+    let app = app(fleet(e2e_presets::not_carried_hosts()));
+    let view = aggregate_view(&app).await;
+    let names: Vec<&str> = view["not_carried_packages"]
+        .as_array()
+        .expect("not_carried_packages")
+        .iter()
+        .map(|r| r["display_name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["rhc"], "{}", view["not_carried_packages"]);
+    assert!(
+        view["not_carried_notice"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("rhc")),
+        "the notice names rhc: {}",
+        view["not_carried_notice"]
+    );
+    record("aggregate/not-carried-aggregate-view.json", view, None);
+}
+
 /// The section ids of the registry the groups endpoint serves.
 fn registry_section_ids() -> Vec<&'static str> {
     use inspectah_pipeline::section_group::SectionGroup;

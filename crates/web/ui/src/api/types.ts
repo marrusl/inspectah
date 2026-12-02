@@ -2091,6 +2091,13 @@ export interface AggregateViewResponse {
    * "Accounts"); empty when there is none.
    */
   users_groups: FleetAccount[];
+  /**
+   * Packages the export leaves out as not carried, as the single-host view
+   * sends them (spec § 10).
+   */
+  not_carried_packages: NotCarriedRow[];
+  /** The pre-export notice for the rows with `owns_enabled_unit`, or null. */
+  not_carried_notice: ExportWarning | null;
 }
 
 /** Rust: `FleetAccountDto`, an account whose ids differ across a fleet. */

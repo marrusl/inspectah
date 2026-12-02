@@ -234,6 +234,8 @@
       "step": "subscription_register"
     }
   ],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
   "repo_conflict_count": 0,
   "repo_files": [],
   "repo_groups": [],

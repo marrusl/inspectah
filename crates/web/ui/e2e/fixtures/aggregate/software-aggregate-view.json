@@ -8,6 +8,8 @@
   "machine_state": [],
   "machine_state_notices": [],
   "machine_state_steps": [],
+  "not_carried_notice": null,
+  "not_carried_packages": [],
   "repo_conflict_count": 0,
   "repo_files": [],
   "repo_groups": [],

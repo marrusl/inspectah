@@ -126,7 +126,14 @@ returns as `left_unchanged`. A switch that would move nothing but such
 rows is refused instead of recorded as an empty step:
 `RefineError::WarnRowsLeftUnchanged`, 422 `{"error":
 "warn_rows_left_unchanged", "item_ids": [...]}`, so the client still
-names each row (`leftUnchangedRefusal` in `MainContent`). Only a confirmation dialog in the UI sets
+names each row (`leftUnchangedRefusal` in `MainContent`). The fleet page
+announces both the same way: `useAggregateMutation` hands the op
+response's `left_unchanged` to `AggregateApp` before it fetches the
+aggregate view again, and `AggregateApp`'s error handler reads the
+refusal, each into the same toast. The fleet view also sends
+`not_carried_packages` and `not_carried_notice` from the session's
+decisions, and `AggregateApp` passes them to the export dialog, as the
+single-host view does. Only a confirmation dialog in the UI sets
 `acknowledged`: the shared control's confirmation on a `warn` row, and
 `MainContent`'s dialog for an include from the Not carried list. Every op
 the control sends carries `acknowledged`, `false` outside its

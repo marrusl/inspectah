@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
   Alert,
   AlertActionCloseButton,
+  AlertGroup,
   Button,
   Page,
   PageSection,
@@ -47,6 +48,7 @@ import {
   versionChoiceConfirmation,
 } from "./MachineStateGroup";
 import { WarnConfirmDialog } from "./WarnConfirmDialog";
+import { leftUnchangedMessage, leftUnchangedRefusal } from "./MainContent";
 import { FleetAccounts } from "./aggregate/FleetAccounts";
 import {
   AggregateSidebar,
@@ -280,8 +282,27 @@ export function AggregateApp({
       return next;
     });
   }, []);
+  // A repo or group switch that includes leaves `warn` packages out and
+  // lists them in its response, or, when they are all it would move, in
+  // its `warn_rows_left_unchanged` refusal; say so, naming each, as the
+  // single-host page does (spec § 9.1).
+  const [toasts, setToasts] = useState<{ id: number; message: string }[]>(
+    [],
+  );
+  const toastIdRef = useRef(0);
+  const announceLeftUnchanged = useCallback((left: ItemId[]) => {
+    const message = leftUnchangedMessage(left);
+    if (message === null) return;
+    const id = ++toastIdRef.current;
+    setToasts((prev) => [...prev, { id, message }]);
+  }, []);
   const handleMutationError = useCallback(
     (err: Error, op?: RefinementOp) => {
+      const left = leftUnchangedRefusal(err);
+      if (left !== null) {
+        announceLeftUnchanged(left);
+        return;
+      }
       const inventory = inventoryRefusalText(err);
       if (inventory !== null) {
         setOpNotice(inventory);
@@ -302,7 +323,7 @@ export function AggregateApp({
       }
       setError(err.message);
     },
-    [publishView],
+    [publishView, announceLeftUnchanged],
   );
   const {
     mutate,
@@ -311,7 +332,11 @@ export function AggregateApp({
     isPending,
     refetchError,
     retry,
-  } = useAggregateMutation(publishView, handleMutationError);
+  } = useAggregateMutation(
+    publishView,
+    handleMutationError,
+    announceLeftUnchanged,
+  );
   // An Undo or Redo can replace any repo's state, so it ends every
   // failure the rows show.
   const undo = useCallback(() => {
@@ -760,6 +785,8 @@ export function AggregateApp({
           machineStateRows={aggregateView.machine_state}
           machineStateSteps={aggregateView.machine_state_steps}
           machineStateNotices={aggregateView.machine_state_notices}
+          notCarriedPackages={aggregateView.not_carried_packages}
+          notCarriedNotice={aggregateView.not_carried_notice}
           toolbarExtra={
             <>
               <AckProgress
@@ -996,6 +1023,24 @@ export function AggregateApp({
             );
           }}
         </AppShell>
+        {toasts.length > 0 && (
+          <AlertGroup isToast isLiveRegion>
+            {toasts.map((toast) => (
+              <Alert
+                key={toast.id}
+                variant="info"
+                title={toast.message}
+                actionClose={
+                  <AlertActionCloseButton
+                    onClose={() =>
+                      setToasts((prev) => prev.filter((t) => t.id !== toast.id))
+                    }
+                  />
+                }
+              />
+            ))}
+          </AlertGroup>
+        )}
       </div>
     </PrevalenceDisplayContext.Provider>
   );

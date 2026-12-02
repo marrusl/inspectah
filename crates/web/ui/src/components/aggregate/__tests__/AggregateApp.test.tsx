@@ -14,6 +14,7 @@ import {
   twoHostView,
 } from "./recordedRows";
 import { applyOp } from "../../../api/client";
+import notCarriedJson from "../../../../e2e/fixtures/aggregate/not-carried-aggregate-view.json";
 import type {
   AggregateViewResponse,
   AggregateHealthInfo,
@@ -409,6 +410,24 @@ describe("AggregateApp", () => {
       }
     },
   );
+
+  it("shows the fleet's not-carried notice before the download (spec § 10)", async () => {
+    // Recorded by `e2e_fixtures_test::aggregate_not_carried_preset`: the
+    // fleet leaves out `rhc`, the owner of a unit enabled on one host.
+    const recorded = notCarriedJson as unknown as AggregateViewResponse;
+    expect(recorded.not_carried_notice).not.toBeNull();
+    mockFetchAggregateView.mockResolvedValue(structuredClone(recorded));
+    renderAggregateApp();
+    await waitFor(() => {
+      expect(screen.getByTestId("aggregate-content")).toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^export$/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Export tarball" });
+    const notice = within(dialog).getByTestId("not-carried-notice");
+    expect(notice).toHaveTextContent(
+      "1 package that owns an enabled unit will not be carried",
+    );
+  });
 
   it("says the fleet's excluded config, which the dialog once read as 0", async () => {
     mockFetchAggregateView.mockResolvedValue(structuredClone(noSelectionView));

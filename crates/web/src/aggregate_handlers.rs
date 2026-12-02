@@ -82,6 +82,13 @@ pub struct AggregateViewResponse {
     /// "Accounts"), users then groups, each by name. Empty when there is
     /// none; then the view sends no `users_groups` section.
     pub users_groups: Vec<FleetAccountDto>,
+    /// Packages the export leaves out as not carried, as the single-host
+    /// view sends them (spec § 10, "Not carried"): the same rows, in the
+    /// order of the export's `# Not carried` block.
+    pub not_carried_packages: Vec<inspectah_refine::projection::NotCarriedRow>,
+    /// The `notice` the export's `x-export-warnings` header will carry for
+    /// the rows with `owns_enabled_unit`, or `null`, as on a single host.
+    pub not_carried_notice: Option<inspectah_pipeline::export_warning::ExportWarning>,
 }
 
 /// An account whose ids differ across a fleet's hosts, or that the
@@ -884,6 +891,8 @@ fn build_aggregate_view_response(
         users_groups,
         machine_state_steps: crate::adapter::machine_state_steps(&snap),
         machine_state_notices: inspectah_pipeline::render::machine_state::export_notices(&snap),
+        not_carried_packages: session.decisions().not_carried.clone(),
+        not_carried_notice: session.decisions().not_carried_notice.clone(),
     }
 }
 

@@ -426,6 +426,53 @@ pub fn aggregate_hosts() -> Vec<InspectionSnapshot> {
         .collect()
 }
 
+/// The not-carried fleet: two hosts with `bash`, and on `nc-a` only
+/// `rhc`, an auto package nothing installed pulls in, which owns
+/// `rhcd.service`, enabled there. The fleet excludes `rhc` as not on
+/// every host, so it is not carried and owns a unit enabled on a source
+/// host: the not-carried notice names it (spec § 10).
+pub fn not_carried_hosts() -> Vec<InspectionSnapshot> {
+    use inspectah_core::types::rpm::FileOwnershipEntry;
+    use inspectah_core::types::units::UnitInventoryEntry;
+    ["nc-a.example.com", "nc-b.example.com"]
+        .into_iter()
+        .map(|name| {
+            let mut snap = fleet_host(name);
+            let with_rhc = name == "nc-a.example.com";
+            let mut packages = vec![package("bash", "5.1.8", "9.el9", BASEOS)];
+            let mut auto = Vec::new();
+            let mut ownership = Vec::new();
+            if with_rhc {
+                packages.push(package("rhc", "0.2.4", "5.el9", BASEOS));
+                auto.push("rhc.x86_64".to_string());
+                ownership.push(FileOwnershipEntry {
+                    package_name: "rhc".into(),
+                    paths: vec!["/usr/lib/systemd/system/rhcd.service".into()],
+                });
+            }
+            snap.rpm = Some(RpmSection {
+                packages_added: packages,
+                leaf_packages: Some(vec!["bash.x86_64".into()]),
+                leaf_dep_tree: json!({}),
+                auto_packages: Some(auto),
+                file_ownership: ownership,
+                ..Default::default()
+            });
+            if with_rhc {
+                snap.units = Some(UnitSection {
+                    inventory: vec![UnitInventoryEntry {
+                        unit: named("rhcd.service"),
+                        state: UnitState::Enabled,
+                        preset: None,
+                    }],
+                    ..Default::default()
+                });
+            }
+            snap
+        })
+        .collect()
+}
+
 /// The `unit-states` fleet: three hosts with `chrony` installed and
 /// `chronyd.service` enabled on `us-a`, disabled on `us-b` and masked on
 /// `us-c`. A three-way tie, which the enabled host wins (spec § 6.4), so

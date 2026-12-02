@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from "react";
-import type { RefinementOp, AggregateViewResponse } from "../api/types";
+import type { RefinementOp, AggregateViewResponse, ItemId } from "../api/types";
 import { applyOp, undo as apiUndo, redo as apiRedo } from "../api/client";
 import { fetchAggregateView } from "../api/aggregate-client";
 
@@ -30,6 +30,12 @@ export function useAggregateMutation(
   onViewUpdate: (view: AggregateViewResponse) => void,
   /** `op` is the refused op; absent when an undo or redo failed. */
   onError: (err: Error, op?: RefinementOp) => void,
+  /**
+   * The `warn` rows an applied repo cascade or group switch left
+   * unchanged (the op response's `left_unchanged`, spec § 9.1), called
+   * before the view is fetched again; never with an empty list.
+   */
+  onLeftUnchanged?: (left: ItemId[]) => void,
 ): UseAggregateMutationResult {
   const [isPending, setIsPending] = useState(false);
   const [refetchError, setRefetchError] = useState<string | null>(null);
@@ -53,9 +59,13 @@ export function useAggregateMutation(
     while (queueRef.current.length > 0) {
       const entry = queueRef.current[0];
       try {
-        // Apply the mutation (ignore the ViewResponse — we refetch aggregate view)
+        // Apply the mutation. Its view is the single-host one, so the
+        // aggregate view is fetched again below; only its `left_unchanged`
+        // is read here.
         if (entry.kind === "op") {
-          await applyOp(entry.op);
+          const response = await applyOp(entry.op);
+          const left = response?.left_unchanged ?? [];
+          if (left.length > 0) onLeftUnchanged?.(left);
         } else if (entry.kind === "undo") {
           await apiUndo();
         } else {
@@ -91,7 +101,7 @@ export function useAggregateMutation(
 
     processingRef.current = false;
     setIsPending(false);
-  }, [onViewUpdate, onError, dropQueue]);
+  }, [onViewUpdate, onError, onLeftUnchanged, dropQueue]);
 
   const enqueue = useCallback(
     (work: QueueWork): Promise<void> =>

@@ -24,6 +24,10 @@ expression: value
       "category": "body",
       "schema": "AggregateViewResponse"
     },
+    "aggregate/not-carried-aggregate-view.json": {
+      "category": "body",
+      "schema": "AggregateViewResponse"
+    },
     "aggregate/sections.json": {
       "category": "body",
       "schema": "ContextSections"
