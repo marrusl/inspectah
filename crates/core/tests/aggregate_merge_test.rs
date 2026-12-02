@@ -5649,6 +5649,66 @@ mod fleet_ownership {
         assert!(ownership(&merged).fleet.variants.is_empty());
     }
 
+    /// A drop-in's ownership is decided by the drop-in rows that carry it,
+    /// not by a config row the units section shadows at the same path,
+    /// although `visit_rows` walks config first (decision 59).
+    #[test]
+    fn shadowed_config_row_does_not_decide_a_drop_in() {
+        use inspectah_core::types::config::ConfigShadow;
+        use inspectah_core::types::units::{SystemdDropIn, UnitSection};
+
+        const DROP_IN: &str = "/etc/systemd/system/app.service.d/override.conf";
+        let drop_in = |mut host: Host, content: &str, shadowed_config: bool| {
+            host.0
+                .units
+                .get_or_insert_with(UnitSection::default)
+                .drop_ins
+                .push(SystemdDropIn {
+                    unit: "app.service".into(),
+                    path: DROP_IN.into(),
+                    content: content.into(),
+                    ..Default::default()
+                });
+            if shadowed_config {
+                host = host.config(DROP_IN, content);
+                let files = &mut host.0.config.as_mut().expect("config").files;
+                files.last_mut().expect("the row").shadowed_by = Some(ConfigShadow::Units);
+            }
+            host
+        };
+        // a and b hold the winning drop-in; c holds the other one, and its
+        // config inventory also captured the path.
+        let merged = merge(vec![
+            drop_in(Host::new("a"), "x\n", false).file(DROP_IN, rec("app", "app", 0o640), None),
+            drop_in(Host::new("b"), "x\n", false).file(DROP_IN, rec("app", "app", 0o640), None),
+            drop_in(Host::new("c"), "y\n", true).file(DROP_IN, rec("bin", "bin", 0o666), None),
+        ]);
+        let section = ownership(&merged);
+        assert_eq!(
+            section.paths.get(&dest(DROP_IN)),
+            Some(&PathRecord::File {
+                host: rec("app", "app", 0o640),
+                clamp: None,
+            }),
+            "the drop-in winner's hosts decide"
+        );
+        assert_eq!(
+            section.fleet.variants.get(&dest(DROP_IN)).map(|v| v.len()),
+            Some(2),
+            "each drop-in variant keeps its own record"
+        );
+        // The selected drop-in, not the shadowed config row, names the
+        // record a refine selection pass ships.
+        let mut snap = InspectionSnapshot {
+            config: merged.config.clone(),
+            units: merged.units.clone(),
+            ownership: merged.ownership.clone(),
+            ..InspectionSnapshot::new()
+        };
+        inspectah_core::aggregate::ownership::ship_selected_variants(&mut snap);
+        assert_eq!(snap.ownership, merged.ownership, "the winner still ships");
+    }
+
     /// § 6.10's collision rule, per namespace.
     #[test]
     fn id_collision_rule() {

@@ -46,8 +46,9 @@ pub type VariantHosts = BTreeMap<String, PathHosts>;
 
 /// The variant hosts of every merged row that stages a file, read the
 /// way the fleet pass reads a row's winner ([`ItemTally::of_rows`]).
-/// Where two kinds stage one path, the first kind [`visit_rows`] walks
-/// names it.
+/// A config row whose carriage another section owns takes no part
+/// ([`staged_items`]); where two carrying kinds stage one path, the first
+/// kind [`visit_rows`] walks names it.
 pub fn variant_hosts(merged: &InspectionSnapshot) -> VariantHosts {
     let mut finder = VariantFinder::default();
     visit_rows(merged, &mut finder);
@@ -95,10 +96,16 @@ impl RowVisitor for VariantFinder {
     }
 }
 
-/// The rows that stage a file, grouped by item, in row order.
+/// The rows that stage a file, grouped by item, in row order. A row
+/// whose carriage another section owns ([`AggregateMergeable::carriage_shadowed`])
+/// is left out, so the carrying row's kind names the path even when the
+/// shadowed row's kind is walked first.
 fn staged_items<T: AggregateMergeable>(rows: &[T]) -> BTreeMap<String, Vec<T>> {
     let mut items: BTreeMap<String, Vec<T>> = BTreeMap::new();
-    for row in rows.iter().filter(|row| row.destination().is_some()) {
+    for row in rows
+        .iter()
+        .filter(|row| row.destination().is_some() && !row.carriage_shadowed())
+    {
         items
             .entry(row.identity_key().into_owned())
             .or_default()

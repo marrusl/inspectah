@@ -80,6 +80,14 @@ pub trait AggregateMergeable: Clone {
     fn observation_can_win(&self) -> bool {
         false
     }
+
+    /// Whether another section owns this row's carriage (a config row
+    /// whose path a drop-in or a repo file carries, `ConfigShadow`). Such
+    /// a row is inventory: the ownership pass reads the carrying row's
+    /// hosts, not this one's.
+    fn carriage_shadowed(&self) -> bool {
+        false
+    }
 }
 
 /// Normalized paths that are a machine-state class row on at least one
@@ -421,6 +429,10 @@ impl AggregateMergeable for ConfigFileEntry {
 
     fn content_captured(&self) -> bool {
         ConfigFileEntry::content_captured(self)
+    }
+
+    fn carriage_shadowed(&self) -> bool {
+        self.shadowed_by.is_some()
     }
 }
 
