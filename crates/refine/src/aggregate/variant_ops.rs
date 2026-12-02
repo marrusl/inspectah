@@ -90,6 +90,12 @@ pub struct VariantProjectionState {
     /// name, when an op selected one. Materialization writes it into
     /// `kernel_boot.tuned_active`.
     pub selected_tuned: Option<ContentHash>,
+    /// Whether an op replaced an earlier op's different default target
+    /// selection: the row stays `edited` even when a later op selects the
+    /// value it opened with ([`Self::reselected`] for the value row).
+    pub default_target_reselected: bool,
+    /// [`Self::default_target_reselected`] for the tuned profile row.
+    pub tuned_reselected: bool,
 }
 
 /// A value option's hash: the SHA-256 of the JSON serialization of the
@@ -153,8 +159,12 @@ fn validate_value_select(
 /// Write each selected value into the field the render reads (spec
 /// § 9.2): the whole selected `TargetUnit` into `default_target.target`,
 /// the selected profile into `kernel_boot.tuned_active`. A selection keeps
-/// the row's include and reason and sets `edited` (§ 6.2's one
-/// disposition per path), so a selection on an excluded row ships nothing.
+/// the row's include and reason (§ 6.2's one disposition per path), so a
+/// selection on an excluded row ships nothing. It sets `edited` when it
+/// changed the value the row ships, or an earlier selection did
+/// (`default_target_reselected`, `tuned_reselected`), as on every variant
+/// kind; selecting the value the row opened with, and nothing else,
+/// leaves it unedited.
 fn materialize_value_selections(snap: &mut InspectionSnapshot, state: &VariantProjectionState) {
     if let Some(hash) = &state.selected_default_target
         && let Some(target) = snap
@@ -168,10 +178,12 @@ fn materialize_value_selections(snap: &mut InspectionSnapshot, state: &VariantPr
             .find(|v| value_option_hash(&v.value) == *hash)
             .map(|v| v.value.clone())
     {
+        if value_option_hash(&target.target) != *hash || state.default_target_reselected {
+            target.disposition = target
+                .disposition
+                .with_edit(target.disposition.is_included());
+        }
         target.target = value;
-        target.disposition = target
-            .disposition
-            .with_edit(target.disposition.is_included());
     }
     if let Some(hash) = &state.selected_tuned
         && let Some(kernel) = snap.kernel_boot.as_mut()
@@ -182,10 +194,12 @@ fn materialize_value_selections(snap: &mut InspectionSnapshot, state: &VariantPr
             .find(|v| value_option_hash(&v.value) == *hash)
             .map(|v| v.value.clone())
     {
+        if value_option_hash(&kernel.tuned_active) != *hash || state.tuned_reselected {
+            kernel.tuned_disposition = kernel
+                .tuned_disposition
+                .with_edit(kernel.tuned_disposition.is_included());
+        }
         kernel.tuned_active = value;
-        kernel.tuned_disposition = kernel
-            .tuned_disposition
-            .with_edit(kernel.tuned_disposition.is_included());
     }
 }
 
@@ -239,9 +253,11 @@ pub fn item_path(item_id: &ItemId) -> Option<&str> {
 /// of an excluded language environment ships nothing.
 pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target: &ContentHash) {
     if let ItemId::DefaultTarget = item_id {
-        state.selected_default_target = Some(target.clone());
+        let previous = state.selected_default_target.replace(target.clone());
+        state.default_target_reselected |= previous.is_some_and(|p| p != *target);
     } else if let ItemId::TunedSelection = item_id {
-        state.selected_tuned = Some(target.clone());
+        let previous = state.selected_tuned.replace(target.clone());
+        state.tuned_reselected |= previous.is_some_and(|p| p != *target);
     } else if let ItemId::LanguageEnv { ecosystem, path } = item_id {
         let identity = language_env_identity(ecosystem, path);
         let key = (ecosystem.clone(), path.clone());

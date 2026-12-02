@@ -430,6 +430,77 @@ fn value_rows_refuse_unknown_values_edits_and_discards() {
     }
 }
 
+/// The value-row `edited` rule, the same as every variant kind's:
+/// selecting the value the row already ships, and nothing else, leaves it
+/// unedited; once a selection changed the value, the row stays edited
+/// when a later one selects the first value back; and undo replays the
+/// selections that remain, down to none.
+fn assert_value_row_edited_rule(
+    item_id: ItemId,
+    shipped: ContentHash,
+    other: ContentHash,
+    edited: fn(&InspectionSnapshot) -> bool,
+) {
+    let mut session = RefineSession::new(value_fleet());
+    session
+        .apply(select(item_id.clone(), shipped.clone()))
+        .expect("the shipped value is selected");
+    assert!(
+        !edited(&session.snapshot_projected()),
+        "{item_id:?}: the shipped value selected"
+    );
+
+    let mut session = RefineSession::new(value_fleet());
+    session
+        .apply(select(item_id.clone(), other))
+        .expect("the other value is selected");
+    assert!(
+        edited(&session.snapshot_projected()),
+        "{item_id:?}: the other value selected"
+    );
+    session
+        .apply(select(item_id.clone(), shipped))
+        .expect("the first value is selected back");
+    assert!(
+        edited(&session.snapshot_projected()),
+        "{item_id:?}: the first value selected back"
+    );
+    session.undo().expect("undo the selection back");
+    assert!(
+        edited(&session.snapshot_projected()),
+        "{item_id:?}: the selection back undone"
+    );
+    session.undo().expect("undo the first selection");
+    assert!(
+        !edited(&session.snapshot_projected()),
+        "{item_id:?}: both selections undone"
+    );
+}
+
+fn is_edited(disposition: &Disposition) -> bool {
+    matches!(disposition, Disposition::Decided { edited: true, .. })
+}
+
+#[test]
+fn the_default_target_row_stays_edited_once_its_value_changed() {
+    assert_value_row_edited_rule(
+        ItemId::DefaultTarget,
+        value_option_hash(&vendor("multi-user.target")),
+        value_option_hash(&vendor("graphical.target")),
+        |s| is_edited(&default_target(s).disposition),
+    );
+}
+
+#[test]
+fn the_tuned_row_stays_edited_once_its_value_changed() {
+    assert_value_row_edited_rule(
+        ItemId::TunedSelection,
+        value_option_hash(&"site-throughput".to_string()),
+        value_option_hash(&"site-latency".to_string()),
+        |s| is_edited(&tuned(s).1),
+    );
+}
+
 /// "Exclude all" turns the switch off and leaves the selection alone.
 #[test]
 fn excluding_a_value_row_keeps_its_selection() {

@@ -115,8 +115,13 @@ the hash of its stored value (`value_option_hash`) and is recorded in
 `VariantProjectionState::selected_default_target` or `selected_tuned`;
 `materialize_value_selections` writes the whole selected value into
 `default_target.target` (the `TargetUnit` with its fragment, which the
-planner's file and package checks read) or `tuned_active`, and marks the
-row `edited`, keeping its include and reason. So a selection on an
+planner's file and package checks read) or `tuned_active`, keeping the
+row's include and reason. It marks the row `edited` by the variant rule:
+when the selection changed the value the row ships, or an earlier one
+did (`default_target_reselected`, `tuned_reselected`); selecting the
+value the row opened with, and nothing else, leaves it unedited. Tests:
+`value_choice_test::the_default_target_row_stays_edited_once_its_value_changed`,
+`value_choice_test::the_tuned_row_stays_edited_once_its_value_changed`. So a selection on an
 excluded row ships nothing until the row is included, and "Exclude all"
 leaves the selection. The rows' advisories follow the selection:
 `item_tally` builds their tally with `ItemTally::of_selected_value`, the

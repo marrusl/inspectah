@@ -1,4 +1,3 @@
-use inspectah_core::types::Disposition;
 #[test]
 fn omitted_include_defaults_to_true() {
     let json = r#"{"schema_version": 36, "rpm": {"packages_added": [{"name": "httpd", "arch": "x86_64", "state": "added"}]}}"#;
