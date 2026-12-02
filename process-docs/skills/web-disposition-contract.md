@@ -651,9 +651,9 @@ and the consequence is not cosmetic: `render_refine_export` renders from
 `snapshot_projected()`, so a downgraded advisory means the
 modernization-flagged file is copied into the image. Undo, redo, reset
 and resume replay the ops over the opened snapshot, so each gives the
-opened row back, `edited: false` included. The merge and refine's
-normalizers are rules, not edits: they write `decided` (the merge keeps
-the row's reason) and never set `edited`. Tests: the
+opened row back, `edited: false` included. The merge and the default
+passes are rules, not edits: they write `decided` (the merge keeps the
+row's reason) and never set `edited`. Tests: the
 `session_test::operator_writes` module.
 
 `adapter::build_web_view` also calls `restore_config_advisories`, which

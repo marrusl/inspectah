@@ -26,11 +26,12 @@ after the dnf cache pass and before the reconciliation passes
   runs during collection and must treat a class member specially asks
   `ConfigFileEntry::is_machine_state`, which reads the path as well as
   the disposition, because the class's default lands after collection.
-- **Refine writes no single-host default and repairs no lock.**
-  `load_for_refine` and `RefineSession::new` run their normalizers on a
-  fleet snapshot only, until the fleet pass exists. A test that opens
-  refine on a hand-built single-host snapshot must give it the scan's
-  dispositions first (`decide_host` in an integration test, the
+- **Refine writes no default and repairs no lock.** The scan's
+  `decide_host` and the aggregate command's `decide_fleet` write every
+  default, so `load_for_refine` and `RefineSession::new` open a
+  single-host or fleet snapshot as it was written; the load only runs
+  the lock check. A test that opens refine on a hand-built snapshot
+  must give it the scan's dispositions first (`decide_host` in an integration test, the
   disposition written by hand in a `src` unit test). Refine and web
   source must not name `decide_host` or `decide_fleet`, comments
   included: `refine_and_web_name_neither_pass` scans for both words.
