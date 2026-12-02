@@ -561,7 +561,11 @@ an operator sees them.
   (`fcontextConfirmation`, the `fcontext_include_ships` catalog entry,
   its label the title) names each value with its hosts. Rendered with no
   `onToggle` it is read-only. The SELinux section is sent when the fleet
-  has port labels or file-context rules.
+  has port labels or file-context rules, and its `stats` count the
+  file-context rows too (`build_stats`): a rule by its disposition, an
+  unparsed line as informational. "Exclude all" on SELinux
+  (`batch_toggle_group`) adds every keyed, decided rule beside the port
+  labels, a `warn` rule included, in the one batch.
 - The default target and the tuned row are value rows (spec § 9.2): the
   view sends their values as `variants`, one option per value in the
   merge's rank order, `hash` the SHA-256 of the stored value's JSON

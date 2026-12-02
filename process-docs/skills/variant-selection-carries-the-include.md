@@ -100,7 +100,11 @@ the hash of its stored value (`value_option_hash`) and is recorded in
 planner's file and package checks read) or `tuned_active`, and marks the
 row `edited`, keeping its include and reason. So a selection on an
 excluded row ships nothing until the row is included, and "Exclude all"
-leaves the selection. A single host lists no values, and a selection
+leaves the selection. The rows' advisories follow the selection:
+`item_tally` builds their tally with `ItemTally::of_selected_value`, the
+entry holding the carried value standing as the winner, so
+`payload_differs` and `minority_winner` name the selected value's hosts;
+presence and the include and edit counts stay the hosts' merged facts. A single host lists no values, and a selection
 there is refused with 400. Test: `value_choice_test`.
 
 Single-host snapshots have one entry per path (`Only`), so the pass leaves
