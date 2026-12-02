@@ -92,7 +92,21 @@ each with its op answer (`post-responses/op/value-row-select.json`,
 merge gives (a path present on fewer hosts than its versions cover), so
 re-record rather than edit. The Vitest aggregate component tests start
 from these rows and the recorded `*.aggregate-view.json` bodies under
-`ui/src/__tests__/fixtures/system-tuning/` (`recordedRows.ts`).
+`ui/src/__tests__/fixtures/system-tuning/` (`recordedRows.ts`), and so do
+the aggregate client and search tests. A test of an op flow serves the
+recorded step after each op, undo or redo, as `AggregateApp.repo.test.tsx`
+does with `sequences/repo-disagree/`; it never builds the next view by
+applying the op itself, which is a second copy of the server's rules.
+
+**The axe pass for the fleet flows** is `a11y.spec.ts`'s "the fleet
+flows" block, on these recordings: every WCAG 2.0 to 2.2 A and AA rule
+and best practice, colour contrast included, every impact, no rule
+disabled, scoped to the shared control (`[data-testid="disposition-control"]`),
+the confirmations and the read-only per-host disclosure. The scope keeps
+the fleet row out: every fleet row is a `role="row"` outside any grid,
+which fails `aria-required-parent` and `aria-required-children` and
+predates the control. A scope selector that matches nothing makes axe
+pass vacuously, so the helper asserts each one matches first.
 `errors/` and `single-host/sections.json` are unchanged.
 
 **Every single-host and aggregate fixture round-trips.** `crates/web/tests/fixture_round_trip_test.rs`
