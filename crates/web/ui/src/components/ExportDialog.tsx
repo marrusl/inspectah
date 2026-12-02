@@ -283,6 +283,9 @@ export function ExportDialog({
             isExpandable
             toggleAriaLabel="Show not-carried details"
             data-testid="not-carried-notice"
+            // The dialog's title is the h1, so the notice's heading is the
+            // next level, not PatternFly's default h4.
+            component="h2"
             title={
               unitOwners.length === 0
                 ? notCarriedNotice.text

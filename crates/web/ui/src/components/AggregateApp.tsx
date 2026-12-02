@@ -1024,7 +1024,7 @@ export function AggregateApp({
           }}
         </AppShell>
         {toasts.length > 0 && (
-          <AlertGroup isToast isLiveRegion>
+          <AlertGroup isToast isLiveRegion data-testid="aggregate-toasts">
             {toasts.map((toast) => (
               <Alert
                 key={toast.id}

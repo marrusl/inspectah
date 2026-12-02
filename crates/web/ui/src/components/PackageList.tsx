@@ -214,6 +214,7 @@ export function PackageList({
           disposition: pkg.disposition,
           level: pkg.level,
           advisories: pkg.advisories,
+          prevalence: pkg.prevalence,
         });
       } else {
         included.push(pkg);
@@ -531,6 +532,7 @@ export function PackageList({
         activeColumn={activeColumn}
         direction={direction}
         onSort={handleSort}
+        grouped={mode === "aggregate"}
       />
 
       <div role="list" data-testid="individual-packages-zone">
@@ -778,15 +780,15 @@ function PackageRow({
       </div>
 
       {/* A fleet row's host counts sit beside its switch, in the control,
-          so the fleet list draws no second copy here; the Prevalence
-          header still sorts by them. */}
-      <div data-testid="right-column" className="inspectah-package-row__right">
-        {mode === "single" && (
+          so the fleet list has no column here; its Prevalence sort control
+          sits beside the Packages one (`SortHeader`'s `grouped`). */}
+      {mode === "single" && (
+        <div data-testid="right-column" className="inspectah-package-row__right">
           <span data-testid="repo-text" style={style}>
             {repoText}
           </span>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Row-level aria-live for RPM upload state transitions */}
       {rowState && (

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@patternfly/react-core";
 import { UploadIcon } from "@patternfly/react-icons";
 import type {
+  AggregateItemPrevalence,
   CarryAdvisory,
   Disposition,
   OverrideLevel,
@@ -19,10 +20,14 @@ export interface ExcludedPackage {
   disposition: Disposition;
   level: OverrideLevel;
   advisories: CarryAdvisory[];
+  /** The fleet counts, on a fleet row only (spec § 9.3). */
+  prevalence?: AggregateItemPrevalence;
 }
 
 export interface ExcludedZoneProps {
-  /** A single host's rows get the shared control; the fleet's a plain switch. */
+  /**
+   * Every row gets the shared control; a fleet row also shows its counts.
+   */
   mode: "single" | "aggregate";
   packages: ExcludedPackage[];
   hasEverToggled: boolean;
@@ -129,7 +134,7 @@ export function ExcludedZone({
           const included = isIncluded(pkg.disposition);
           const pending = pendingKeys?.has(pkg.name) ?? false;
           // A <label> implicitly associates with a labelable descendant.
-          // That's the point for the checkbox branch (clicking the name
+          // That's the point for the control's branch (clicking the name
           // toggles it), but `button` is also labelable, so wrapping the
           // blocked branch's Upload button in the same <label> would make
           // clicking the package name activate the file picker. Use a plain
@@ -157,28 +162,18 @@ export function ExcludedZone({
                   }}
                   icon={<UploadIcon />}
                 />
-              ) : mode === "single" ? (
+              ) : (
                 <DispositionControl
                   disposition={pkg.disposition}
                   level={pkg.level}
                   advisories={pkg.advisories}
+                  fleet={mode === "aggregate" ? pkg.prevalence : undefined}
                   label={pkg.name}
                   pending={pending}
                   onChange={(include, acknowledged) =>
                     onToggle(pkg.name, include, acknowledged)
                   }
                   confirmation={packageWarnConfirmation(pkg.name)}
-                />
-              ) : (
-                // The fleet list keeps its plain switch until the aggregate
-                // row sends its own disposition (convergence spec § 9.3).
-                <input
-                  type="checkbox"
-                  role="checkbox"
-                  checked={included}
-                  aria-label={pkg.name}
-                  disabled={pending}
-                  onChange={() => onToggle(pkg.name, !included, false)}
                 />
               )}
               <span

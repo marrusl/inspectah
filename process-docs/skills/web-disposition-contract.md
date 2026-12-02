@@ -54,8 +54,9 @@ state rows (`ServiceSection`, from `unitRowPresentation`, which hands the
 control no advisory on a declined or locked row), `MachineStateGroup` and
 `ContextItem`'s advisory list. Drop-in, default-target and the other
 section rows keep their own checkboxes. The fleet consumers are
-`AggregateItemRow` and the fleet `PackageList` rows, which pass the row's
-`prevalence` as the fleet counts. The control renders them from the
+`AggregateItemRow` and the fleet `PackageList` rows, an excluded
+repository's rows in `ExcludedZone` included, which pass the row's
+`prevalence` as the fleet counts (`ExcludedPackage.prevalence`). The control renders them from the
 catalog (core `types::aggregate::FleetCounts`, built by
 `fleetCountsMessage`): `fleet_host_counts`, "on 20/20, included on 15, 3
 by an edit", or, in the percent display, `fleet_host_shares`, "on 100%,
@@ -63,8 +64,10 @@ included on 75%, 3 by an edit"; each `without` form drops the edit
 clause when no host edited the row. The counts are a button styled as
 the prevalence badge: a click switches every fleet row between the two
 displays (`usePrevalenceDisplay`, provided by `AggregateApp`).
-The fleet package list's Prevalence column sorts by them and draws no
-second copy. The detail pane beneath an expanded row keeps the counts
+The fleet package list has no column of its own for them: its
+Prevalence sort control sits beside the Packages one (`SortHeader`'s
+`grouped`) and its rows draw no right-hand column. `aria-sort` is on each
+sort `columnheader`, never on its button. The detail pane beneath an expanded row keeps the counts
 in its Prevalence field but not the advisory list, which the row's
 control already shows.
 

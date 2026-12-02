@@ -6,6 +6,12 @@ export interface SortHeaderProps {
   activeColumn: "left" | "right";
   direction: "asc" | "desc";
   onSort: (column: "left" | "right") => void;
+  /**
+   * Both controls at the start of the header, for a list whose right-hand
+   * figures sit beside each row's switch (a fleet's host counts) rather
+   * than in a column of their own.
+   */
+  grouped?: boolean;
 }
 
 function chevron(direction: "asc" | "desc"): string {
@@ -27,6 +33,7 @@ export function SortHeader({
   activeColumn,
   direction,
   onSort,
+  grouped = false,
 }: SortHeaderProps) {
   const leftRef = useRef<HTMLButtonElement>(null);
   const rightRef = useRef<HTMLButtonElement>(null);
@@ -57,7 +64,11 @@ export function SortHeader({
     <div
       role="grid"
       aria-label="Sort controls"
-      className="inspectah-sort-header"
+      className={
+        grouped
+          ? "inspectah-sort-header inspectah-sort-header--grouped"
+          : "inspectah-sort-header"
+      }
     >
       <div role="row">
         <div role="columnheader" aria-sort={leftSortDir}>
@@ -65,7 +76,6 @@ export function SortHeader({
             ref={leftRef}
             className="inspectah-sort-header__column"
             aria-label={sortLabel(leftLabel, leftSortDir)}
-            aria-sort={leftSortDir}
             onClick={() => onSort("left")}
             onKeyDown={(e) => handleKeyDown(e, "left")}
           >
@@ -85,7 +95,6 @@ export function SortHeader({
             ref={rightRef}
             className="inspectah-sort-header__column"
             aria-label={sortLabel(rightLabel, rightSortDir)}
-            aria-sort={rightSortDir}
             onClick={() => onSort("right")}
             onKeyDown={(e) => handleKeyDown(e, "right")}
           >

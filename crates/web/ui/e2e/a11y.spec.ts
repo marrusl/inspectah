@@ -29,11 +29,7 @@ test.describe("Accessibility", () => {
     await clearMocks(page);
   });
 
-  // Known pre-existing violation: aria-sort on <button> in SortHeader
-  // component (only valid on <th>/<td>/columnheader roles). The attribute
-  // is correctly on the columnheader wrapper but redundantly on the button.
-  // Exclude aria-allowed-attr until the component is fixed.
-  const AXE_EXCLUDE_RULES = ["aria-allowed-attr"];
+  const AXE_EXCLUDE_RULES: string[] = [];
 
   test("single-host axe scan has no critical or serious violations", async ({
     page,
@@ -362,5 +358,49 @@ test.describe("Accessibility: the fleet flows", () => {
     await expectStrict(page, ['[role="dialog"]']);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toHaveCount(0);
+  });
+
+  test("the excluded-repo members' controls and the grouped sort controls", async ({ page }) => {
+    // The `vendor` repo excluded in refine with both members included by
+    // hand: they are listed under excluded repos, each with the control.
+    await openFleet(page, "../sequences/repo-disagree/10-disabled-all-included.json");
+    const zone = page.getByTestId("excluded-zone");
+    await expect(zone.getByTestId("disposition-fleet")).toHaveCount(2);
+    await expectStrict(page, ['[data-testid="excluded-zone"]', ".inspectah-sort-header--grouped"]);
+  });
+
+  test("the not-carried notice before the download", async ({ page }) => {
+    await openFleet(page, "not-carried-aggregate-view.json");
+    await page.getByRole("button", { name: /^export$/i }).click();
+    const notice = page.getByTestId("not-carried-notice");
+    await expect(notice).toContainText("1 package that owns an enabled unit will not be carried");
+    await expectStrict(page, ['[data-testid="not-carried-notice"]']);
+  });
+
+  test("the notification of packages a repo switch left unchanged", async ({ page }) => {
+    await openFleet(page, "../sequences/repo-disagree/00-enabled-all-excluded.json");
+    // The recorded op answer with `left_unchanged` set by hand: no recorded
+    // fleet's cascade reaches a `warn` row (a fleet merges no package
+    // groups, and the presets' repo members are not repo-less). The id is
+    // the recorded fleet-rows `localtool` row's.
+    const { _status: _, ...answer } = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES, "post-responses", "op", "success.json"), "utf-8"),
+    );
+    await page.route("**/api/op", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...answer,
+          left_unchanged: [{ kind: "Package", key: { name: "localtool", arch: "x86_64" } }],
+        }),
+      }),
+    );
+    await page.getByRole("switch").first().click();
+    const toasts = page.getByTestId("aggregate-toasts");
+    await expect(toasts).toContainText(
+      "1 package needs confirmation and stayed excluded: localtool.x86_64.",
+    );
+    await expectStrict(page, ['[data-testid="aggregate-toasts"]']);
   });
 });

@@ -147,8 +147,36 @@ describe("PackageList", () => {
     expect(
       within(leftCol).getByText("rhel-9-for-x86_64-appstream-rpms"),
     ).toBeInTheDocument();
-    // The right column draws no second copy of the counts.
-    expect(within(row).getByTestId("right-column")).toBeEmptyDOMElement();
+    // The fleet list has no right column, so no second, empty copy of the
+    // counts' place; the Prevalence sort control sits beside Packages, over
+    // the counts, and still sorts by them.
+    expect(within(row).queryByTestId("right-column")).toBeNull();
+    const header = screen.getByRole("grid", { name: "Sort controls" });
+    expect(header).toHaveClass("inspectah-sort-header--grouped");
+    const hostCounts = () =>
+      screen
+        .getAllByTestId(/^package-row-/)
+        .map((r) => within(r).getByTestId("disposition-fleet").textContent ?? "")
+        .map((t) => Number(/on (\d+)\//.exec(t)?.[1]));
+    // Rarest first by default; the control reverses it.
+    expect(hostCounts()).toEqual([...hostCounts()].sort((a, b) => a - b));
+    fireEvent.click(within(header).getByRole("button", { name: /Sort by Prevalence/ }));
+    expect(hostCounts()).toEqual([...hostCounts()].sort((a, b) => b - a));
+  });
+
+  it("single-machine: the sort controls stay at either end, over their columns", () => {
+    render(
+      <PackageList
+        mode="single"
+        packages={[makePkg("curl", "baseos")]}
+        repoGroups={allRepos}
+        onToggle={vi.fn()}
+        onRepoToggle={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("grid", { name: "Sort controls" })).not.toHaveClass(
+      "inspectah-sort-header--grouped",
+    );
   });
 
   // --- Sort: alphabetical by package name ---

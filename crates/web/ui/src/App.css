@@ -525,6 +525,13 @@ body,
   padding: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--md);
 }
 
+/* A fleet's counts sit beside each row's switch, so its sort controls
+   sit together at the start, over them. */
+.inspectah-sort-header--grouped [role="row"] {
+  justify-content: flex-start;
+  gap: var(--pf-t--global--spacer--lg);
+}
+
 .inspectah-sort-header__column {
   display: inline-flex;
   align-items: center;
@@ -546,8 +553,9 @@ body,
   border-radius: var(--pf-t--global--border--radius--small);
 }
 
-.inspectah-sort-header__column[aria-sort="ascending"],
-.inspectah-sort-header__column[aria-sort="descending"] {
+/* `aria-sort` belongs on the columnheader, not on its button. */
+[aria-sort="ascending"] > .inspectah-sort-header__column,
+[aria-sort="descending"] > .inspectah-sort-header__column {
   color: var(--pf-t--global--color--brand--default);
 }
 

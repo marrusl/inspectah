@@ -193,6 +193,71 @@ describe("RepoBar's Switch in AggregateApp reads the decision and the members", 
     ).toBeInTheDocument();
   });
 
+  // The excluded zone gives each member the shared control in a fleet too
+  // (spec § 9.3): its fleet counts, a `warn` row's confirmation, which
+  // alone acknowledges, and a locked row's lock with no switch.
+  it("state (b): each excluded-repo member has the shared control with its fleet counts", async () => {
+    const recorded = step("10-disabled-all-included");
+    // The recorded members are plain rows. A `warn` and a locked member
+    // under a repo are set by hand: no fleet produces either, since a
+    // repo's members are never repo-less (the `warn` reason a package
+    // takes) and a locked package's source is the installer, not a repo.
+    const rows = recorded.sections.flatMap((s) => [
+      ...(s.items ?? []),
+      ...Object.values(s.zones ?? {}).flatMap((z) => z?.items ?? []),
+    ]);
+    const member = (name: string) => {
+      const row = rows.find(
+        (r) => r.item_id.kind === "Package" && r.item_id.key.name === name,
+      );
+      if (!row) throw new Error(`the recording holds ${name}`);
+      return row;
+    };
+    const tools = member("vendor-tools");
+    tools.disposition = {
+      kind: "decided",
+      include: false,
+      reason: { kind: "unknown_provenance" },
+      edited: false,
+    };
+    tools.level = "warn";
+    const agent = member("vendor-agent");
+    agent.disposition = {
+      kind: "locked",
+      reason: { kind: "installer_platform" },
+    };
+    mockFetchAggregateView.mockResolvedValue(recorded);
+    mockApplyOp.mockResolvedValue({});
+    renderAggregateApp();
+    await waitForContent();
+
+    const zone = within(screen.getByTestId("excluded-zone"));
+    const controls = zone.getAllByTestId("disposition-control");
+    expect(controls).toHaveLength(2);
+    for (const control of controls) {
+      expect(within(control).getByTestId("disposition-fleet")).toHaveTextContent(
+        "3/3",
+      );
+    }
+    expect(zone.queryByRole("checkbox", { name: "vendor-agent.x86_64" })).toBeNull();
+    expect(zone.getByTestId("disposition-lock")).toBeInTheDocument();
+
+    fireEvent.click(zone.getByRole("checkbox", { name: "vendor-tools.x86_64" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(mockApplyOp).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Include in image" }));
+    await waitFor(() =>
+      expect(mockApplyOp).toHaveBeenCalledWith({
+        op: "SetInclude",
+        target: {
+          item_id: { kind: "Package", key: { name: "vendor-tools", arch: "x86_64" } },
+          include: true,
+          acknowledged: true,
+        },
+      }),
+    );
+  });
+
   it("shows a refused repo op on the row and refetches the view", async () => {
     serveSequence(["00-enabled-all-excluded"]);
     renderAggregateApp();

@@ -299,13 +299,8 @@ test.describe("Aggregate mode", () => {
   test("aggregate view has no critical accessibility violations", async ({
     page,
   }) => {
-    // Disable color-contrast (false positives with PatternFly theme variables)
-    // and aria-allowed-attr (aria-sort="none" on sort-header buttons is a
-    // known upstream PatternFly/component issue, not a aggregate-specific bug).
-    await expectNoAxeViolations(page, undefined, [
-      "color-contrast",
-      "aria-allowed-attr",
-    ]);
+    // Disable color-contrast (false positives with PatternFly theme variables).
+    await expectNoAxeViolations(page, undefined, ["color-contrast"]);
   });
 
   // -----------------------------------------------------------------------
