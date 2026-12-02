@@ -5934,6 +5934,7 @@ mod machine_state_carve_out {
                 "{label}"
             );
             assert_eq!(p.unread_hosts, names(&[second]), "{label}: the unread copy");
+            assert_eq!(p.no_decision, 1, "{label}: the unread host decided nothing");
 
             // Two values and an unread copy: each variant with its own
             // hosts, the unread host present on both.
@@ -5957,6 +5958,7 @@ mod machine_state_carve_out {
                 assert_eq!(p.count, 1);
                 assert_eq!(p.aggregate_count, Some(3));
                 assert_eq!(p.unread_hosts, names(&[third]));
+                assert_eq!(p.no_decision, 1, "the unread host decided nothing");
             }
         }
 
@@ -6055,7 +6057,8 @@ mod machine_state_carve_out {
     /// Each host's own decision on a carried path is counted on the fleet
     /// row (spec § 9.2): an untouched exclusion with its machine-state
     /// reason and hosts, an edited include as included and edited, an
-    /// edited exclusion as neither, and an unread copy as present only.
+    /// edited exclusion as neither, and an unread copy as present with no
+    /// decision (§ 4.4).
     #[test]
     fn carried_path_counts_each_hosts_decision() {
         let mut edited_include = host("bravo", &[(HOSTNAME, Held::Member("node\n"))]);
@@ -6081,7 +6084,7 @@ mod machine_state_carve_out {
         let p = row.aggregate.as_ref().unwrap();
         assert_eq!(p.included_on, 1, "{p:?}");
         assert_eq!(p.edited_on, 1, "{p:?}");
-        assert_eq!(p.no_decision, 0, "{p:?}");
+        assert_eq!(p.no_decision, 1, "charlie's unread copy: {p:?}");
         assert_eq!(
             p.reasons,
             vec![inspectah_core::types::aggregate::ReasonHosts {

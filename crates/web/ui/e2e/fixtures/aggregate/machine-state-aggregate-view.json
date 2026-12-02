@@ -118,7 +118,7 @@
         "count": 2,
         "edited_on": 0,
         "included_on": 0,
-        "no_decision": 0,
+        "no_decision": 1,
         "reasons": [
           {
             "hosts": [

@@ -620,6 +620,22 @@ impl Recorder<'_> {
         }
     }
 
+    /// A failed read at a carriable path § 6.9's carve-out merges lives in
+    /// `config.withheld`, which [`visit_rows`] does not walk. The merge
+    /// counts its host present and unread on the path's row
+    /// (`unread_hosts`), so it contributes no decision there (§ 4.4), as an
+    /// unread copy at any other path does through its informational row.
+    fn record_failed_carriable_reads(&mut self, host: &InspectionSnapshot) {
+        let withheld = host.config.iter().flat_map(|c| &c.withheld);
+        for row in withheld.filter(|w| self.class.carried(&w.path)) {
+            let item = ItemKey {
+                kind: RowKind::ConfigFile,
+                key: row.path.clone(),
+            };
+            self.push(item, Contribution::NoDecision);
+        }
+    }
+
     /// The rows merged outside the generic engine: the default target,
     /// the active tuned profile and each SELinux file-context rule.
     fn record_own_mergers(&mut self, host: &InspectionSnapshot) {
@@ -685,6 +701,7 @@ pub(super) fn record_contributions(
         visit_rows(host, &mut recorder);
         recorder.record_own_mergers(host);
         recorder.record_preset_votes(host);
+        recorder.record_failed_carriable_reads(host);
         contributions = recorder.contributions;
     }
     join_installed_with_parents(&mut contributions);
