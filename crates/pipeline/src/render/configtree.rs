@@ -215,9 +215,11 @@ const LINK_TARGET_CREDENTIAL: &str = "this unmanaged symlink's target holds a cr
      target that points nowhere; recreate it at deploy time with the real value";
 
 /// [`WithheldWhy::PayloadNotInInputs`]'s text.
-const PAYLOAD_NOT_IN_INPUTS: &str = "no input tarball of this fleet held bytes matching this \
-     unmanaged file's recorded digest (a refined host tarball holds only the files it included), \
-     so the export has no copy to ship; aggregate a scan tarball of a host that has it to carry it";
+/// It covers a row with a recorded digest and a keyless one alike, so it
+/// names no digest.
+const PAYLOAD_NOT_IN_INPUTS: &str = "no input tarball of this fleet held this unmanaged file's \
+     bytes (a refined host tarball holds only the files it included), so the export has no copy \
+     to ship; aggregate a scan tarball of a host that has it to carry it";
 
 /// [`WithheldWhy::UnmanagedUnitPath`]'s text.
 const UNMANAGED_UNIT_PATH: &str = "an unmanaged file is not written under /etc/systemd/system, \
@@ -1827,6 +1829,18 @@ mod tests {
     /// canonical spelling, and a value holding an odd number of `"`, which
     /// no spelling closes, is left out with the export notice naming
     /// `unwritable_kernel_argument`.
+    /// The withheld-payload sentence also covers a fleet row with no
+    /// key, so it does not say a digest was recorded.
+    #[test]
+    fn payload_not_in_inputs_names_no_digest() {
+        let at = Destination::new("/opt/app/bin").expect("a destination");
+        let text = WithheldWhy::PayloadNotInInputs.describe(&at);
+        assert!(!text.contains("digest"), "{text}");
+        assert!(
+            text.starts_with("no input tarball of this fleet held this unmanaged file's bytes")
+        );
+    }
+
     #[test]
     fn test_kargs_file_entries_stand_beside_other_arguments() {
         /// The cmdline, the file's `kargs` array and how many are left out.

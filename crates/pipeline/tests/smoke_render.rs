@@ -2305,6 +2305,71 @@ fn audit_names_the_two_kinds_of_excluded_row_differently() {
     );
 }
 
+/// Each excluded rule's report line gives the reason its disposition
+/// stores, from the catalog (convergence spec § 10), on both reports: a
+/// fleet's `not_on_every_host` and `value_differs_across_hosts`, and a
+/// single host's rule an edit excluded, which stores none.
+#[test]
+fn excluded_rules_give_their_stored_reason_on_both_reports() {
+    use inspectah_core::defaults::reasons::DefaultReason;
+    let with_reason = |spec: &str, prevalence, reason: DefaultReason| {
+        let mut rule = excluded_label(spec, Some(prevalence));
+        if let FcontextRule::Label { disposition, .. } = &mut rule {
+            *disposition = Disposition::Decided {
+                include: false,
+                reason: Some(reason),
+                edited: false,
+            };
+        }
+        rule
+    };
+    let fleet = sel::snapshot_rules(vec![
+        with_reason(
+            "/opt/partial",
+            partial_prevalence(),
+            DefaultReason::NotOnEveryHost,
+        ),
+        with_reason(
+            "/opt/shared",
+            contested_prevalence(),
+            DefaultReason::ValueDiffersAcrossHosts,
+        ),
+    ]);
+    let partial_reason = inspectah_core::catalog::sentence(&DefaultReason::NotOnEveryHost);
+    let contested_reason =
+        inspectah_core::catalog::sentence(&DefaultReason::ValueDiffersAcrossHosts);
+    let md = audit::render_audit(&fleet, &Default::default());
+    let partial = lines_naming(&md, "/opt/partial").join("\n");
+    let contested = lines_naming(&md, "/opt/shared").join("\n");
+    assert!(
+        partial.contains(&format!("excluded from the export: {partial_reason}")),
+        "{partial}"
+    );
+    assert!(
+        contested.contains(&format!("excluded from the export: {contested_reason}")),
+        "{contested}"
+    );
+    let html = html_of(&fleet);
+    assert!(
+        html.contains(&partial_reason),
+        "the HTML report gives the reason too"
+    );
+    assert!(
+        html.contains(&contested_reason),
+        "the HTML report gives the reason too"
+    );
+
+    // A single host's rule an edit excluded stores no reason, and says
+    // only that it is excluded.
+    let single = sel::snapshot_rules(vec![excluded_label("/opt/mine", None)]);
+    let md = audit::render_audit(&single, &Default::default());
+    let mine = lines_naming(&md, "/opt/mine").join("\n");
+    assert!(
+        mine.contains("not applied: excluded from the export.)"),
+        "{mine}"
+    );
+}
+
 #[test]
 fn audit_lists_excluded_rows_rather_than_filtering_them() {
     let snap = sel::snapshot_rules(vec![

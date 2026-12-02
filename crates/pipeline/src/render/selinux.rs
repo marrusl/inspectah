@@ -9,6 +9,7 @@
 //! audit report, and the HTML report all read, so that "synthesized by
 //! inspectah" and a conflict are reported the same way everywhere.
 
+use super::advisory::{no_escape, reason_sentence};
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::AggregatePrevalence;
@@ -409,24 +410,31 @@ pub fn summary_command(row: &FcontextSummary) -> Option<&str> {
     }
 }
 
-/// Why a rule nobody included is not in the export.
+/// Why a rule nobody included is not in the export: the build outcome
+/// with the rule's stored reason from the catalog (convergence spec § 10),
+/// so the report gives the reason the default actually recorded.
 ///
-/// Two sentences, not one. `aggregate_count` is the only thing that separates
-/// a key only some hosts carry from a key every host carries and disagrees
-/// about, and an audit that prints "excluded" for both erases the distinction
-/// the aggregate merge exists to surface. `aggregate_hosts` names *which*
-/// hosts dissent and never *what* they carry, so the line stops there.
+/// On a fleet the host facts come first. `aggregate_count` is the only
+/// thing that separates a key only some hosts carry from a key every host
+/// carries and disagrees about, and an audit that prints "excluded" for
+/// both erases the distinction the aggregate merge exists to surface.
+/// `aggregate_hosts` names *which* hosts dissent and never *what* they
+/// carry, so the line stops there.
 fn exclusion_cause(rule: &FcontextRule) -> String {
+    let excluded = match disposition_of(rule).and_then(|d| reason_sentence(d, &no_escape)) {
+        Some(reason) => format!("excluded from the export: {reason}"),
+        None => "excluded from the export.".to_string(),
+    };
     let Some(prevalence) = aggregate_of(rule) else {
-        return "excluded from the export".to_string();
+        return excluded;
     };
     let total = prevalence.total;
     let shown = prevalence.hosts.join(", ");
 
     let Some(key_count) = prevalence.aggregate_count else {
         return format!(
-            "this rule is on {} of {total} hosts ({shown}); excluded from the export, \
-             include it explicitly to ship it",
+            "this rule is on {} of {total} hosts ({shown}); {excluded} Include it explicitly \
+             to ship it.",
             prevalence.count
         );
     };
@@ -441,10 +449,20 @@ fn exclusion_cause(rule: &FcontextRule) -> String {
         .collect();
     format!(
         "{key_count} of {total} hosts define this rule and disagree on its content; the \
-         content shown is the one carried by {shown}; it differs on {}; excluded from the \
-         export, include it explicitly to ship the content shown",
+         content shown is the one carried by {shown}; it differs on {}; {excluded} Include it \
+         explicitly to ship the content shown.",
         dissenting.join(", ")
     )
+}
+
+/// A parsed rule's disposition; an unparsed rule has none.
+fn disposition_of(rule: &FcontextRule) -> Option<&Disposition> {
+    match rule {
+        FcontextRule::Label { disposition, .. }
+        | FcontextRule::Unlabel { disposition, .. }
+        | FcontextRule::Equivalence { disposition, .. } => Some(disposition),
+        FcontextRule::Unparsed { .. } => None,
+    }
 }
 
 fn aggregate_of(rule: &FcontextRule) -> Option<&AggregatePrevalence> {
