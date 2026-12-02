@@ -643,6 +643,44 @@ pub fn kernel_args(cmdline: &str) -> Vec<KernelArg<'_>> {
     }
 }
 
+/// An argument that ends a line for [`reads_back_as`]: any plain word.
+const NEXT_ARG_PROBE: &str = "next";
+
+/// How a line that puts other arguments after `arg` writes it: its own
+/// spelling when that reads back as itself beside another argument, else
+/// `name=value`, else `name="value"`. `None` when none does: a value with
+/// an odd number of `"` keeps the quote open to the end of any line, so
+/// it would take every argument after it into its value
+/// (`unwritable_kernel_argument`). An unclosed quote at the end of a
+/// host's line (`audit="1`) reads back only in a canonical spelling.
+///
+/// The fleet's merged line and the kargs.d file both use it: bootc
+/// appends each kargs.d entry to a line other arguments follow.
+pub fn standalone_spelling(arg: &KernelArg<'_>) -> Option<String> {
+    let canonical = match arg.value() {
+        None => vec![arg.name().to_string()],
+        Some(value) => vec![
+            format!("{}={value}", arg.name()),
+            format!("{}=\"{value}\"", arg.name()),
+        ],
+    };
+    std::iter::once(arg.raw().to_string())
+        .chain(canonical)
+        .find(|text| reads_back_as(text, arg))
+}
+
+/// Whether the kernel reads `text`, followed by another argument, as one
+/// argument with `arg`'s name and value, and then that other argument.
+fn reads_back_as(text: &str, arg: &KernelArg<'_>) -> bool {
+    let line = format!("{text} {NEXT_ARG_PROBE}");
+    matches!(
+        kernel_args(&line).as_slice(),
+        [only, next] if only.name() == arg.name()
+            && only.value() == arg.value()
+            && next.raw() == NEXT_ARG_PROBE
+    )
+}
+
 /// Returns true if `arg` names a parameter the boot loader, installer or
 /// base image owns. The parsed name decides, so quoting cannot hide one.
 pub fn is_bootloader_karg(arg: &KernelArg<'_>) -> bool {

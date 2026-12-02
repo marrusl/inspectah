@@ -50,7 +50,8 @@ by splitting on whitespace or matching raw text:
   character, or the byte `0xA0`, which the kernel's `isspace` counts as
   whitespace inside a UTF-8 character where `kernel_args` cannot split.
   It does not apply the shell filter: the file is TOML, and a retained
-  argument is written in its original spelling through the escaper.
+  argument is written through the escaper in the spelling
+  `standalone_spelling` gives it (below).
 - **The `/etc/default/grub` comparison** (`settle_default_grub` in
   `crates/pipeline/src/default_grub.rs`) reads `GRUB_CMDLINE_LINUX` and
   `GRUB_CMDLINE_LINUX_DEFAULT` with an allow-list reader: blank and
@@ -125,16 +126,21 @@ because the parser and the boot loader filter live in pipeline:
   line unchanged: `kargs_toml` writes it and a redacted argument is owed.
 - **A raw spelling must survive a neighbour.** On its host an argument
   with an unclosed quote (`audit="1`) may sit last, where it reads to the
-  end of the line harmlessly; on the fleet's line it would swallow every
-  argument after it. `spelling` keeps the raw text only when `kernel_args`
+  end of the line harmlessly; on the fleet's line, and in kargs.d,
+  whose every entry bootc puts before other arguments, it would swallow
+  every argument after it. `standalone_spelling` (`render/safety.rs`,
+  shared by the fleet's line and `kargs_toml`) keeps the raw text only
+  when `kernel_args`
   reads it back, followed by another word, as the same name and value;
   otherwise it writes `name=value` or `name="value"`. A value holding an
   odd number of `"` has no such spelling. Never drop such an occurrence
   before the tally: it is an observed fact, and dropping it changes the
   host's value (`opt=x opt=a"b` would vote as `opt=x`). The tally keeps
   it; only when the winning value holds one is the argument not carried,
-  with `unwritable_kernel_argument`. Test a carried line by reparsing it,
-  never by comparing text alone.
+  with `unwritable_kernel_argument`. On a single host the kargs file
+  leaves such an argument out and the export notices count it with the
+  same catalog sentence (`unwritable_kernel_arguments_notice`). Test a
+  carried line by reparsing it, never by comparing text alone.
 
 `kernel_boot.argument_tallies` stores each argument's facts only (`name`,
 `carried`, `reason`, `values` with their hosts, winner first). Its

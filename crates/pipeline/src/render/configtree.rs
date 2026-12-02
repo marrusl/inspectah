@@ -32,7 +32,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use super::ownership::OwnershipPlan;
-use super::safety::{BareWord, KernelArg, has_line_break_or_control, operator_kargs};
+use super::safety::{
+    BareWord, KernelArg, has_line_break_or_control, operator_kargs, standalone_spelling,
+};
 use super::users::toml_string;
 use crate::build::extract::is_single_normal_component;
 
@@ -1322,11 +1324,32 @@ fn flatpak_provision_service(apps: &[&inspectah_core::types::containers::Flatpak
 
 /// The operator kernel arguments on a redacted `cmdline`, split by
 /// whether redaction replaced part of the argument: `(carried, redacted)`,
-/// each in cmdline order. The kargs.d file holds the carried ones.
+/// each in cmdline order. The kargs.d file holds the carried ones. An
+/// argument no spelling can write beside another ([`standalone_spelling`])
+/// is in neither: [`unwritable_kernel_arguments`] counts it.
 pub(crate) fn split_operator_kargs(cmdline: &str) -> (Vec<KernelArg<'_>>, Vec<KernelArg<'_>>) {
     operator_kargs(cmdline)
         .into_iter()
+        .filter(|karg| {
+            REDACTION_TOKEN_RE.is_match(karg.raw()) || standalone_spelling(karg).is_some()
+        })
         .partition(|karg| !REDACTION_TOKEN_RE.is_match(karg.raw()))
+}
+
+/// How many of `snap`'s operator kernel arguments the kargs.d file leaves
+/// out because a value holds an unclosed double quote: bootc puts other
+/// arguments after each entry, and that quote would take them into its
+/// value (`unwritable_kernel_argument`, as the fleet's line withholds
+/// one). A redacted argument is owed instead ([`owed_kernel_arguments`]).
+pub fn unwritable_kernel_arguments(snap: &InspectionSnapshot) -> usize {
+    snap.kernel_boot.as_ref().map_or(0, |kb| {
+        operator_kargs(&kb.cmdline)
+            .iter()
+            .filter(|karg| {
+                !REDACTION_TOKEN_RE.is_match(karg.raw()) && standalone_spelling(karg).is_none()
+            })
+            .count()
+    })
 }
 
 /// The kernel arguments a deployed machine owes at install time: each
@@ -1364,7 +1387,14 @@ fn kargs_toml(kb: &inspectah_core::types::kernelboot::KernelBootSection) -> Opti
     if carried.is_empty() {
         return None;
     }
-    let items: Vec<String> = carried.iter().map(|k| toml_string(k.raw())).collect();
+    // Each entry is spelled to stand beside the arguments bootc puts
+    // after it; an argument the host wrote last with an unclosed quote
+    // (`audit="1`) is written in a canonical spelling of its value.
+    let items: Vec<String> = carried
+        .iter()
+        .filter_map(standalone_spelling)
+        .map(|text| toml_string(&text))
+        .collect();
     Some(format!("{KARGS_HEADER}kargs = [{}]\n", items.join(", ")))
 }
 
@@ -1791,6 +1821,55 @@ mod tests {
     /// owed instead. Before, each argument was its own `append = [...]`
     /// line under `[kargs]`: not bootc's format, and with two arguments
     /// not valid TOML.
+    /// bootc puts other arguments after each kargs.d entry, so each is
+    /// spelled to stand beside them, as the fleet's line spells it: an
+    /// unclosed quote a host wrote last (`audit="1`) is closed in a
+    /// canonical spelling, and a value holding an odd number of `"`, which
+    /// no spelling closes, is left out with the export notice naming
+    /// `unwritable_kernel_argument`.
+    #[test]
+    fn test_kargs_file_entries_stand_beside_other_arguments() {
+        /// The cmdline, the file's `kargs` array and how many are left out.
+        type Case<'a> = (&'a str, &'a [&'a str], usize);
+        let cases: &[Case] = &[
+            ("nosmt=force audit=\"1", &["nosmt=force", "audit=1"], 0),
+            ("nosmt=force opt=a\"b", &["nosmt=force"], 1),
+            (
+                "nosmt=force quote=a\"b\"",
+                &["nosmt=force", "quote=a\"b\""],
+                0,
+            ),
+        ];
+        for (cmdline, want, left_out) in cases {
+            let mut snap = InspectionSnapshot::new();
+            snap.kernel_boot = Some(KernelBootSection {
+                cmdline: (*cmdline).to_string(),
+                ..Default::default()
+            });
+            let file = kargs_toml(snap.kernel_boot.as_ref().unwrap()).expect("a kargs file");
+            let kargs = parse_kargs(&file);
+            assert_eq!(kargs, *want, "{cmdline}");
+            let line = format!("{} next", kargs.join(" "));
+            let read = super::super::safety::kernel_args(&line);
+            assert_eq!(read.len(), want.len() + 1, "{cmdline}: {line}");
+            assert_eq!(read.last().map(|a| a.raw()), Some("next"), "{cmdline}");
+            assert_eq!(unwritable_kernel_arguments(&snap), *left_out, "{cmdline}");
+            let notice = crate::render::machine_state::unwritable_kernel_arguments_notice(&snap);
+            assert_eq!(notice.is_some(), *left_out > 0, "{cmdline}");
+            if let Some(notice) = notice {
+                assert_eq!(
+                    notice.text(),
+                    format!(
+                        "1 kernel argument left out: {}",
+                        inspectah_core::catalog::sentence(
+                            &inspectah_core::defaults::reasons::DefaultReason::UnwritableKernelArgument
+                        )
+                    )
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_kargs_file_is_one_bootc_kargs_array() {
         /// The cmdline, the file's `kargs` array (`None`: no file), and

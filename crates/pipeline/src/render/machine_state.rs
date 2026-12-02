@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use inspectah_core::defaults::reasons::DefaultReason;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::Disposition;
 use inspectah_core::types::machine_state::{
@@ -20,7 +21,7 @@ use inspectah_core::types::machine_state::{
 };
 
 use super::comment::escape_comment_text;
-use super::configtree::owed_kernel_arguments;
+use super::configtree::{owed_kernel_arguments, unwritable_kernel_arguments};
 use super::md_literal::{md_code, md_code_cell};
 use crate::export_warning::ExportWarning;
 
@@ -225,13 +226,34 @@ pub fn owed_kernel_arguments_notice(snap: &InspectionSnapshot) -> Option<ExportW
     )))
 }
 
+/// The `notice` the export header and the scan's stderr carry when the
+/// kargs file leaves out kernel arguments no spelling can write beside
+/// another ([`unwritable_kernel_arguments`]): a count and the catalog's
+/// `unwritable_kernel_argument` sentence. None when there are none.
+pub fn unwritable_kernel_arguments_notice(snap: &InspectionSnapshot) -> Option<ExportWarning> {
+    let left_out = unwritable_kernel_arguments(snap);
+    if left_out == 0 {
+        return None;
+    }
+    let args = if left_out == 1 {
+        "argument"
+    } else {
+        "arguments"
+    };
+    Some(ExportWarning::notice(format!(
+        "{left_out} kernel {args} left out: {}",
+        inspectah_core::catalog::sentence(&DefaultReason::UnwritableKernelArgument)
+    )))
+}
+
 /// Every class notice the export header carries, in header order: the
-/// left-out notice, the owed kernel arguments, then one per `warn`
-/// override.
+/// left-out notice, the owed kernel arguments, the unwritable ones, then
+/// one per `warn` override.
 pub fn export_notices(snap: &InspectionSnapshot) -> Vec<ExportWarning> {
     left_out_notice(snap)
         .into_iter()
         .chain(owed_kernel_arguments_notice(snap))
+        .chain(unwritable_kernel_arguments_notice(snap))
         .chain(warn_override_notices(snap))
         .collect()
 }

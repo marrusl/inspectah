@@ -37,7 +37,7 @@ use super::host::package_facts;
 use super::reconcile::exclude_timers_of_excluded_cron_jobs;
 use crate::render::configtree::{is_staged, staged_writes};
 use crate::render::repoless::InstallRepos;
-use crate::render::safety::{KernelArg, kernel_args, kernel_name_eq, operator_kargs};
+use crate::render::safety::{KernelArg, kernel_name_eq, operator_kargs, standalone_spelling};
 use crate::render::unit_plan::{etc_unit_path, export_installs};
 use inspectah_core::types::verified_upload::VerifiedUploads;
 
@@ -576,7 +576,7 @@ fn reason_of(disposition: &Disposition) -> Option<DefaultReason> {
 /// A host's line puts each argument where the host had it, but the fleet's
 /// line puts it beside arguments from other hosts, so a spelling is kept
 /// only where the kernel reads it back as the same name and value with
-/// another argument after it ([`spelling`]). An unclosed quote
+/// another argument after it ([`standalone_spelling`]). An unclosed quote
 /// (`audit="1` at the end of a host's line) would read to the end of the
 /// fleet's line and swallow what follows, so that occurrence is written in
 /// a canonical spelling of its parsed value, which is what § 6.6 compares.
@@ -598,7 +598,7 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
             let args = operator_kargs(cmdline)
                 .into_iter()
                 .map(|arg| Spelled {
-                    text: spelling(&arg),
+                    text: standalone_spelling(&arg),
                     arg,
                 })
                 .collect();
@@ -645,7 +645,7 @@ fn kernel_arguments(snapshot: &mut InspectionSnapshot, host_cmdlines: &[(String,
 }
 
 /// One host's argument and how the fleet's line writes it: `None` when
-/// no spelling stands beside another argument ([`spelling`]).
+/// no spelling stands beside another argument ([`standalone_spelling`]).
 struct Spelled<'a> {
     arg: KernelArg<'a>,
     text: Option<String>,
@@ -658,38 +658,6 @@ fn occurrences<'a, 'b>(
 ) -> impl Iterator<Item = &'b Spelled<'a>> {
     args.iter()
         .filter(move |a| kernel_name_eq(a.arg.name(), name))
-}
-
-/// An argument that ends a line for [`reads_back_as`]: any plain word.
-const NEXT_ARG_PROBE: &str = "next";
-
-/// How the fleet's line writes `arg`: its own spelling when that reads
-/// back as itself beside another argument, else `name=value`, else
-/// `name="value"`. `None` when none does: a value with an odd number of
-/// `"` keeps the quote open to the end of any line.
-fn spelling(arg: &KernelArg<'_>) -> Option<String> {
-    let canonical = match arg.value() {
-        None => vec![arg.name().to_string()],
-        Some(value) => vec![
-            format!("{}={value}", arg.name()),
-            format!("{}=\"{value}\"", arg.name()),
-        ],
-    };
-    std::iter::once(arg.raw().to_string())
-        .chain(canonical)
-        .find(|text| reads_back_as(text, arg))
-}
-
-/// Whether the kernel reads `text`, followed by another argument, as one
-/// argument with `arg`'s name and value, and then that other argument.
-fn reads_back_as(text: &str, arg: &KernelArg<'_>) -> bool {
-    let line = format!("{text} {NEXT_ARG_PROBE}");
-    matches!(
-        kernel_args(&line).as_slice(),
-        [only, next] if only.name() == arg.name()
-            && only.value() == arg.value()
-            && next.raw() == NEXT_ARG_PROBE
-    )
 }
 
 /// Step 7: the context rules and the fleet-only default on the merged
