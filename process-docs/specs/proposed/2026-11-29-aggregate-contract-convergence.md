@@ -643,7 +643,7 @@ The merge fills the ownership fields the carried-file ownership spec lists in it
 | `ownership.users`, `ownership.groups` | One entry per account name. Its id is the most prevalent, a tie takes the lowest, and the other ids are recorded with their hosts (decision 18), subject to the collision rule below. Advisory `account_id_varies`. |
 | An account's `source` | Directory on any host means directory (decision 16). Advisory `account_source_differs`. The directory result governs every path that can create an account, below. |
 | An account's `declared_by` | The most prevalent declaration among the hosts that hold the pinned id; a tie takes the first by declaring file name, then by declared id, and "no declaration" counts as a value that loses every tie (decision 51). |
-| `ownership.tmpfiles_accounts` | Follows the winning variant of its fragment. |
+| `ownership.tmpfiles_accounts` | Follows the selected variant of its fragment, as ownership and mode do: each variant keeps the account lines its hosts recorded, and the selected fragment's lines ship (decision 59). |
 | `ownership.acl`, `ownership.capabilities` | Unchanged: the union of `paths`, `gaps` concatenated with each gap's host. |
 | `storage.var_directories[].ownership` | The same rule as `ownership.paths`, across the hosts that have the directory (a directory has no variants). Today the first host in hostname order wins. |
 | `users_groups.local_user_delivery` | One value per aggregate, `provisioning` unless edited. Unchanged. |

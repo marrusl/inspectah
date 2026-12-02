@@ -123,7 +123,7 @@ pub fn ship_selected_variants(snap: &mut InspectionSnapshot) {
     let Some(ownership) = snap.ownership.as_ref() else {
         return;
     };
-    if ownership.fleet.variants.is_empty() {
+    if ownership.fleet.variants.is_empty() && ownership.fleet.tmpfiles_variants.is_empty() {
         return;
     }
     let mut finder = SelectedFinder::default();
@@ -226,15 +226,31 @@ pub(super) fn merge_recorded(
         .flatten()
         .flat_map(|s| s.tmpfiles_accounts.keys())
         .collect();
+    // A fragment's account lines come from a host holding the variant
+    // that ships, as its ownership does (decision 59): the winner's by
+    // default, and each variant's are kept for a selection to ship.
+    let lines_of = |holders: Option<&Vec<String>>, fragment: &Destination| {
+        deciding_hosts(&hosts, holders)
+            .iter()
+            .find_map(|(_, s)| s.and_then(|s| s.tmpfiles_accounts.get(fragment)))
+            .cloned()
+    };
     for fragment in fragments {
-        let lines: Option<&Vec<TmpfilesLine>> =
-            deciding_hosts(&hosts, staged.get(fragment.as_str()).map(|p| &p.winner))
-                .iter()
-                .find_map(|(_, s)| s.and_then(|s| s.tmpfiles_accounts.get(fragment)));
-        if let Some(lines) = lines {
+        let path_hosts = staged.get(fragment.as_str());
+        let mut variants: BTreeMap<String, Vec<TmpfilesLine>> = BTreeMap::new();
+        for (key, holders) in path_hosts.map(|p| &p.variants).into_iter().flatten() {
+            if let Some(lines) = lines_of(Some(holders), fragment) {
+                variants.insert(key.clone(), lines);
+            }
+        }
+        if !variants.is_empty() {
             merged
-                .tmpfiles_accounts
-                .insert(fragment.clone(), lines.clone());
+                .fleet
+                .tmpfiles_variants
+                .insert(fragment.clone(), variants);
+        }
+        if let Some(lines) = lines_of(path_hosts.map(|p| &p.winner), fragment) {
+            merged.tmpfiles_accounts.insert(fragment.clone(), lines);
         }
     }
 

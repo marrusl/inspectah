@@ -5407,6 +5407,41 @@ mod fleet_ownership {
             ownership(&merged).tmpfiles_accounts.get(&dest(FRAGMENT)),
             Some(&TmpfilesLine::from_content(WINNER))
         );
+        // Each variant keeps its own lines, and a selection ships the
+        // selected fragment's lines, as it ships that variant's record
+        // (decision 59).
+        const OTHER: &str = "d /run/app 0755 other other -\n";
+        let key = |content: &str| {
+            inspectah_core::types::hash::ContentHash::from_content(content.as_bytes())
+                .as_str()
+                .to_string()
+        };
+        assert_eq!(
+            ownership(&merged).fleet.tmpfiles_variants[&dest(FRAGMENT)][&key(OTHER)],
+            TmpfilesLine::from_content(OTHER)
+        );
+        let mut snap = InspectionSnapshot {
+            config: merged.config.clone(),
+            ownership: merged.ownership.clone(),
+            ..InspectionSnapshot::new()
+        };
+        for file in &mut snap.config.as_mut().expect("config").files {
+            file.variant_selection = if file.content == OTHER {
+                inspectah_core::types::aggregate::VariantSelection::Selected
+            } else {
+                inspectah_core::types::aggregate::VariantSelection::Alternative
+            };
+        }
+        inspectah_core::aggregate::ownership::ship_selected_variants(&mut snap);
+        assert_eq!(
+            snap.ownership
+                .as_ref()
+                .expect("ownership")
+                .tmpfiles_accounts
+                .get(&dest(FRAGMENT)),
+            Some(&TmpfilesLine::from_content(OTHER)),
+            "the selected fragment's lines ship"
+        );
 
         // `storage.var_directories[].ownership`: the same rule, across the
         // hosts that have the directory. Today's first host (a) loses.

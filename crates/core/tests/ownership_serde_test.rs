@@ -607,6 +607,15 @@ fn fleet_tallies_round_trip() {
             var_directories: BTreeMap::from([("/var/lib/app".to_string(), tally)]),
             users: BTreeMap::from([(app.clone(), account.clone())]),
             groups: BTreeMap::from([(app, account)]),
+            tmpfiles_variants: BTreeMap::from([(
+                Destination::new("/etc/tmpfiles.d/app.conf").expect("a destination"),
+                BTreeMap::from([(
+                    "c".repeat(64),
+                    inspectah_core::types::ownership::TmpfilesLine::from_content(
+                        "d /run/app 0755 app app -\n",
+                    ),
+                )]),
+            )]),
         },
         ..Default::default()
     };

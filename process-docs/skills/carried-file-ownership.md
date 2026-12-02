@@ -313,9 +313,12 @@ it like a single host's (convergence spec § 6.10).
   path with more than one variant also keeps every variant's record and
   tally in `fleet.variants`. A path with one variant has no
   `fleet.variants` entry. A path no row stages (a directory above one)
-  and a row with no winner: every host that recorded it. A
-  `tmpfiles_accounts` fragment takes its lines from the first host
-  holding the winner, whichever variant is selected.
+  and a row with no winner: every host that recorded it. A config row
+  another section carries (`shadowed_by`, `carriage_shadowed`) takes no
+  part, so a drop-in's own rows decide it. A `tmpfiles_accounts`
+  fragment takes its lines from the first host holding the winner, and
+  a fragment with more than one variant keeps each variant's lines in
+  `fleet.tmpfiles_variants`.
 - **The selected variant's record ships**: refine's projection calls
   `variant_ops::ship_variant_ownership` after `materialize_variants`.
   An `EditVariant` variant first takes the record of its origin, the
@@ -325,7 +328,8 @@ it like a single host's (convergence spec § 6.10).
   discarded ancestor from another source never moves a surviving
   descendant's ownership. Then
   `ship_selected_variants` copies each `Selected` row's record into
-  `paths` and `fleet.paths` (`OwnershipSection::ship_variant`). The
+  `paths` and `fleet.paths`, and its fragment lines into
+  `tmpfiles_accounts` (`OwnershipSection::ship_variant`). The
   renderer, notices and row details read `paths` as before, so nothing
   downstream knows about variants; undo and redo replay the ops and
   land on the same record. A selected variant whose holders recorded

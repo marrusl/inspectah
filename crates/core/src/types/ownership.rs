@@ -211,8 +211,15 @@ impl OwnershipSection {
     /// "Which record ships"): `paths` and `fleet.paths` take its record
     /// and tally. A variant whose holders recorded nothing leaves the
     /// path unrecorded, so the export takes the unknown-owner fallback.
-    /// A path with no per-variant records keeps its one record.
+    /// A path with no per-variant records keeps its one record. A
+    /// tmpfiles.d fragment's account lines follow the same selection.
     pub fn ship_variant(&mut self, path: &Destination, key: &str) {
+        if let Some(lines) = self.fleet.tmpfiles_variants.get(path) {
+            match lines.get(key).cloned() {
+                Some(lines) => self.tmpfiles_accounts.insert(path.clone(), lines),
+                None => self.tmpfiles_accounts.remove(path),
+            };
+        }
         let Some(variants) = self.fleet.variants.get(path) else {
             return;
         };
@@ -236,6 +243,12 @@ impl OwnershipSection {
     /// changes when `path` has no per-variant records, when `from` has no
     /// record, or when `to` already has one.
     pub fn inherit_variant(&mut self, path: &Destination, from: &str, to: &str) {
+        if let Some(lines) = self.fleet.tmpfiles_variants.get_mut(path)
+            && !lines.contains_key(to)
+            && let Some(source) = lines.get(from).cloned()
+        {
+            lines.insert(to.to_string(), source);
+        }
         let Some(variants) = self.fleet.variants.get_mut(path) else {
             return;
         };
@@ -328,6 +341,14 @@ pub struct FleetOwnership {
     /// with one variant has no entry: its one record is in `paths`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variants: BTreeMap<Destination, BTreeMap<String, VariantOwnership>>,
+    /// Every tmpfiles.d fragment staged with more than one content
+    /// variant: each variant's account lines, read from a host that holds
+    /// it, keyed by the fragment, then by the variant's content key.
+    /// `OwnershipSection::tmpfiles_accounts` holds the selected variant's
+    /// ([`OwnershipSection::ship_variant`]), as ownership and mode follow
+    /// the selected variant (decision 59).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tmpfiles_variants: BTreeMap<Destination, BTreeMap<String, Vec<TmpfilesLine>>>,
 }
 
 /// One content variant's ownership: the record its holders settle on and,
@@ -345,6 +366,7 @@ impl FleetOwnership {
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
             && self.variants.is_empty()
+            && self.tmpfiles_variants.is_empty()
             && self.var_directories.is_empty()
             && self.users.is_empty()
             && self.groups.is_empty()
