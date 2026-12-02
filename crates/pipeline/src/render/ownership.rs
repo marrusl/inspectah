@@ -1350,11 +1350,17 @@ impl<'a> Resolver<'a> {
 
         let Ok(path) = ExportPath::parse(dest.as_str()) else {
             // No `chown` or `chmod` can name it, so both subjects are
-            // `root`: the group's bits go unless the group already was.
+            // `root`: the group's bits go unless the group already was. A
+            // non-root group a fleet left unpinned can keep 0 as its
+            // record's id; it is not root ([`Self::resolve`]).
             let mode = match host {
                 Some(Ownership::Recorded { group, mode, .. }) => {
                     let base = clamp.map_or(*mode, |c| c.mode).bits() & PERMISSION_BITS;
-                    if group.id() == 0 {
+                    let unpinned = match group {
+                        AccountRef::Named { name, .. } => self.unpinned(Namespace::Group, name),
+                        AccountRef::Unnamed { .. } => false,
+                    };
+                    if group.id() == 0 && !unpinned {
                         base
                     } else {
                         base & !GROUP_BITS
@@ -3952,6 +3958,10 @@ mod tests {
             .config(
                 "/etc/dirzero.conf",
                 recorded(named("dirzero", 0), named("dgz", 0), 0o640),
+            )
+            .config(
+                "/etc/toor's.conf",
+                recorded(named("toor", 0), named("wheelz", 0), 0o640),
             );
         let fleet = &mut host.section().fleet;
         fleet
@@ -4000,6 +4010,16 @@ mod tests {
         );
         assert_eq!(dirzero.image_mode(), mode(0o600), "group bits cleared");
         assert!(plan.guards.is_empty(), "{:#?}", plan.guards);
+
+        // A refused path is owned by root:root, so the unpinned group's
+        // bits go there too.
+        let refused = plan.rows.iter().find_map(|r| match r {
+            NoticeRow::RefusedPath { path, mode, .. } if path.as_str() == "/etc/toor's.conf" => {
+                Some(*mode)
+            }
+            _ => None,
+        });
+        assert_eq!(refused, Some(mode_of(0o600)), "{:#?}", plan.rows);
     }
 
     /// Within each namespace, fixed-id accounts are created before the
