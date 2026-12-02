@@ -3885,8 +3885,11 @@ mod operator_writes {
     /// A selection of another variant, and a content edit, change what a
     /// path ships, so each marks the path `edited`, keeping its include
     /// and reason, on every kind with content variants: config, drop-in,
-    /// quadlet, compose and unmanaged file. Selecting the default back
-    /// changes nothing, so the path is unedited again (spec § 6.2).
+    /// quadlet, compose and unmanaged file. The mark records that the
+    /// operator changed the path: selecting the default back, or
+    /// discarding the edit, keeps it (spec § 6.2). Selecting the variant
+    /// the path already ships changes nothing and leaves it unedited, and
+    /// undoing every change does too.
     #[test]
     fn variant_changes_mark_the_path_edited() {
         use inspectah_core::types::containers::{ComposeFile, ComposeService};
@@ -4077,19 +4080,43 @@ mod operator_writes {
             target: target.clone(),
             acknowledged: false,
         };
+        let unedited = Disposition::decided(true, reason());
+        let edited = Disposition::decided(true, reason()).with_edit(true);
         for (item_id, other, default, shipped) in &cases {
+            let mut session = RefineSession::new(snap.clone());
+            session.apply(select(item_id, default)).unwrap();
+            assert_eq!(
+                shipped(&session.snapshot_projected()),
+                unedited,
+                "{item_id:?}: the shipped variant selected, and nothing else"
+            );
+
             let mut session = RefineSession::new(snap.clone());
             session.apply(select(item_id, other)).unwrap();
             assert_eq!(
                 shipped(&session.snapshot_projected()),
-                Disposition::decided(true, reason()).with_edit(true),
+                edited,
                 "{item_id:?}: another variant selected"
             );
             session.apply(select(item_id, default)).unwrap();
             assert_eq!(
                 shipped(&session.snapshot_projected()),
-                Disposition::decided(true, reason()),
+                edited,
                 "{item_id:?}: the default selected back"
+            );
+            // Undo replays the ops that remain: one effective selection,
+            // then none.
+            session.undo().unwrap();
+            assert_eq!(
+                shipped(&session.snapshot_projected()),
+                edited,
+                "{item_id:?}: the selection back undone"
+            );
+            session.undo().unwrap();
+            assert_eq!(
+                shipped(&session.snapshot_projected()),
+                unedited,
+                "{item_id:?}: both selections undone"
             );
         }
 
@@ -4119,6 +4146,48 @@ mod operator_writes {
             edited.disposition,
             Disposition::decided(true, reason()).with_edit(true),
             "a content edit is an edit of the path"
+        );
+
+        // Discarding the edit ships the default again, and the path stays
+        // edited; undoing the discard and then the edit replays one edit,
+        // then none.
+        let config_shipped = cases[0].3;
+        session
+            .apply(RefinementOp::DiscardVariant {
+                item_id: ItemId::Config {
+                    path: CONFIG.into(),
+                },
+                variant: hash("a=3\n"),
+                acknowledged: false,
+            })
+            .unwrap();
+        let projected = session.snapshot_projected();
+        assert!(
+            projected
+                .config
+                .as_ref()
+                .unwrap()
+                .files
+                .iter()
+                .any(|e| e.content == "a=1\n" && e.variant_selection == VariantSelection::Selected),
+            "the default ships again"
+        );
+        assert_eq!(
+            config_shipped(&projected),
+            Disposition::decided(true, reason()).with_edit(true),
+            "the edit discarded"
+        );
+        session.undo().unwrap();
+        assert_eq!(
+            config_shipped(&session.snapshot_projected()),
+            Disposition::decided(true, reason()).with_edit(true),
+            "the discard undone"
+        );
+        session.undo().unwrap();
+        assert_eq!(
+            config_shipped(&session.snapshot_projected()),
+            Disposition::decided(true, reason()),
+            "the edit undone"
         );
     }
 
@@ -4197,7 +4266,8 @@ mod operator_writes {
     /// include (spec § 6.2). From two excluded, unedited variants, the
     /// selection ships nothing: both stay excluded with their reason, and
     /// both are `edited`, since the operator chose which variant the
-    /// environment carries.
+    /// environment carries. Selecting the first variant back keeps that
+    /// mark.
     #[test]
     fn selecting_a_language_variant_records_the_edit() {
         use inspectah_core::aggregate::merge::AggregateMergeable;
@@ -4247,18 +4317,19 @@ mod operator_writes {
             opened[1].content_variant_key(),
             "two variants"
         );
-        let target = ContentHash::new(opened[1].content_variant_key().unwrap().into_owned())
-            .expect("a variant hash");
-        session
-            .apply(RefinementOp::SelectVariant {
-                item_id: ItemId::LanguageEnv {
-                    ecosystem: "npm".into(),
-                    path: "opt/webapp".into(),
-                },
-                target,
-                acknowledged: false,
-            })
-            .unwrap();
+        let hash_of = |item: &NonRpmItem| {
+            ContentHash::new(item.content_variant_key().unwrap().into_owned())
+                .expect("a variant hash")
+        };
+        let select = |target| RefinementOp::SelectVariant {
+            item_id: ItemId::LanguageEnv {
+                ecosystem: "npm".into(),
+                path: "opt/webapp".into(),
+            },
+            target,
+            acknowledged: false,
+        };
+        session.apply(select(hash_of(&opened[1]))).unwrap();
         let projected = items(&session.snapshot_projected());
         assert_eq!(
             projected[1].disposition,
@@ -4269,6 +4340,26 @@ mod operator_writes {
             projected[0].disposition,
             Disposition::decided(false, reason()).with_edit(false),
             "the other variant"
+        );
+
+        // Selecting the first variant back keeps the edit; undoing that
+        // selection and then the first replays one change, then none.
+        let dispositions = |session: &RefineSession| -> Vec<Disposition> {
+            items(&session.snapshot_projected())
+                .into_iter()
+                .map(|item| item.disposition)
+                .collect()
+        };
+        let edited = vec![Disposition::decided(false, reason()).with_edit(false); 2];
+        session.apply(select(hash_of(&opened[0]))).unwrap();
+        assert_eq!(dispositions(&session), edited, "the first selected back");
+        session.undo().unwrap();
+        assert_eq!(dispositions(&session), edited, "the selection back undone");
+        session.undo().unwrap();
+        assert_eq!(
+            dispositions(&session),
+            vec![excluded_with_reason(); 2],
+            "both selections undone"
         );
     }
 

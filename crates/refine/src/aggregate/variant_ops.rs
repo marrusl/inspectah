@@ -54,6 +54,17 @@ pub struct VariantProjectionState {
     /// (spec § 6.2); materialization gives that include to the selected
     /// variant and marks the path edited when the selection moved it.
     pub language_env_selected: HashSet<(String, String)>,
+    /// The paths an op moved off a variant an earlier op had made them
+    /// ship: a selection or an edit replacing an earlier one, or a
+    /// discard of the selected edit. Materialization marks them `edited`
+    /// even when a later op returns the path to the variant it started
+    /// with (A, then B, then A): the mark records that the operator
+    /// changed what the path ships (spec § 6.2), which comparing only the
+    /// first and last selection cannot see.
+    pub reselected: HashSet<String>,
+    /// [`Self::reselected`] for language environments, as
+    /// `(ecosystem, path)`.
+    pub language_env_reselected: HashSet<(String, String)>,
     /// selected_repo_file[path] = content hash of the selected repo-file
     /// variant. Kept apart from `selected`: a `.repo` file is also a config
     /// row at the same path, and a repo-file selection must not reselect
@@ -233,16 +244,30 @@ pub fn apply_select(state: &mut VariantProjectionState, item_id: &ItemId, target
         state.selected_tuned = Some(target.clone());
     } else if let ItemId::LanguageEnv { ecosystem, path } = item_id {
         let identity = language_env_identity(ecosystem, path);
-        state.selected_language_env.insert(identity, target.clone());
-        state
-            .language_env_selected
-            .insert((ecosystem.clone(), path.clone()));
+        let key = (ecosystem.clone(), path.clone());
+        let previous = state.selected_language_env.insert(identity, target.clone());
+        if previous.is_some_and(|previous| previous != *target) {
+            state.language_env_reselected.insert(key.clone());
+        }
+        state.language_env_selected.insert(key);
     } else if let ItemId::RepoFile { path } = item_id {
         state
             .selected_repo_file
             .insert(path.clone(), target.clone());
     } else if let Some(path) = item_path(item_id) {
-        state.selected.insert(path.to_string(), target.clone());
+        select_path(state, path, target.clone());
+    }
+}
+
+/// Make `target` the variant `path` ships, noting in
+/// [`VariantProjectionState::reselected`] when that replaces a different
+/// variant an earlier op selected. A path no op has selected yet needs no
+/// note: what it shipped then is the snapshot's, and materialization
+/// compares against that.
+fn select_path(state: &mut VariantProjectionState, path: &str, target: ContentHash) {
+    let previous = state.selected.insert(path.to_string(), target.clone());
+    if previous.is_some_and(|previous| previous != target) {
+        state.reselected.insert(path.to_string());
     }
 }
 
@@ -327,7 +352,7 @@ pub fn apply_edit(
 
     if existing_host || existing_user {
         // Convergence: select the existing variant instead of duplicating
-        state.selected.insert(path.to_string(), new_hash);
+        select_path(state, path, new_hash);
     } else {
         // New user variant: add to user_variants and select it
         state
@@ -344,7 +369,7 @@ pub fn apply_edit(
             let origin = origins.get(&source).cloned().unwrap_or(source);
             origins.insert(new_hash.clone(), origin);
         }
-        state.selected.insert(path.to_string(), new_hash);
+        select_path(state, path, new_hash);
     }
 }
 
@@ -424,9 +449,11 @@ pub fn apply_discard(state: &mut VariantProjectionState, item_id: &ItemId, varia
         .insert(variant.clone());
 
     // If the discarded variant was the selected one, clear the selection
-    // so that materialize_variants will apply fallback logic
+    // so that materialize_variants will apply fallback logic. The path
+    // shipped that edit, so it stays edited.
     if state.selected.get(path) == Some(variant) {
         state.selected.remove(path);
+        state.reselected.insert(path.to_string());
     }
 }
 
@@ -746,7 +773,8 @@ pub fn materialize_variants(snap: &mut InspectionSnapshot, state: &VariantProjec
 
     // A selection or a content edit that changed what a path ships is an
     // operator's edit of the path (spec § 6.2).
-    mark_changed_selections_edited(snap, &before, &PathSelections::of(snap, &affected_paths));
+    let after = PathSelections::of(snap, &affected_paths);
+    mark_changed_selections_edited(snap, &before, &after, &state.reselected);
 }
 
 /// The content key of the entry each path ships, per variant-capable
@@ -822,25 +850,30 @@ impl PathSelections {
 }
 
 /// Mark every decided entry `edited` at each path whose shipped variant
-/// differs between `before` and `after`, keeping its include and reason;
-/// `carry_path_include` then hands the path's disposition to the selected
-/// entry with `edited` kept. A config row another section carries
-/// (`shadowed_by`) is that section's, and is left as it is.
+/// differs between `before` and `after`, or that an op moved off an
+/// earlier selection during replay (`reselected`), keeping its include
+/// and reason; `carry_path_include` then hands the path's disposition to
+/// the selected entry with `edited` kept. A config row another section
+/// carries (`shadowed_by`) is that section's, and is left as it is.
 fn mark_changed_selections_edited(
     snap: &mut InspectionSnapshot,
     before: &PathSelections,
     after: &PathSelections,
+    reselected: &HashSet<String>,
 ) {
     fn mark<T>(
         rows: &mut [T],
         before: &HashMap<String, Option<String>>,
         after: &HashMap<String, Option<String>>,
+        reselected: &HashSet<String>,
         path_of: impl Fn(&T) -> &str,
         disposition: impl Fn(&mut T) -> Option<&mut Disposition>,
     ) {
         let changed: HashSet<&str> = after
             .iter()
-            .filter(|(path, key)| before.get(*path) != Some(*key))
+            .filter(|(path, key)| {
+                before.get(*path) != Some(*key) || reselected.contains(path.as_str())
+            })
             .map(|(path, _)| path.as_str())
             .collect();
         for row in rows.iter_mut() {
@@ -857,6 +890,7 @@ fn mark_changed_selections_edited(
             &mut config.files,
             &before.config,
             &after.config,
+            reselected,
             |e| &e.path,
             |e| e.shadowed_by.is_none().then_some(&mut e.disposition),
         );
@@ -866,6 +900,7 @@ fn mark_changed_selections_edited(
             &mut units.drop_ins,
             &before.drop_ins,
             &after.drop_ins,
+            reselected,
             |e| &e.path,
             |e| Some(&mut e.disposition),
         );
@@ -875,6 +910,7 @@ fn mark_changed_selections_edited(
             &mut containers.quadlet_units,
             &before.quadlets,
             &after.quadlets,
+            reselected,
             |e| &e.path,
             |e| Some(&mut e.disposition),
         );
@@ -882,6 +918,7 @@ fn mark_changed_selections_edited(
             &mut containers.compose_files,
             &before.compose,
             &after.compose,
+            reselected,
             |e| &e.path,
             |e| Some(&mut e.disposition),
         );
@@ -891,6 +928,7 @@ fn mark_changed_selections_edited(
             &mut unmanaged.items,
             &before.unmanaged,
             &after.unmanaged,
+            reselected,
             |e| &e.path,
             |e| Some(&mut e.disposition),
         );
@@ -901,19 +939,26 @@ fn mark_changed_selections_edited(
 /// than one variant, the variant whose content hashes to `target` is
 /// `Selected` and every other `Alternative`.
 ///
-/// A selection is an operator's edit of the path (spec § 6.2): every
+/// A selection that changes the selected version is an operator's edit
+/// of the path (spec § 6.2), as on every other variant kind: every
 /// decided entry there is marked `edited`, keeping its include and reason,
 /// and `carry_path_include` later hands the path's include to the
-/// selected entry. A locked or informational entry is left as it is.
+/// selected entry. Selecting the version already selected changes
+/// nothing. A locked or informational entry is left as it is.
 ///
 /// The projection calls this as it replays the op, not after replay, so a
 /// later repo op reads the sections and keys of the version selected at
-/// that point.
+/// that point, and the mark stays when a later selection returns to the
+/// first version.
 pub fn select_repo_file(rpm: &mut RpmSection, path: &str, target: &ContentHash) {
     let at_path = || rpm.repo_files.iter().filter(|e| e.path == path);
     if at_path().count() < 2 {
         return;
     }
+    let changed = !at_path().any(|e| {
+        e.variant_selection == VariantSelection::Selected
+            && ContentHash::from_content(e.content.as_bytes()) == *target
+    });
     for entry in rpm.repo_files.iter_mut().filter(|e| e.path == path) {
         entry.variant_selection = if ContentHash::from_content(entry.content.as_bytes()) == *target
         {
@@ -921,7 +966,7 @@ pub fn select_repo_file(rpm: &mut RpmSection, path: &str, target: &ContentHash) 
         } else {
             VariantSelection::Alternative
         };
-        if let Disposition::Decided { edited, .. } = &mut entry.disposition {
+        if changed && let Disposition::Decided { edited, .. } = &mut entry.disposition {
             *edited = true;
         }
     }
@@ -1326,7 +1371,8 @@ fn materialize_language_env_variants(
         // The include here is always an operator's (a `SetInclude`), and a
         // selection that moves the carrier changes what ships, so either
         // is an edit, even when no row was edited before.
-        let moved = state.language_env_selected.contains(key) && carrier != default_carrier;
+        let moved = state.language_env_selected.contains(key)
+            && (carrier != default_carrier || state.language_env_reselected.contains(key));
         let edit = path_included != include || moved;
         let carrier = carrier.and_then(|c| variants.iter().position(|&idx| idx == c));
         move_path_disposition(&mut dispositions, include, carrier, edit);

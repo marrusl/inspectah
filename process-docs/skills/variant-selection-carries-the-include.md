@@ -47,10 +47,18 @@ So every writer of a variant-kind disposition sets the **path**:
   include. Both op orders give the same projection. A selection or a
   content edit that changes which variant a path ships marks every
   decided entry there `edited`, keeping its include and reason
-  (`mark_changed_selections_edited`, comparing the shipped variant before
-  and after `materialize_variants`); selecting the default back changes
-  nothing and leaves the path unedited. Test:
-  `session_test::operator_writes::variant_changes_mark_the_path_edited`.
+  (`mark_changed_selections_edited`). The mark records that the operator
+  changed the path, so it stays when a later op returns the path to its
+  first variant (A, then B, then A, or an edit then its discard).
+  Comparing the shipped variant before and after `materialize_variants`
+  cannot see that, so replay also notes each path an op moves off an
+  earlier op's selection (`VariantProjectionState::reselected`, and
+  `language_env_reselected` for language environments). Selecting the
+  variant the path already ships, and nothing else, leaves it unedited;
+  undo replays the ops that remain, so undoing every change does too. A
+  repo-file selection follows the same rule. Tests:
+  `session_test::operator_writes::variant_changes_mark_the_path_edited`,
+  `aggregate_variant_ops_test::a_repo_file_path_stays_edited_once_its_version_changed`.
 - A repo-file `SelectVariant` is applied **as it is replayed**
   (`variant_ops::select_repo_file`), not after replay, and the replay then
   rebuilds its `RepoIndex` from the selected versions: two versions of a
@@ -63,9 +71,11 @@ So every writer of a variant-kind disposition sets the **path**:
   `packages_included_explicitly_with`) walks it through `ReplayRepoIndex`,
   so each op is resolved under the index in force when it was made; reading
   old ops through the final index lets the controls disagree with the
-  export when a selection changes which sections exist. The
-  selection also marks every decided entry at the path `edited`, keeping
-  its include and reason. It names only a recorded repo-file variant,
+  export when a selection changes which sections exist. A
+  selection that changes the selected version also marks every decided
+  entry at the path `edited`, keeping its include and reason, as the
+  replay goes, so the mark stays when a later selection returns to the
+  first version. It names only a recorded repo-file variant,
   never an operator-written config variant at the same path. Test:
   `aggregate_variant_ops_test::repo_toggles_follow_the_selected_repo_file_version`.
 
@@ -77,7 +87,8 @@ variant of an excluded environment installs nothing. After replay,
 `materialize_language_env_variants` gives that include to exactly one
 variant, the selected one or, with no selection, the first (the merge's
 most prevalent), and excludes the rest, moving the reason and `edited`
-the same way; a selection that moved the include is an edit. So an include never installs two
+the same way; a selection that moved the include is an edit, and so is
+one that moved it back (`language_env_reselected`). So an include never installs two
 variants over the same staged manifests, and an explicit exclusion holds
 even when a selection was made earlier. The variants are the items
 `is_language_env_at` matches, the item whose `language_ecosystem()` (the

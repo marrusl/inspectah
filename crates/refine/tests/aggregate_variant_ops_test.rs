@@ -1680,6 +1680,61 @@ fn selecting_a_repo_file_variant_marks_the_path_edited() {
     }
 }
 
+/// A repo-file selection follows the rule of every other variant kind:
+/// selecting the version the path already ships, and nothing else, leaves
+/// it unedited; once a selection changed the version, the path stays
+/// edited when a later one selects the first version back; and undo
+/// replays the selections that remain, down to none.
+#[test]
+fn a_repo_file_path_stays_edited_once_its_version_changed() {
+    let (a, b) = ("[app]\nbaseurl=https://a/\n", "[app]\nbaseurl=https://b/\n");
+    let select = |content: &str| RefinementOp::SelectVariant {
+        item_id: ItemId::RepoFile {
+            path: REPO_PATH.into(),
+        },
+        target: ContentHash::from_content(content.as_bytes()),
+        acknowledged: false,
+    };
+    let edited = |session: &RefineSession| -> Vec<bool> {
+        session
+            .snapshot_projected()
+            .rpm
+            .as_ref()
+            .unwrap()
+            .repo_files
+            .iter()
+            .filter(|f| f.path == REPO_PATH)
+            .map(|f| matches!(f.disposition, Disposition::Decided { edited: true, .. }))
+            .collect()
+    };
+
+    let mut session = RefineSession::new(repo_variant_snapshot(a, b));
+    session.apply(select(a)).unwrap();
+    assert_eq!(
+        edited(&session),
+        [false, false],
+        "the shipped version selected"
+    );
+
+    let mut session = RefineSession::new(repo_variant_snapshot(a, b));
+    session.apply(select(b)).unwrap();
+    assert_eq!(edited(&session), [true, true], "the other version selected");
+    session.apply(select(a)).unwrap();
+    assert_eq!(
+        edited(&session),
+        [true, true],
+        "the first version selected back"
+    );
+    assert_eq!(
+        repo_rows(&session.snapshot_projected())[0].1,
+        VariantSelection::Selected
+    );
+    session.undo().unwrap();
+    assert_eq!(edited(&session), [true, true], "the selection back undone");
+    session.undo().unwrap();
+    assert_eq!(edited(&session), [false, false], "both selections undone");
+}
+
 /// A `RepoFile` selection names one of the path's recorded repo-file
 /// variants. A config variant the operator wrote at the same path (a
 /// `.repo` file is also a config row) is not one.
