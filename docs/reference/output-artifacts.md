@@ -57,7 +57,7 @@ system did not have the relevant configuration.
 
 | File / Directory | Condition | Description |
 |------------------|-----------|-------------|
-| `config/etc/` | Config files with `include: true` exist | Modified configs, repo files, GPG keys, firewall zones, audit rules, PAM configs, kernel modules, modprobe, dracut conf, sysctl files (`etc/sysctl.conf` and `etc/sysctl.d/*.conf`, copied as the host had them). |
+| `config/etc/` | Config files with `include: true` exist | Modified configs, repo files, GPG keys, firewall zones, audit rules, PAM configs, kernel modules, modprobe, dracut conf, sysctl files (`etc/sysctl.conf` and `etc/sysctl.d/*.conf`, copied as the host had them), and custom tuned profiles (`etc/tuned/<profile>/`), each by its own row's include, whatever the active profile row decides. |
 | `config/usr/lib/bootc/kargs.d/inspectah-migrated.toml` | Kernel cmdline has operator kargs whose values were not redacted | Kernel argument drop-in for bootc, a top-level `kargs = [...]` array. An argument whose value was redacted is left out, and the audit report's Provisioning steps names it for `bootc install to-disk --karg`. |
 | `config/usr/lib/tmpfiles.d/inspectah-var.conf` | The storage inspector found `/var` directories the image must provision, and they carry an owner and mode | tmpfiles.d fragment that creates those directories. See [`/var` provisioning](#var-provisioning). |
 | `env-files/` | `non_rpm_software.env_files` has included entries | `.env` files, separated from `config/` because they are high-probability secret carriers. |
@@ -65,7 +65,6 @@ system did not have the relevant configuration.
 | `flatpak/flatpak-install.json` | `containers.flatpak_apps` has included entries | JSON manifest of Flatpak apps to install. |
 | `flatpak/flatpak-provision.service` | `containers.flatpak_apps` has included entries | Systemd service to provision Flatpak apps on first boot. |
 | `drop-ins/` | `units.drop_ins` has included entries | Systemd unit drop-in overrides for units of any kind, and full unit shadows (e.g., `drop-ins/etc/systemd/system/<unit>.d/override.conf`). |
-| `tuned/` | `kernel_boot.tuned_include` is true and custom profiles exist | Custom tuned performance profiles. |
 | `subscription/` | `--preserve subscription` used during scan | RHEL subscription material for non-RHEL builds. Contains `entitlement/` (cert/key pairs), `rhsm/ca/` (CA certs), `rhsm/rhsm.conf`, and `redhat.repo`. |
 | `inspectah-users.ks` | `users_groups` has included users or custom groups | Kickstart fragment for user/group provisioning. |
 | `inspectah-users.toml` | `users_groups` has included users or custom groups | Blueprint TOML fragment for bootc-image-builder user/group provisioning. |
@@ -218,8 +217,24 @@ gets an `# Advisory:` line, since the image does not carry the data.
 
 Files that belong to one machine (keytabs, SSH host keys, private keys,
 PKCS#12 archives, RHSM and Insights registration, `/etc/machine-id`, the
-hostname, the iSCSI initiator name and similar) are never copied into the
-image. The scan does not keep the contents of credentials at all. Keytabs,
+hostname, the iSCSI initiator name and similar) are not copied into the
+image by default. They are of two kinds:
+
+- **Withheld** files, credentials and registration state such as keytabs,
+  SSH host keys, private keys, RHSM and Insights files and
+  `/etc/machine-id`, are never copied. The scan does not keep their
+  contents at all.
+- **Carriable** files, such as `/etc/hostname`, the iSCSI initiator name,
+  the Salt minion id, the NVMe host ids and `syspurpose.json`, keep their
+  content and are excluded by default. Refine can include one, after a
+  confirmation for some members (on a single host the iSCSI initiator name
+  and the Salt minion id; in a fleet every file that names the machine, and
+  any configuration file whose hosts differ), and the export then copies it
+  under `config/etc/`. In a fleet, the export copies the selected
+  version; a file that names the machine and differs between hosts is
+  locked and never copied.
+
+ Keytabs,
 private keys and PKCS#12 archives are also recognized by their content
 wherever they are, including `--include-unmanaged` files: a keytab by its
 header, a PEM private key anywhere in the file, and a DER private key or
@@ -238,8 +253,12 @@ When a file owes a step at provisioning, every export says so:
 - the scan prints a `Notice:` line on stderr, and the refine export carries
   the same notice in its warnings.
 
-A snapshot that holds a credential, or a configuration row at a
-machine-state path, is refused when it is loaded or rendered. Re-scan the
+A snapshot that holds a credential, any file row at a withheld path, or a
+row at a carriable path that is not that file's own machine-state row
+(an ordinary configuration row, or one naming another member) is refused
+when it is loaded or rendered. In a fleet the rows at a carriable path must
+also share one disposition and member, with at most the selected one
+included. Re-scan the
 host to produce one that loads.
 
 ### `--inspect-only` mode
@@ -334,7 +353,6 @@ Same conditions as scan, except for `compose/`, which only the export writes:
 | `quadlet/` | Included quadlet units exist. |
 | `flatpak/` | Included flatpak apps exist. |
 | `drop-ins/` | Included unit drop-ins exist. |
-| `tuned/` | Tuned profiles included. |
 | `inspectah-users.ks` | Included users or custom groups exist. |
 | `inspectah-users.toml` | Included users or custom groups exist. |
 | `language-packages/` | Included language package manifests exist. |

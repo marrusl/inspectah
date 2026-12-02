@@ -357,8 +357,10 @@ leaves them as they were and lists them.
 
 ### Export the fleet
 
-The Export button saves `inspectah-<label>-refined.tar.gz`, named after the
-aggregate's label. The export stages `unmanaged/` from the aggregate
+The Export button saves `inspectah-refine-output.tar.gz`, as for a single
+host. A direct `POST /api/tarball` names the file
+`inspectah-<label>-refined.tar.gz` in its `Content-Disposition` header,
+after the aggregate's label. The export stages `unmanaged/` from the aggregate
 tarball's payload store, writing only the selected version of each included
 path, and carries the store under `aggregate/unmanaged/`, so a re-opened
 export can still select another version. See

@@ -124,13 +124,16 @@ not built.
 
 **Status.** By design for this release.
 
-## SELinux booleans that hosts set differently are not carried
+## SELinux booleans that hosts set to opposite values are not carried
 
-**Symptom.** A boolean set on some hosts and not others has no row in fleet
-refine and is not in the image.
+**Symptom.** A boolean that some hosts set on and others set off, each with
+`setsebool -P`, has no row in fleet refine and is not in the image.
 
-**Cause.** A fleet lists such booleans as conflicts (`selinux.boolean_conflicts`)
-and decides nothing for them.
+**Cause.** A fleet lists such booleans as conflicts
+(`selinux.boolean_conflicts`, with the hosts on each side) and decides
+nothing for them. A host that never set the boolean does not take part: a
+boolean one host sets and the others leave at the policy default is carried
+with that host's value.
 
 **Workaround.** Set the boolean in the Containerfile with `setsebool -P`.
 
@@ -151,15 +154,21 @@ hosts may be replaced.
 
 **Status.** By design for this release.
 
-## Fleet users and groups merge by name
+## Fleet refine has no controls for users and groups
 
-**Symptom.** Fleet refine offers each local user and group the hosts have,
-by name, with a per-user include, as earlier releases did.
+**Symptom.** In fleet refine, Users & Groups appears only when some
+account's ids differ between hosts, and lists those accounts read-only: the
+pinned id, each other id with its hosts, and the directories recorded as the
+account's. There is no switch for a user or group, and no setting for local
+user delivery.
 
-**Cause.** This release changes how a fleet pins account ids and treats
-directory accounts, not which users it offers.
+**Cause.** A fleet merges users and groups by name, and decides which ids to
+pin and which names are directory accounts, but the controls for editing
+them in a fleet are not built.
 
-**Workaround.** Exclude in refine the users an image should not carry.
+**Workaround.** Edit the exported `inspectah-users.ks`,
+`inspectah-users.toml` or Containerfile by hand, or refine a single host's
+scan, where the users section and its delivery switch are available.
 
 **Status.** By design for this release.
 

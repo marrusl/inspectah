@@ -98,7 +98,7 @@ needed.
 <div class="diagram-embed" style="margin: 2em 0;">
   <iframe id="diagram-aggregate-topology"
           src="../diagrams/aggregate-topology.html"
-          title="Aggregate Topology — interactive preview"
+          title="Aggregate Topology: interactive preview"
           width="100%" height="450" frameborder="0"
           loading="lazy" tabindex="0"></iframe>
   <div style="margin-top: 0.5em;">
