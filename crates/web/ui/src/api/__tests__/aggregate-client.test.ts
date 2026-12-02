@@ -6,121 +6,22 @@ import type {
 } from "../types";
 import { ApiError } from "../types";
 import { fetchAggregateView, fetchAggregateDiff } from "../aggregate-client";
+import aggregateViewJson from "../../../e2e/fixtures/aggregate/aggregate-view.json";
+import chronyDiffJson from "../../../e2e/fixtures/post-responses/aggregate-diff/success.json";
 
-// --- Test fixtures ---
+// --- Test fixtures: server recordings (`e2e_fixtures_test`) ---
 
-const mockAggregateView: AggregateViewResponse = {
-  generation: 1,
-  can_undo: false,
-  can_redo: false,
-  containerfile_preview:
-    "FROM registry.access.redhat.com/ubi9/ubi:latest\nRUN dnf install -y httpd",
-  session_is_sensitive: false,
-  stats: {},
-  fcontext_rules: [],
-  kernel_arguments: [],
-  repo_files: [],
-  summary: {
-    host_count: 5,
-    actionable_variant_items: [
-      {
-        item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-        section_id: "packages",
-        variant_count: 2,
-        max_host_spread: 3,
-      },
-    ],
-    variants_without_picker: { config: 10 },
-    leaf_authority_hosts: null,
-    leaf_total_hosts: null,
-  },
-  sections: [
-    {
-      id: "packages",
-      display_name: "Packages",
-      zones: {
-        consensus: {
-          items: [
-            {
-              item_id: {
-                kind: "Package",
-                key: { name: "httpd", arch: "x86_64" },
-              },
-              disposition: { kind: "decided" as const, include: true, edited: false },
-              level: "plain" as const,
-              advisories: [],
-              triage: { bucket: "investigate" as const, reason: "context_item" },
-              source_repo: "appstream",
-              prevalence: { count: 4, total: 5, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-              variants: {
-                count: 2,
-                selected: "abc123",
-                options: [
-                  {
-                    hash: "abc123",
-                    hosts: ["host1", "host2", "host3"],
-                    host_count: 3,
-                    selected: true,
-                  },
-                  {
-                    hash: "def456",
-                    hosts: ["host4", "host5"],
-                    host_count: 2,
-                    selected: false,
-                  },
-                ],
-              },
-            },
-          ],
-          count: 1,
-        },
-        near_consensus: {
-          items: [],
-          count: 0,
-        },
-        divergent: {
-          items: [],
-          count: 0,
-        },
-      },
-    },
-  ],
-  repo_groups: [],
-  repo_conflict_count: 0,
-  machine_state: [],
-  machine_state_steps: [],
-  machine_state_notices: [],
-  users_groups: [],
-  sysctl: { state: "aggregate" },
-};
+/** The aggregate-3 fleet's view as the router answered it. */
+const mockAggregateView = aggregateViewJson as unknown as AggregateViewResponse;
 
+/** The chrony diff the router answered, and the request that asked for it. */
+const mockDiffResponse = Object.fromEntries(
+  Object.entries(chronyDiffJson).filter(([key]) => key !== "_status"),
+) as unknown as AggregateDiffResponse;
 const mockDiffRequest: AggregateDiffRequest = {
-  item_id: { kind: "Package", key: { name: "httpd", arch: "x86_64" } },
-  base: "abc123",
-  target: "def456",
-};
-
-const mockDiffResponse: AggregateDiffResponse = {
-  base_hash: "abc123",
-  target_hash: "def456",
-  base_hosts: ["host1", "host2", "host3"],
-  target_hosts: ["host4", "host5"],
-  hunks: [
-    {
-      base_range: { start: 1, count: 3 },
-      target_range: { start: 1, count: 3 },
-      changes: [
-        { kind: "equal", content: "Name        : httpd" },
-        { kind: "delete", content: "Version     : 2.4.51" },
-        { kind: "insert", content: "Version     : 2.4.52" },
-      ],
-    },
-  ],
-  stats: {
-    total_changes: 2,
-    insertions: 1,
-    deletions: 1,
-  },
+  item_id: { kind: "Config", key: { path: "/etc/chrony.conf" } },
+  base: mockDiffResponse.base_hash,
+  target: mockDiffResponse.target_hash,
 };
 
 describe("aggregate-client", () => {

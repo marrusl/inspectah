@@ -593,6 +593,68 @@ fn a_default_grub_secret_never_reaches_the_advisory_or_any_output() {
     }
 }
 
+/// Acceptance case `kernel_boot.grub_defaults` (spec § 6.6, § 12.3): the
+/// field is gone, so two scanned hosts whose `/etc/default/grub` differ
+/// merge it as a config row like any other path, through
+/// `merge_snapshots` and `decide_fleet`: one row per variant at the path,
+/// each holding its host's content and the scan's kargs.d advisory, and
+/// the fleet's kernel section holds no copy of the file.
+#[test]
+fn a_fleet_merges_default_grub_as_a_config_row() {
+    use inspectah_core::aggregate::merge_snapshots;
+    const PATH: &str = "/etc/default/grub";
+    let other = DEFAULT_GRUB.replace("audit=1", "audit=0");
+    let hosts = [("grub-a", DEFAULT_GRUB), ("grub-b", other.as_str())]
+        .into_iter()
+        .map(|(label, grub)| {
+            let mut snap = scan(
+                sssd_host()
+                    .ghost("grub2-tools", "cng", PATH)
+                    .file(PATH, grub),
+            );
+            snap.meta
+                .insert("hostname".into(), serde_json::json!(label));
+            snap
+        })
+        .collect();
+    let (merged, _) = merge_snapshots(hosts, None, None).expect("the hosts merge");
+    let fleet = inspectah_pipeline::defaults::decide_fleet(merged);
+    let fleet = InspectionSnapshot::load(&fleet.to_validated_json().expect("the writer"))
+        .expect("the loader");
+
+    let rows: Vec<&ConfigFileEntry> = fleet
+        .config
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter(|f| f.path == PATH)
+        .collect();
+    assert_eq!(rows.len(), 2, "one config row per variant: {rows:#?}");
+    let mut contents: Vec<&str> = rows.iter().map(|r| r.content.as_str()).collect();
+    contents.sort_unstable();
+    let mut expected = [DEFAULT_GRUB, other.as_str()];
+    expected.sort_unstable();
+    assert_eq!(contents, expected);
+    for row in &rows {
+        assert!(
+            matches!(
+                &row.disposition,
+                inspectah_core::types::Disposition::Informational {
+                    advisory: Some(inspectah_core::types::ReportAdvisory { rationale, .. }),
+                } if rationale.contains("kargs.d/*.toml file by hand")
+            ),
+            "{:?}",
+            row.disposition
+        );
+        let hosts = &row.aggregate.as_ref().expect("a fleet row").hosts;
+        assert_eq!(hosts.len(), 1, "{hosts:?}");
+    }
+    let kernel = serde_json::to_value(&fleet.kernel_boot).expect("the kernel section serializes");
+    assert!(
+        !kernel.to_string().contains("GRUB_TIMEOUT"),
+        "no copy of the file outside its config row: {kernel}"
+    );
+}
+
 /// The config inspector as it runs on an OSTree or bootc host: the same
 /// collector, given a bootc source system, so it takes its OSTree branch
 /// and records rows by relative path (`etc/default/grub`). `collect()`

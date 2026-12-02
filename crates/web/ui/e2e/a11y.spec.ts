@@ -209,3 +209,158 @@ test.describe("Accessibility: the disposition control", () => {
     await expectNoAxeViolations(page, undefined, AXE_EXCLUDE_RULES);
   });
 });
+
+/**
+ * The shared disposition control (spec § 9.3 item 2) and the read-only
+ * per-host disclosure in the fleet flows (spec § 12.4's axe item), on the
+ * aggregate views the real merge, `decide_fleet` and router answered
+ * (`e2e_fixtures_test`). Every check here runs every rule axe tags for
+ * WCAG 2.0 to 2.2 A and AA plus best practice, colour contrast included,
+ * reports every impact, and disables no rule. Each is scoped to the
+ * controls and the disclosure, so the fleet row markup around them (a
+ * `role="row"` outside any grid, which predates these controls) is that
+ * row's test's to report.
+ */
+test.describe("Accessibility: the fleet flows", () => {
+  const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
+  const CONTROLS = '[data-testid="disposition-control"]';
+
+  test.afterEach(async ({ page }) => {
+    await clearMocks(page);
+  });
+
+  async function openFleet(page: Page, view: string) {
+    await applyMockApi(page, "aggregate-3", {
+      "/api/aggregate/view": path.join(FIXTURES, "aggregate", view),
+    });
+    // Nothing here applies an op: a post would mean a control sent one
+    // on its own.
+    await page.route("**/api/op", (route) =>
+      route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
+    );
+    await page.goto("/");
+    await expect(page.getByTestId("aggregate-app").locator(".inspectah-statsbar")).toBeVisible({
+      timeout: 10_000,
+    });
+  }
+
+  async function section(page: Page, name: RegExp) {
+    await page.getByTestId("aggregate-sidebar").getByRole("link", { name }).click();
+  }
+
+  /** No violation of any impact, under any rule, inside `selectors`. */
+  async function expectStrict(page: Page, selectors: string[]) {
+    // Let transitions settle: a fading section reads as low contrast.
+    await page.evaluate(() =>
+      Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+    );
+    let builder = new AxeBuilder({ page }).withTags([
+      "wcag2a",
+      "wcag2aa",
+      "wcag21a",
+      "wcag21aa",
+      "wcag22aa",
+      "best-practice",
+    ]);
+    for (const selector of selectors) {
+      // An include that matches nothing passes vacuously.
+      expect(await page.locator(selector).count(), selector).toBeGreaterThan(0);
+      builder = builder.include(selector);
+    }
+    const results = await builder.analyze();
+    expect(
+      results.violations.map(
+        (v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => `${n.target} ${n.failureSummary}`).join(" ")}`,
+      ),
+    ).toEqual([]);
+  }
+
+  test("the package rows' controls and the warn confirmation", async ({ page }) => {
+    await openFleet(page, "fleet-rows-aggregate-view.json");
+    const jq = page.getByTestId("package-row-jq.x86_64");
+    await expect(jq.getByTestId("disposition-fleet")).toHaveText(
+      "on 20/20, included on 15, 3 by an edit",
+    );
+    const localtool = page.getByTestId("package-row-localtool.x86_64");
+    await expect(localtool.getByTestId("disposition-reason-label")).toHaveText(
+      "Unknown provenance",
+    );
+    await expectStrict(page, [CONTROLS]);
+
+    await localtool.getByRole("checkbox", { name: "localtool.x86_64" }).click();
+    const dialog = page.getByRole("dialog", { name: "Include a package with no repo source?" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await expectStrict(page, ['[role="dialog"]']);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
+  test("the configuration rows' controls, with their versions", async ({ page }) => {
+    await openFleet(page, "aggregate-view.json");
+    await section(page, /^Configuration Files /);
+    const chrony = page.getByTestId("aggregate-item-row").filter({ hasText: "/etc/chrony.conf" });
+    await expect(chrony.getByTestId("disposition-fleet")).toHaveText("on 3/3, included on 3");
+    await expectStrict(page, [CONTROLS]);
+  });
+
+  test("the unit rows' controls", async ({ page }) => {
+    await openFleet(page, "unit-states-aggregate-view.json");
+    await section(page, /^Systemd units /);
+    await expect(
+      page.getByTestId("aggregate-item-row").filter({ hasText: "chronyd.service" }),
+    ).toBeVisible();
+    await expectStrict(page, [CONTROLS]);
+  });
+
+  test("the value rows' and the file-context rules' controls", async ({ page }) => {
+    await openFleet(page, "variant-kinds-aggregate-view.json");
+    await section(page, /^System Tuning /);
+    const tuned = page.getByTestId("aggregate-item-row").filter({ hasText: "throughput-performance" });
+    await tuned.getByRole("button", { name: /2 variants/ }).click();
+    await expect(page.getByRole("radiogroup", { name: "Tuned profile" })).toBeVisible();
+    await expectStrict(page, [CONTROLS, '[data-testid="variant-view"]']);
+
+    await section(page, /^Systemd units /);
+    await expect(
+      page.getByTestId("aggregate-item-row").filter({ hasText: "default.target" }),
+    ).toBeVisible();
+    await expectStrict(page, [CONTROLS]);
+
+    await section(page, /^Security & Access Control /);
+    await expect(page.getByTestId("fcontext-rule").first()).toBeVisible();
+    await expectStrict(page, [CONTROLS]);
+  });
+
+  test("the machine-state controls, the identity confirmation and the read-only per-host values", async ({
+    page,
+  }) => {
+    await openFleet(page, "machine-state-aggregate-view.json");
+    await section(page, /^Configuration Files/);
+    const block = page.getByTestId("machine-state-group");
+    await block.getByRole("button", { name: /^Machine state \(3\)/ }).click();
+    const hostname = block.getByTestId("machine-state-row-/etc/hostname");
+    const values = '[data-testid="machine-state-values-/etc/hostname"]';
+    const disclosure = hostname.getByRole("button", { name: "Each host's value (3)" });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expectStrict(page, ['[data-testid="machine-state-group"]', values]);
+
+    // The disclosure open: each host's value, read-only, no picker.
+    await disclosure.click();
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await expect(hostname.getByTestId("machine-state-value")).toHaveCount(3);
+    await expect(hostname.getByRole("radio")).toHaveCount(0);
+    await expect(hostname.getByRole("checkbox")).toHaveCount(0);
+    await expectStrict(page, ['[data-testid="machine-state-group"]', values]);
+
+    // The identity file's include asks first, naming its hosts.
+    await block
+      .getByTestId("machine-state-row-/etc/iscsi/initiatorname.iscsi")
+      .getByRole("checkbox", { name: "Include /etc/iscsi/initiatorname.iscsi" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByTestId("confirm-shared-hosts")).toContainText("ms-a.example.com");
+    await expectStrict(page, ['[role="dialog"]']);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+});

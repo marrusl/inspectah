@@ -2,42 +2,21 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { VariantView } from "../VariantView";
-import type { AggregateItem, ItemId } from "../../../api/types";
+import type { AggregateDiffResponse, AggregateItem } from "../../../api/types";
 import type { UseVariantAckResult } from "../../../hooks/useVariantAck";
 import type { UseAggregateDiffResult } from "../../../hooks/useAggregateDiff";
+import { aggregate3View, recordedRow } from "./recordedRows";
+import chronyDiffJson from "../../../../e2e/fixtures/post-responses/aggregate-diff/success.json";
 
 // --- Helpers ---
 
-const configItemId: ItemId = {
-  kind: "Config",
-  key: { path: "/etc/httpd/conf/httpd.conf" },
-};
-
-function makeItem(overrides?: Partial<AggregateItem>): AggregateItem {
-  return {
-    item_id: configItemId,
-    disposition: { kind: "decided" as const, include: true, edited: false },
-    level: "plain" as const,
-    advisories: [],
-    triage: { bucket: "baseline" as const, reason: "context_item" },
-    prevalence: { count: 3, total: 3, included_on: 0, edited_on: 0, no_decision: 0, reasons: [] },
-    source_repo: "",
-    variants: {
-      count: 3,
-      selected: "aaa111",
-      options: [
-        { hash: "aaa111", hosts: ["host-a"], host_count: 1, selected: true },
-        {
-          hash: "bbb222",
-          hosts: ["host-b", "host-c"],
-          host_count: 2,
-          selected: false,
-        },
-        { hash: "ccc333", hosts: ["host-d"], host_count: 1, selected: false },
-      ],
-    },
-    ...overrides,
-  };
+/**
+ * The aggregate-3 fleet's `/etc/chrony.conf` as the server sends it
+ * (`e2e_fixtures_test`): two versions, the second not selected, so it
+ * offers "Diff vs selected".
+ */
+function recordedChrony(): AggregateItem {
+  return recordedRow(aggregate3View, "config", "/etc/chrony.conf");
 }
 
 function makeAck(
@@ -72,21 +51,16 @@ describe("Aggregate keyboard", () => {
   it("Escape closes DiffDrawer", async () => {
     const user = userEvent.setup();
     const clearDiff = vi.fn();
-    const sampleDiff = {
-      base_hash: "aaa111",
-      target_hash: "bbb222",
-      base_hosts: ["host-a"],
-      target_hosts: ["host-b"],
-      hunks: [],
-      stats: { total_changes: 0, insertions: 0, deletions: 0 },
-    };
+    // The recorded diff of chrony's two versions.
+    const { _status, ...sampleDiff } = chronyDiffJson;
+    expect(_status).toBe(200);
 
     render(
       <VariantView
-        item={makeItem()}
+        item={recordedChrony()}
         ack={makeAck()}
         onSelectVariant={vi.fn()}
-        diffHook={makeDiffHook({ diff: sampleDiff, clearDiff })}
+        diffHook={makeDiffHook({ diff: sampleDiff as unknown as AggregateDiffResponse, clearDiff })}
       />,
     );
 
@@ -111,7 +85,7 @@ describe("Aggregate keyboard", () => {
 
     render(
       <VariantView
-        item={makeItem()}
+        item={recordedChrony()}
         ack={makeAck()}
         onSelectVariant={vi.fn()}
         diffHook={makeDiffHook({ clearDiff })}

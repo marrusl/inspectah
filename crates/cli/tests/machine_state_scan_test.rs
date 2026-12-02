@@ -2897,6 +2897,47 @@ fn fleet_machine_state_variants_survive_validated_write_and_load() {
     );
 }
 
+/// The first row of § 6.9's table, beside the two above (acceptance case
+/// "The machine-state class as a disposition", § 12.3): a member with the
+/// same content on every host that has it, an identity member on two
+/// hosts of three and a configuration member on all three, passes the
+/// validated writer and the loader as `Decided { include: false,
+/// machine_state }`, the identity member at `warn` in the fleet and the
+/// configuration member at its own level.
+#[test]
+fn fleet_machine_state_same_content_survives_validated_write_and_load() {
+    use inspectah_core::types::machine_state::OverrideLevel;
+    const NQN: &str = "nqn.2014-08.org.nvmexpress:uuid:clone\n";
+    const ROLE: &str = "{\"role\": \"server\"}\n";
+    let fleet = aggregate(vec![
+        member_host("host-a", &[(HOSTNQN, Some(NQN)), (SYSPURPOSE, Some(ROLE))]),
+        member_host("host-b", &[(HOSTNQN, Some(NQN)), (SYSPURPOSE, Some(ROLE))]),
+        member_host("host-c", &[(SYSPURPOSE, Some(ROLE))]),
+    ]);
+    let json = fleet.to_validated_json().expect("the validated writer");
+    let loaded = InspectionSnapshot::load(&json).expect("the loader");
+    for (path, member, holders) in [
+        (HOSTNQN, CarriableMember::NvmeHostId, 2),
+        (SYSPURPOSE, CarriableMember::Syspurpose, 3),
+    ] {
+        let rows = member_rows(&loaded, path);
+        assert_eq!(rows.len(), 1, "{path}: one row, no variant");
+        assert_eq!(
+            rows[0].disposition,
+            Disposition::decided(false, Some(DefaultReason::MachineState { member })),
+            "{path}"
+        );
+        let level = if member.names_machine() {
+            OverrideLevel::Warn
+        } else {
+            member.override_level()
+        };
+        assert_eq!(rows[0].disposition.level(true), level, "{path}");
+        let p = rows[0].aggregate.as_ref().expect("a fleet row");
+        assert_eq!((p.count, p.total), (holders, 3), "{path}");
+    }
+}
+
 /// § 7.1: a fleet's hostname variant copied into another section, at its
 /// path, is refused by the writer and the loader.
 #[test]
