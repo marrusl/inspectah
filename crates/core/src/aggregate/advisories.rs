@@ -153,17 +153,43 @@ impl ItemTally {
     /// The tally of a value list (the default target, the active tuned
     /// profile, a file-context rule), whose first entry is the winner.
     pub fn of_values<V>(values: &[ValueEntry<V>], total: u32) -> Self {
-        let Some((first, rest)) = values.split_first() else {
+        Self::of_values_at(values, 0, total)
+    }
+
+    /// The tally of a value row whose carried value is `selected` (spec
+    /// § 6.8): the entry holding it stands as the winner, so the advisories
+    /// describe the value that ships, whether the merge ranked it first or
+    /// an operator selected it. The first entry when none holds it.
+    pub fn of_selected_value<V: PartialEq>(
+        values: &[ValueEntry<V>],
+        selected: &V,
+        total: u32,
+    ) -> Self {
+        let at = values
+            .iter()
+            .position(|v| v.value == *selected)
+            .unwrap_or(0);
+        Self::of_values_at(values, at, total)
+    }
+
+    /// The tally of a value list whose entry `at` is the winner.
+    fn of_values_at<V>(values: &[ValueEntry<V>], at: usize, total: u32) -> Self {
+        let Some(chosen) = values.get(at) else {
             return Self {
                 total,
                 ..Self::default()
             };
         };
-        let mut winner_hosts = first.hosts.clone();
+        let mut winner_hosts = chosen.hosts.clone();
         winner_hosts.sort();
-        let others: Vec<u32> = rest.iter().map(|v| u32_of(v.hosts.len())).collect();
+        let others: Vec<u32> = values
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != at)
+            .map(|(_, v)| u32_of(v.hosts.len()))
+            .collect();
         Self {
-            winner: Some(0),
+            winner: Some(at),
             winner_hosts,
             rest: others.iter().sum(),
             present: u32_of(values.iter().map(|v| v.hosts.len()).sum::<usize>()),
@@ -251,11 +277,19 @@ pub fn item_tally(snapshot: &InspectionSnapshot, item: &ItemKey) -> Option<ItemT
     match item.kind {
         RowKind::DefaultTarget => {
             let target = snapshot.units.as_ref()?.default_target.as_ref()?;
-            Some(ItemTally::of_values(target.values.as_deref()?, total))
+            Some(ItemTally::of_selected_value(
+                target.values.as_deref()?,
+                &target.target,
+                total,
+            ))
         }
         RowKind::TunedProfile => {
             let kernel = snapshot.kernel_boot.as_ref()?;
-            Some(ItemTally::of_values(kernel.tuned_values.as_deref()?, total))
+            Some(ItemTally::of_selected_value(
+                kernel.tuned_values.as_deref()?,
+                &kernel.tuned_active,
+                total,
+            ))
         }
         RowKind::FcontextRule => snapshot
             .selinux

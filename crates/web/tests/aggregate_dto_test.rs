@@ -667,6 +667,17 @@ async fn value_rows_select_through_the_api() {
         preview.contains("set-default -- multi-user.target"),
         "{preview}"
     );
+    // The advisories follow the selected value, held by 1 host of 3.
+    assert_eq!(
+        target["advisories"],
+        json!([{"key": "minority_winner", "winner_hosts": 1, "total": 3},
+               {"key": "payload_differs", "winner_hosts": 1, "total": 3}]),
+        "{target}"
+    );
+    assert_eq!(
+        target["prevalence"]["count"], 3,
+        "presence stays the hosts': {target}"
+    );
 
     let db = value_hash(&"db-tuned");
     let (status, body) = op(
@@ -811,4 +822,56 @@ async fn the_file_context_switch_carries_the_acknowledgement() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+/// "Exclude all" on SELinux excludes every decided row in the group, an
+/// included `warn` file-context rule too, with no acknowledgement and as
+/// one undo step (spec § 9.1).
+#[tokio::test]
+async fn exclude_all_on_selinux_excludes_the_file_context_rules() {
+    let app = served(fleet(vec![
+        value_host(
+            "host-a",
+            "graphical.target",
+            "",
+            "httpd_sys_content_t",
+            "quiet",
+        ),
+        value_host(
+            "host-b",
+            "graphical.target",
+            "",
+            "httpd_sys_content_t",
+            "quiet",
+        ),
+        value_host("host-c", "graphical.target", "", "var_t", "quiet"),
+    ]));
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    let id = view["fcontext_rules"][0]["item_id"].clone();
+    let (status, body) = op(
+        &app,
+        "SetInclude",
+        json!({"item_id": id, "include": true, "acknowledged": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let included = |view: &Value| view["fcontext_rules"][0]["disposition"]["include"].clone();
+
+    let (status, body) = send(
+        &app,
+        "POST",
+        "/api/batch-toggle/selinux",
+        json!({"include": false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(included(&view), false, "{}", view["fcontext_rules"]);
+    let preview = view["containerfile_preview"].as_str().expect("a preview");
+    assert!(!preview.contains("semanage fcontext -a -t"), "{preview}");
+
+    let (status, body) = send(&app, "POST", "/api/undo", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, view) = send(&app, "GET", "/api/aggregate/view", Value::Null).await;
+    assert_eq!(included(&view), true, "one undo step restores it");
 }

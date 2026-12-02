@@ -942,6 +942,20 @@ pub async fn batch_toggle_group(
                         acknowledged: false,
                     });
                 }
+                // Every keyed, decided file-context rule, a `warn` one
+                // included (spec § 9.1). An unparsed line has no key and
+                // no decision.
+                for rule in &selinux.fcontext_rules {
+                    let Some(key) = rule.key() else { continue };
+                    if !rule.disposition().is_some_and(|d| d.is_decided()) {
+                        continue;
+                    }
+                    ops.push(inspectah_refine::types::RefinementOp::SetInclude {
+                        item_id: inspectah_refine::types::ItemId::FcontextRule { key },
+                        include: false,
+                        acknowledged: false,
+                    });
+                }
             }
         }
         SectionGroup::Services => {

@@ -1093,6 +1093,20 @@ async fn aggregate_value_rows_sequence() {
     let view = aggregate_view(&app).await;
     let tuned = aggregate_rows(&view, "system_tuning")[0].clone();
     assert_eq!(tuned["item_id"], json!({"kind": "TunedSelection"}));
+    assert_eq!(
+        tuned["advisories"],
+        json!([{"key": "payload_differs", "winner_hosts": 3, "total": 4}]),
+        "the most prevalent value ships: {tuned}"
+    );
+    // The SELinux stats count the file-context rows: the two included
+    // port labels and `/srv/home`, the excluded `/srv/www`, and the
+    // unparsed line as informational.
+    assert_eq!(
+        view["stats"]["selinux"],
+        json!({"total": 5, "included": 3, "excluded": 1, "informational": 1}),
+        "{}",
+        view["stats"]
+    );
     let other = tuned["variants"]["options"]
         .as_array()
         .expect("options")
@@ -1111,6 +1125,18 @@ async fn aggregate_value_rows_sequence() {
         json!({"kind": "decided", "include": false,
                "reason": {"kind": "stock_tuned_profile"}, "edited": true}),
         "{tuned}"
+    );
+    // The advisories follow the selected value, held by 1 host of 4; the
+    // merged counts stay the hosts' facts.
+    assert_eq!(
+        tuned["advisories"],
+        json!([{"key": "minority_winner", "winner_hosts": 1, "total": 4},
+               {"key": "payload_differs", "winner_hosts": 1, "total": 4}]),
+        "{tuned}"
+    );
+    assert_eq!(
+        tuned["prevalence"],
+        aggregate_rows(&view, "system_tuning")[0]["prevalence"]
     );
     record(
         &format!("{DIR}/01-after-tuned-select.json"),
@@ -1132,6 +1158,12 @@ async fn aggregate_value_rows_sequence() {
         after["fcontext_rules"][0]["disposition"]["include"], true,
         "{}",
         after["fcontext_rules"][0]
+    );
+    assert_eq!(
+        after["stats"]["selinux"],
+        json!({"total": 5, "included": 4, "excluded": 0, "informational": 1}),
+        "the include moves the SELinux stats: {}",
+        after["stats"]
     );
     record(
         &format!("{DIR}/02-after-fcontext-include.json"),

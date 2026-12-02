@@ -860,7 +860,8 @@ fn build_aggregate_view_response(
         });
     }
     let summary = build_aggregate_summary(&snap, ctx, &sections);
-    let stats = build_stats(&sections);
+    let fcontext_rules = build_fcontext_rows(&snap, ctx);
+    let stats = build_stats(&sections, &fcontext_rules);
     let repo_groups = crate::handlers::build_repo_groups(session);
     let repo_conflict_count = ctx.repo_conflicts.len();
 
@@ -873,7 +874,7 @@ fn build_aggregate_view_response(
         summary,
         sections,
         stats,
-        fcontext_rules: build_fcontext_rows(&snap, ctx),
+        fcontext_rules,
         kernel_arguments: build_kernel_arguments(&snap, ctx),
         repo_groups,
         repo_files: build_repo_files(&snap),
@@ -1032,13 +1033,38 @@ fn build_fleet_accounts(snap: &InspectionSnapshot) -> Vec<FleetAccountDto> {
 }
 
 /// Each section's rows counted by core's `bucket`, keyed by section id.
-fn build_stats(sections: &[AggregateSection]) -> BTreeMap<String, AggregateSectionStats> {
+/// The section whose stats also count the fleet's file-context rows.
+const SELINUX_SECTION: &str = "selinux";
+
+/// Each section's rows by core's `bucket`. The SELinux section also counts
+/// its file-context rows, which the view sends beside the section (spec
+/// § 9.3): a rule by its disposition, an unparsed line as informational.
+fn build_stats(
+    sections: &[AggregateSection],
+    fcontext_rules: &[AggregateFcontextRow],
+) -> BTreeMap<String, AggregateSectionStats> {
+    let fcontext: Vec<Disposition> = fcontext_rules
+        .iter()
+        .map(|row| match row {
+            AggregateFcontextRow::Rule(rule) => rule.disposition.clone(),
+            AggregateFcontextRow::Unparsed { .. } => Disposition::informational(),
+        })
+        .collect();
     sections
         .iter()
         .map(|s| {
+            let extra = if s.id == SELINUX_SECTION {
+                fcontext.as_slice()
+            } else {
+                &[]
+            };
             (
                 s.id.clone(),
-                AggregateSectionStats::of(section_items(s).map(|item| &item.disposition)),
+                AggregateSectionStats::of(
+                    section_items(s)
+                        .map(|item| &item.disposition)
+                        .chain(extra.iter()),
+                ),
             )
         })
         .collect()
@@ -1912,7 +1938,7 @@ fn build_reference_sections(
             })
             .collect();
         if !items.is_empty() || !selinux.fcontext_rules.is_empty() {
-            sections.push(build_section("selinux", &items, ctx));
+            sections.push(build_section(SELINUX_SECTION, &items, ctx));
         }
     }
 

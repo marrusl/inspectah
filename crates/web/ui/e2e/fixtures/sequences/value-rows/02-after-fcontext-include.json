@@ -685,9 +685,14 @@
             {
               "advisories": [
                 {
+                  "key": "minority_winner",
+                  "total": 4,
+                  "winner_hosts": 1
+                },
+                {
                   "key": "payload_differs",
                   "total": 4,
-                  "winner_hosts": 3
+                  "winner_hosts": 1
                 }
               ],
               "disposition": {
@@ -1454,9 +1459,9 @@
     },
     "selinux": {
       "excluded": 0,
-      "included": 2,
-      "informational": 0,
-      "total": 2
+      "included": 4,
+      "informational": 1,
+      "total": 5
     },
     "system_tuning": {
       "excluded": 1,

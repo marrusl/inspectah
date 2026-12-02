@@ -1453,10 +1453,10 @@
       "total": 0
     },
     "selinux": {
-      "excluded": 0,
-      "included": 2,
-      "informational": 0,
-      "total": 2
+      "excluded": 1,
+      "included": 3,
+      "informational": 1,
+      "total": 5
     },
     "system_tuning": {
       "excluded": 1,
