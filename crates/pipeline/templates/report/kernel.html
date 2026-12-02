@@ -12,6 +12,26 @@
 <h4>Sysctl</h4>
 {% if sysctl.kind != "host" %}
 <p>{{ runs(sysctl.line) }}</p>
+{%- if sysctl.files and sysctl.files | length > 0 %}
+<table class="report-table">
+  <thead>
+    <tr>
+      <th>File</th>
+      <th>Decision</th>
+      <th>Reason</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for f in sysctl.files %}
+    <tr>
+      <td><code>{{ f.path }}</code></td>
+      <td>{{ f.decision }}</td>
+      <td>{{ f.reason or "" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{%- endif %}
 {% else %}
 <p>{{ runs(sysctl.trust_line) }}</p>
 {% if sysctl.resolved %}
@@ -77,6 +97,11 @@
 <h4>Kernel Command Line</h4>
 <pre><code>{{ kernel_cmdline }}</code></pre>
 {% endif %}
+{%- if tuned %}
+
+<h4>Tuned Profile</h4>
+<p><code>{{ tuned.profile }}</code>: {{ tuned.decision }}{% if tuned.reason %}. {{ tuned.reason }}{% endif %}</p>
+{%- endif %}
 
 {{ sysctl_block() }}
 

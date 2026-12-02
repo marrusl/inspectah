@@ -17,6 +17,10 @@
     <tr>
       <th>Path</th>
       <th>Source</th>
+      <th>Decision</th>
+      {% if has_sched_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -24,6 +28,10 @@
     <tr>
       <td><code>{{ job.path }}</code></td>
       <td>{{ job.source }}</td>
+      <td>{{ job.decision }}</td>
+      {% if has_sched_reasons %}
+      <td>{{ job.reason or "" }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
@@ -59,6 +67,10 @@
     <tr>
       <th>Name</th>
       <th>Cron Expression</th>
+      <th>Decision</th>
+      {% if has_sched_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -66,6 +78,10 @@
     <tr>
       <td>{{ gt.name }}</td>
       <td><code>{{ gt.cron_expr }}</code></td>
+      <td>{{ gt.decision }}</td>
+      {% if has_sched_reasons %}
+      <td>{{ gt.reason or "" }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>
@@ -80,6 +96,10 @@
       <th>File</th>
       <th>Command</th>
       <th>User</th>
+      <th>Decision</th>
+      {% if has_sched_reasons %}
+      <th>Reason</th>
+      {% endif %}
     </tr>
   </thead>
   <tbody>
@@ -88,6 +108,10 @@
       <td><code>{{ job.file }}</code></td>
       <td><code>{{ job.command }}</code></td>
       <td>{{ job.user }}</td>
+      <td>{{ job.decision }}</td>
+      {% if has_sched_reasons %}
+      <td>{{ job.reason or "" }}</td>
+      {% endif %}
     </tr>
     {% endfor %}
   </tbody>

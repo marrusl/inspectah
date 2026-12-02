@@ -278,6 +278,25 @@ pub enum FileRowBody {
     Withheld,
 }
 
+/// A fleet's sysctl files as their Configuration Files rows decide them,
+/// one per path (the selected variant), in row order: what the reports'
+/// aggregate branch lists with each row's decision and catalog reason
+/// (convergence spec § 10). `/etc/sysctl.conf` and `/etc/sysctl.d/*.conf`.
+pub fn fleet_sysctl_rows(snap: &InspectionSnapshot) -> Vec<&ConfigFileEntry> {
+    use inspectah_core::types::aggregate::VariantSelection;
+    let is_sysctl = |path: &str| {
+        path == inspectah_core::types::sysctl::resolve::SYSCTL_CONF
+            || path
+                .strip_prefix("/etc/sysctl.d/")
+                .is_some_and(|name| !name.contains('/') && name.ends_with(".conf"))
+    };
+    snap.config
+        .iter()
+        .flat_map(|c| &c.files)
+        .filter(|f| is_sysctl(&f.path) && f.variant_selection != VariantSelection::Alternative)
+        .collect()
+}
+
 /// The sysctl report of `snap`.
 ///
 /// `Aggregate` on a fleet aggregate; `Unavailable` when the kernel/boot

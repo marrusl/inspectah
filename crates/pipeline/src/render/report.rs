@@ -892,6 +892,18 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .as_ref()
         .map(|k| k.cmdline.clone())
         .unwrap_or_default();
+    // The active tuned profile's decision and its default's reason (§ 10).
+    let tuned = snap
+        .kernel_boot
+        .as_ref()
+        .filter(|kb| !kb.tuned_active.is_empty())
+        .map(|kb| {
+            Value::from_serialize(serde_json::json!({
+                "profile": kb.tuned_active,
+                "decision": decision_word(&kb.tuned_disposition),
+                "reason": reason_sentence(&kb.tuned_disposition, &no_escape),
+            }))
+        });
     let sysctl_model = sysctl_report(snap);
     let kernelboot_count = resolved_sysctl_count(&sysctl_model);
     let sysctl = sysctl_context(snap, &sysctl_model);
@@ -994,6 +1006,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                     Value::from_serialize(serde_json::json!({
                         "path": j.path,
                         "source": j.source,
+                        "decision": decision_word(&j.disposition),
+                        "reason": reason_sentence(&j.disposition, &no_escape),
                     }))
                 })
                 .collect()
@@ -1025,6 +1039,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                     Value::from_serialize(serde_json::json!({
                         "name": g.name,
                         "cron_expr": g.cron_expr,
+                        "decision": decision_word(&g.disposition),
+                        "reason": reason_sentence(&g.disposition, &no_escape),
                     }))
                 })
                 .collect()
@@ -1041,6 +1057,8 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
                         "file": a.file,
                         "command": a.command,
                         "user": a.user,
+                        "decision": decision_word(&a.disposition),
+                        "reason": reason_sentence(&a.disposition, &no_escape),
                     }))
                 })
                 .collect()
@@ -1048,6 +1066,17 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         .unwrap_or_default();
     let sched_count =
         cron_jobs.len() + systemd_timers.len() + generated_timers.len() + at_jobs.len();
+    let has_sched_reasons = snap.scheduled_tasks.as_ref().is_some_and(|st| {
+        let dispositions = st
+            .cron_jobs
+            .iter()
+            .map(|j| &j.disposition)
+            .chain(st.generated_timer_units.iter().map(|g| &g.disposition))
+            .chain(st.at_jobs.iter().map(|a| &a.disposition));
+        dispositions
+            .into_iter()
+            .any(|d| reason_sentence(d, &no_escape).is_some())
+    });
     let sched_state = section_state(InspectorId::ScheduledTasks, &snap.completeness);
     let sched_state_str = match sched_state {
         SectionState::Normal => "normal",
@@ -1383,6 +1412,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         ifcfg_note,
         // Kernel & Boot (always rendered)
         kernel_cmdline,
+        tuned,
         sysctl,
         kernelboot_count,
         kernelboot_state => kernelboot_state_str,
@@ -1406,6 +1436,7 @@ pub fn render_report(snap: &InspectionSnapshot, _context: &RenderContext) -> Str
         at_jobs => at_jobs_val,
         sched_count,
         sched_state => sched_state_str,
+        has_sched_reasons,
         // Non-RPM Software (conditional)
         has_nonrpm,
         nonrpm_items => nonrpm_items_val,
@@ -1526,12 +1557,29 @@ fn resolved_sysctl_count(report: &SysctlReport) -> usize {
     }
 }
 
+/// A row's decision as the reports' tables show it beside its reason.
+fn decision_word(disposition: &Disposition) -> &'static str {
+    if disposition.is_included() {
+        "Included"
+    } else {
+        "Excluded"
+    }
+}
+
 /// The `sysctl` context of `kernel.html`.
 fn sysctl_context(snap: &InspectionSnapshot, report: &SysctlReport) -> Value {
     let json = match report {
         SysctlReport::Aggregate => serde_json::json!({
             "kind": "aggregate",
             "line": sysctl_runs(AGGREGATE_LINE, &[]),
+            "files": super::sysctl_report::fleet_sysctl_rows(snap)
+                .iter()
+                .map(|row| serde_json::json!({
+                    "path": row.path,
+                    "decision": decision_word(&row.disposition),
+                    "reason": reason_sentence(&row.disposition, &no_escape),
+                }))
+                .collect::<Vec<_>>(),
         }),
         SysctlReport::Unavailable { reason } => serde_json::json!({
             "kind": "unavailable",

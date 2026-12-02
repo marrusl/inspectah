@@ -3044,3 +3044,89 @@ fn test_carried_unit(
     CarriedUnit::try_from(UnitSubject::new(name, fragment).expect("file is the unit"))
         .expect("a test unit is carried")
 }
+
+// ---- Fleet defaults' reasons on both reports (convergence spec § 10) -----
+
+/// Each default the fleet pass decides late has its decision and catalog
+/// reason on the reports: a scheduled task's in the HTML report, the
+/// tuned profile's on both, and each sysctl file's in the fleet branch of
+/// both sysctl blocks.
+#[test]
+fn late_fleet_defaults_give_their_reasons_on_the_reports() {
+    use inspectah_core::catalog::sentence;
+    use inspectah_core::defaults::reasons::DefaultReason;
+    use inspectah_core::types::aggregate::AggregateSnapshotMeta;
+    use inspectah_core::types::scheduled::{CronJob, ScheduledTaskSection};
+
+    let excluded = |reason: DefaultReason| Disposition::Decided {
+        include: false,
+        reason: Some(reason),
+        edited: false,
+    };
+    let mut snap = InspectionSnapshot::new();
+    snap.aggregate_meta = Some(AggregateSnapshotMeta {
+        label: "fleet".into(),
+        host_count: 3,
+        hostnames: vec!["a".into(), "b".into(), "c".into()],
+        merged_at: "2026-12-01T00:00:00Z".into(),
+        baseline_provisional: false,
+        section_host_counts: Default::default(),
+        hosts: Vec::new(),
+    });
+    snap.scheduled_tasks = Some(ScheduledTaskSection {
+        cron_jobs: vec![CronJob {
+            path: "/etc/cron.d/backup".into(),
+            source: "cron.d".into(),
+            disposition: excluded(DefaultReason::NotOnEveryHost),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    snap.kernel_boot = Some(KernelBootSection {
+        tuned_active: "throughput-performance".into(),
+        tuned_disposition: excluded(DefaultReason::StockTunedProfile),
+        ..Default::default()
+    });
+    snap.config = Some(ConfigSection {
+        files: vec![ConfigFileEntry {
+            path: "/etc/sysctl.d/99-app.conf".into(),
+            content: "vm.swappiness = 10\n".into(),
+            disposition: excluded(DefaultReason::PerHostContent),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+
+    let not_everywhere = sentence(&DefaultReason::NotOnEveryHost);
+    let stock = sentence(&DefaultReason::StockTunedProfile);
+    let per_host = sentence(&DefaultReason::PerHostContent);
+
+    let html = html_of(&snap);
+    let cron_row = html
+        .split("<tr>")
+        .find(|row| row.contains("&#x2f;etc&#x2f;cron.d&#x2f;backup"))
+        .expect("the cron job's row");
+    assert!(cron_row.contains("Excluded"), "{cron_row}");
+    assert!(cron_row.contains(&not_everywhere), "{cron_row}");
+    assert!(
+        html.contains(&stock),
+        "the tuned profile's reason in the HTML report"
+    );
+    let sysctl_row = html
+        .split("<tr>")
+        .find(|row| row.contains("99-app.conf") && row.contains("Excluded"))
+        .expect("the sysctl block's row for the file");
+    assert!(sysctl_row.contains(&per_host), "{sysctl_row}");
+
+    let md = audit::render_audit(&snap, &Default::default());
+    assert!(
+        md.contains(&format!("`throughput-performance`: excluded. {stock}")),
+        "the tuned profile's reason in the audit report:\n{md}"
+    );
+    assert!(
+        md.contains(&format!(
+            "- `/etc/sysctl.d/99-app.conf`: excluded. {per_host}"
+        )),
+        "the fleet sysctl branch names the file's decision:\n{md}"
+    );
+}

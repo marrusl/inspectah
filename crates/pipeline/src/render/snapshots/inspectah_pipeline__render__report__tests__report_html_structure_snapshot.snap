@@ -515,6 +515,8 @@ expression: stable
     <tr>
       <th>Path</th>
       <th>Source</th>
+      <th>Decision</th>
+      
     </tr>
   </thead>
   <tbody>
@@ -522,6 +524,8 @@ expression: stable
     <tr>
       <td><code>&#x2f;etc&#x2f;cron.d&#x2f;backup</code></td>
       <td>file</td>
+      <td>Included</td>
+      
     </tr>
     
   </tbody>

@@ -2,6 +2,7 @@
 //! risks, and recommendations.
 
 use inspectah_core::snapshot::InspectionSnapshot;
+use inspectah_core::types::Disposition;
 use inspectah_core::types::aggregate::VariantSelection;
 use inspectah_core::types::completeness::Completeness;
 use inspectah_core::types::config::ConfigFileKind;
@@ -762,6 +763,18 @@ fn render_system_config_sections(
         lines.push(md_code(&kb.cmdline));
         lines.push(String::new());
     }
+    if let Some(kb) = &snap.kernel_boot
+        && !kb.tuned_active.is_empty()
+    {
+        lines.push("#### Tuned Profile".into());
+        lines.push(String::new());
+        lines.push(format!(
+            "{}: {}",
+            md_code(&kb.tuned_active),
+            decision_text(&kb.tuned_disposition, &md_code)
+        ));
+        lines.push(String::new());
+    }
     render_sysctl_section(snap, lines);
 
     // SELinux
@@ -829,6 +842,21 @@ fn render_system_config_sections(
     }
 }
 
+/// A row's decision for a report line: `included.` or `excluded.`, then
+/// its default's catalog reason when it has one (convergence spec § 10),
+/// its values through `escape`.
+fn decision_text(disposition: &Disposition, escape: super::advisory::Escape<'_>) -> String {
+    let decision = if disposition.is_included() {
+        "included."
+    } else {
+        "excluded."
+    };
+    match reason_sentence(disposition, escape) {
+        Some(reason) => format!("{decision} {reason}"),
+        None => decision.to_string(),
+    }
+}
+
 /// The `#### Sysctl` block (spec § 5.5): the aggregate line, the
 /// unavailable line, or the explanation's items 1 to 6. The copy is
 /// `sysctl_report`'s; every interpolated value is a literal code span,
@@ -840,6 +868,19 @@ fn render_sysctl_section(snap: &InspectionSnapshot, lines: &mut Vec<String>) {
         SysctlReport::Aggregate => {
             lines.push(AGGREGATE_LINE.into());
             lines.push(String::new());
+            // Each sysctl file's decision, with the catalog reason its
+            // default recorded (§ 10).
+            let rows = super::sysctl_report::fleet_sysctl_rows(snap);
+            for row in &rows {
+                lines.push(format!(
+                    "- {}: {}",
+                    md_code(&row.path),
+                    decision_text(&row.disposition, &md_code)
+                ));
+            }
+            if !rows.is_empty() {
+                lines.push(String::new());
+            }
             return;
         }
         SysctlReport::Unavailable { reason } => {

@@ -3413,11 +3413,19 @@ async fn case_21_aggregate_without_kernel_section_html() {
         "no input has a kernel/boot section"
     );
 
-    assert_eq!(audit_sysctl_text(&audit(&merged)), AGGREGATE_LINE);
+    // The fleet line, then each sysctl file's decision (§ 10): the file
+    // is on both hosts with one content, so host agreement includes it
+    // and it has no reason.
     assert_eq!(
-        html_text(html_sysctl_block(&html(&merged))),
-        AGGREGATE_LINE,
-        "the HTML states the fleet line the audit states"
+        audit_sysctl_text(&audit(&merged)),
+        format!("{AGGREGATE_LINE} - {FLEET_FILE}: included.")
+    );
+    let html_block = html_text(html_sysctl_block(&html(&merged)));
+    assert!(
+        html_block.starts_with(AGGREGATE_LINE)
+            && html_block.contains(FLEET_FILE)
+            && html_block.contains("Included"),
+        "the HTML states the fleet line and the file's decision the audit states: {html_block}"
     );
     let state = Arc::new(AppState {
         session: Arc::new(Mutex::new(session(&merged))),
