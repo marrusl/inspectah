@@ -4539,3 +4539,79 @@ fn usr_entries_survive_the_merge() {
     assert!(row("/usr/local/bin/tool").disposition.is_included());
     assert!(!row("/usr/lib/vendor/agent").disposition.is_included());
 }
+
+/// One host's source-repo lookup failed for a package another host knows
+/// the repo of. Only the safety of the outcome is pinned here, for any
+/// payload the merge keeps: whichever host is first, the row is excluded
+/// by default, and an operator who includes it gets either an install by
+/// name from the known repo or the re-scan TODO, never a repo-less route.
+/// Which of the two it gets is not pinned: the merge picks the payload by
+/// prevalence and then payload hash, so a tie between one failed and one
+/// known host keeps the failed payload for some package versions (here
+/// 3 and 6) and drops the repo the other host knows.
+#[test]
+fn failed_lookup_on_one_host_and_a_known_repo_on_another_stays_safe() {
+    use inspectah_core::defaults::reasons::NeedsReviewCause;
+    use inspectah_core::types::repo::RepoAttribution;
+    for version in ["1", "2", "3", "4", "5", "6"] {
+        let failed = PackageEntry {
+            version: version.into(),
+            repo_attribution: RepoAttribution::LookupFailed {
+                cause: Default::default(),
+            },
+            ..package(
+                "mystery-tool",
+                Disposition::decided(
+                    false,
+                    Some(DefaultReason::NeedsReview {
+                        cause: NeedsReviewCause::SourceRepoUnknown,
+                    }),
+                ),
+            )
+        };
+        let known = PackageEntry {
+            version: version.into(),
+            ..added("mystery-tool")
+        };
+        let mut winners = Vec::new();
+        for order in [
+            [("a", vec![failed.clone()]), ("b", vec![known.clone()])],
+            [("a", vec![known.clone()]), ("b", vec![failed.clone()])],
+        ] {
+            let fleet = packages_fleet(&order);
+            let row = package_row(&fleet, "mystery-tool");
+            assert!(!row.disposition.is_included(), "{version}: {row:?}");
+            winners.push(row.repo_attribution.clone());
+
+            let mut included = fleet.clone();
+            for pkg in &mut included.rpm.as_mut().unwrap().packages_added {
+                pkg.disposition = Disposition::decided(true, None);
+            }
+            let containerfile = inspectah_pipeline::render::containerfile::render_containerfile(
+                &included, None, None,
+            );
+            let todo = containerfile.contains(
+                "# TODO: 'mystery-tool.x86_64': source repo unknown, the scan could not look \
+                 up its repository. Re-scan with repository access.",
+            );
+            let installed = containerfile
+                .lines()
+                .any(|l| l.trim() == "mystery-tool \\" || l.trim() == "mystery-tool");
+            if row.repo_attribution.lookup_failed() {
+                assert!(todo && !installed, "{version}: {containerfile}");
+            } else {
+                assert_eq!(row.source_repo, "baseos", "{version}");
+                assert!(installed && !todo, "{version}: {containerfile}");
+            }
+            assert!(!containerfile.contains("# MANUAL"), "{containerfile}");
+            assert!(
+                !containerfile.contains("COPY repoless-packages"),
+                "{containerfile}"
+            );
+        }
+        assert_eq!(
+            winners[0], winners[1],
+            "{version}: host order chose the payload"
+        );
+    }
+}
