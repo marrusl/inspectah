@@ -740,9 +740,15 @@ enum GroupSection {
     /// with the group only when the package it names is, which this does
     /// not model.
     Conditional,
-    /// Outside any package list: the description and other fields.
+    /// Outside any package list: after a metadata field or a blank line.
     Other,
 }
+
+/// The fields dnf 4 prints before a group's package lists, in
+/// `display_pkgs_in_groups` (4.7 and 4.20 alike): the `Group` header,
+/// which [`parse_batched_group_info`] splits blocks on, `Group-Id` with
+/// `--verbose`, `Description`, and `Language` for a language group.
+const GROUP_INFO_FIELDS: [&str; 4] = ["Group:", "Group-Id:", "Description:", "Language:"];
 
 /// Whether `word` reads as one package name: an alphanumeric first
 /// character, then letters, digits and `._+-` only. Anything else inside a
@@ -754,6 +760,12 @@ fn is_package_name(word: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
 }
 
+/// Read one group's `dnf group info` block. It is complete only when
+/// every non-blank line is a field dnf 4 prints ([`GROUP_INFO_FIELDS`]), a
+/// known package list header, or one package name inside a list. A blank
+/// line ends a list: dnf 4 prints none inside one, so a package name after
+/// it belongs to no list the parser knows, and leaves the block
+/// incomplete rather than being dropped.
 fn parse_group_info_packages(stdout: &str) -> ParsedGroup {
     let mut parsed = ParsedGroup {
         complete: true,
@@ -767,30 +779,33 @@ fn parse_group_info_packages(stdout: &str) -> ParsedGroup {
             section = GroupSection::Other;
             continue;
         }
-        if let Some(header) = trimmed.strip_suffix(':') {
-            section = match header {
-                "Mandatory Packages" | "Default Packages" => GroupSection::Required,
-                "Optional Packages" => GroupSection::Optional,
-                "Conditional Packages" => GroupSection::Conditional,
-                // A package list this does not know: what the group
-                // installs is not fully read.
-                _ if header.ends_with("Packages") => {
-                    parsed.complete = false;
-                    GroupSection::Conditional
-                }
-                _ => GroupSection::Other,
-            };
+        let header = match trimmed {
+            "Mandatory Packages:" | "Default Packages:" => Some(GroupSection::Required),
+            "Optional Packages:" => Some(GroupSection::Optional),
+            "Conditional Packages:" => Some(GroupSection::Conditional),
+            _ if GROUP_INFO_FIELDS.iter().any(|f| trimmed.starts_with(f)) => {
+                Some(GroupSection::Other)
+            }
+            _ => None,
+        };
+        if let Some(next) = header {
+            section = next;
             continue;
         }
         let list = match section {
-            GroupSection::Required => &mut packages.required,
-            GroupSection::Optional => &mut packages.optional,
-            GroupSection::Conditional | GroupSection::Other => continue,
+            GroupSection::Required => Some(&mut packages.required),
+            GroupSection::Optional => Some(&mut packages.optional),
+            GroupSection::Conditional => None,
+            // A line that is neither a field, a header nor inside a list.
+            GroupSection::Other => {
+                parsed.complete = false;
+                continue;
+            }
         };
-        if is_package_name(trimmed) {
-            list.push(trimmed.to_string());
-        } else {
+        if !is_package_name(trimmed) {
             parsed.complete = false;
+        } else if let Some(list) = list {
+            list.push(trimmed.to_string());
         }
     }
     for list in [&mut packages.required, &mut packages.optional] {
@@ -4831,11 +4846,50 @@ Group: Container Management
             assert!(!parse_group_info_packages(block).complete, "{block}");
         }
         let wrapped = " Description: Tools for managing\n   Linux containers\n \
-                       Mandatory Packages:\n   podman\n \
-                       Conditional Packages:\n   foo if bar\n";
+                       Mandatory Packages:\n   podman\n";
         assert!(
-            parse_group_info_packages(wrapped).complete,
-            "a description and conditional packages are not package lists it reads"
+            !parse_group_info_packages(wrapped).complete,
+            "a line outside every field and list is not one dnf 4 prints"
+        );
+    }
+
+    /// A blank line ends a package list: a package name after it is not
+    /// read as part of any list, so the block is not complete, and neither
+    /// is one with an unknown line after a blank.
+    #[test]
+    fn group_info_with_a_line_after_a_blank_is_incomplete() {
+        for block in [
+            " Mandatory Packages:\n   a\n\n   b\n",
+            " Mandatory Packages:\n   a\n\n Something else\n",
+            " Mandatory Packages:\n   a\n\n Foo: bar\n",
+        ] {
+            assert!(!parse_group_info_packages(block).complete, "{block:?}");
+        }
+    }
+
+    /// Every line dnf 4 prints for a group, verbose fields included,
+    /// with the blank line that follows the block, is read.
+    #[test]
+    fn group_info_as_dnf4_prints_it_is_complete() {
+        let block = " Group-Id: container-management\n \
+                     Description: Tools for managing Linux containers\n \
+                     Language: en\n \
+                     Mandatory Packages:\n   buildah\n   podman\n \
+                     Default Packages:\n   containernetworking-plugins\n \
+                     Optional Packages:\n   python3-psutil\n \
+                     Conditional Packages:\n   toolbox\n\n";
+        let parsed = parse_group_info_packages(block);
+        assert!(parsed.complete);
+        assert_eq!(
+            parsed.packages,
+            GroupPackages {
+                required: vec![
+                    "buildah".into(),
+                    "containernetworking-plugins".into(),
+                    "podman".into()
+                ],
+                optional: vec!["python3-psutil".into()],
+            }
         );
     }
 
