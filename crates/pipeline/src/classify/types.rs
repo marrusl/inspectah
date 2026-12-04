@@ -129,7 +129,7 @@ impl TriageReason {
                 "Source repo unknown \u{2014} re-scan with repository access"
             }
             Self::PackageDnfUnavailable => {
-                "Source repo unknown \u{2014} make dnf usable on the host, then re-scan"
+                "Source repo unknown: make dnf usable on the host, then re-scan"
             }
             Self::PackageConfigCaptured => "Contents captured via config files",
             Self::ConfigDefault => "RPM default \u{2014} unmodified",

@@ -4637,6 +4637,54 @@ fn the_merged_reason_comes_from_the_known_hosts() {
     }
 }
 
+/// An operator's edit on a host whose lookup failed is a decision, not a
+/// missing fact: it still counts beside a known host, while that host's
+/// untouched exclusion does not. The tallies say so.
+#[test]
+fn a_failed_hosts_edits_still_count_beside_a_known_host() {
+    let known = || ("b", vec![added("mystery-tool")]);
+    let tallies = |fleet: &InspectionSnapshot| {
+        let prevalence = package_row(fleet, "mystery-tool")
+            .aggregate
+            .clone()
+            .expect("a fleet row has prevalence");
+        (
+            prevalence.included_on,
+            prevalence.edited_on,
+            prevalence.no_decision,
+            prevalence.reasons.len(),
+        )
+    };
+
+    // Untouched: no decision from the failed host.
+    let fleet = packages_fleet(&[("a", vec![lookup_failed_row("1")]), known()]);
+    assert_eq!(
+        package_row(&fleet, "mystery-tool").disposition,
+        Disposition::included()
+    );
+    assert_eq!(tallies(&fleet), (1, 0, 1, 0));
+
+    // An edited include counts as an include, by an edit.
+    let mut included = lookup_failed_row("1");
+    included.disposition = included.disposition.with_edit(true);
+    let fleet = packages_fleet(&[("a", vec![included]), known()]);
+    assert_eq!(
+        package_row(&fleet, "mystery-tool").disposition,
+        Disposition::included()
+    );
+    assert_eq!(tallies(&fleet), (2, 1, 0, 0));
+
+    // An edited exclusion still vetoes the known host's include.
+    let mut excluded = lookup_failed_row("1");
+    excluded.disposition = excluded.disposition.with_edit(false);
+    let fleet = packages_fleet(&[("a", vec![excluded]), known()]);
+    assert_eq!(
+        package_row(&fleet, "mystery-tool").disposition,
+        Disposition::decided(false, Some(DefaultReason::NotIncludedOnEveryHost))
+    );
+    assert_eq!(tallies(&fleet), (1, 0, 0, 0));
+}
+
 /// When every host's lookup failed, the row stays unknown: excluded for
 /// review with the unknown-source reason, and re-scan advice when
 /// included.
