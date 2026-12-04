@@ -140,8 +140,12 @@ pub enum DnfMetadataWarning {
     /// `dnf makecache` did not finish, so the cache-only queries were not
     /// run.
     DnfMetadataRefreshFailed { failure: CommandFailure },
-    /// `dnf makecache` did not finish, so the queries read the metadata
-    /// cache the host already had, which may be out of date.
+    /// `dnf makecache` did not finish, so the queries ask the metadata
+    /// cache the host already had and the repository configuration on
+    /// disk, without the subscription-manager plugin: the cache may be
+    /// out of date, and the repos enabled on disk may differ from those
+    /// the plugin would regenerate. Recorded before the queries run; a
+    /// query that fails has its own warning.
     DnfMetadataStale { failure: CommandFailure },
     /// A cache-only query failed or was not run, so what it answers is
     /// unknown.

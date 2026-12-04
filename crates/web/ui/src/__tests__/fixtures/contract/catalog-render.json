@@ -774,7 +774,7 @@
           "seconds": 300
         }
       },
-      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so package groups and repository contents were read from the metadata cache the host already had, which may be out of date. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
+      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so the scan asked dnf for package groups and repository contents from the metadata cache the host already had and the repository configuration on disk, with the subscription-manager plugin disabled. The cache may be out of date, the repositories enabled on disk may differ from those the plugin would set up, and a query the cache cannot answer has its own warning. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
     },
     {
       "message": {
@@ -784,7 +784,7 @@
           "exit_code": 1
         }
       },
-      "sentence": "dnf makecache did not finish (exit status 1), so package groups and repository contents were read from the metadata cache the host already had, which may be out of date. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
+      "sentence": "dnf makecache did not finish (exit status 1), so the scan asked dnf for package groups and repository contents from the metadata cache the host already had and the repository configuration on disk, with the subscription-manager plugin disabled. The cache may be out of date, the repositories enabled on disk may differ from those the plugin would set up, and a query the cache cannot answer has its own warning. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
     },
     {
       "message": {
