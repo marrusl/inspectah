@@ -4,11 +4,11 @@
 //! DNF group based on the effective projected packages, group-level
 //! exclude state, per-group divergent overrides, and ungrouped status.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use inspectah_core::types::Disposition;
-use inspectah_core::types::group_render::{DegradationReason, GroupRenderState};
-use inspectah_core::types::rpm::{InstalledGroup, PackageEntry};
+use crate::types::Disposition;
+use crate::types::group_render::{DegradationReason, GroupRenderState};
+use crate::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
 
 /// Context needed to evaluate a single group's rendering state.
 pub struct GroupEvalContext<'a> {
@@ -60,6 +60,40 @@ pub fn effective_members<'a>(
         .iter()
         .filter(|p| members.contains(&p.name))
         .filter(|p| is_effective_member(p))
+        .collect()
+}
+
+/// The state each of `rpm`'s installed groups renders in when no operator
+/// has touched it: no group ungrouped, no group-level include or exclude,
+/// no member override. A refine session with an empty timeline computes
+/// exactly this from the same snapshot, so the scan tarball's
+/// Containerfile renders the groups as an untouched refine export of it
+/// does (convergence spec § 12.2).
+pub fn untouched_group_states(rpm: &RpmSection) -> HashMap<String, GroupRenderState> {
+    let Some(groups) = &rpm.installed_groups else {
+        return HashMap::new();
+    };
+    // The same pool refine evaluates groups over: every effective package,
+    // before any display filter.
+    let effective_packages: Vec<PackageEntry> = rpm
+        .packages_added
+        .iter()
+        .filter(|p| is_effective_member(p))
+        .cloned()
+        .collect();
+    let no_overrides = HashSet::new();
+    groups
+        .iter()
+        .map(|group| {
+            let ctx = GroupEvalContext {
+                group,
+                effective_packages: &effective_packages,
+                ungrouped: false,
+                group_excluded: false,
+                divergent_overrides: &no_overrides,
+            };
+            (group.name.clone(), derive_group_state(&ctx))
+        })
         .collect()
 }
 
@@ -151,7 +185,7 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use inspectah_core::types::Disposition;
+    use crate::types::Disposition;
 
     fn group(name: &str, members: &[&str]) -> InstalledGroup {
         InstalledGroup {
@@ -167,7 +201,7 @@ mod tests {
             arch: arch.into(),
             disposition: if locked {
                 Disposition::Locked {
-                    reason: inspectah_core::defaults::reasons::LockReason::InstallerPlatform,
+                    reason: crate::defaults::reasons::LockReason::InstallerPlatform,
                 }
             } else {
                 Disposition::from_bool(include)

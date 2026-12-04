@@ -3,6 +3,7 @@ pub mod aggregate;
 pub mod baseline;
 pub mod catalog;
 pub mod defaults;
+pub mod group_state;
 pub mod machine_state;
 pub mod ownership_recorder;
 pub mod pipeline;

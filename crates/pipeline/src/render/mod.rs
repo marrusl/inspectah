@@ -158,7 +158,20 @@ pub fn render_all(
     language_packages::write_language_package_manifests(snap, output_dir)?;
 
     // 1. Containerfile — COPY lines derived from materialized config tree roots
-    let containerfile = containerfile::render_containerfile(snap, Some(&materialized_roots), None);
+    //
+    //    The installed groups render in their untouched states, as an
+    //    untouched refine export renders them (spec § 12.2); nothing else
+    //    in the context applies to a scan.
+    let group_ctx = inspectah_core::types::group_render::RenderContext {
+        group_states: snap
+            .rpm
+            .as_ref()
+            .map(inspectah_core::group_state::untouched_group_states)
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    let containerfile =
+        containerfile::render_containerfile(snap, Some(&materialized_roots), Some(&group_ctx));
     std::fs::write(output_dir.join("Containerfile"), containerfile)?;
 
     // 2. audit-report.html

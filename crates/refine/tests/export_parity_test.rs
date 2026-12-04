@@ -480,6 +480,82 @@ mod manifest_parity {
         }
     }
 
+    /// `dnf group list --installed` on the groups host: RHEL's stock
+    /// `Container Management`, which a host that installed podman through
+    /// it reports, and one group every member of which the host keeps.
+    const GROUP_LIST: &str = "Installed Groups:\n   Container Management\n   Web Server\n";
+    /// `dnf group info` for both groups. `podman` is in the base image,
+    /// `buildah` and `containernetworking-plugins` are nothing's leaf, and
+    /// `python3-psutil` is a dependency of `cockpit`, as on the release
+    /// check's RHEL 9 and 10 hosts, so the stock group is degraded; every
+    /// member of `Web Server` is included, so it renders as a group.
+    const GROUP_INFO: &str = "Group: Container Management\n \
+        Description: Tools for managing Linux containers\n \
+        Mandatory Packages:\n   buildah\n   containernetworking-plugins\n   podman\n \
+        Optional Packages:\n   python3-psutil\n\
+        Group: Web Server\n \
+        Description: Allows the system to act as a web server\n \
+        Mandatory Packages:\n   httpd\n";
+
+    /// § 12.2, single host, with installed DNF groups: the scan renders
+    /// each group as an untouched refine session does, so a degraded
+    /// group's comment and a renderable group's `dnf group install` are
+    /// in both Containerfiles.
+    #[test]
+    fn scan_tarball_with_installed_groups_equals_untouched_export() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = tempfile::tempdir().expect("the dnf cache");
+        let rpm = cache.path().join(CACHED_RPM);
+        std::fs::write(&rpm, b"cached RPM bytes\n").expect("the cached RPM");
+        let host = || {
+            defaults_host(&rpm)
+                .base_package("podman")
+                .package("buildah")
+                .package("containernetworking-plugins")
+                .package("python3-psutil")
+                .package("cockpit")
+                .userinstalled(&["httpd", "cockpit"])
+                .requires("cockpit", &["python3-psutil"])
+                .command("env LC_ALL=C dnf group list --installed", GROUP_LIST)
+                .command(
+                    "env LC_ALL=C dnf group info Container Management Web Server",
+                    GROUP_INFO,
+                )
+        };
+        let mut snap = unit_hosts::scan_unredacted(host());
+        redact(&mut snap, &RedactOptions::default());
+        inspectah_pipeline::orchestrate::finish_scan(&mut snap, &host().build());
+        let groups = snap
+            .rpm
+            .as_ref()
+            .and_then(|r| r.installed_groups.as_ref())
+            .map(|g| g.iter().map(|g| g.name.as_str()).collect::<Vec<_>>());
+        assert_eq!(
+            groups,
+            Some(vec!["Container Management", "Web Server"]),
+            "the fixture's installed groups are the case under test"
+        );
+
+        let empty_root = tempfile::tempdir().expect("host root");
+        let exec = inspectah_collect::executor::mock::MockExecutor::new();
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
+        let export = export_untouched(&open(&scan), dir.path());
+        assert_parity("groups host", &scan, &export);
+        let Some(Member::File { bytes, .. }) = members(&scan).remove("Containerfile") else {
+            panic!("the scan writes a Containerfile")
+        };
+        let containerfile = String::from_utf8(bytes).expect("UTF-8");
+        for line in [
+            "# \"Container Management\" degraded (member excluded): members rendered individually",
+            "\"Web Server\"",
+        ] {
+            assert!(
+                containerfile.contains(line),
+                "the scan's Containerfile renders the groups: {line}\n{containerfile}"
+            );
+        }
+    }
+
     /// The defaults host scanned as `hostname`, its tarball written as the
     /// scan writes it, and its snapshot read back from that tarball, as the
     /// aggregate command reads an input. `extra` adds to the host what the

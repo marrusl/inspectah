@@ -2,7 +2,8 @@ pub mod aggregate;
 pub mod autosave;
 pub mod baseline_summary;
 pub mod classify;
-pub mod group_state;
+/// Moved to `inspectah_core`, where the scan's render reads it too.
+pub use inspectah_core::group_state;
 pub mod normalize;
 pub mod projection;
 pub mod repo_index;
