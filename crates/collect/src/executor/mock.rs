@@ -136,6 +136,12 @@ pub struct MockExecutor {
     /// `run()` checks if the full command string starts with any
     /// registered prefix.
     prefix_commands: HashMap<String, ExecResult>,
+    /// A registered host with its network blocked
+    /// ([`MockExecutor::with_registered_dnf_offline`]).
+    registered_dnf_offline: bool,
+    /// The simulated time each call took: a slow command's time, or the
+    /// budget of a call that timed out ([`MockExecutor::simulated_time`]).
+    simulated: Mutex<Duration>,
     /// Records every `run()` call in order (full cmd + args joined).
     command_log: Mutex<Vec<String>>,
     /// Every `run()` and `run_with_timeout()` call in order, with the
@@ -170,6 +176,8 @@ impl MockExecutor {
             link_errors: HashMap::new(),
             metadata_errors: HashMap::new(),
             prefix_commands: HashMap::new(),
+            registered_dnf_offline: false,
+            simulated: Mutex::new(Duration::ZERO),
             command_log: Mutex::new(Vec::new()),
             budget_log: Mutex::new(Vec::new()),
         }
@@ -419,6 +427,24 @@ impl MockExecutor {
         self
     }
 
+    /// Simulate a host registered with subscription-manager whose network
+    /// is blocked: every `dnf` call that loads the subscription-manager
+    /// plugin, which is every one without
+    /// `--disableplugin=subscription-manager`, hangs in the plugin until
+    /// its budget and times out. `dnf --version` is the exception: dnf 4
+    /// prints it before it loads any plugin.
+    pub fn with_registered_dnf_offline(mut self) -> Self {
+        self.registered_dnf_offline = true;
+        self
+    }
+
+    /// The time the calls so far would have taken: each slow command's
+    /// time within its budget, and the whole budget of each call that
+    /// hung. Every other call counts as instant.
+    pub fn simulated_time(&self) -> Duration {
+        *self.simulated.lock().unwrap()
+    }
+
     /// Register a directory path that should return a specific error
     /// when `read_dir` is called. This takes priority over both the
     /// `dirs` map and the default NotFound fallback, letting tests
@@ -487,6 +513,13 @@ impl MockExecutor {
     }
 }
 
+/// Whether the command line `key` runs dnf with its subscription-manager
+/// plugin loaded ([`MockExecutor::with_registered_dnf_offline`]).
+fn loads_subscription_manager(key: &str) -> bool {
+    let runs_dnf = key.starts_with("dnf ") || key.contains(" dnf ");
+    runs_dnf && key != "dnf --version" && !key.contains("--disableplugin=subscription-manager")
+}
+
 impl Executor for MockExecutor {
     fn run(&self, cmd: &str, args: &[&str]) -> ExecResult {
         self.run_with_timeout(cmd, args, DEFAULT_COMMAND_TIMEOUT)
@@ -503,7 +536,13 @@ impl Executor for MockExecutor {
         self.command_log.lock().unwrap().push(key.clone());
         self.budget_log.lock().unwrap().push((key.clone(), timeout));
 
+        if self.registered_dnf_offline && loads_subscription_manager(&key) {
+            *self.simulated.lock().unwrap() += timeout;
+            return timed_out_result(timeout, cmd, args);
+        }
+
         if let Some((takes, result)) = self.slow_commands.get(&key) {
+            *self.simulated.lock().unwrap() += (*takes).min(timeout);
             return if *takes <= timeout {
                 result.clone()
             } else {

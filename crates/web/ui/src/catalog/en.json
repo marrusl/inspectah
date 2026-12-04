@@ -358,6 +358,20 @@
       }
     }
   },
+  "dnf_metadata_refresh_skipped": {
+    "label": "dnf metadata refresh skipped",
+    "sentence": "dnf did not answer within {seconds} seconds because its subscription-manager plugin could not reach its server, so the scan treated the host as offline and skipped dnf makecache. Package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. If the host should reach its repositories, check its network, run dnf makecache, and re-scan."
+  },
+  "dnf_source_repos_unknown": {
+    "label": "Source repositories unknown",
+    "sentence": "dnf repoquery --installed failed ({failure}), so the repository each added package was installed from is unknown. Those packages are recorded with no source repository and may be treated as repo-less. Run the command on the host to see why, fix the cause and re-scan.",
+    "variants": {
+      "failure": {
+        "timed_out": "stopped after {seconds} seconds",
+        "exited": "exit status {exit_code}"
+      }
+    }
+  },
   "account_ids_differ": {
     "label": "Account ids differ",
     "sentence": "The {namespace} {name} has different ids on different hosts. Where the image creates it, it gets id {pinned_id}: the image creates its accounts before any package, those with a fixed id first. Where provisioning creates it, id {pinned_id} is written, but the installer decides the order it creates accounts in, so an account created earlier may already hold that id. Hosts also hold it at {other_ids}. Directories recorded as its: {directories}. On a host that keeps its own /var, files under these directories keep that host's old id, which in the image may belong to another account or to none, so a service can fail or read another account's files. On a host that also keeps its own account database, systemd-sysusers leaves the account at its old id, so the files the image carries for it are the ones out of step. A tmpfiles.d line of type d re-owns only the directory it names, not the files inside it, so pinning the id repairs nothing already on disk.",

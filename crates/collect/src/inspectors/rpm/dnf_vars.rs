@@ -345,7 +345,7 @@ fn is_safe_value(value: &str) -> bool {
 /// of `--version` (`dnf5 version 5.2.8.1`); dnf4 prints its bare version
 /// (`4.14.0`). When `dnf` cannot be run, an installed `/usr/bin/dnf5`
 /// decides, which is wrong only on a host carrying both.
-fn detect_flavor(exec: &dyn Executor) -> DnfFlavor {
+pub(crate) fn detect_flavor(exec: &dyn Executor) -> DnfFlavor {
     let result = exec.run("dnf", &["--version"]);
     if result.success() {
         let first = result.stdout.lines().next().unwrap_or("").trim();

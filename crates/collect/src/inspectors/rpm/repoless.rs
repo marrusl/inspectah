@@ -8,7 +8,7 @@
 //! For each remaining repo-less package, scans `/var/cache/dnf/` for
 //! cached `.rpm` files matching the package NEVRA.
 
-use super::dnf_metadata;
+use super::dnf_metadata::{self, LocalDnf};
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{
@@ -38,11 +38,8 @@ const RELEASE_NAME_SUFFIX: &str = "-release";
 /// metadata cache). Callers must distinguish "no enabled repos"
 /// (`Ok(vec![])`) from "unable to determine" (`Err`) to avoid treating
 /// all packages as repo-less when dnf itself is broken.
-fn get_enabled_repos(exec: &dyn Executor) -> Result<Vec<String>, Warning> {
-    let result = exec.run(
-        "dnf",
-        &[dnf_metadata::CACHE_ONLY, "repolist", "--enabled", "-q"],
-    );
+fn get_enabled_repos(exec: &dyn Executor, dnf: LocalDnf) -> Result<Vec<String>, Warning> {
+    let result = exec.run("dnf", &dnf.cache_only(&["repolist", "--enabled", "-q"]));
     if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::EnabledRepos, &result) {
         return Err(warning);
     }
@@ -92,17 +89,17 @@ fn repo_matches_enabled(source_repo: &str, enabled_repos: &[String]) -> bool {
 /// rather than of the order the host happened to print.
 fn get_available_packages(
     exec: &dyn Executor,
+    dnf: LocalDnf,
 ) -> Result<HashMap<String, BTreeSet<RepoId>>, Warning> {
     let result = exec.run(
         "dnf",
-        &[
-            dnf_metadata::CACHE_ONLY,
+        &dnf.cache_only(&[
             "repoquery",
             "--available",
             "--queryformat",
             AVAILABILITY_QUERY_FORMAT,
             "-q",
-        ],
+        ]),
     );
     if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::AvailablePackages, &result)
     {
@@ -246,7 +243,8 @@ struct RepolessTarget {
 /// unknown, which the classification above handles conservatively.
 pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) -> Vec<Warning> {
     let mut warnings = Vec::new();
-    let enabled_repos = match get_enabled_repos(exec) {
+    let dnf = LocalDnf::detect(exec);
+    let enabled_repos = match get_enabled_repos(exec, dnf) {
         Ok(answer) => Some(answer),
         Err(warning) => {
             warnings.push(warning);
@@ -289,7 +287,7 @@ pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) ->
     // @commandline packages are repo-less unless they are repo-enabling.
     // Empty source_repo packages are always repo-less (no info at all).
     // Only anaconda (and similar installer pseudo-repos) get the check.
-    let available = match get_available_packages(exec) {
+    let available = match get_available_packages(exec, dnf) {
         Ok(answer) => Some(answer),
         Err(warning) => {
             warnings.push(warning);
@@ -714,7 +712,7 @@ mod tests {
             },
         );
 
-        let repos = get_enabled_repos(&exec).ok();
+        let repos = get_enabled_repos(&exec, LocalDnf::default()).ok();
         assert_eq!(
             repos,
             Some(vec!["baseos".to_string(), "appstream".to_string()])
@@ -731,7 +729,7 @@ mod tests {
             },
         );
 
-        let warning = get_enabled_repos(&exec).expect_err("dnf failed");
+        let warning = get_enabled_repos(&exec, LocalDnf::default()).expect_err("dnf failed");
         assert_eq!(warning.code(), Some("dnf_query_failed"));
         assert_eq!(warning.extra["query"], "enabled_repos");
     }
@@ -888,5 +886,56 @@ mod tests {
             ]
         );
         assert!(warnings.iter().all(|w| w.inspector == "rpm"));
+    }
+    /// On a registered host with its network blocked, the repo-less pass
+    /// reads the cache with the subscription-manager plugin disabled and
+    /// waits on nothing.
+    #[test]
+    fn registered_host_repoless_queries_disable_the_subscription_plugin() {
+        let exec = MockExecutor::new()
+            .with_registered_dnf_offline()
+            .with_file(
+                dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "[main]\nenabled=1\n",
+            )
+            .with_command(
+                "dnf --version",
+                ExecResult {
+                    stdout: "4.14.0\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            .with_command(
+                "dnf -C --disableplugin=subscription-manager repolist --enabled -q",
+                ExecResult {
+                    stdout: "repo id  repo name\nbaseos  BaseOS\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            .with_command_prefix(
+                "dnf -C --disableplugin=subscription-manager repoquery --available",
+                ExecResult {
+                    stdout: "bash baseos\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            );
+        let mut rpm = RpmSection {
+            packages_added: vec![pkg("bash", "5.2", "1.el9", "x86_64", "baseos")],
+            ..Default::default()
+        };
+        let warnings = scan_dnf_cache_for_repoless(&exec, &mut rpm);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(exec.simulated_time(), std::time::Duration::ZERO);
+        assert!(
+            exec.command_log()
+                .iter()
+                .filter(|l| l.starts_with("dnf -C"))
+                .all(|l| l.contains("--disableplugin=subscription-manager")),
+            "{:?}",
+            exec.command_log()
+        );
     }
 }

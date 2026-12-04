@@ -95,6 +95,15 @@ pub enum DnfMetadataWarning {
         query: DnfMetadataQuery,
         failure: CommandFailure,
     },
+    /// A cache-only dnf call with the subscription-manager plugin loaded
+    /// did not answer within `seconds`: the plugin could not reach its
+    /// server, so the host is offline. `dnf makecache` was skipped, and
+    /// the cache-only queries read whatever metadata the host had.
+    DnfMetadataRefreshSkipped { seconds: u64 },
+    /// `dnf repoquery --installed` failed, so the repo each added package
+    /// came from is unknown: those packages keep an empty `source_repo`
+    /// ([`RepoAttribution::Unrecorded`](crate::types::repo::RepoAttribution::Unrecorded)).
+    DnfSourceReposUnknown { failure: CommandFailure },
 }
 
 impl DnfMetadataWarning {

@@ -9,6 +9,8 @@ pub mod repos;
 mod rich_dep;
 pub mod source_repos;
 
+use dnf_metadata::LocalDnf;
+
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
     InspectionContext, Inspector, InspectorError, InspectorOutput,
@@ -316,6 +318,8 @@ impl Inspector for RpmInspector {
 
         let exec = ctx.executor;
         let inspector_id = InspectorId::Rpm;
+        // How every dnf call below keeps off the network (`dnf_metadata`).
+        let dnf = dnf_metadata::LocalDnf::detect(exec);
 
         // 1. Query packages
         progress.emit(ProgressEvent::StepStarted {
@@ -412,9 +416,11 @@ impl Inspector for RpmInspector {
             inspector: inspector_id,
             step: StepId::ResolvingSourceRepos,
         });
-        if !packages_added.is_empty() {
-            source_repos::populate_source_repos(exec, &mut packages_added);
-        }
+        let source_repo_warning = if packages_added.is_empty() {
+            None
+        } else {
+            source_repos::populate_source_repos(exec, dnf, &mut packages_added)
+        };
         let repo_count = packages_added
             .iter()
             .map(|p| &p.source_repo)
@@ -454,6 +460,7 @@ impl Inspector for RpmInspector {
         });
         let leaf_classification = classify_leaf_auto(
             exec,
+            dnf,
             &packages_added,
             &baseline_name_set,
             file_ownership.as_deref(),
@@ -536,18 +543,23 @@ impl Inspector for RpmInspector {
             inspector: inspector_id,
             step: StepId::RefreshingRepoMetadata,
         });
-        let refresh_warning = dnf_metadata::refresh(exec);
+        let refresh_warning = dnf_metadata::refresh(exec, dnf);
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::RefreshingRepoMetadata,
             outcome: match refresh_warning {
                 None => StepOutcome::Complete,
-                Some(_) => StepOutcome::Degraded {
-                    reason: "dnf makecache failed; reading the cached metadata".into(),
+                Some(ref warning) => StepOutcome::Degraded {
+                    reason: if warning.code() == Some("dnf_metadata_refresh_skipped") {
+                        "dnf cannot reach its subscription server; reading the cached metadata"
+                    } else {
+                        "dnf makecache failed; reading the cached metadata"
+                    }
+                    .into(),
                 },
             },
         });
-        let (mut installed_groups, group_warnings) = collect_installed_groups(exec);
+        let (mut installed_groups, group_warnings) = collect_installed_groups(exec, dnf);
 
         // 8a. Split each group's definition by what the host has: its
         //     mandatory and default members installed (`members`) and, for
@@ -589,6 +601,7 @@ impl Inspector for RpmInspector {
             warnings.push(inspectah_core::types::rpm::rpm_va_failed_warning());
         }
         warnings.extend(supp.gpg_key_warnings);
+        warnings.extend(source_repo_warning);
         warnings.extend(refresh_warning);
         warnings.extend(group_warnings);
         let left_out = supp.left_out;
@@ -646,15 +659,15 @@ impl Inspector for RpmInspector {
 /// Query `dnf repoquery --userinstalled` to get canonical `name.arch`
 /// identities for explicitly installed packages. Returns `None` if dnf is
 /// unavailable (non-zero exit).
-fn query_user_installed(exec: &dyn Executor) -> Option<HashSet<String>> {
+fn query_user_installed(exec: &dyn Executor, dnf: LocalDnf) -> Option<HashSet<String>> {
     let result = exec.run(
         "dnf",
-        &[
+        &dnf.rpmdb_only(&[
             "repoquery",
             "--userinstalled",
             "--queryformat",
             "%{name}.%{arch}\n",
-        ],
+        ]),
     );
     if !result.success() {
         return None;
@@ -673,18 +686,13 @@ fn query_user_installed(exec: &dyn Executor) -> Option<HashSet<String>> {
 ///
 /// A failed `dnf group list` gives `None` (unknown), never an empty list.
 /// A failed `dnf group info` keeps every listed group, unverified.
-fn collect_installed_groups(exec: &dyn Executor) -> (Option<Vec<InstalledGroup>>, Vec<Warning>) {
-    let result = exec.run(
-        "env",
-        &[
-            "LC_ALL=C",
-            "dnf",
-            dnf_metadata::CACHE_ONLY,
-            "group",
-            "list",
-            "--installed",
-        ],
-    );
+fn collect_installed_groups(
+    exec: &dyn Executor,
+    dnf: LocalDnf,
+) -> (Option<Vec<InstalledGroup>>, Vec<Warning>) {
+    let mut args = vec!["LC_ALL=C", "dnf"];
+    args.extend(dnf.cache_only(&["group", "list", "--installed"]));
+    let result = exec.run("env", &args);
     if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::GroupList, &result) {
         return (None, vec![warning]);
     }
@@ -695,8 +703,9 @@ fn collect_installed_groups(exec: &dyn Executor) -> (Option<Vec<InstalledGroup>>
 
     // Batch all group names into one `dnf group info` call. Every listed
     // group is kept; only one whose block parsed completely is verified.
-    let mut args: Vec<&str> = vec!["LC_ALL=C", "dnf", dnf_metadata::CACHE_ONLY, "group", "info"];
-    args.extend(group_names.iter().map(|s| s.as_str()));
+    let mut args = vec!["LC_ALL=C", "dnf"];
+    let names: Vec<&str> = group_names.iter().map(|s| s.as_str()).collect();
+    args.extend(dnf.cache_only(&[&["group", "info"][..], &names].concat()));
     let info_result = exec.run("env", &args);
     let info_warning = dnf_metadata::query_failed(DnfMetadataQuery::GroupInfo, &info_result);
     let mut described = if info_warning.is_none() {
@@ -905,6 +914,7 @@ fn parse_batched_group_info(stdout: &str) -> BTreeMap<String, ParsedGroup> {
 /// Returns `None` if dnf is unavailable or any package query fails after the initial probe.
 fn classify_deps_dnf(
     exec: &dyn Executor,
+    dnf: LocalDnf,
     added_ids: &HashSet<String>,
 ) -> Option<HashMap<String, HashSet<String>>> {
     if added_ids.is_empty() {
@@ -918,7 +928,7 @@ fn classify_deps_dnf(
     let first = package_ids[0];
     let probe = exec.run(
         "dnf",
-        &[
+        &dnf.rpmdb_only(&[
             "repoquery",
             "--requires",
             "--resolve",
@@ -927,7 +937,7 @@ fn classify_deps_dnf(
             "--queryformat",
             "%{name}.%{arch}\n",
             first,
-        ],
+        ]),
     );
     if !probe.success() {
         return None;
@@ -945,7 +955,7 @@ fn classify_deps_dnf(
     for package_id in &package_ids[1..] {
         let result = exec.run(
             "dnf",
-            &[
+            &dnf.rpmdb_only(&[
                 "repoquery",
                 "--requires",
                 "--resolve",
@@ -954,7 +964,7 @@ fn classify_deps_dnf(
                 "--queryformat",
                 "%{name}.%{arch}\n",
                 package_id,
-            ],
+            ]),
         );
         if !result.success() {
             return None;
@@ -1554,13 +1564,14 @@ fn usr_form(path: &str) -> String {
 /// the suppressed set survives even when leaf classification degrades.
 fn classify_leaf_auto(
     exec: &dyn Executor,
+    dnf: LocalDnf,
     packages_added: &[PackageEntry],
     baseline_names: &HashSet<String>,
     file_ownership: Option<&[FileOwnershipEntry]>,
 ) -> LeafClassification {
     let added_ids: HashSet<String> = packages_added.iter().map(canonical_package_id).collect();
 
-    let user_installed = query_user_installed(exec);
+    let user_installed = query_user_installed(exec, dnf);
 
     // Try rpm-based dep resolution first (fast), fall back to DNF (slow).
     let graph = if let Some(rpm_graph) = classify_deps_rpm(exec, &added_ids, file_ownership) {
@@ -1572,7 +1583,7 @@ fn classify_leaf_auto(
             unresolved: rpm_graph.unresolved,
             transitive: false,
         }
-    } else if let Some(dnf_deps) = classify_deps_dnf(exec, &added_ids) {
+    } else if let Some(dnf_deps) = classify_deps_dnf(exec, dnf, &added_ids) {
         DepGraphResult {
             held: dnf_deps.clone(),
             depends_on: dnf_deps,
@@ -2427,7 +2438,7 @@ mod tests {
                 stderr: String::new(),
             },
         );
-        let result = query_user_installed(&exec);
+        let result = query_user_installed(&exec, LocalDnf::default());
         assert!(result.is_some());
         let names = result.unwrap();
         assert_eq!(names.len(), 3);
@@ -2446,7 +2457,7 @@ mod tests {
                 stderr: "dnf not found".into(),
             },
         );
-        let result = query_user_installed(&exec);
+        let result = query_user_installed(&exec, LocalDnf::default());
         assert!(result.is_none());
     }
 
@@ -2504,7 +2515,13 @@ mod tests {
             make_test_entry("glibc", "x86_64"),
         ];
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         assert_eq!(
             classification.leaf_packages,
@@ -2577,7 +2594,13 @@ mod tests {
             make_test_entry("glibc", "x86_64"),
         ];
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         assert_eq!(
             classification.leaf_packages,
@@ -2810,7 +2833,13 @@ mod tests {
             make_test_entry("glibc", "x86_64"),
         ];
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         assert_eq!(
             classification.leaf_packages,
@@ -2852,7 +2881,8 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let deps = classify_deps_dnf(&exec, &added_names).expect("graph should be available");
+        let deps = classify_deps_dnf(&exec, LocalDnf::default(), &added_names)
+            .expect("graph should be available");
         assert!(deps.get("vim.x86_64").unwrap().contains("glibc.x86_64"));
         assert!(!deps.get("vim.x86_64").unwrap().contains("ncurses.x86_64"));
     }
@@ -2872,7 +2902,7 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let deps = classify_deps_dnf(&exec, &added_names);
+        let deps = classify_deps_dnf(&exec, LocalDnf::default(), &added_names);
         assert!(deps.is_none());
     }
 
@@ -2886,7 +2916,7 @@ mod tests {
                 stderr: String::new(),
             },
         );
-        let result = query_user_installed(&exec);
+        let result = query_user_installed(&exec, LocalDnf::default());
         assert!(result.is_some());
         let names = result.unwrap();
         assert_eq!(names.len(), 2);
@@ -2927,7 +2957,13 @@ mod tests {
             make_test_entry("glibc", "x86_64"),
         ];
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         // Both vim and kernel stay in leaf (empty baseline — no suppression)
         let mut expected_leaf = vec!["kernel.x86_64".to_string(), "vim.x86_64".to_string()];
@@ -3159,7 +3195,13 @@ mod tests {
         ];
 
         // No baseline provided — auto includes all non-leaf added packages
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
         assert_eq!(
             classification.leaf_packages,
             Some(vec!["vim.x86_64".to_string()])
@@ -3209,7 +3251,8 @@ mod tests {
         ];
 
         let baseline: HashSet<String> = ["glibc.x86_64"].iter().map(|s| s.to_string()).collect();
-        let classification = classify_leaf_auto(&exec, &added, &baseline, Some(&[]));
+        let classification =
+            classify_leaf_auto(&exec, LocalDnf::default(), &added, &baseline, Some(&[]));
 
         assert_eq!(
             classification.leaf_packages,
@@ -3582,7 +3625,13 @@ R\tapp
             .map(|name| make_test_entry(name, "x86_64"))
             .collect();
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         assert_eq!(
             classification.leaf_packages,
@@ -3798,7 +3847,13 @@ R\thelper
                 .map(|name| make_test_entry(name, "x86_64"))
                 .collect();
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         let entry = |map: Option<&BTreeMap<String, Vec<String>>>, id: &str| -> Vec<String> {
             map.and_then(|m| m.get(id))
@@ -3876,7 +3931,13 @@ R\thelper
             .map(|name| make_test_entry(name, "x86_64"))
             .collect();
 
-        let classification = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let classification = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
 
         assert_eq!(
             classification.leaf_dep_tree,
@@ -3945,7 +4006,13 @@ R\tlibacl.so.1()(64bit)
             make_test_entry("libacl", "aarch64"),
             make_test_entry("pcre2", "aarch64"),
         ];
-        let result = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let result = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
         let tree = result.leaf_dep_tree.as_object().expect("dep tree object");
         let closure = |leaf: &str| -> Vec<String> {
             serde_json::from_value(tree[leaf].clone()).expect("closure is a string list")
@@ -4148,7 +4215,13 @@ R\tlibnghttp2.so.14()(64bit)
         .map(|(n, a)| make_test_entry(n, a))
         .collect();
 
-        let result = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&owners));
+        let result = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&owners),
+        );
         assert_eq!(
             closure(&result, "git.aarch64"),
             vec!["perl-interpreter.aarch64"]
@@ -4243,7 +4316,13 @@ R\t(alternate if (missing-cap if switch))
             .iter()
             .map(|n| make_test_entry(n, "noarch"))
             .collect();
-        let result = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let result = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
         assert_eq!(
             result.leaf_packages,
             Some(vec!["alternate.noarch".into(), "switch.noarch".into()])
@@ -4276,7 +4355,13 @@ R\t(alternate if (missing-cap if switch))
             .iter()
             .map(|n| make_test_entry(n, "noarch"))
             .collect();
-        let result = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let result = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
         assert_eq!(result.leaf_packages, Some(vec!["delta.noarch".into()]));
         assert_eq!(
             result.auto_packages,
@@ -4317,7 +4402,13 @@ S\t(shared-lib and desktop)
             .iter()
             .map(|n| make_test_entry(n, "noarch"))
             .collect();
-        let result = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let result = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
         assert_eq!(closure(&result, "app.noarch"), vec!["shared-lib.noarch"]);
         assert_eq!(
             closure(&result, "desk-app.noarch"),
@@ -4357,7 +4448,13 @@ R\tlibc.so.6()(64bit)
         .iter()
         .map(|(n, a)| make_test_entry(n, a))
         .collect();
-        let result = classify_leaf_auto(&exec, &added, &HashSet::new(), Some(&[]));
+        let result = classify_leaf_auto(
+            &exec,
+            LocalDnf::default(),
+            &added,
+            &HashSet::new(),
+            Some(&[]),
+        );
         assert_eq!(closure(&result, "tree.aarch64"), vec!["glibc.aarch64"]);
         assert_eq!(
             closure(&result, "langpacks-en.noarch"),
@@ -4836,7 +4933,8 @@ R\tlibc.so.6()(64bit)
         ];
 
         let baseline = HashSet::new();
-        let result = classify_leaf_auto(&exec, &packages, &baseline, Some(&[]));
+        let result =
+            classify_leaf_auto(&exec, LocalDnf::default(), &packages, &baseline, Some(&[]));
         // httpd is leaf (nothing depends on it).
         assert_eq!(result.leaf_packages, Some(vec!["httpd.x86_64".to_string()]));
         // apr and glibc are auto.
@@ -4967,7 +5065,9 @@ Group: Container Management
                     ..Default::default()
                 },
             );
-        let groups = collect_installed_groups(&described).0.expect("groups");
+        let groups = collect_installed_groups(&described, LocalDnf::default())
+            .0
+            .expect("groups");
         assert_eq!(
             groups
                 .iter()
@@ -4988,7 +5088,9 @@ Group: Container Management
                     ..Default::default()
                 },
             );
-        let groups = collect_installed_groups(&failed).0.expect("groups");
+        let groups = collect_installed_groups(&failed, LocalDnf::default())
+            .0
+            .expect("groups");
         assert!(
             groups
                 .iter()
@@ -6147,5 +6249,225 @@ Group: Container Management
                 ok("Installed Environment Groups:\n   Minimal Install\n"),
             );
         assert_eq!(inspect_rpm(&only).0.installed_groups, Some(Vec::new()));
+    }
+
+    /// A host registered with subscription-manager on dnf 4.
+    fn registered(exec: MockExecutor) -> MockExecutor {
+        exec.with_file(
+            dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+            "[main]\nenabled=1\n",
+        )
+        .with_command("dnf --version", ok("4.14.0\n"))
+    }
+
+    /// The rpmdb and cache answers of a registered host, asked with the
+    /// subscription-manager plugin disabled.
+    fn registered_host_answers(exec: MockExecutor) -> MockExecutor {
+        registered(exec)
+            .with_command_prefix(
+                "dnf --disableplugin=subscription-manager repoquery --installed --queryformat",
+                ok("bash x86_64 baseos\nhttpd x86_64 appstream\n\
+                    tzdata noarch baseos\nvim-enhanced x86_64 appstream\n"),
+            )
+            .with_command(
+                "dnf --disableplugin=subscription-manager repoquery --userinstalled \
+                 --queryformat %{name}.%{arch}\n",
+                ok("httpd.x86_64\nvim-enhanced.x86_64\n"),
+            )
+            .with_command_prefix(
+                "dnf --disableplugin=subscription-manager repoquery --requires",
+                ok(""),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C --disableplugin=subscription-manager group list --installed",
+                ok(GROUP_LIST_WITH_ENVIRONMENT),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C --disableplugin=subscription-manager \
+                 group info Container Management",
+                ok(CONTAINER_MANAGEMENT_INFO),
+            )
+    }
+
+    /// The probe `dnf_metadata::refresh` runs with the plugin loaded.
+    const PROBE: &str = "dnf -C -q repolist --enabled";
+
+    /// A registered host with its network blocked, where every dnf call
+    /// that loads the subscription-manager plugin hangs: the scan spends
+    /// only the probe's budget, skips makecache, still reads the rpmdb
+    /// and the cache, and says the refresh was skipped.
+    #[test]
+    fn offline_registered_host_spends_only_the_probe_budget() {
+        let exec = registered_host_answers(build_rpm_mock_executor()).with_registered_dnf_offline();
+        let (rpm, warnings) = inspect_rpm(&exec);
+
+        assert!(
+            exec.simulated_time() <= dnf_metadata::DNF_PROBE_TIMEOUT,
+            "{:?}: {:?}",
+            exec.simulated_time(),
+            exec.command_budgets()
+        );
+        let log = exec.command_log();
+        assert!(!log.iter().any(|l| l.contains("makecache")), "{log:?}");
+
+        // The rpmdb answered: every added package has its repo, and the
+        // user-installed set split leaves from dependencies.
+        assert!(!rpm.packages_added.is_empty());
+        assert!(
+            rpm.packages_added.iter().all(|p| !p.source_repo.is_empty()),
+            "{:?}",
+            rpm.packages_added
+        );
+        assert!(rpm.leaf_packages.is_some());
+        // The cache answered.
+        assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
+
+        let skipped = coded(&warnings, "dnf_metadata_refresh_skipped");
+        assert_eq!(skipped.len(), 1, "{warnings:?}");
+        assert_eq!(skipped[0]["seconds"], 20);
+        assert!(coded(&warnings, "dnf_metadata_refresh_failed").is_empty());
+        assert!(coded(&warnings, "dnf_query_failed").is_empty());
+        assert!(coded(&warnings, "dnf_source_repos_unknown").is_empty());
+    }
+
+    /// On a registered host, every dnf call except the probe and
+    /// `makecache` (and `--version`, which loads no plugin) runs with the
+    /// subscription-manager plugin disabled.
+    #[test]
+    fn registered_host_local_dnf_calls_disable_the_subscription_plugin() {
+        let exec = registered_host_answers(build_rpm_mock_executor())
+            .with_command(PROBE, ok("repo id  repo name\nbaseos  BaseOS\n"))
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+        inspect_rpm(&exec);
+        let dnf_calls: Vec<String> = exec
+            .command_log()
+            .into_iter()
+            .filter(|l| l.starts_with("dnf ") || l.contains(" dnf "))
+            .collect();
+        let plugin_loaded: Vec<&str> = dnf_calls
+            .iter()
+            .filter(|l| !l.contains("--disableplugin=subscription-manager"))
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            plugin_loaded,
+            ["dnf --version", PROBE, "dnf makecache"],
+            "{dnf_calls:?}"
+        );
+        assert!(
+            dnf_calls
+                .iter()
+                .any(|l| l.contains("--disableplugin=subscription-manager repoquery --installed")),
+            "{dnf_calls:?}"
+        );
+        assert!(
+            dnf_calls
+                .iter()
+                .any(|l| l
+                    .contains("--disableplugin=subscription-manager repoquery --userinstalled")),
+            "{dnf_calls:?}"
+        );
+    }
+
+    /// Online, a registered host probes under the short budget, then
+    /// refreshes under the long one, and records its groups.
+    #[test]
+    fn online_registered_host_probes_then_refreshes() {
+        let exec = registered_host_answers(build_rpm_mock_executor())
+            .with_command(PROBE, ok("repo id  repo name\nbaseos  BaseOS\n"))
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+        let (rpm, warnings) = inspect_rpm(&exec);
+        let budgets: Vec<(String, u64)> = exec
+            .command_budgets()
+            .into_iter()
+            .filter(|(l, _)| l == PROBE || l == "dnf makecache")
+            .map(|(l, b)| (l, b.as_secs()))
+            .collect();
+        assert_eq!(
+            budgets,
+            [(PROBE.to_string(), 20), ("dnf makecache".to_string(), 300)]
+        );
+        assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
+        assert!(
+            warnings
+                .iter()
+                .all(|w| !w.code().is_some_and(|c| c.starts_with("dnf_"))),
+            "{warnings:?}"
+        );
+    }
+
+    /// A probe that exits non-zero answered: the host is reachable, so
+    /// makecache still runs.
+    #[test]
+    fn a_probe_that_fails_quickly_still_refreshes() {
+        let exec = registered_host_answers(build_rpm_mock_executor())
+            .with_command(PROBE, exited(1))
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+        let (_, warnings) = inspect_rpm(&exec);
+        assert!(exec.command_log().iter().any(|l| l == "dnf makecache"));
+        assert!(coded(&warnings, "dnf_metadata_refresh_skipped").is_empty());
+    }
+
+    /// A host without the subscription-manager plugin runs no probe and
+    /// keeps its command lines as they were.
+    #[test]
+    fn unregistered_host_runs_no_probe_and_no_plugin_flags() {
+        let exec = build_rpm_mock_executor()
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+        inspect_rpm(&exec);
+        let log = exec.command_log();
+        assert!(!log.iter().any(|l| l == PROBE), "{log:?}");
+        assert!(
+            !log.iter().any(|l| l.contains("--disableplugin")),
+            "{log:?}"
+        );
+        // dnf5 with the dnf 4 plugin's file present: still no flags,
+        // since dnf5 has no `--disableplugin`.
+        let dnf5 = build_rpm_mock_executor()
+            .with_file(
+                dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "[main]\nenabled=1\n",
+            )
+            .with_command("dnf --version", ok("dnf5 version 5.2.8.1\n"));
+        inspect_rpm(&dnf5);
+        assert!(
+            !dnf5
+                .command_log()
+                .iter()
+                .any(|l| l.contains("--disableplugin") || l == PROBE),
+            "{:?}",
+            dnf5.command_log()
+        );
+    }
+
+    /// A source-repo query that fails even with the plugin disabled
+    /// leaves the packages' repos unknown, and says so.
+    #[test]
+    fn failed_source_repo_query_warns_that_repos_are_unknown() {
+        let timed_out = inspectah_core::traits::executor::timed_out_result(
+            std::time::Duration::from_secs(30),
+            "dnf",
+            &["repoquery"],
+        );
+        let exec = registered(build_rpm_mock_executor())
+            .with_command_prefix(
+                "dnf --disableplugin=subscription-manager repoquery --installed --queryformat",
+                timed_out,
+            )
+            .with_command(PROBE, ok(""))
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+        let (rpm, warnings) = inspect_rpm(&exec);
+        assert!(rpm.packages_added.iter().all(|p| p.source_repo.is_empty()));
+        assert!(rpm.packages_added.iter().all(|p| {
+            p.repo_attribution == inspectah_core::types::repo::RepoAttribution::Unrecorded
+        }));
+        let found = coded(&warnings, "dnf_source_repos_unknown");
+        assert_eq!(found.len(), 1, "{warnings:?}");
+        assert_eq!(
+            found[0]["failure"],
+            serde_json::json!({"kind": "timed_out", "seconds": 30})
+        );
+        let message = found[0]["message"].as_str().unwrap();
+        assert!(message.contains("dnf repoquery --installed"), "{message}");
     }
 }

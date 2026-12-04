@@ -1211,8 +1211,10 @@ fn detect_orphaned_configs(
     dhcp_paths: &HashSet<String>,
     collector: &mut ConfigCollector<'_>,
 ) {
-    // Get removed packages from dnf history
-    let result = exec.run("dnf", &["history", "list", "--reverse"]);
+    // Get removed packages from dnf history, which reads only the
+    // history database and so needs no network.
+    let dnf = crate::inspectors::rpm::dnf_metadata::LocalDnf::detect(exec);
+    let result = exec.run("dnf", &dnf.rpmdb_only(&["history", "list", "--reverse"]));
     if result.exit_code != 0 {
         // dnf history not available — not fatal, just skip orphan detection
         return;
@@ -1822,6 +1824,47 @@ mod tests {
         } else {
             panic!("expected Config section");
         }
+    }
+
+    /// On a registered host, `dnf history list` runs with the
+    /// subscription-manager plugin disabled: it reads only the history
+    /// database, so with the network blocked it waits on nothing.
+    #[test]
+    fn registered_host_history_query_disables_the_subscription_plugin() {
+        let exec = with_ghost_query(MockExecutor::new(), "")
+            .with_dir("/etc", vec![])
+            .with_registered_dnf_offline()
+            .with_file(
+                crate::inspectors::rpm::dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "[main]\nenabled=1\n",
+            )
+            .with_command(
+                "dnf --version",
+                ExecResult {
+                    stdout: "4.14.0\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            );
+        let rpm_state = rpm_state_with_va_and_owned(vec![], vec![], vec![]);
+        let source = test_source_system();
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+            rpm_state: Some(&rpm_state),
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let _ = ConfigInspector::new().inspect(&ctx, &NullProgress);
+        assert!(
+            exec.command_log()
+                .iter()
+                .any(|l| l == "dnf --disableplugin=subscription-manager history list --reverse"),
+            "{:?}",
+            exec.command_log()
+        );
+        assert_eq!(exec.simulated_time(), std::time::Duration::ZERO);
     }
 
     // ---- Test 18: test_config_ostree_branch ----

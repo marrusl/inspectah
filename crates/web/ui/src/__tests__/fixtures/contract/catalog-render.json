@@ -791,6 +791,33 @@
     },
     {
       "message": {
+        "kind": "dnf_metadata_refresh_skipped",
+        "seconds": 20
+      },
+      "sentence": "dnf did not answer within 20 seconds because its subscription-manager plugin could not reach its server, so the scan treated the host as offline and skipped dnf makecache. Package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. If the host should reach its repositories, check its network, run dnf makecache, and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_source_repos_unknown",
+        "failure": {
+          "kind": "timed_out",
+          "seconds": 30
+        }
+      },
+      "sentence": "dnf repoquery --installed failed (stopped after 30 seconds), so the repository each added package was installed from is unknown. Those packages are recorded with no source repository and may be treated as repo-less. Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_source_repos_unknown",
+        "failure": {
+          "kind": "exited",
+          "exit_code": 1
+        }
+      },
+      "sentence": "dnf repoquery --installed failed (exit status 1), so the repository each added package was installed from is unknown. Those packages are recorded with no source repository and may be treated as repo-less. Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
         "kind": "account_ids_differ",
         "namespace": "user",
         "name": "appsvc",

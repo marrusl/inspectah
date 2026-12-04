@@ -302,12 +302,14 @@ fn dnf_metadata_warning_variant(w: &DnfMetadataWarning) -> (&'static str, &'stat
         w,
         DnfMetadataWarning {
             DnfMetadataRefreshFailed,
-            DnfQueryFailed
+            DnfQueryFailed,
+            DnfMetadataRefreshSkipped,
+            DnfSourceReposUnknown
         }
     )
 }
 
-/// Both warnings with each failure, and every query.
+/// Every warning with each failure it takes, and every query.
 fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
     let timed_out = CommandFailure::TimedOut { seconds: 300 };
     let exited = CommandFailure::Exited { exit_code: 1 };
@@ -330,6 +332,10 @@ fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
                     .cycle(),
             )
             .map(|(query, failure)| DnfMetadataWarning::DnfQueryFailed { query, failure }),
+    );
+    out.push(DnfMetadataWarning::DnfMetadataRefreshSkipped { seconds: 20 });
+    out.extend(
+        [timed_out, exited].map(|failure| DnfMetadataWarning::DnfSourceReposUnknown { failure }),
     );
     out
 }
