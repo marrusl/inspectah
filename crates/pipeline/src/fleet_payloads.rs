@@ -12,6 +12,18 @@
 //! and [`crate::render::unmanaged::stage_fleet_unmanaged`] stages the
 //! fleet's `unmanaged/` from there.
 //!
+//! The command reads each input's cached repo-less RPMs in the same pass:
+//! the regular file at `repoless-packages/<name>` for each name the
+//! input's snapshot carries ([`carried_cached_rpms`]). The scan records no
+//! digest for one, so a name is held from the first input that holds it,
+//! its bytes kept under their digest like a keyed payload's; a later input
+//! whose copy differs is a warning, and its copy is not kept. A package
+//! whose RPM no input held is recorded as not cached before the merge
+//! ([`PayloadStore::record_held`]), so the fleet's Containerfile names no
+//! file the aggregate does not carry, and
+//! [`PayloadStore::write_fleet_rpms`] writes the fleet's
+//! `repoless-packages/`.
+//!
 //! The input is untrusted. Nothing here writes at a path taken from it: a
 //! store file is named by the digest computed over its bytes. Every entry
 //! path is still checked by component ([`confined_rel`]), and an entry
@@ -33,7 +45,9 @@ use crate::build::extract::{
     BudgetReader, EntryKind, SeenPaths, confined_rel, create_confined_dir,
 };
 use crate::render::configtree::unmanaged_file_withheld;
+use crate::render::repoless::{REPOLESS_DIR, cached_rpm_name, carried_cached_rpms};
 use crate::render::unmanaged::UNMANAGED_DIR;
+use inspectah_core::types::verified_upload::VerifiedUploads;
 
 /// Where a fleet's held payloads are kept, under an export root, one file
 /// per key named by the key.
@@ -72,6 +86,18 @@ pub enum PayloadWarning {
     /// archive, two entries share a keyed path, or the stream cannot be
     /// read. Nothing from it is held.
     InputRefused { host: String, reason: String },
+    /// The input's snapshot names a cached repo-less RPM its tarball does
+    /// not hold under `repoless-packages/`.
+    RpmNotInInput { host: String, name: String },
+    /// The entry at a cached RPM's name is not a regular file.
+    RpmNotRegular {
+        host: String,
+        name: String,
+        kind: &'static str,
+    },
+    /// The input's cached RPM differs from the copy an earlier input holds
+    /// under the same name, which is the one carried.
+    RpmDiffers { host: String, name: String },
 }
 
 impl std::fmt::Display for PayloadWarning {
@@ -89,8 +115,23 @@ impl std::fmt::Display for PayloadWarning {
             ),
             Self::InputRefused { host, reason } => write!(
                 f,
-                "the unmanaged payloads in the tarball of {host} were not read ({reason}); none \
-                 of them is carried"
+                "the unmanaged payloads and cached RPMs in the tarball of {host} were not read \
+                 ({reason}); none of them is carried"
+            ),
+            Self::RpmNotInInput { host, name } => write!(
+                f,
+                "the cached RPM {name} that the snapshot of {host} names is not in its tarball; \
+                 it is not carried from that input"
+            ),
+            Self::RpmNotRegular { host, name, kind } => write!(
+                f,
+                "the cached RPM {name} in the tarball of {host} is a {kind}, not a regular file; \
+                 it is not carried from that input"
+            ),
+            Self::RpmDiffers { host, name } => write!(
+                f,
+                "the cached RPM {name} in the tarball of {host} differs from the copy an earlier \
+                 input holds under that name; the earlier copy is carried"
             ),
         }
     }
@@ -148,10 +189,21 @@ struct Held {
     incoming: Option<PathBuf>,
 }
 
-/// The bytes of every key an input held, named by the key.
+/// A cached RPM one input held, kept once that input's read completes.
+struct HeldRpm {
+    name: String,
+    digest: String,
+    incoming: PathBuf,
+}
+
+/// The bytes of every key an input held, named by the key, and of every
+/// cached RPM, named by its digest.
 pub struct PayloadStore {
     dir: PathBuf,
     held: BTreeSet<String>,
+    /// Each cached RPM an input held, by its name under
+    /// `repoless-packages/`, with the digest of the copy kept.
+    rpms: BTreeMap<String, String>,
     written: u64,
 }
 
@@ -162,6 +214,7 @@ impl PayloadStore {
         Self {
             dir,
             held: BTreeSet::new(),
+            rpms: BTreeMap::new(),
             written: 0,
         }
     }
@@ -172,9 +225,11 @@ impl PayloadStore {
     }
 
     /// Read `tarball`'s `unmanaged/` entries at the paths of `snap`'s
-    /// keyed rows, holding each whose bytes hash to its row's key. `host`
-    /// names the input in the warnings returned; it should find the
-    /// tarball, not only the host.
+    /// keyed rows, holding each whose bytes hash to its row's key, and its
+    /// `repoless-packages/` entries at the names of the cached RPMs `snap`
+    /// carries, holding each name not already held. `host` names the input
+    /// in the warnings returned; it should find the tarball, not only the
+    /// host.
     pub fn read_input(
         &mut self,
         tarball: &Path,
@@ -194,9 +249,17 @@ impl PayloadStore {
         stream_budget: u64,
     ) -> Vec<PayloadWarning> {
         let mut held = Vec::new();
+        let mut held_rpms = Vec::new();
         let outcome = self
-            .read_entries(tarball, snap, host, stream_budget, &mut held)
-            .and_then(|warnings| self.commit(held).map(|()| warnings));
+            .read_entries(
+                tarball,
+                snap,
+                host,
+                stream_budget,
+                &mut held,
+                &mut held_rpms,
+            )
+            .and_then(|warnings| self.commit(held, held_rpms).map(|()| warnings));
         match outcome {
             Ok(warnings) => warnings,
             Err(reason) => {
@@ -218,6 +281,7 @@ impl PayloadStore {
         host: &str,
         stream_budget: u64,
         held: &mut Vec<Held>,
+        held_rpms: &mut Vec<HeldRpm>,
     ) -> Result<Vec<PayloadWarning>, String> {
         // Keyed rows by their path below `unmanaged/`, compared by
         // component. A row whose path is not all ordinary components can
@@ -238,6 +302,10 @@ impl PayloadStore {
                 ))
             })
             .collect();
+        // The cached RPMs the input's tarball holds: the ones the scan
+        // stages, and refine's export carries, for this snapshot.
+        let wanted_rpms = carried_cached_rpms(snap, &VerifiedUploads::new());
+        let mut seen_rpms: BTreeSet<String> = BTreeSet::new();
 
         let file = std::fs::File::open(tarball)
             .map_err(|e| format!("the tarball cannot be opened: {e}"))?;
@@ -270,6 +338,53 @@ impl PayloadStore {
             // Below the tarball's top-level directory, as refine reads it.
             let mut below_top = whole.as_path().components();
             below_top.next();
+            if let Ok(rpm) = below_top.as_path().strip_prefix(REPOLESS_DIR) {
+                let name = rpm.to_string_lossy();
+                if !wanted_rpms.contains(name.as_ref()) {
+                    continue;
+                }
+                let name = name.into_owned();
+                if !seen_rpms.insert(name.clone()) {
+                    return Err(printable(&format!("two entries at {REPOLESS_DIR}/{name}")));
+                }
+                let entry_type = entry.header().entry_type();
+                if !matches!(
+                    EntryKind::classify(entry_type, &raw),
+                    Ok(EntryKind::Regular)
+                ) {
+                    warnings.push(PayloadWarning::RpmNotRegular {
+                        host: printable(host),
+                        name,
+                        kind: kind_name(entry_type),
+                    });
+                    continue;
+                }
+                if let Some(kept) = self.rpms.get(&name) {
+                    let digest = copy_hashing(&mut entry, &mut io::sink()).map_err(stream_error)?;
+                    if digest != *kept {
+                        warnings.push(PayloadWarning::RpmDiffers {
+                            host: printable(host),
+                            name,
+                        });
+                    }
+                    continue;
+                }
+                let incoming = self.dir.join(format!("{INCOMING_PREFIX}{}", self.written));
+                self.written += 1;
+                let mut out = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(STORE_FILE_MODE)
+                    .open(&incoming)
+                    .map_err(|e| format!("the payload store cannot be written: {e}"))?;
+                let digest = copy_hashing(&mut entry, &mut out).map_err(stream_error)?;
+                held_rpms.push(HeldRpm {
+                    name,
+                    digest,
+                    incoming,
+                });
+                continue;
+            }
             let Ok(below) = below_top.as_path().strip_prefix(UNMANAGED_DIR) else {
                 continue;
             };
@@ -325,11 +440,18 @@ impl PayloadStore {
                 });
             }
         }
+        for name in wanted_rpms.difference(&seen_rpms) {
+            warnings.push(PayloadWarning::RpmNotInInput {
+                host: printable(host),
+                name: name.clone(),
+            });
+        }
         Ok(warnings)
     }
 
-    /// Keep what one input held: each new key's file under its digest.
-    fn commit(&mut self, held: Vec<Held>) -> Result<(), String> {
+    /// Keep what one input held: each new key's file under its digest, and
+    /// each new cached RPM's under its digest, once per digest.
+    fn commit(&mut self, held: Vec<Held>, held_rpms: Vec<HeldRpm>) -> Result<(), String> {
         for Held { key, incoming } in held {
             if let Some(incoming) = incoming {
                 // `key` is the digest computed over the bytes: one
@@ -338,6 +460,23 @@ impl PayloadStore {
                     .map_err(|e| format!("the payload store cannot be written: {e}"))?;
             }
             self.held.insert(key);
+        }
+        for HeldRpm {
+            name,
+            digest,
+            incoming,
+        } in held_rpms
+        {
+            // `digest` is computed over the bytes, like a key; a file
+            // already under it holds the same bytes.
+            let kept = self.dir.join(&digest);
+            let stored = if kept.exists() {
+                std::fs::remove_file(&incoming)
+            } else {
+                std::fs::rename(&incoming, &kept)
+            };
+            stored.map_err(|e| format!("the payload store cannot be written: {e}"))?;
+            self.rpms.insert(name, digest);
         }
         Ok(())
     }
@@ -367,6 +506,55 @@ impl PayloadStore {
         for row in snap.unmanaged_files.iter_mut().flat_map(|s| &mut s.items) {
             row.bytes_held = (!row.content_hash.is_empty()).then(|| self.holds(&row.content_hash));
         }
+        // A cached RPM no input held is not cached in the fleet: its
+        // package renders the repo-less advice, not a `COPY` of a file the
+        // aggregate does not carry.
+        for pkg in snap.rpm.iter_mut().flat_map(|r| &mut r.packages_added) {
+            if pkg.repoless_cached
+                && !pkg.uploaded
+                && !cached_rpm_name(pkg).is_some_and(|n| self.rpms.contains_key(n.as_str()))
+            {
+                pkg.repoless_cached = false;
+            }
+        }
+    }
+
+    /// Write the fleet's `repoless-packages/` into `out`: the bytes held
+    /// for each cached RPM `merged` carries ([`carried_cached_rpms`]), the
+    /// set refine's export of the aggregate extracts. Writes nothing when
+    /// it carries none.
+    ///
+    /// Every name it carries was held: [`Self::record_held`] cleared
+    /// `repoless_cached` on every input row whose RPM no input held, before
+    /// the merge. One that was not is refused, since its `COPY` would name
+    /// a file the tarball does not hold.
+    pub fn write_fleet_rpms(&self, merged: &InspectionSnapshot, out: &Path) -> io::Result<()> {
+        let names = carried_cached_rpms(merged, &VerifiedUploads::new());
+        if names.is_empty() {
+            return Ok(());
+        }
+        let rel = confined_rel(REPOLESS_DIR)
+            .map_err(|v| io::Error::new(io::ErrorKind::InvalidInput, v.to_string()))?;
+        let dir = create_confined_dir(out, rel)?;
+        for name in names {
+            let digest = self.rpms.get(&name).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "the merged snapshot carries the cached RPM {name}, which no input held"
+                    ),
+                )
+            })?;
+            // `name` passed the staged-name allowlist: one component.
+            let mut from = std::fs::File::open(self.dir.join(digest))?;
+            let mut to = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(STORE_FILE_MODE)
+                .open(dir.join(&name))?;
+            io::copy(&mut from, &mut to)?;
+        }
+        Ok(())
     }
 
     /// Write the store into `out` under [`FLEET_PAYLOAD_STORE_DIR`]: the

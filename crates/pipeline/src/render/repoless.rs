@@ -96,6 +96,48 @@ pub fn route_for<'a>(
     }
 }
 
+/// The export directory that holds the RPMs the repo-less block copies.
+pub const REPOLESS_DIR: &str = "repoless-packages";
+
+/// The file name `pkg`'s cached RPM has under `repoless-packages/`: its
+/// NEVRA, once [`StagedName::parse`] admits it. `None` for a NEVRA the
+/// allowlist refuses, which no writer stages and no `COPY` names.
+pub fn cached_rpm_name(pkg: &PackageEntry) -> Option<StagedName> {
+    StagedName::parse(&format!(
+        "{}-{}-{}.{}.rpm",
+        pkg.name, pkg.version, pkg.release, pkg.arch
+    ))
+    .ok()
+}
+
+/// The cached RPMs an export of `snap` carries under `repoless-packages/`,
+/// by file name: every package the host's dnf cache supplied
+/// (`repoless_cached`), routed [`PackageRoute::Repoless`] with the uploads
+/// `verified` proves, with an admitted name. Included or not: an excluded
+/// one has no `COPY`, and is carried so the export can be refined again
+/// and include it (convergence spec § 12.2). An uploaded package is left
+/// out: its entry is the upload, which the export writes itself.
+///
+/// The one set refine's export extracts from its source tarball and the
+/// aggregate command writes into a fleet's tarball, so an untouched
+/// export of an aggregate carries the same files.
+pub fn carried_cached_rpms(
+    snap: &InspectionSnapshot,
+    verified: &VerifiedUploads,
+) -> BTreeSet<String> {
+    let Some(rpm) = &snap.rpm else {
+        return BTreeSet::new();
+    };
+    let repos = InstallRepos::of(snap, verified);
+    rpm.packages_added
+        .iter()
+        .filter(|p| p.repoless_cached && !p.uploaded)
+        .filter(|p| route_for(rpm, &repos, p) == PackageRoute::Repoless)
+        .filter_map(cached_rpm_name)
+        .map(|name| name.as_str().to_owned())
+        .collect()
+}
+
 /// Copy each cached repo-less RPM into `repoless-packages/` under
 /// `render_dir`, for the scan tarball.
 ///

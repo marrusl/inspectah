@@ -23,6 +23,7 @@ mod decide_host_test;
 mod fleet_notices_cli_test;
 mod fleet_payload_store_test;
 mod fleet_repo_precedence_test;
+mod fleet_repoless_rpm_test;
 mod ghost_config_scan_test;
 mod kargs_file_export_test;
 mod machine_state_scan_test;

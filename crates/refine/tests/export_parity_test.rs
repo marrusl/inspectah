@@ -620,9 +620,9 @@ mod manifest_parity {
 
     /// The aggregate tarball of `hosts`, each a snapshot and the tarball it
     /// came from, written as `inspectah aggregate` writes it: each input's
-    /// unmanaged payloads read into the store, merged, decided by the
-    /// fleet pass, rendered, the store and the fleet's `unmanaged/` staged,
-    /// packed.
+    /// unmanaged payloads and cached RPMs read into the store, merged,
+    /// decided by the fleet pass, rendered, the store, the fleet's
+    /// `repoless-packages/` and its `unmanaged/` staged, packed.
     fn aggregate_tarball(hosts: Vec<(InspectionSnapshot, PathBuf)>, dir: &Path) -> PathBuf {
         use inspectah_pipeline::fleet_payloads::{FLEET_PAYLOAD_STORE_DIR, PayloadStore};
         let store_dir = tempfile::tempdir().expect("the store");
@@ -647,6 +647,9 @@ mod manifest_parity {
         store
             .write_fleet_store(&merged, &tree)
             .expect("the store writes");
+        store
+            .write_fleet_rpms(&merged, &tree)
+            .expect("the cached RPMs write");
         render::unmanaged::stage_fleet_unmanaged(
             &merged,
             &tree.join(FLEET_PAYLOAD_STORE_DIR),
@@ -682,6 +685,10 @@ mod manifest_parity {
                 .keys()
                 .any(|p| p.starts_with("unmanaged/")),
             "the fleet case stages no unmanaged payload"
+        );
+        assert!(
+            aggregate_members.contains_key(&format!("repoless-packages/{CACHED_RPM}")),
+            "the hosts' cached RPM is the case under test"
         );
         let differences = manifest_differences(&aggregate_members, &members(&export));
         assert!(

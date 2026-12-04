@@ -149,7 +149,7 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
         );
     }
 
-    // --- Step 3.5: Read each input's unmanaged payloads (spec § 6.2) ---
+    // --- Step 3.5: Read each input's unmanaged payloads (spec § 6.2) and cached RPMs ---
     // In hostname order, so the store keeps each key's bytes from the
     // first host that holds them. Every input's rows then record whether
     // any input held their key's bytes, before the merge decides which
@@ -251,6 +251,10 @@ fn run_aggregate(args: &AggregateArgs) -> Result<()> {
     store
         .write_fleet_store(&merged, render_dir.path())
         .context("failed to write the fleet payload store")?;
+    // The cached repo-less RPMs, which refine's export extracts from here.
+    store
+        .write_fleet_rpms(&merged, render_dir.path())
+        .context("failed to write the fleet's repo-less RPMs")?;
     stage_fleet_unmanaged(
         &merged,
         &render_dir.path().join(FLEET_PAYLOAD_STORE_DIR),
