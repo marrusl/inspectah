@@ -14,7 +14,8 @@
 //! `disable_system_repos=1`, disables the other repos.
 //!
 //! When [`refresh`] does not finish, the metadata queries are not run
-//! ([`Refresh::DidNotFinish`]): on a registered host that cannot reach
+//! ([`Refresh::DidNotFinish`], which the collector records on
+//! `RpmSection::metadata_refresh` for the repo-less pass after it): on a registered host that cannot reach
 //! its subscription server, each would wait out its own budget in the
 //! subscription-manager plugin, which contacts the server before dnf
 //! reads anything, and a host that cannot reach its repositories has no
@@ -192,57 +193,26 @@ fn ini_bool(value: &str) -> Option<bool> {
 }
 
 /// Whether the metadata cache was refreshed, so the metadata queries can
-/// run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Refresh {
-    /// `dnf makecache` finished: the cache-only queries read fresh
-    /// metadata.
-    Finished,
-    /// `dnf makecache` failed or ran out of [`DNF_MAKECACHE_TIMEOUT`]: the
-    /// metadata queries are not run, and each is recorded as unknown
-    /// ([`Refresh::query`]).
-    DidNotFinish,
-}
+/// run ([`MetadataRefresh`]).
+pub use inspectah_core::types::rpm::MetadataRefresh as Refresh;
 
-/// The wire code of the warning [`refresh`] returns when `makecache` did
-/// not finish: how the scan's later passes read the outcome back from
-/// the snapshot's warnings ([`Refresh::recorded_in`]).
-const REFRESH_FAILED_CODE: &str = "dnf_metadata_refresh_failed";
-
-impl Refresh {
-    /// The outcome of the rpm collector's [`refresh`], read from the
-    /// scan's `warnings`: [`Refresh::DidNotFinish`] when it recorded the
-    /// refresh failure. The repo-less pass runs after collection and asks
-    /// the same metadata.
-    pub fn recorded_in(warnings: &[Warning]) -> Self {
-        if warnings
-            .iter()
-            .any(|w| w.code() == Some(REFRESH_FAILED_CODE))
-        {
-            Refresh::DidNotFinish
-        } else {
-            Refresh::Finished
-        }
+/// Run `cmd args`, a cache-only metadata query, with the default budget
+/// when the refresh finished. `Err` carries the warning for a query that
+/// failed or was not run.
+pub fn query(
+    refresh: Refresh,
+    exec: &dyn Executor,
+    query: DnfMetadataQuery,
+    cmd: &str,
+    args: &[&str],
+) -> Result<ExecResult, Warning> {
+    if refresh == Refresh::DidNotFinish {
+        return Err(query_warning(query, QueryFailure::RefreshDidNotFinish));
     }
-
-    /// Run `cmd args`, a cache-only metadata query, with the default
-    /// budget when the refresh finished. `Err` carries the warning for a
-    /// query that failed or was not run.
-    pub fn query(
-        self,
-        exec: &dyn Executor,
-        query: DnfMetadataQuery,
-        cmd: &str,
-        args: &[&str],
-    ) -> Result<ExecResult, Warning> {
-        if self == Refresh::DidNotFinish {
-            return Err(query_warning(query, QueryFailure::RefreshDidNotFinish));
-        }
-        let result = exec.run(cmd, args);
-        match CommandFailure::of(&result, DEFAULT_COMMAND_TIMEOUT) {
-            None => Ok(result),
-            Some(failure) => Err(query_warning(query, failure.into())),
-        }
+    let result = exec.run(cmd, args);
+    match CommandFailure::of(&result, DEFAULT_COMMAND_TIMEOUT) {
+        None => Ok(result),
+        Some(failure) => Err(query_warning(query, failure.into())),
     }
 }
 

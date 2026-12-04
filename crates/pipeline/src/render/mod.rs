@@ -825,6 +825,7 @@ mod tests {
             base_image_only: _,         // package identities
             rpm_va: _,                  // paths, verify flags and package names
             rpm_va_complete: _,         // a flag
+            metadata_refresh: _,        // a scan-time outcome
             repo_files: _,              // classified above
             gpg_keys: _,                // classified above, as `RepoFile`
             dnf_history_removed: _,     // package names

@@ -740,3 +740,84 @@ fn an_included_lookup_failed_package_gets_re_scan_advice() {
     );
     assert!(!containerfile.contains("# MANUAL"), "{containerfile}");
 }
+
+// ---------------------------------------------------------------------------
+// The refresh outcome reaches the repo-less pass without the warnings
+// ---------------------------------------------------------------------------
+
+/// The repo-less pass learns that the rpm collector's `dnf makecache` did
+/// not finish from the collector itself, not from the snapshot's
+/// warnings: with every warning dropped before `finish_scan`, it still
+/// runs no metadata query.
+#[test]
+fn the_repoless_pass_skips_its_queries_without_the_refresh_warning() {
+    fn ok(stdout: &str) -> ExecResult {
+        ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        }
+    }
+    let exec = MockExecutor::new()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ok("0:mystery-tool-1.0-1.el9.x86_64\n"),
+        )
+        .with_command(
+            "dnf repoquery --installed --queryformat %{name} %{arch} %{from_repo}\n \
+             mystery-tool",
+            ok("mystery-tool x86_64 @System\n"),
+        )
+        .with_command(
+            "dnf makecache",
+            ExecResult {
+                stderr: "Error: Failed to download metadata for repo 'baseos'\n".into(),
+                exit_code: 1,
+                ..Default::default()
+            },
+        )
+        .with_command(
+            "dnf -C repolist --enabled -q",
+            ok("repo id    repo name\nbaseos     BaseOS\n"),
+        )
+        .with_command_prefix("dnf -C repoquery --available", ok(""));
+    let screened = inspectah_core::machine_state::ScreenedExecutor::new(&exec);
+    let collected = collect(
+        &build_source(),
+        &screened,
+        &[Box::new(RpmInspector::new()) as Box<dyn Inspector>],
+        None,
+        &NullProgress,
+        &AtomicBool::new(false),
+    );
+    let mut snapshot = validate(collected)
+        .expect("validation should pass")
+        .state
+        .snapshot;
+    assert!(
+        snapshot
+            .warnings
+            .iter()
+            .any(|w| w.code() == Some("dnf_metadata_refresh_failed"))
+    );
+    snapshot.warnings.clear();
+    let before = exec.command_log().len();
+    inspectah_pipeline::orchestrate::finish_scan(&mut snapshot, &screened);
+    let after: Vec<String> = exec.command_log().split_off(before);
+    assert!(
+        !after.iter().any(|l| l.contains(" -C ")),
+        "the repo-less pass ran a metadata query: {after:?}"
+    );
+    let skipped: Vec<&str> = snapshot
+        .warnings
+        .iter()
+        .filter(|w| w.code() == Some("dnf_query_failed"))
+        .map(|w| w.extra["failure"]["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        skipped,
+        ["refresh_did_not_finish", "refresh_did_not_finish"],
+        "{:?}",
+        snapshot.warnings
+    );
+}

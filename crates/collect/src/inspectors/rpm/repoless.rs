@@ -39,7 +39,8 @@ const RELEASE_NAME_SUFFIX: &str = "-release";
 /// (`Ok(vec![])`) from "unable to determine" (`Err`) to avoid treating
 /// all packages as repo-less when dnf itself is broken.
 fn get_enabled_repos(exec: &dyn Executor, refresh: Refresh) -> Result<Vec<String>, Warning> {
-    let result = refresh.query(
+    let result = dnf_metadata::query(
+        refresh,
         exec,
         DnfMetadataQuery::EnabledRepos,
         "dnf",
@@ -93,7 +94,8 @@ fn get_available_packages(
     exec: &dyn Executor,
     refresh: Refresh,
 ) -> Result<HashMap<String, BTreeSet<RepoId>>, Warning> {
-    let result = refresh.query(
+    let result = dnf_metadata::query(
+        refresh,
         exec,
         DnfMetadataQuery::AvailablePackages,
         "dnf",

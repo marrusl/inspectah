@@ -631,6 +631,7 @@ impl Inspector for RpmInspector {
             unresolved_requirements: leaf_classification.unresolved_requirements,
             baseline_suppressed,
             installed_groups,
+            metadata_refresh: refresh,
             ..Default::default()
         };
 
@@ -690,7 +691,8 @@ fn collect_installed_groups(
     exec: &dyn Executor,
     refresh: Refresh,
 ) -> (Option<Vec<InstalledGroup>>, Vec<Warning>) {
-    let result = match refresh.query(
+    let result = match dnf_metadata::query(
+        refresh,
         exec,
         DnfMetadataQuery::GroupList,
         "env",
@@ -716,7 +718,7 @@ fn collect_installed_groups(
     let mut args: Vec<&str> = vec!["LC_ALL=C", "dnf", dnf_metadata::CACHE_ONLY, "group", "info"];
     args.extend(group_names.iter().map(|s| s.as_str()));
     let (mut described, info_warning) =
-        match refresh.query(exec, DnfMetadataQuery::GroupInfo, "env", &args) {
+        match dnf_metadata::query(refresh, exec, DnfMetadataQuery::GroupInfo, "env", &args) {
             Ok(info) => (parse_batched_group_info(&info.stdout), None),
             Err(warning) => (BTreeMap::new(), Some(warning)),
         };

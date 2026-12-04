@@ -54,6 +54,24 @@ pub enum DnfMetadataQuery {
     AvailablePackages,
 }
 
+/// How the rpm collector's one `dnf makecache` went, which decides
+/// whether the metadata queries run: the collector's own and the
+/// repo-less pass's after it. The collector records it on
+/// [`RpmSection::metadata_refresh`], so the later pass reads it as a type
+/// rather than from the snapshot's warnings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MetadataRefresh {
+    /// `dnf makecache` finished: the cache-only queries read fresh
+    /// metadata. Also what a section the collector did not build reads
+    /// as (a hand-built one, or one read back from a snapshot), which
+    /// never reaches the scan's repo-less pass.
+    #[default]
+    Finished,
+    /// `dnf makecache` failed or ran out of its budget: the metadata
+    /// queries are not run, and each is recorded as unknown.
+    DidNotFinish,
+}
+
 /// How a command the collector ran failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -574,6 +592,11 @@ pub struct RpmSection {
     /// later inspectors read it, through `RpmState::verification_results`.
     #[serde(skip)]
     pub rpm_va_complete: bool,
+    /// How the collector's `dnf makecache` went, for the repo-less pass
+    /// that runs after collection and asks the same metadata. Not in the
+    /// snapshot: only that pass, in the same scan, reads it.
+    #[serde(skip)]
+    pub metadata_refresh: MetadataRefresh,
     #[serde(default)]
     pub repo_files: Vec<RepoFile>,
     #[serde(default)]

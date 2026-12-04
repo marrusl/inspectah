@@ -2192,6 +2192,7 @@ pub fn merge_rpm_sections(
             // A scan-time fact no snapshot records; no inspector reads a
             // fleet section.
             rpm_va_complete: false,
+            metadata_refresh: Default::default(),
             repo_files,
             gpg_keys,
             dnf_history_removed,

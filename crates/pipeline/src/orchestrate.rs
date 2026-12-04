@@ -5,7 +5,6 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use inspectah_collect::inspectors::rpm::dnf_metadata::Refresh;
 use inspectah_collect::inspectors::rpm::repoless::scan_dnf_cache_for_repoless;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::traits::executor::Executor;
@@ -44,7 +43,8 @@ pub enum PipelineError {
 /// - The dnf cache pass writes `repoless_annotation`, which the defaults
 ///   read: without it a repo-less package routes by name and is not given
 ///   `unknown_provenance`. A dnf query it could not run is a scan warning;
-///   when the rpm collector's `dnf makecache` did not finish, it runs none.
+///   when the rpm collector's `dnf makecache` did not finish
+///   (`RpmSection::metadata_refresh`, set by the collector), it runs none.
 /// - `decide_host` writes every single-host default, and must follow
 ///   every step that writes `repoless_annotation`.
 /// - Redaction rewrites repo file content after collection, so a
@@ -54,7 +54,7 @@ pub enum PipelineError {
 /// - A generated timer follows its cron job's decision.
 pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     if let Some(rpm) = snapshot.rpm.as_mut() {
-        let refresh = Refresh::recorded_in(&snapshot.warnings);
+        let refresh = rpm.metadata_refresh;
         let warnings = scan_dnf_cache_for_repoless(executor, rpm, refresh);
         snapshot.warnings.extend(warnings);
     }
