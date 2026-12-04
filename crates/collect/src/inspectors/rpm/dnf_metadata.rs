@@ -13,7 +13,11 @@
 //! subscription-manager plugin regenerates `redhat.repo` and, with
 //! `disable_system_repos=1`, disables the other repos.
 //!
-//! When [`refresh`] does not finish, the metadata queries are not run
+//! When [`refresh`] does not finish and the host has a metadata cache
+//! from an earlier refresh, the queries read it, with the
+//! subscription-manager plugin disabled ([`Refresh::Stale`]), unless the
+//! plugin sets `disable_system_repos`. Otherwise the metadata queries
+//! are not run
 //! ([`Refresh::DidNotFinish`], which the collector records on
 //! `RpmSection::metadata_refresh` for the repo-less pass after it): on a registered host that cannot reach
 //! its subscription server, each would wait out its own budget in the
@@ -91,6 +95,10 @@ pub struct LocalDnf {
     /// and no such plugin, so those hosts' command lines stay as they
     /// were.
     subscription_manager: bool,
+    /// The plugin's configuration sets `disable_system_repos`: when it
+    /// loads, it disables every repo outside `redhat.repo`, so only a
+    /// plugin-loaded dnf selects the repos the host uses.
+    disable_system_repos: bool,
 }
 
 impl LocalDnf {
@@ -98,11 +106,13 @@ impl LocalDnf {
     /// and `dnf --version` (which dnf 4 answers before it loads any
     /// plugin) only where the module is installed.
     pub fn detect(exec: &dyn Executor) -> Self {
+        let conf = plugin_conf(exec);
         let subscription_manager = subscription_manager_module_installed(exec)
-            && plugin_conf(exec).enabled
+            && conf.enabled
             && super::dnf_vars::detect_flavor(exec) == super::dnf_vars::DnfFlavor::Dnf4;
         Self {
             subscription_manager,
+            disable_system_repos: subscription_manager && conf.disable_system_repos,
         }
     }
 
@@ -111,6 +121,7 @@ impl LocalDnf {
     pub fn with_subscription_plugin() -> Self {
         Self {
             subscription_manager: true,
+            disable_system_repos: false,
         }
     }
 
@@ -146,17 +157,25 @@ fn subscription_manager_module_installed(exec: &dyn Executor) -> bool {
 }
 
 /// What [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]'s `[main]` section sets, as
-/// dnf 4 reads it, with dnf's default where the file or a key is absent.
+/// dnf 4 reads it, with the plugin's defaults where the file or a key is
+/// absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PluginConf {
     /// `enabled`: the plugin loads unless this is false.
     enabled: bool,
+    /// `disable_system_repos`: the plugin disables every repo outside
+    /// `redhat.repo`. Absent means off.
+    disable_system_repos: bool,
 }
 
 /// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]. A missing or unreadable
-/// file is dnf's default: enabled.
+/// file is the plugin's defaults: enabled, and `disable_system_repos`
+/// off.
 fn plugin_conf(exec: &dyn Executor) -> PluginConf {
-    let mut conf = PluginConf { enabled: true };
+    let mut conf = PluginConf {
+        enabled: true,
+        disable_system_repos: false,
+    };
     let Ok(text) = exec.read_file(Path::new(SUBSCRIPTION_MANAGER_PLUGIN_CONF)) else {
         return conf;
     };
@@ -175,8 +194,10 @@ fn plugin_conf(exec: &dyn Executor) -> PluginConf {
         let Some(value) = ini_bool(value.trim()) else {
             continue;
         };
-        if key.trim() == "enabled" {
-            conf.enabled = value;
+        match key.trim() {
+            "enabled" => conf.enabled = value,
+            "disable_system_repos" => conf.disable_system_repos = value,
+            _ => {}
         }
     }
     conf
@@ -196,20 +217,38 @@ fn ini_bool(value: &str) -> Option<bool> {
 /// run ([`MetadataRefresh`]).
 pub use inspectah_core::types::rpm::MetadataRefresh as Refresh;
 
-/// Run `cmd args`, a cache-only metadata query, with the default budget
-/// when the refresh finished. `Err` carries the warning for a query that
+/// Run `dnf -C dnf_args` (through `env` with `env` set, when it is not
+/// empty), a cache-only metadata query, with the default budget, as the
+/// refresh allows: as is after it finished, with the subscription-manager
+/// plugin disabled where it loads over a stale cache, and not at all
+/// when it did not finish. `Err` carries the warning for a query that
 /// failed or was not run.
 pub fn query(
     refresh: Refresh,
     exec: &dyn Executor,
     query: DnfMetadataQuery,
-    cmd: &str,
-    args: &[&str],
+    env: &[&str],
+    dnf_args: &[&str],
 ) -> Result<ExecResult, Warning> {
-    if refresh == Refresh::DidNotFinish {
-        return Err(query_warning(query, QueryFailure::RefreshDidNotFinish));
-    }
-    let result = exec.run(cmd, args);
+    let flags: &[&str] = match refresh {
+        Refresh::DidNotFinish => {
+            return Err(query_warning(query, QueryFailure::RefreshDidNotFinish));
+        }
+        Refresh::Finished
+        | Refresh::Stale {
+            disable_subscription_manager: false,
+        } => &[CACHE_ONLY],
+        Refresh::Stale {
+            disable_subscription_manager: true,
+        } => &[DISABLE_SUBSCRIPTION_MANAGER, CACHE_ONLY],
+    };
+    let dnf: Vec<&str> = flags.iter().chain(dnf_args).copied().collect();
+    let result = if env.is_empty() {
+        exec.run("dnf", &dnf)
+    } else {
+        let args: Vec<&str> = env.iter().copied().chain(["dnf"]).chain(dnf).collect();
+        exec.run("env", &args)
+    };
     match CommandFailure::of(&result, DEFAULT_COMMAND_TIMEOUT) {
         None => Ok(result),
         Some(failure) => Err(query_warning(query, failure.into())),
@@ -223,17 +262,54 @@ fn query_warning(query: DnfMetadataQuery, failure: QueryFailure) -> Warning {
 /// Run `dnf makecache` once, with [`DNF_MAKECACHE_TIMEOUT`] and every
 /// plugin: not `--timer`, which skips on battery or a metered link. Run
 /// it before the repo files are captured, so the captured `redhat.repo`
-/// is the one the subscription-manager plugin regenerates. When it fails
-/// or times out, the warning says so.
-pub fn refresh(exec: &dyn Executor) -> (Refresh, Option<Warning>) {
+/// is the one the subscription-manager plugin regenerates.
+///
+/// When it fails or times out and the host has a metadata cache
+/// ([`has_metadata_cache`]), the queries read that cache
+/// ([`Refresh::Stale`]), with the subscription-manager plugin disabled
+/// where it loads, since it would wait on its server again; the warning
+/// says the answers may be out of date. Not where the plugin sets
+/// `disable_system_repos`: without it dnf would read repos the plugin
+/// disables. There, and with no cache, the queries are skipped
+/// ([`Refresh::DidNotFinish`]) and the warning says so.
+pub fn refresh(exec: &dyn Executor, dnf: LocalDnf) -> (Refresh, Option<Warning>) {
     let result = exec.run_with_timeout("dnf", &["makecache"], DNF_MAKECACHE_TIMEOUT);
-    match CommandFailure::of(&result, DNF_MAKECACHE_TIMEOUT) {
-        None => (Refresh::Finished, None),
-        Some(failure) => (
+    let Some(failure) = CommandFailure::of(&result, DNF_MAKECACHE_TIMEOUT) else {
+        return (Refresh::Finished, None);
+    };
+    if !dnf.disable_system_repos && has_metadata_cache(exec) {
+        (
+            Refresh::Stale {
+                disable_subscription_manager: dnf.subscription_manager,
+            },
+            Some(DnfMetadataWarning::DnfMetadataStale { failure }.into_warning()),
+        )
+    } else {
+        (
             Refresh::DidNotFinish,
             Some(DnfMetadataWarning::DnfMetadataRefreshFailed { failure }.into_warning()),
-        ),
+        )
     }
+}
+
+/// dnf 4's system cache directory: one directory per repo cached,
+/// `<repoid>-<hash>`.
+pub const DNF_CACHE_DIR: &str = "/var/cache/dnf";
+
+/// The file a repo's cache directory holds once dnf has downloaded its
+/// metadata, relative to that directory.
+pub const CACHED_REPOMD: &str = "repodata/repomd.xml";
+
+/// Whether some repo's metadata is in [`DNF_CACHE_DIR`]. A cache emptied
+/// by `dnf clean all` holds no repo directory (RHEL 9 leaves only
+/// `expired_repos.json`).
+fn has_metadata_cache(exec: &dyn Executor) -> bool {
+    let Ok(entries) = exec.read_dir(Path::new(DNF_CACHE_DIR)) else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|name| exec.file_exists(&Path::new(DNF_CACHE_DIR).join(name).join(CACHED_REPOMD)))
 }
 
 /// The `dnf_source_repos_unknown` warning for a failed

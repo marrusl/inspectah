@@ -67,8 +67,17 @@ pub enum MetadataRefresh {
     /// never reaches the scan's repo-less pass.
     #[default]
     Finished,
-    /// `dnf makecache` failed or ran out of its budget: the metadata
-    /// queries are not run, and each is recorded as unknown.
+    /// `dnf makecache` failed or ran out of its budget, and the host has
+    /// a metadata cache from an earlier refresh: the queries read it
+    /// cache-only, which may be out of date, with the
+    /// subscription-manager plugin disabled where it loads
+    /// (`disable_subscription_manager`), since it would wait on its
+    /// server again.
+    Stale { disable_subscription_manager: bool },
+    /// `dnf makecache` failed or ran out of its budget, and the host has
+    /// no cache to read, or its subscription-manager plugin decides which
+    /// repos are enabled (`disable_system_repos`): the metadata queries
+    /// are not run, and each is recorded as unknown.
     DidNotFinish,
 }
 
@@ -128,9 +137,12 @@ impl From<CommandFailure> for QueryFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DnfMetadataWarning {
-    /// `dnf makecache` did not finish, so the cache-only queries read
-    /// whatever metadata the host already had.
+    /// `dnf makecache` did not finish, so the cache-only queries were not
+    /// run.
     DnfMetadataRefreshFailed { failure: CommandFailure },
+    /// `dnf makecache` did not finish, so the queries read the metadata
+    /// cache the host already had, which may be out of date.
+    DnfMetadataStale { failure: CommandFailure },
     /// A cache-only query failed or was not run, so what it answers is
     /// unknown.
     DnfQueryFailed {

@@ -43,8 +43,8 @@ fn get_enabled_repos(exec: &dyn Executor, refresh: Refresh) -> Result<Vec<String
         refresh,
         exec,
         DnfMetadataQuery::EnabledRepos,
-        "dnf",
-        &[dnf_metadata::CACHE_ONLY, "repolist", "--enabled", "-q"],
+        &[],
+        &["repolist", "--enabled", "-q"],
     )?;
     Ok(result
         .stdout
@@ -98,9 +98,8 @@ fn get_available_packages(
         refresh,
         exec,
         DnfMetadataQuery::AvailablePackages,
-        "dnf",
+        &[],
         &[
-            dnf_metadata::CACHE_ONLY,
             "repoquery",
             "--available",
             "--queryformat",
@@ -980,6 +979,52 @@ mod tests {
             .collect();
         assert_eq!(dnf_calls.len(), 2, "{dnf_calls:?}");
         assert!(dnf_calls.iter().all(|l| !l.contains("--disableplugin")));
+    }
+
+    /// Over a stale cache the repo-less pass reads it as the collector
+    /// did: cache-only, with the plugin disabled where it loads, so an
+    /// offline host answers without waiting on the plugin.
+    #[test]
+    fn repoless_metadata_queries_read_a_stale_cache_with_the_plugin_disabled() {
+        let answered = |stdout: &str| ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        };
+        let exec = dnf_metadata::with_plugin_module(
+            MockExecutor::new().with_subscription_plugin_offline(),
+            "python3.9",
+        )
+        .with_command(
+            "dnf --disableplugin=subscription-manager -C repolist --enabled -q",
+            answered("repo id  repo name\nbaseos  BaseOS\n"),
+        )
+        .with_command_prefix(
+            "dnf --disableplugin=subscription-manager -C repoquery --available",
+            answered("vendor-tool baseos\n"),
+        );
+        let mut rpm = RpmSection {
+            packages_added: vec![
+                pkg("bash", "5.2", "1.el9", "x86_64", "baseos"),
+                pkg("vendor-tool", "1.0", "1", "x86_64", "anaconda"),
+            ],
+            ..Default::default()
+        };
+        let warnings = scan_dnf_cache_for_repoless(
+            &exec,
+            &mut rpm,
+            Refresh::Stale {
+                disable_subscription_manager: true,
+            },
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(exec.simulated_time(), std::time::Duration::ZERO);
+        let dnf_calls: Vec<String> = exec
+            .command_log()
+            .into_iter()
+            .filter(|l| l.starts_with("dnf "))
+            .collect();
+        assert_eq!(dnf_calls.len(), 2, "{dnf_calls:?}");
     }
 
     /// A package whose source-repo lookup failed is never a repo-less

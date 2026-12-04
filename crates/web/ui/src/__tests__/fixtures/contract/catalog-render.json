@@ -754,6 +754,26 @@
     },
     {
       "message": {
+        "kind": "dnf_metadata_stale",
+        "failure": {
+          "kind": "timed_out",
+          "seconds": 300
+        }
+      },
+      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so package groups and repository contents were read from the metadata cache the host already had, which may be out of date. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_metadata_stale",
+        "failure": {
+          "kind": "exited",
+          "exit_code": 1
+        }
+      },
+      "sentence": "dnf makecache did not finish (exit status 1), so package groups and repository contents were read from the metadata cache the host already had, which may be out of date. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
+    },
+    {
+      "message": {
         "kind": "dnf_query_failed",
         "query": "group_list",
         "failure": {
