@@ -2392,16 +2392,19 @@ mod tests {
                     name: "Web Server".into(),
                     members: vec!["httpd".into(), "mod_ssl".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
                 InstalledGroup {
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "httpd".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
                 InstalledGroup {
                     name: "Base".into(),
                     members: vec!["bash".into()],
                     optional_installed: vec!["httpd".into()],
+                    missing_members: vec![],
                 },
             ]),
             ..Default::default()
@@ -2453,11 +2456,13 @@ mod tests {
                     name: "Web Server".into(),
                     members: vec!["httpd".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
                 InstalledGroup {
                     name: "Development Tools".into(),
                     members: vec!["gcc".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
             ]),
             ..Default::default()
@@ -2493,6 +2498,7 @@ mod tests {
                 name: "Web Server".into(),
                 members: vec!["httpd".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }]),
             ..Default::default()
         });

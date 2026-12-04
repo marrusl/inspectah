@@ -480,30 +480,41 @@ mod manifest_parity {
         }
     }
 
-    /// `dnf group list --installed` on the groups host: RHEL's stock
-    /// `Container Management`, which a host that installed podman through
-    /// it reports, and one group every member of which the host keeps.
-    const GROUP_LIST: &str = "Installed Groups:\n   Container Management\n   Web Server\n";
-    /// `dnf group info` for both groups. `podman` is in the base image,
-    /// `buildah` and `containernetworking-plugins` are nothing's leaf, and
-    /// `python3-psutil` is a dependency of `cockpit`, as on the release
-    /// check's RHEL 9 and 10 hosts, so the stock group is degraded; every
-    /// member of `Web Server` is included, so it renders as a group.
+    /// `dnf group list --installed` on the groups host.
+    const GROUP_LIST: &str = "Installed Groups:\n   Container Management\n   \
+        Development Tools\n   System Tools\n   Web Server\n";
+    /// `dnf group info` for the four groups, as RHEL's dnf prints it.
+    ///
+    /// - `Container Management`, as on the release check's RHEL 9 and 10
+    ///   hosts: `podman` is in the base image, `buildah` and
+    ///   `containernetworking-plugins` are nothing's leaf, and the optional
+    ///   `python3-psutil` is a dependency of `cockpit`. Degraded.
+    /// - `Development Tools`: `make` is installed and included, but the
+    ///   default member `gdb` is not installed, so `dnf group install`
+    ///   would add a package the host does not have.
+    /// - `System Tools`: `strace` is included, and the optional `nmap` is
+    ///   installed and included, which a group install leaves out.
+    /// - `Web Server`: its whole mandatory and default set is installed
+    ///   and included.
     const GROUP_INFO: &str = "Group: Container Management\n \
         Description: Tools for managing Linux containers\n \
         Mandatory Packages:\n   buildah\n   containernetworking-plugins\n   podman\n \
         Optional Packages:\n   python3-psutil\n\
+        Group: Development Tools\n \
+        Description: A basic development environment\n \
+        Mandatory Packages:\n   make\n \
+        Default Packages:\n   gdb\n\
+        Group: System Tools\n \
+        Description: Various system tools\n \
+        Mandatory Packages:\n   strace\n \
+        Optional Packages:\n   nmap\n\
         Group: Web Server\n \
         Description: Allows the system to act as a web server\n \
         Mandatory Packages:\n   httpd\n";
 
-    /// § 12.2, single host, with installed DNF groups: the scan renders
-    /// each group as an untouched refine session does, so a degraded
-    /// group's comment and a renderable group's `dnf group install` are
-    /// in both Containerfiles.
-    #[test]
-    fn scan_tarball_with_installed_groups_equals_untouched_export() {
-        let dir = tempfile::tempdir().expect("tempdir");
+    /// The groups host scanned, its scan tarball and its untouched refine
+    /// export in `dir`, and the scan's Containerfile.
+    fn groups_scan(dir: &Path) -> (InspectionSnapshot, PathBuf, PathBuf, String) {
         let cache = tempfile::tempdir().expect("the dnf cache");
         let rpm = cache.path().join(CACHED_RPM);
         std::fs::write(&rpm, b"cached RPM bytes\n").expect("the cached RPM");
@@ -514,11 +525,15 @@ mod manifest_parity {
                 .package("containernetworking-plugins")
                 .package("python3-psutil")
                 .package("cockpit")
-                .userinstalled(&["httpd", "cockpit"])
+                .package("make")
+                .package("strace")
+                .package("nmap")
+                .userinstalled(&["httpd", "cockpit", "make", "strace", "nmap"])
                 .requires("cockpit", &["python3-psutil"])
                 .command("env LC_ALL=C dnf group list --installed", GROUP_LIST)
                 .command(
-                    "env LC_ALL=C dnf group info Container Management Web Server",
+                    "env LC_ALL=C dnf group info Container Management Development Tools \
+                     System Tools Web Server",
                     GROUP_INFO,
                 )
         };
@@ -532,28 +547,149 @@ mod manifest_parity {
             .map(|g| g.iter().map(|g| g.name.as_str()).collect::<Vec<_>>());
         assert_eq!(
             groups,
-            Some(vec!["Container Management", "Web Server"]),
+            Some(vec![
+                "Container Management",
+                "Development Tools",
+                "System Tools",
+                "Web Server"
+            ]),
             "the fixture's installed groups are the case under test"
         );
 
         let empty_root = tempfile::tempdir().expect("host root");
         let exec = inspectah_collect::executor::mock::MockExecutor::new();
-        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir.path());
-        let export = export_untouched(&open(&scan), dir.path());
-        assert_parity("groups host", &scan, &export);
+        let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir);
+        let export = export_untouched(&open(&scan), dir);
         let Some(Member::File { bytes, .. }) = members(&scan).remove("Containerfile") else {
             panic!("the scan writes a Containerfile")
         };
         let containerfile = String::from_utf8(bytes).expect("UTF-8");
-        for line in [
-            "# \"Container Management\" degraded (member excluded): members rendered individually",
-            "\"Web Server\"",
-        ] {
+        (snap, scan, export, containerfile)
+    }
+
+    /// The operands of every `RUN <verb> -y` instruction in
+    /// `containerfile` whose first words are `verb`, one per line up to the
+    /// `&&` that ends the list, quotes removed.
+    fn install_operands(containerfile: &str, verb: &str) -> Vec<String> {
+        let head = format!("RUN {verb} -y");
+        let mut out = Vec::new();
+        let mut lines = containerfile.lines();
+        while let Some(line) = lines.next() {
+            if !line.starts_with(&head) {
+                continue;
+            }
+            for line in lines.by_ref() {
+                let word = line.trim().trim_end_matches('\\').trim();
+                if word.starts_with("&&") {
+                    break;
+                }
+                if !word.is_empty() && !word.starts_with('-') {
+                    out.push(word.trim_matches('"').to_owned());
+                }
+            }
+        }
+        out
+    }
+
+    /// Every included added package is installed: by name in a
+    /// `dnf install`, or as a member of a group the Containerfile installs.
+    fn assert_every_included_package_installed(snap: &InspectionSnapshot, containerfile: &str) {
+        let rpm = snap.rpm.as_ref().expect("an rpm section");
+        let by_name = install_operands(containerfile, "dnf install");
+        let groups = install_operands(containerfile, "dnf group install");
+        let by_group: Vec<&String> = rpm
+            .installed_groups
+            .iter()
+            .flatten()
+            .filter(|g| groups.contains(&g.name))
+            .flat_map(|g| &g.members)
+            .collect();
+        for pkg in rpm
+            .packages_added
+            .iter()
+            .filter(|p| p.disposition.is_included())
+        {
             assert!(
-                containerfile.contains(line),
-                "the scan's Containerfile renders the groups: {line}\n{containerfile}"
+                by_name.contains(&pkg.name) || by_group.contains(&&pkg.name),
+                "{} is included but nothing installs it:\n{containerfile}",
+                pkg.name
             );
         }
+    }
+
+    /// § 12.2, single host, with installed DNF groups: the scan renders
+    /// each group as an untouched refine session does, the degraded
+    /// group's comment included, in both Containerfiles.
+    #[test]
+    fn scan_tarball_with_installed_groups_equals_untouched_export() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (_, scan, export, containerfile) = groups_scan(dir.path());
+        assert_parity("groups host", &scan, &export);
+        assert!(
+            containerfile.contains(
+                "# \"Container Management\" degraded (member excluded): members rendered \
+                 individually"
+            ),
+            "the scan's Containerfile renders the groups:\n{containerfile}"
+        );
+    }
+
+    /// A group one of whose default members the host does not have is not
+    /// installed as a group, which would add that member: its installed
+    /// members are installed by name.
+    #[test]
+    fn group_with_an_absent_default_member_installs_its_members_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (snap, _, _, containerfile) = groups_scan(dir.path());
+        assert!(
+            !install_operands(&containerfile, "dnf group install")
+                .contains(&"Development Tools".to_owned()),
+            "no group install adds the absent gdb:\n{containerfile}"
+        );
+        assert!(
+            install_operands(&containerfile, "dnf install").contains(&"make".to_owned()),
+            "the installed member is installed by name:\n{containerfile}"
+        );
+        assert!(!containerfile.contains("gdb"), "{containerfile}");
+        assert_every_included_package_installed(&snap, &containerfile);
+    }
+
+    /// An included optional member of a group installed as a group is
+    /// installed by name too: `dnf group install` leaves optional packages
+    /// out.
+    #[test]
+    fn group_with_an_included_optional_member_keeps_it_installed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (snap, _, _, containerfile) = groups_scan(dir.path());
+        assert!(
+            install_operands(&containerfile, "dnf group install")
+                .contains(&"System Tools".to_owned()),
+            "{containerfile}"
+        );
+        assert!(
+            install_operands(&containerfile, "dnf install").contains(&"nmap".to_owned()),
+            "the optional member is installed by name:\n{containerfile}"
+        );
+        assert_every_included_package_installed(&snap, &containerfile);
+    }
+
+    /// A group whose whole mandatory and default set is installed and
+    /// included is one group line, and every included package is still
+    /// installed.
+    #[test]
+    fn group_with_its_full_default_set_renders_one_group_line() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (snap, _, _, containerfile) = groups_scan(dir.path());
+        assert_eq!(
+            install_operands(&containerfile, "dnf group install"),
+            vec!["System Tools", "Web Server"],
+            "{containerfile}"
+        );
+        assert!(
+            !install_operands(&containerfile, "dnf install").contains(&"httpd".to_owned()),
+            "the group installs its member:\n{containerfile}"
+        );
+        assert_every_included_package_installed(&snap, &containerfile);
     }
 
     /// The defaults host scanned as `hostname`, its tarball written as the

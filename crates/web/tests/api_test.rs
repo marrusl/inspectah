@@ -3515,6 +3515,7 @@ async fn api_view_includes_package_groups() {
             name: "Development Tools".into(),
             members: vec!["gcc".into(), "make".into()],
             optional_installed: vec!["valgrind".into()],
+            missing_members: vec![],
         }]),
         ..Default::default()
     });
@@ -3590,6 +3591,7 @@ async fn api_view_populates_optional_spillover_provenance() {
             name: "Development Tools".into(),
             members: vec!["gcc".into()],
             optional_installed: vec!["valgrind".into()],
+            missing_members: vec![],
         }]),
         ..Default::default()
     });

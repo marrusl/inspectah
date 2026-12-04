@@ -4732,16 +4732,14 @@ impl RefineSession {
             }
         }
 
-        // Build RenderContext from the group's effective members: present in
-        // `packages_added` and effective (`group_state::is_effective_member`
-        // — actionable and not locked), evaluated BEFORE any display filter
-        // (baseline-suppressed, leaf), so a member hidden from the view by
-        // those filters still counts toward group state. This is the same
-        // predicate `check_group_noop` and `GroupInfo`'s effective counts use
-        // via `group_state::effective_members` (`derive_group_state` below
-        // does its own per-group name match over this shared pool). Without
-        // this, a group whose only members are filtered out of the view
-        // reads as Renderable instead of Inert (item 1.9).
+        // The effective members: present in `packages_added` and effective
+        // (`group_state::is_effective_member` — actionable and not locked),
+        // evaluated BEFORE any display filter (baseline-suppressed, leaf).
+        // This is the same predicate `check_group_noop` and `GroupInfo`'s
+        // effective counts use via `group_state::effective_members`. The
+        // group states below read every added row instead, before any
+        // display filter too, so a member hidden from the view still counts
+        // (item 1.9) and a locked member keeps its group from rendering.
         let effective_packages: Vec<PackageEntry> = projected
             .rpm
             .as_ref()
@@ -4856,7 +4854,10 @@ impl RefineSession {
 
             let ctx = GroupEvalContext {
                 group,
-                effective_packages: &effective_packages,
+                packages: projected
+                    .rpm
+                    .as_ref()
+                    .map_or(&[][..], |r| &r.packages_added[..]),
                 ungrouped,
                 group_excluded,
                 divergent_overrides: &divergent_overrides,
@@ -8260,6 +8261,7 @@ mod tests {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "buildah".into(), "skopeo".into()],
                     optional_installed: vec!["python3-podman".into()],
+                    missing_members: vec![],
                 }]),
                 ..Default::default()
             }),

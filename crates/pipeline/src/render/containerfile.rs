@@ -64,6 +64,7 @@ fn degradation_reason_label(reason: &DegradationReason) -> &'static str {
         DegradationReason::MemberExcluded => "member excluded",
         DegradationReason::MemberOverridden => "member overridden",
         DegradationReason::MultilibConflict => "multilib conflict",
+        DegradationReason::MemberMissing => "member not installed",
     }
 }
 
@@ -4665,6 +4666,7 @@ mod tests {
                         name: GROUP.into(),
                         members: vec!["openh264".into()],
                         optional_installed: vec![],
+                        missing_members: vec![],
                     }]);
                     ctx.group_states
                         .insert(GROUP.into(), GroupRenderState::Renderable);
@@ -4760,6 +4762,7 @@ mod tests {
                 name: GROUP.into(),
                 members: vec!["gstreamer1".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }]);
         }
         let mut ctx = RenderContext::default();
@@ -7473,11 +7476,13 @@ RUN dnf install -y \
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "make".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
                 InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
             ],
         );
@@ -7554,6 +7559,7 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -7592,6 +7598,7 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -7631,6 +7638,7 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into()],
+                missing_members: vec![],
             }],
         );
 
@@ -7676,11 +7684,13 @@ RUN dnf install -y \
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "make".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
                 InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "skopeo".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
             ],
         );
@@ -7756,6 +7766,7 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -7791,6 +7802,7 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -7827,6 +7839,7 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into(), "valgrind".into()],
+                missing_members: vec![],
             }],
         );
 
@@ -7863,6 +7876,7 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into()],
+                missing_members: vec![],
             }],
         );
 
@@ -7895,6 +7909,7 @@ RUN dnf install -y \
                 name: "Debug Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into(), "strace".into()],
+                missing_members: vec![],
             }],
         );
 
@@ -7940,6 +7955,7 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -7970,6 +7986,7 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -8027,6 +8044,7 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }]),
             ..Default::default()
         });
@@ -8079,6 +8097,7 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
+                missing_members: vec![],
             }],
         );
 
@@ -8171,11 +8190,13 @@ RUN dnf install -y \
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "make".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
                 InstalledGroup {
                     name: "Build Essentials".into(),
                     members: vec!["gcc".into(), "cmake".into()],
                     optional_installed: vec![],
+                    missing_members: vec![],
                 },
             ]),
             ..Default::default()

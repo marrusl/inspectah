@@ -391,6 +391,7 @@ async fn grouped_view_contract() {
                 "apr-util".into(),
             ],
             optional_installed: vec![],
+            missing_members: vec![],
         }]),
         ..Default::default()
     });

@@ -1,8 +1,14 @@
 //! Group state derivation logic.
 //!
 //! Determines which [`GroupRenderState`] variant applies to an installed
-//! DNF group based on the effective projected packages, group-level
-//! exclude state, per-group divergent overrides, and ungrouped status.
+//! DNF group based on the projected packages, group-level exclude state,
+//! per-group divergent overrides, and ungrouped status.
+//!
+//! A group renders as one `dnf group install` only when that installs
+//! exactly what installing its members by name would: every mandatory and
+//! default member of its definition installed on the host and included.
+//! `dnf group install` adds any such member the host lacks, and leaves out
+//! optional members, which the renderer installs by name either way.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,8 +20,10 @@ use crate::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
 pub struct GroupEvalContext<'a> {
     /// The installed group definition (name + members).
     pub group: &'a InstalledGroup,
-    /// Effective projected packages for member lookup.
-    pub effective_packages: &'a [PackageEntry],
+    /// The projected added packages for member lookup, every row: a
+    /// locked or informational member is not included, so it keeps the
+    /// group from rendering as a group.
+    pub packages: &'a [PackageEntry],
     /// Whether this group has been dissolved via an UngroupGroup directive.
     pub ungrouped: bool,
     /// Whether a group-level SetInclude(false) is active.
@@ -73,21 +81,15 @@ pub fn untouched_group_states(rpm: &RpmSection) -> HashMap<String, GroupRenderSt
     let Some(groups) = &rpm.installed_groups else {
         return HashMap::new();
     };
-    // The same pool refine evaluates groups over: every effective package,
-    // before any display filter.
-    let effective_packages: Vec<PackageEntry> = rpm
-        .packages_added
-        .iter()
-        .filter(|p| is_effective_member(p))
-        .cloned()
-        .collect();
     let no_overrides = HashSet::new();
     groups
         .iter()
         .map(|group| {
+            // The same pool refine evaluates groups over: every added
+            // package, before any display filter.
             let ctx = GroupEvalContext {
                 group,
-                effective_packages: &effective_packages,
+                packages: &rpm.packages_added,
                 ungrouped: false,
                 group_excluded: false,
                 divergent_overrides: &no_overrides,
@@ -106,8 +108,13 @@ pub fn untouched_group_states(rpm: &RpmSection) -> HashMap<String, GroupRenderSt
 /// 4. Inert — no effective member at all (all locked, all base, or no
 ///    member present); nothing to render and nothing to decide
 /// 5. Excluded — group-level exclude with all non-locked members off
-/// 6. Member excluded — non-locked member excluded without group op
-/// 7. Renderable — all non-locked members included
+/// 6. Member excluded — a member excluded without group op, or a locked
+///    or informational member, which no include reaches
+/// 7. Member missing — a mandatory or default member the host does not
+///    have ([`InstalledGroup::missing_members`]), which a group install
+///    would add
+/// 8. Renderable — every mandatory and default member installed and
+///    included (one the base image ships counts as installed)
 pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
     // Priority 1: ungrouped dissolves the group entirely.
     if ctx.ungrouped {
@@ -117,10 +124,11 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
     let mut any_non_locked_excluded = false;
     let mut all_non_locked_excluded = true;
     let mut has_non_locked = false;
+    let mut not_effective = false;
 
     for member_name in &ctx.group.members {
         let matching: Vec<_> = ctx
-            .effective_packages
+            .packages
             .iter()
             .filter(|p| p.name == *member_name)
             .collect();
@@ -138,8 +146,10 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
 
         let pkg = &matching[0];
 
-        // Locked packages are invisible to group state logic.
-        if pkg.disposition.is_locked() {
+        // A locked or informational member decides nothing, but it is not
+        // included, so a group install would add what the export leaves out.
+        if !is_effective_member(pkg) {
+            not_effective = true;
             continue;
         }
 
@@ -171,14 +181,21 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
         return GroupRenderState::Excluded;
     }
 
-    // Priority 6: non-locked member excluded without group op.
-    if any_non_locked_excluded {
+    // Priority 6: a member excluded without group op, or not effective.
+    if any_non_locked_excluded || not_effective {
         return GroupRenderState::Degraded {
             reason: DegradationReason::MemberExcluded,
         };
     }
 
-    // Priority 7: everything checks out.
+    // Priority 7: a member the host lacks, which a group install adds.
+    if !ctx.group.missing_members.is_empty() {
+        return GroupRenderState::Degraded {
+            reason: DegradationReason::MemberMissing,
+        };
+    }
+
+    // Priority 8: everything checks out.
     GroupRenderState::Renderable
 }
 
@@ -192,6 +209,7 @@ mod tests {
             name: name.into(),
             members: members.iter().map(|s| s.to_string()).collect(),
             optional_installed: vec![],
+            missing_members: vec![],
         }
     }
 
@@ -235,7 +253,7 @@ mod tests {
     fn all_members_included_no_overrides_is_renderable() {
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["gcc", "make"]),
-            effective_packages: &packages_all_included(&["gcc", "make"]),
+            packages: &packages_all_included(&["gcc", "make"]),
             ungrouped: false,
             group_excluded: false,
             divergent_overrides: &HashSet::new(),
@@ -253,7 +271,7 @@ mod tests {
     fn group_level_exclude_with_all_members_off_is_excluded() {
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["gcc", "make"]),
-            effective_packages: &packages_all_excluded(&["gcc", "make"]),
+            packages: &packages_all_excluded(&["gcc", "make"]),
             ungrouped: false,
             group_excluded: true,
             divergent_overrides: &HashSet::new(),
@@ -267,7 +285,7 @@ mod tests {
         divergent.insert("gcc".into());
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["gcc", "make"]),
-            effective_packages: &packages_with_overrides(&[("gcc", true), ("make", false)]),
+            packages: &packages_with_overrides(&[("gcc", true), ("make", false)]),
             ungrouped: false,
             group_excluded: true,
             divergent_overrides: &divergent,
@@ -284,7 +302,7 @@ mod tests {
     fn member_excluded_without_group_op_is_degraded_member_excluded() {
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["gcc", "make"]),
-            effective_packages: &packages_with_overrides(&[("gcc", true), ("make", false)]),
+            packages: &packages_with_overrides(&[("gcc", true), ("make", false)]),
             ungrouped: false,
             group_excluded: false,
             divergent_overrides: &HashSet::new(),
@@ -306,7 +324,7 @@ mod tests {
         ];
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["glibc", "gcc"]),
-            effective_packages: &pkgs,
+            packages: &pkgs,
             ungrouped: false,
             group_excluded: false,
             divergent_overrides: &HashSet::new(),
@@ -319,27 +337,69 @@ mod tests {
         ));
     }
 
+    /// A locked member is not included, so a group install would add it:
+    /// the group renders its members by name.
     #[test]
-    fn locked_members_do_not_trigger_degradation() {
+    fn a_locked_member_keeps_the_group_from_rendering() {
         let pkgs = vec![
             pkg("gcc", "x86_64", true, false),
             pkg("binutils", "x86_64", false, true), // locked, excluded
         ];
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["gcc", "binutils"]),
-            effective_packages: &pkgs,
+            packages: &pkgs,
             ungrouped: false,
             group_excluded: false,
             divergent_overrides: &HashSet::new(),
         };
-        assert_eq!(derive_group_state(&ctx), GroupRenderState::Renderable);
+        assert_eq!(
+            derive_group_state(&ctx),
+            GroupRenderState::Degraded {
+                reason: DegradationReason::MemberExcluded
+            }
+        );
+    }
+
+    /// Every member locked is still nothing to decide.
+    #[test]
+    fn all_members_locked_is_inert() {
+        let pkgs = vec![pkg("binutils", "x86_64", false, true)];
+        let ctx = GroupEvalContext {
+            group: &group("Dev Tools", &["binutils"]),
+            packages: &pkgs,
+            ungrouped: false,
+            group_excluded: false,
+            divergent_overrides: &HashSet::new(),
+        };
+        assert_eq!(derive_group_state(&ctx), GroupRenderState::Inert);
+    }
+
+    /// A default member the host does not have would be added by a group
+    /// install: the group renders its members by name.
+    #[test]
+    fn a_missing_default_member_keeps_the_group_from_rendering() {
+        let mut dev = group("Dev Tools", &["make"]);
+        dev.missing_members = vec!["gdb".into()];
+        let ctx = GroupEvalContext {
+            group: &dev,
+            packages: &packages_all_included(&["make"]),
+            ungrouped: false,
+            group_excluded: false,
+            divergent_overrides: &HashSet::new(),
+        };
+        assert_eq!(
+            derive_group_state(&ctx),
+            GroupRenderState::Degraded {
+                reason: DegradationReason::MemberMissing
+            }
+        );
     }
 
     #[test]
     fn ungrouped_group_is_ungrouped() {
         let ctx = GroupEvalContext {
             group: &group("Dev Tools", &["gcc", "make"]),
-            effective_packages: &packages_all_included(&["gcc", "make"]),
+            packages: &packages_all_included(&["gcc", "make"]),
             ungrouped: true,
             group_excluded: false,
             divergent_overrides: &HashSet::new(),
@@ -351,7 +411,7 @@ mod tests {
     fn shared_member_op_for_other_group_does_not_degrade_this_group() {
         let ctx = GroupEvalContext {
             group: &group("Group A", &["x", "y"]),
-            effective_packages: &packages_all_included(&["x", "y"]),
+            packages: &packages_all_included(&["x", "y"]),
             ungrouped: false,
             group_excluded: false,
             divergent_overrides: &HashSet::new(),

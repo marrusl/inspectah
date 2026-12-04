@@ -580,6 +580,7 @@ fn group_containerfile(name: &str) -> String {
             name: name.into(),
             members: vec!["vim".into()],
             optional_installed: Vec::new(),
+            missing_members: vec![],
         }]),
         ..Default::default()
     });

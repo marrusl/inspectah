@@ -410,10 +410,19 @@ pub struct FileOwnershipEntry {
 pub struct InstalledGroup {
     #[serde(default)]
     pub name: String,
+    /// The mandatory and default members of the group's definition that
+    /// the host has installed.
     #[serde(default, alias = "packages")]
     pub members: Vec<String>,
+    /// The optional members of the group's definition that the host has
+    /// installed. `dnf group install` does not install them.
     #[serde(default)]
     pub optional_installed: Vec<String>,
+    /// The mandatory and default members of the group's definition that
+    /// the host does not have installed. `dnf group install` would add
+    /// them, so a group with any renders its members by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_members: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -747,6 +756,7 @@ mod tests {
             name: "Container Management".into(),
             members: vec!["podman".into(), "buildah".into()],
             optional_installed: vec!["python3-podman".into()],
+            missing_members: vec![],
         };
         let json = serde_json::to_string(&group).unwrap();
         let back: InstalledGroup = serde_json::from_str(&json).unwrap();

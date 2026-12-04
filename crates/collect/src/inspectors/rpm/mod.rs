@@ -530,13 +530,21 @@ impl Inspector for RpmInspector {
         // 8. Collect installed dnf groups
         let mut installed_groups = collect_installed_groups(exec);
 
-        // 8a. Filter group members to only installed packages
+        // 8a. Split each group's definition by what the host has: its
+        //     mandatory and default members installed (`members`) and not
+        //     (`missing_members`, which `dnf group install` would add), and
+        //     its optional members installed.
         if let Some(ref mut groups) = installed_groups {
             let installed_names: HashSet<&str> =
                 host_packages.iter().map(|p| p.name.as_str()).collect();
             for group in groups.iter_mut() {
+                let (members, missing) = std::mem::take(&mut group.members)
+                    .into_iter()
+                    .partition(|name| installed_names.contains(name.as_str()));
+                group.members = members;
+                group.missing_members = missing;
                 group
-                    .members
+                    .optional_installed
                     .retain(|name| installed_names.contains(name.as_str()));
             }
         }
@@ -679,31 +687,57 @@ fn collect_installed_groups(exec: &dyn Executor) -> Option<Vec<InstalledGroup>> 
     Some(groups)
 }
 
-fn parse_group_info_packages(stdout: &str) -> Vec<String> {
-    let mut packages = Vec::new();
-    let mut in_package_section = false;
+/// One group's package lists from `dnf group info`.
+#[derive(Debug, Default, PartialEq)]
+struct GroupPackages {
+    /// Mandatory and default packages: what `dnf group install` installs.
+    required: Vec<String>,
+    /// Optional packages, which `dnf group install` leaves out.
+    optional: Vec<String>,
+}
+
+/// The package section a `dnf group info` line belongs to.
+#[derive(Clone, Copy, PartialEq)]
+enum GroupSection {
+    Required,
+    Optional,
+    /// Conditional packages, or any other list: not read. A conditional
+    /// package is installed with the group only when the package it names
+    /// is, which this does not model.
+    Other,
+}
+
+fn parse_group_info_packages(stdout: &str) -> GroupPackages {
+    let mut packages = GroupPackages::default();
+    let mut section = GroupSection::Other;
     for line in stdout.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("Mandatory Packages:")
-            || trimmed.starts_with("Default Packages:")
-            || trimmed.starts_with("Optional Packages:")
-        {
-            in_package_section = true;
+        if trimmed.starts_with("Mandatory Packages:") || trimmed.starts_with("Default Packages:") {
+            section = GroupSection::Required;
+            continue;
+        }
+        if trimmed.starts_with("Optional Packages:") {
+            section = GroupSection::Optional;
             continue;
         }
         if trimmed.is_empty() || trimmed.ends_with(':') {
-            in_package_section = false;
+            section = GroupSection::Other;
             continue;
         }
-        if in_package_section {
-            let name = trimmed.trim_start_matches("  ");
-            if !name.is_empty() {
-                packages.push(name.to_string());
-            }
-        }
+        let list = match section {
+            GroupSection::Required => &mut packages.required,
+            GroupSection::Optional => &mut packages.optional,
+            GroupSection::Other => continue,
+        };
+        list.push(trimmed.to_string());
     }
-    packages.sort();
-    packages.dedup();
+    for list in [&mut packages.required, &mut packages.optional] {
+        list.sort();
+        list.dedup();
+    }
+    // A package both lists name is installed by the group.
+    let required = packages.required.clone();
+    packages.optional.retain(|name| !required.contains(name));
     packages
 }
 
@@ -726,7 +760,8 @@ fn parse_batched_group_info(stdout: &str) -> Vec<InstalledGroup> {
                 let packages = parse_group_info_packages(&current_block);
                 groups.push(InstalledGroup {
                     name: prev_name,
-                    members: packages,
+                    members: packages.required,
+                    optional_installed: packages.optional,
                     ..Default::default()
                 });
             }
@@ -744,7 +779,8 @@ fn parse_batched_group_info(stdout: &str) -> Vec<InstalledGroup> {
         let packages = parse_group_info_packages(&current_block);
         groups.push(InstalledGroup {
             name,
-            members: packages,
+            members: packages.required,
+            optional_installed: packages.optional,
             ..Default::default()
         });
     }
@@ -4722,22 +4758,23 @@ Group: Container Management
         let packages = parse_group_info_packages(stdout);
         assert_eq!(
             packages,
-            vec![
-                "buildah",
-                "containernetworking-plugins",
-                "crun",
-                "podman",
-                "skopeo",
-                "toolbox",
-                "udica",
-            ]
+            GroupPackages {
+                required: vec![
+                    "buildah".into(),
+                    "containernetworking-plugins".into(),
+                    "crun".into(),
+                    "podman".into(),
+                    "skopeo".into(),
+                ],
+                optional: vec!["toolbox".into(), "udica".into()],
+            }
         );
     }
 
     #[test]
     fn test_parse_group_info_empty() {
         let packages = parse_group_info_packages("");
-        assert!(packages.is_empty());
+        assert_eq!(packages, GroupPackages::default());
     }
 
     #[test]
@@ -4829,10 +4866,12 @@ Group: Development Tools
             assert_eq!(groups.len(), 1);
             assert_eq!(groups[0].name, "Development Tools");
 
-            // Group metadata lists: gcc, make, bash, vim-enhanced, httpd, gdb, strace
-            // But only bash, vim-enhanced, httpd are actually installed
-            // Expected members after filtering: bash, httpd, vim-enhanced (sorted)
-            assert_eq!(groups[0].members, vec!["bash", "httpd", "vim-enhanced"]);
+            // The definition's mandatory and default packages are gcc, make,
+            // bash and vim-enhanced, and only bash and vim-enhanced are
+            // installed; of the optional httpd, gdb and strace, only httpd.
+            assert_eq!(groups[0].members, vec!["bash", "vim-enhanced"]);
+            assert_eq!(groups[0].missing_members, vec!["gcc", "make"]);
+            assert_eq!(groups[0].optional_installed, vec!["httpd"]);
         } else {
             panic!("expected SectionData::Rpm");
         }

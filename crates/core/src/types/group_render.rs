@@ -33,6 +33,9 @@ pub enum DegradationReason {
     MemberOverridden,
     /// A member appears in multiple architectures on the effective surface.
     MultilibConflict,
+    /// A mandatory or default member of the group's definition is not
+    /// installed on the host, so `dnf group install` would add it.
+    MemberMissing,
 }
 
 /// Carries render-time state the projected snapshot cannot hold alongside

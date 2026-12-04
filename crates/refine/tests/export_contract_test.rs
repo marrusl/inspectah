@@ -767,6 +767,7 @@ fn preview_and_export_produce_same_containerfile_with_groups() {
             name: "Container Management".into(),
             members: vec!["podman".into(), "buildah".into()],
             optional_installed: vec![],
+            missing_members: vec![],
         }]),
         baseline_package_names: Some(vec![]),
         ..Default::default()
