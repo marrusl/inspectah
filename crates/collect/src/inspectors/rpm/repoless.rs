@@ -10,7 +10,7 @@
 
 use super::dnf_metadata::{self, Refresh};
 use inspectah_core::traits::executor::Executor;
-use inspectah_core::types::repo::{RepoAttribution, RepoId};
+use inspectah_core::types::repo::RepoId;
 use inspectah_core::types::rpm::{
     DnfMetadataQuery, FileOwnershipEntry, PackageEntry, RepoFile, RpmSection,
 };
@@ -398,6 +398,7 @@ mod tests {
     use super::*;
     use crate::executor::mock::MockExecutor;
     use inspectah_core::traits::executor::ExecResult;
+    use inspectah_core::types::repo::RepoAttribution;
     use inspectah_core::types::rpm::PackageState;
 
     /// Helper: build a PackageEntry with name, version, release, arch, and source_repo.

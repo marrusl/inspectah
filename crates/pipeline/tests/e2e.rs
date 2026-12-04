@@ -644,7 +644,6 @@ fn pipeline_with_lookup_failing_as(
 #[test]
 fn a_failed_source_repo_lookup_is_never_repoless() {
     use inspectah_core::defaults::reasons::{DefaultReason, NeedsReviewCause};
-    use inspectah_core::types::repo::RepoAttribution;
 
     for partial in [false, true] {
         for cached in [false, true] {
