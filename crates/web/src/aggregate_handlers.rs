@@ -2521,6 +2521,7 @@ fn triage_reason_to_string(reason: &TriageReason) -> String {
         TriageReason::PackageProvenanceUnavailable => "package_provenance_unavailable".to_string(),
         TriageReason::PackageLocalInstall => "package_local_install".to_string(),
         TriageReason::PackageNoRepoSource => "package_no_repo_source".to_string(),
+        TriageReason::PackageSourceRepoUnknown => "package_source_repo_unknown".to_string(),
         TriageReason::PackageConfigCaptured => "package_config_captured".to_string(),
         TriageReason::ConfigDefault => "config_default".to_string(),
         TriageReason::ConfigBaselineMatch => "config_baseline_match".to_string(),

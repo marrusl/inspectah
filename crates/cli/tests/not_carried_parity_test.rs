@@ -367,7 +367,11 @@ fn collected(exec: &MockExecutor) -> InspectionSnapshot {
     snapshot.baseline = Some(base);
     redact(&mut snapshot, &RedactOptions::default());
     if let Some(rpm) = snapshot.rpm.as_mut() {
-        scan_dnf_cache_for_repoless(exec, rpm);
+        scan_dnf_cache_for_repoless(
+            exec,
+            rpm,
+            inspectah_collect::inspectors::rpm::dnf_metadata::Refresh::Finished,
+        );
     }
     snapshot
 }

@@ -22,7 +22,7 @@ use crate::types::aggregate::{FleetCounts, VariantDetail, VariantsWithoutPicker,
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
-use crate::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning};
+use crate::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure};
 use crate::types::units::UnitAction;
 use crate::types::units::UnitState;
 
@@ -210,6 +210,7 @@ fn default_reason_examples() -> Vec<DefaultReason> {
     let causes = every_unit_variant!(NeedsReviewCause {
         LocalInstall,
         NoRepoSource,
+        SourceRepoUnknown,
         VersionDowngrade,
         NoBaseline,
     });
@@ -303,7 +304,6 @@ fn dnf_metadata_warning_variant(w: &DnfMetadataWarning) -> (&'static str, &'stat
         DnfMetadataWarning {
             DnfMetadataRefreshFailed,
             DnfQueryFailed,
-            DnfMetadataRefreshSkipped,
             DnfSourceReposUnknown
         }
     )
@@ -327,13 +327,16 @@ fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
         queries
             .into_iter()
             .zip(
-                [exited, CommandFailure::TimedOut { seconds: 30 }]
-                    .into_iter()
-                    .cycle(),
+                [
+                    QueryFailure::Exited { exit_code: 1 },
+                    QueryFailure::TimedOut { seconds: 30 },
+                    QueryFailure::RefreshDidNotFinish,
+                ]
+                .into_iter()
+                .cycle(),
             )
             .map(|(query, failure)| DnfMetadataWarning::DnfQueryFailed { query, failure }),
     );
-    out.push(DnfMetadataWarning::DnfMetadataRefreshSkipped { seconds: 20 });
     out.extend(
         [timed_out, exited].map(|failure| DnfMetadataWarning::DnfSourceReposUnknown { failure }),
     );

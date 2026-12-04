@@ -95,11 +95,13 @@ impl SourceRepoRecords {
 /// 2. Try `dnf repoquery --installed` (primary), rpmdb-only ([`LocalDnf`]).
 /// 3. If dnf fails on the probe, fall back to `rpm -qi`.
 /// 4. Set `source_repo` on each package from its own `name.arch` record
-///    ([`SourceRepoRecords::repo_of`]); one with none is left as it is.
+///    ([`SourceRepoRecords::repo_of`]); one with none is left as it is,
+///    unless a failed query asked for it: that one is
+///    [`RepoAttribution::LookupFailed`], since whether dnf recorded a repo
+///    for it is unknown, and it must not read as repo-less.
 ///
-/// Returns the `dnf_source_repos_unknown` warning when a dnf query failed
-/// and left a package with no recorded repo: its empty `source_repo`
-/// then means "unknown", not "dnf recorded none".
+/// Returns the `dnf_source_repos_unknown` warning when a package was left
+/// [`RepoAttribution::LookupFailed`].
 pub fn populate_source_repos(
     executor: &dyn Executor,
     dnf: LocalDnf,
@@ -116,31 +118,39 @@ pub fn populate_source_repos(
     let mut records = SourceRepoRecords::default();
 
     let failed = try_dnf_source_repo(executor, dnf, &names, &name_set, &mut records);
-    if let Some(DnfFailure::Probe(_)) = failed {
+    if failed.as_ref().is_some_and(|f| f.probe) {
         try_rpm_source_repo(executor, &names, &name_set, &mut records);
     }
 
-    let mut unknown = false;
+    let mut lookup_failed = false;
     for pkg in packages.iter_mut() {
         match records.repo_of(pkg) {
             Some(repo) => pkg.source_repo = repo.to_string(),
-            None => unknown = true,
+            None if failed.as_ref().is_some_and(|f| f.names.contains(&pkg.name)) => {
+                pkg.repo_attribution = RepoAttribution::LookupFailed;
+                lookup_failed = true;
+            }
+            None => {}
         }
     }
-    let (DnfFailure::Probe(result) | DnfFailure::Batch(result)) = failed?;
-    if unknown {
-        dnf_metadata::source_repos_unknown(&result)
+    let failed = failed?;
+    if lookup_failed {
+        dnf_metadata::source_repos_unknown(&failed.result)
     } else {
         None
     }
 }
 
-/// Which `dnf repoquery --installed` call failed, and its result.
-enum DnfFailure {
-    /// The first call: dnf answered nothing, so `rpm -qi` is tried.
-    Probe(ExecResult),
-    /// A later batch: its packages have no record.
-    Batch(ExecResult),
+/// The `dnf repoquery --installed` calls that failed.
+struct DnfFailure {
+    /// The first failure's result.
+    result: ExecResult,
+    /// The package names the failed calls asked for: no record for one of
+    /// them means its lookup failed.
+    names: HashSet<String>,
+    /// The first call failed, so dnf answered nothing and `rpm -qi` is
+    /// tried.
+    probe: bool,
 }
 
 /// Returns true if the repo value should be skipped (not stored).
@@ -152,9 +162,9 @@ fn should_skip_repo(repo: &str) -> bool {
 /// "%{name} %{arch} %{from_repo}\n"`.
 ///
 /// Probes with the first package to detect whether dnf repoquery works.
-/// If the probe fails, returns that failure so the caller can try the
-/// fallback. Remaining packages are processed in batches of
-/// [`BATCH_SIZE`]; the first batch that fails is returned.
+/// If the probe fails, returns that failure, naming every package, so the
+/// caller can try the fallback. Remaining packages are processed in
+/// batches of [`BATCH_SIZE`]; a batch that fails adds its packages.
 fn try_dnf_source_repo(
     executor: &dyn Executor,
     dnf: LocalDnf,
@@ -173,12 +183,16 @@ fn try_dnf_source_repo(
     args.push(names[0]);
     let probe = executor.run("dnf", &dnf.rpmdb_only(&args));
     if !probe.success() {
-        return Some(DnfFailure::Probe(probe));
+        return Some(DnfFailure {
+            result: probe,
+            names: name_set.clone(),
+            probe: true,
+        });
     }
     parse_dnf_repo_lines(&probe.stdout, name_set, records);
 
     // Process remaining in batches.
-    let mut failed = None;
+    let mut failed: Option<DnfFailure> = None;
     for chunk in names[1..].chunks(BATCH_SIZE) {
         let mut args = query.to_vec();
         args.extend_from_slice(chunk);
@@ -186,9 +200,14 @@ fn try_dnf_source_repo(
         let result = executor.run("dnf", &dnf.rpmdb_only(&args));
         if result.success() {
             parse_dnf_repo_lines(&result.stdout, name_set, records);
-        } else if failed.is_none() {
-            failed = Some(DnfFailure::Batch(result));
+            continue;
         }
+        let failure = failed.get_or_insert_with(|| DnfFailure {
+            result,
+            names: HashSet::new(),
+            probe: false,
+        });
+        failure.names.extend(chunk.iter().map(|n| n.to_string()));
     }
 
     failed
@@ -294,6 +313,10 @@ pub fn normalize_source_repos(packages: &mut [PackageEntry], repo_files: &[RepoF
         .collect();
 
     for pkg in packages.iter_mut() {
+        // A failed lookup stays one: an empty value is not "unrecorded".
+        if pkg.repo_attribution == RepoAttribution::LookupFailed {
+            continue;
+        }
         pkg.repo_attribution = classify_recorded_repo(&pkg.source_repo, &sections);
         match &pkg.repo_attribution {
             RepoAttribution::Exact { id } | RepoAttribution::Resolved { id, .. } => {
@@ -1126,6 +1149,11 @@ From repo   : @commandline
             warning.extra["failure"],
             serde_json::json!({"kind": "exited", "exit_code": 1})
         );
+        assert!(
+            probe_failed
+                .iter()
+                .all(|p| p.repo_attribution == RepoAttribution::LookupFailed)
+        );
 
         // A later batch fails: only its packages are unknown.
         let exec = MockExecutor::new()
@@ -1138,7 +1166,19 @@ From repo   : @commandline
             Some("dnf_source_repos_unknown")
         );
         assert_eq!(batch_failed[0].source_repo, "baseos");
-        assert!(batch_failed[1..].iter().all(|p| p.source_repo.is_empty()));
+        assert_eq!(
+            batch_failed[0].repo_attribution,
+            RepoAttribution::Unrecorded
+        );
+        assert!(batch_failed[1..].iter().all(|p| {
+            p.source_repo.is_empty() && p.repo_attribution == RepoAttribution::LookupFailed
+        }));
+        // Normalizing against the repo files keeps a failed lookup.
+        normalize_source_repos(&mut batch_failed, &[]);
+        assert_eq!(
+            batch_failed[1].repo_attribution,
+            RepoAttribution::LookupFailed
+        );
 
         // Every query answers: no warning, even for a package dnf
         // recorded no repo for.
@@ -1147,15 +1187,17 @@ From repo   : @commandline
             .with_command_prefix(QUERY, answer(&names[1..names.len() - 1]));
         let mut answered = packages();
         assert!(populate_source_repos(&exec, LocalDnf::default(), &mut answered).is_none());
-        assert!(answered.last().unwrap().source_repo.is_empty());
+        let last = answered.last().unwrap();
+        assert!(last.source_repo.is_empty());
+        assert_eq!(last.repo_attribution, RepoAttribution::Unrecorded);
     }
 
-    /// On a registered host the queries run with the subscription-manager
-    /// plugin disabled, so they read the rpmdb without the network.
+    /// Where the subscription-manager plugin is installed, the queries run
+    /// with it disabled, so they read the rpmdb without the network.
     #[test]
-    fn registered_host_source_repo_queries_disable_the_subscription_plugin() {
+    fn plugin_host_source_repo_queries_disable_the_subscription_plugin() {
         let exec = MockExecutor::new()
-            .with_registered_dnf_offline()
+            .with_subscription_plugin_offline()
             .with_command_prefix(
                 "dnf --disableplugin=subscription-manager repoquery --installed",
                 ExecResult {
@@ -1165,7 +1207,10 @@ From repo   : @commandline
                 },
             );
         let mut packages = vec![pkg("bash")];
-        assert!(populate_source_repos(&exec, LocalDnf::registered(), &mut packages).is_none());
+        assert!(
+            populate_source_repos(&exec, LocalDnf::with_subscription_plugin(), &mut packages)
+                .is_none()
+        );
         assert_eq!(packages[0].source_repo, "baseos");
         assert_eq!(exec.simulated_time(), std::time::Duration::ZERO);
     }

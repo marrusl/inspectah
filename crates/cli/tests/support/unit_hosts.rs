@@ -588,7 +588,10 @@ impl UnitHost {
             .with_command("rpm -Va", rpm_va)
             .with_command(RPM_FILE_OWNERSHIP, ok(&ownership))
             .with_command(LIST_UNIT_FILES, ok(&listing))
-            .with_command_prefix(DNF_SOURCE_REPO, ok(&source_repos));
+            .with_command_prefix(DNF_SOURCE_REPO, ok(&source_repos))
+            // The refresh finishes, so the repo-less pass runs its
+            // metadata queries.
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
         for (key, stdout) in &this.commands {
             mock = mock.with_command(key, ok(stdout));
         }

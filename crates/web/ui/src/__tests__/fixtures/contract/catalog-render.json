@@ -161,6 +161,13 @@
     {
       "message": {
         "kind": "needs_review",
+        "cause": "source_repo_unknown"
+      },
+      "sentence": "This package needs review: the scan could not look up which repository it came from, so re-scan with repository access."
+    },
+    {
+      "message": {
+        "kind": "needs_review",
         "cause": "version_downgrade"
       },
       "sentence": "This package needs review: it is older than the base image's version."
@@ -733,7 +740,7 @@
           "seconds": 300
         }
       },
-      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. Check that the host can reach its repositories, run dnf makecache, and re-scan."
+      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so the scan did not ask dnf for package groups or repository contents, and they are unknown. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
     },
     {
       "message": {
@@ -743,7 +750,7 @@
           "exit_code": 1
         }
       },
-      "sentence": "dnf makecache did not finish (exit status 1), so package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. Check that the host can reach its repositories, run dnf makecache, and re-scan."
+      "sentence": "dnf makecache did not finish (exit status 1), so the scan did not ask dnf for package groups or repository contents, and they are unknown. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
     },
     {
       "message": {
@@ -755,6 +762,16 @@
         }
       },
       "sentence": "dnf -C group list --installed failed, so the host's package groups are unknown and their packages are listed one by one (exit status 1). Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_query_failed",
+        "query": "enabled_repos",
+        "failure": {
+          "kind": "refresh_did_not_finish"
+        }
+      },
+      "sentence": "dnf -C repolist --enabled failed, so packages from a repository the host no longer enables are not marked repo-less (skipped because the metadata refresh did not finish). Run the command on the host to see why, fix the cause and re-scan."
     },
     {
       "message": {
@@ -791,20 +808,13 @@
     },
     {
       "message": {
-        "kind": "dnf_metadata_refresh_skipped",
-        "seconds": 20
-      },
-      "sentence": "dnf did not answer within 20 seconds because its subscription-manager plugin could not reach its server, so the scan treated the host as offline and skipped dnf makecache. Package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. If the host should reach its repositories, check its network, run dnf makecache, and re-scan."
-    },
-    {
-      "message": {
         "kind": "dnf_source_repos_unknown",
         "failure": {
           "kind": "timed_out",
           "seconds": 30
         }
       },
-      "sentence": "dnf repoquery --installed failed (stopped after 30 seconds), so the repository each added package was installed from is unknown. Those packages are recorded with no source repository and may be treated as repo-less. Run the command on the host to see why, fix the cause and re-scan."
+      "sentence": "dnf repoquery --installed failed (stopped after 30 seconds), so the repository some added packages were installed from is unknown. They are not treated as repo-less and are not carried by default. Re-scan with repository access to find their source."
     },
     {
       "message": {
@@ -814,7 +824,7 @@
           "exit_code": 1
         }
       },
-      "sentence": "dnf repoquery --installed failed (exit status 1), so the repository each added package was installed from is unknown. Those packages are recorded with no source repository and may be treated as repo-less. Run the command on the host to see why, fix the cause and re-scan."
+      "sentence": "dnf repoquery --installed failed (exit status 1), so the repository some added packages were installed from is unknown. They are not treated as repo-less and are not carried by default. Re-scan with repository access to find their source."
     },
     {
       "message": {

@@ -136,9 +136,17 @@ pub struct MockExecutor {
     /// `run()` checks if the full command string starts with any
     /// registered prefix.
     prefix_commands: HashMap<String, ExecResult>,
-    /// A registered host with its network blocked
-    /// ([`MockExecutor::with_registered_dnf_offline`]).
-    registered_dnf_offline: bool,
+    /// A host whose subscription-manager plugin cannot reach its server
+    /// ([`MockExecutor::with_subscription_plugin_offline`]).
+    subscription_plugin_offline: bool,
+    /// A host with no dnf metadata cache until `dnf makecache` succeeds
+    /// ([`MockExecutor::with_cold_dnf_cache`]); the second field records
+    /// that it did.
+    cold_dnf_cache: bool,
+    dnf_cache_built: Mutex<bool>,
+    /// Every command run and every `read_file` and `read_dir`, in order
+    /// ([`MockExecutor::event_log`]).
+    events: Mutex<Vec<String>>,
     /// The simulated time each call took: a slow command's time, or the
     /// budget of a call that timed out ([`MockExecutor::simulated_time`]).
     simulated: Mutex<Duration>,
@@ -176,7 +184,10 @@ impl MockExecutor {
             link_errors: HashMap::new(),
             metadata_errors: HashMap::new(),
             prefix_commands: HashMap::new(),
-            registered_dnf_offline: false,
+            subscription_plugin_offline: false,
+            cold_dnf_cache: false,
+            dnf_cache_built: Mutex::new(false),
+            events: Mutex::new(Vec::new()),
             simulated: Mutex::new(Duration::ZERO),
             command_log: Mutex::new(Vec::new()),
             budget_log: Mutex::new(Vec::new()),
@@ -427,15 +438,30 @@ impl MockExecutor {
         self
     }
 
-    /// Simulate a host registered with subscription-manager whose network
-    /// is blocked: every `dnf` call that loads the subscription-manager
-    /// plugin, which is every one without
-    /// `--disableplugin=subscription-manager`, hangs in the plugin until
-    /// its budget and times out. `dnf --version` is the exception: dnf 4
-    /// prints it before it loads any plugin.
-    pub fn with_registered_dnf_offline(mut self) -> Self {
-        self.registered_dnf_offline = true;
+    /// Simulate a host with the subscription-manager plugin whose network
+    /// is blocked: every `dnf` call that loads the plugin, which is every
+    /// one without `--disableplugin=subscription-manager`, hangs in the
+    /// plugin until its budget and times out. `dnf --version` is the
+    /// exception: dnf 4 prints it before it loads any plugin.
+    pub fn with_subscription_plugin_offline(mut self) -> Self {
+        self.subscription_plugin_offline = true;
         self
+    }
+
+    /// Simulate a host with no dnf metadata cache: every cache-only dnf
+    /// call (one with ` -C `) fails as dnf does ("Cache-only enabled but
+    /// no cache"), whatever is registered for it, until a
+    /// `dnf makecache` call has succeeded.
+    pub fn with_cold_dnf_cache(mut self) -> Self {
+        self.cold_dnf_cache = true;
+        self
+    }
+
+    /// Every command run (`run: <key>`), file read (`read_file: <path>`)
+    /// and directory listing (`read_dir: <path>`), in the order they
+    /// happened.
+    pub fn event_log(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
     }
 
     /// The time the calls so far would have taken: each slow command's
@@ -514,10 +540,56 @@ impl MockExecutor {
 }
 
 /// Whether the command line `key` runs dnf with its subscription-manager
-/// plugin loaded ([`MockExecutor::with_registered_dnf_offline`]).
+/// plugin loaded ([`MockExecutor::with_subscription_plugin_offline`]).
 fn loads_subscription_manager(key: &str) -> bool {
-    let runs_dnf = key.starts_with("dnf ") || key.contains(" dnf ");
-    runs_dnf && key != "dnf --version" && !key.contains("--disableplugin=subscription-manager")
+    runs_dnf(key) && key != "dnf --version" && !key.contains("--disableplugin=subscription-manager")
+}
+
+/// Whether the command line `key` runs dnf, directly or through `env`.
+fn runs_dnf(key: &str) -> bool {
+    key.starts_with("dnf ") || key.contains(" dnf ")
+}
+
+impl MockExecutor {
+    /// The registered answer for the command line `key`, as `run` gives
+    /// it once the simulated host states have had their say.
+    fn lookup(&self, key: &str, cmd: &str, args: &[&str], timeout: Duration) -> ExecResult {
+        if let Some((takes, result)) = self.slow_commands.get(key) {
+            *self.simulated.lock().unwrap() += (*takes).min(timeout);
+            return if *takes <= timeout {
+                result.clone()
+            } else {
+                timed_out_result(timeout, cmd, args)
+            };
+        }
+
+        // Check for simulated timeout before normal command lookup.
+        if let Some(duration) = self.timeout_commands.get(key) {
+            return ExecResult {
+                stderr: format!("command timed out after {}s: {}", duration.as_secs(), key),
+                exit_code: -1,
+                ..Default::default()
+            };
+        }
+
+        // Exact match first.
+        if let Some(result) = self.commands.get(key) {
+            return result.clone();
+        }
+
+        // Prefix match fallback.
+        for (prefix, result) in &self.prefix_commands {
+            if key.starts_with(prefix.as_str()) {
+                return result.clone();
+            }
+        }
+
+        ExecResult {
+            stderr: format!("command not found: {key}"),
+            exit_code: 127,
+            ..Default::default()
+        }
+    }
 }
 
 impl Executor for MockExecutor {
@@ -535,49 +607,31 @@ impl Executor for MockExecutor {
         // Record every command invocation.
         self.command_log.lock().unwrap().push(key.clone());
         self.budget_log.lock().unwrap().push((key.clone(), timeout));
+        self.events.lock().unwrap().push(format!("run: {key}"));
 
-        if self.registered_dnf_offline && loads_subscription_manager(&key) {
+        if self.subscription_plugin_offline && loads_subscription_manager(&key) {
             *self.simulated.lock().unwrap() += timeout;
             return timed_out_result(timeout, cmd, args);
         }
 
-        if let Some((takes, result)) = self.slow_commands.get(&key) {
-            *self.simulated.lock().unwrap() += (*takes).min(timeout);
-            return if *takes <= timeout {
-                result.clone()
-            } else {
-                timed_out_result(timeout, cmd, args)
-            };
-        }
-
-        // Check for simulated timeout before normal command lookup.
-        if let Some(duration) = self.timeout_commands.get(&key) {
+        if self.cold_dnf_cache
+            && runs_dnf(&key)
+            && key.contains(" -C ")
+            && !*self.dnf_cache_built.lock().unwrap()
+        {
             return ExecResult {
-                stderr: format!("command timed out after {}s: {}", duration.as_secs(), key),
-                exit_code: -1,
+                stderr: "Error: Cache-only enabled but no cache for 'baseos'\n".into(),
+                exit_code: 1,
                 ..Default::default()
             };
         }
 
-        // Exact match first.
-        if let Some(result) = self.commands.get(&key) {
-            return result.clone();
+        let result = self.lookup(&key, cmd, args, timeout);
+        if key == "dnf makecache" && result.success() {
+            *self.dnf_cache_built.lock().unwrap() = true;
         }
-
-        // Prefix match fallback.
-        for (prefix, result) in &self.prefix_commands {
-            if key.starts_with(prefix.as_str()) {
-                return result.clone();
-            }
-        }
-
-        ExecResult {
-            stderr: format!("command not found: {key}"),
-            exit_code: 127,
-            ..Default::default()
-        }
+        result
     }
-
     fn run_with_line_callback(
         &self,
         cmd: &str,
@@ -594,6 +648,10 @@ impl Executor for MockExecutor {
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
         let key = path.to_str().unwrap_or("");
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("read_file: {key}"));
         assert!(
             !self.specials.contains(key),
             "read_file opened the special file {key}, which can block on a real host"
@@ -637,6 +695,7 @@ impl Executor for MockExecutor {
 
     fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         let key = path.to_str().unwrap_or("");
+        self.events.lock().unwrap().push(format!("read_dir: {key}"));
         // Explicit error injection takes priority over registered dirs.
         if let Some(&error_kind) = self.dir_errors.get(key) {
             return Err(io::Error::new(error_kind, path.display().to_string()));

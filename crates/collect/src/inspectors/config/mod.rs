@@ -1826,14 +1826,14 @@ mod tests {
         }
     }
 
-    /// On a registered host, `dnf history list` runs with the
+    /// Where the subscription-manager plugin is installed, `dnf history list` runs with the
     /// subscription-manager plugin disabled: it reads only the history
     /// database, so with the network blocked it waits on nothing.
     #[test]
-    fn registered_host_history_query_disables_the_subscription_plugin() {
+    fn plugin_host_history_query_disables_the_subscription_plugin() {
         let exec = with_ghost_query(MockExecutor::new(), "")
             .with_dir("/etc", vec![])
-            .with_registered_dnf_offline()
+            .with_subscription_plugin_offline()
             .with_file(
                 crate::inspectors::rpm::dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
                 "[main]\nenabled=1\n",

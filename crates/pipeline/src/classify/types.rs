@@ -65,6 +65,9 @@ pub enum TriageReason {
     PackageProvenanceUnavailable,
     PackageLocalInstall,
     PackageNoRepoSource,
+    /// The scan's source-repo lookup failed for it
+    /// ([`RepoAttribution::LookupFailed`](inspectah_core::types::repo::RepoAttribution::LookupFailed)).
+    PackageSourceRepoUnknown,
     PackageConfigCaptured,
     ConfigDefault,
     ConfigBaselineMatch,
@@ -119,6 +122,9 @@ impl TriageReason {
             Self::PackageProvenanceUnavailable => "Unknown origin \u{2014} no baseline available",
             Self::PackageLocalInstall => "Locally installed RPM \u{2014} not from a repository",
             Self::PackageNoRepoSource => "Unknown origin \u{2014} no repository source",
+            Self::PackageSourceRepoUnknown => {
+                "Source repo unknown \u{2014} re-scan with repository access"
+            }
             Self::PackageConfigCaptured => "Contents captured via config files",
             Self::ConfigDefault => "RPM default \u{2014} unmodified",
             Self::ConfigBaselineMatch => "Matches base image",
@@ -177,6 +183,7 @@ impl TriageTag {
         match self.primary_reason {
             TriageReason::PackageLocalInstall => Some(NeedsReviewCause::LocalInstall),
             TriageReason::PackageNoRepoSource => Some(NeedsReviewCause::NoRepoSource),
+            TriageReason::PackageSourceRepoUnknown => Some(NeedsReviewCause::SourceRepoUnknown),
             TriageReason::PackageVersionChanged => Some(NeedsReviewCause::VersionDowngrade),
             TriageReason::PackageProvenanceUnavailable => Some(NeedsReviewCause::NoBaseline),
             _ => None,

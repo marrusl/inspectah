@@ -147,7 +147,11 @@ fn collected_with(
     snapshot.baseline = baseline;
     redact(&mut snapshot, &RedactOptions::default());
     if let Some(rpm) = snapshot.rpm.as_mut() {
-        scan_dnf_cache_for_repoless(&exec, rpm);
+        scan_dnf_cache_for_repoless(
+            &exec,
+            rpm,
+            inspectah_collect::inspectors::rpm::dnf_metadata::Refresh::Finished,
+        );
     }
     snapshot
 }

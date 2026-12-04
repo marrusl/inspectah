@@ -410,6 +410,7 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
              --queryformat %{name}.%{arch}\n httpd.x86_64",
             ok("httpd-core.x86_64\n"),
         )
+        .with_command("dnf makecache", ok("Metadata cache created.\n"))
         .with_command(
             "dnf -C repolist --enabled -q",
             ok("repo id    repo name\nbaseos     BaseOS\nappstream  AppStream\n"),
@@ -532,4 +533,210 @@ fn el10_epel_key_named_with_a_dnf_variable_is_staged_and_copied() {
         containerfile.contains("COPY config/etc/pki/rpm-gpg/ /etc/pki/rpm-gpg/"),
         "the Containerfile must copy the key directory:\n{containerfile}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// A failed source-repo lookup is unknown provenance, never repo-less
+// ---------------------------------------------------------------------------
+
+/// Run the pipeline over a host whose `dnf repoquery --installed` fails:
+/// on the first call (`partial` false), so every package's lookup failed,
+/// or only on the batch after it (`partial` true), so `aaa-known` keeps
+/// its repo. `cached` puts the unknown packages' RPMs in the dnf cache.
+fn pipeline_with_failed_lookup(
+    partial: bool,
+    cached: bool,
+) -> (InspectionSnapshot, String, Vec<String>) {
+    fn ok(stdout: &str) -> ExecResult {
+        ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        }
+    }
+    let failed = ExecResult {
+        stderr: "Error: rpmdb open failed\n".into(),
+        exit_code: 1,
+        ..Default::default()
+    };
+    const QUERY: &str = "dnf repoquery --installed --queryformat %{name} %{arch} %{from_repo}\n";
+    let mut exec = MockExecutor::new()
+        .with_command(
+            "rpm -qa --queryformat %{EPOCH}:%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n",
+            ok(
+                "0:aaa-known-1.0-1.el9.x86_64\n0:mystery-tool-1.0-1.el9.x86_64\n\
+                0:vendor-agent-1.0-1.el9.x86_64\n",
+            ),
+        )
+        .with_command(
+            "rpm -qa --queryformat @@%{NAME}\\n[%{FILENAMES}\\n]",
+            ok("@@aaa-known\n/usr/bin/aaa\n"),
+        )
+        .with_command(
+            "dnf repoquery --userinstalled --queryformat %{name}.%{arch}\n",
+            ok("aaa-known.x86_64\nmystery-tool.x86_64\nvendor-agent.x86_64\n"),
+        )
+        .with_command_prefix(
+            "dnf repoquery --requires --resolve --recursive --installed",
+            ok(""),
+        )
+        .with_command("dnf makecache", ok("Metadata cache created.\n"))
+        .with_command(
+            "dnf -C repolist --enabled -q",
+            ok("repo id    repo name\nbaseos     BaseOS\n"),
+        )
+        .with_command_prefix("dnf -C repoquery --available", ok("aaa-known baseos\n"))
+        .with_command(
+            "find /var/cache/dnf -name *.rpm -type f",
+            ok(if cached {
+                "/var/cache/dnf/baseos/packages/mystery-tool-1.0-1.el9.x86_64.rpm\n\
+                 /var/cache/dnf/baseos/packages/vendor-agent-1.0-1.el9.x86_64.rpm\n"
+            } else {
+                ""
+            }),
+        );
+    if partial {
+        exec = exec
+            .with_command(
+                &format!("{QUERY} aaa-known"),
+                ok("aaa-known x86_64 baseos\n"),
+            )
+            .with_command(&format!("{QUERY} mystery-tool vendor-agent"), failed);
+    } else {
+        exec = exec.with_command_prefix(QUERY, failed);
+    }
+
+    let output_dir = TempDir::new().unwrap();
+    let (snapshot, tarball_path) = run_pipeline(
+        &build_source(),
+        &inspectah_core::machine_state::ScreenedExecutor::new(&exec),
+        &[Box::new(RpmInspector::new()) as Box<dyn Inspector>],
+        &output_dir.path().join("artifacts"),
+        "testhost",
+    )
+    .expect("pipeline should succeed");
+    let containerfile = extract_text_files(&tarball_path)
+        .into_iter()
+        .find(|(path, _)| path.ends_with("Containerfile"))
+        .expect("Containerfile in tarball")
+        .1;
+    let entries = list_tarball_entries(&tarball_path);
+    (snapshot, containerfile, entries)
+}
+
+/// A package whose source-repo lookup failed, wholly or for its batch,
+/// with or without its RPM in the dnf cache, is recorded as unknown, is
+/// excluded for review with that cause, and renders as re-scan advice:
+/// never a MANUAL block, a bundled RPM or a `COPY`.
+#[test]
+fn a_failed_source_repo_lookup_is_never_repoless() {
+    use inspectah_core::defaults::reasons::{DefaultReason, NeedsReviewCause};
+    use inspectah_core::types::repo::RepoAttribution;
+
+    for partial in [false, true] {
+        for cached in [false, true] {
+            let case = format!("partial {partial}, cached {cached}");
+            let (snapshot, containerfile, entries) = pipeline_with_failed_lookup(partial, cached);
+            let rpm = snapshot.rpm.as_ref().expect("rpm section");
+            let unknown: Vec<&str> = rpm
+                .packages_added
+                .iter()
+                .filter(|p| p.repo_attribution == RepoAttribution::LookupFailed)
+                .map(|p| p.name.as_str())
+                .collect();
+            let expected: &[&str] = if partial {
+                &["mystery-tool", "vendor-agent"]
+            } else {
+                &["aaa-known", "mystery-tool", "vendor-agent"]
+            };
+            assert_eq!(unknown, expected, "{case}");
+            for pkg in rpm
+                .packages_added
+                .iter()
+                .filter(|p| unknown.contains(&p.name.as_str()))
+            {
+                assert!(pkg.repoless_annotation.is_empty(), "{case}: {pkg:?}");
+                assert!(!pkg.repoless_cached, "{case}: {pkg:?}");
+                assert_eq!(pkg.cache_path, None, "{case}");
+                assert_eq!(
+                    pkg.disposition,
+                    Disposition::decided(
+                        false,
+                        Some(DefaultReason::NeedsReview {
+                            cause: NeedsReviewCause::SourceRepoUnknown
+                        })
+                    ),
+                    "{case}: {}",
+                    pkg.name
+                );
+            }
+            if partial {
+                let known = &rpm.packages_added[0];
+                assert_eq!(known.source_repo, "baseos", "{case}");
+            }
+            assert!(
+                snapshot
+                    .warnings
+                    .iter()
+                    .any(|w| w.code() == Some("dnf_source_repos_unknown")),
+                "{case}"
+            );
+
+            let block: Vec<&str> = containerfile
+                .lines()
+                .skip_while(|l| !l.starts_with("# Source repo unknown:"))
+                .take_while(|l| !l.is_empty())
+                .collect();
+            let listed: Vec<String> = expected.iter().map(|n| format!("#   {n}.x86_64")).collect();
+            let block: Vec<String> = block.iter().skip(1).map(|l| l.to_string()).collect();
+            assert_eq!(block, listed, "{case}: {containerfile}");
+            for name in expected {
+                assert!(
+                    !containerfile
+                        .lines()
+                        .any(|l| l.contains(name) && (l.contains("MANUAL") || l.contains("COPY"))),
+                    "{case}: {containerfile}"
+                );
+            }
+            assert!(!containerfile.contains("localinstall"), "{case}");
+            assert!(
+                !entries.iter().any(|e| e.contains("repoless-packages")),
+                "{case}: {entries:?}"
+            );
+        }
+    }
+}
+
+/// An operator who includes such a package gets the re-scan advice as
+/// its TODO, not an install it cannot prove nor a repo-less route.
+#[test]
+fn an_included_lookup_failed_package_gets_re_scan_advice() {
+    let (mut snapshot, _, _) = pipeline_with_failed_lookup(false, true);
+    let rpm = snapshot.rpm.as_mut().expect("rpm section");
+    for pkg in rpm.packages_added.iter_mut() {
+        pkg.disposition = Disposition::decided(true, None);
+    }
+    let containerfile = render::containerfile::render_containerfile(&snapshot, None, None);
+    assert!(
+        containerfile.contains(
+            "# TODO: 'mystery-tool.x86_64': source repo unknown, the scan could not look up \
+             its repository. Re-scan with repository access."
+        ),
+        "{containerfile}"
+    );
+    assert!(
+        !containerfile
+            .lines()
+            .any(|l| l.contains("mystery-tool") && !l.trim_start().starts_with('#')),
+        "{containerfile}"
+    );
+    assert!(
+        !containerfile.contains("# Source repo unknown:"),
+        "{containerfile}"
+    );
+    assert!(
+        !containerfile.contains("COPY repoless-packages"),
+        "{containerfile}"
+    );
+    assert!(!containerfile.contains("# MANUAL"), "{containerfile}");
 }

@@ -109,6 +109,9 @@ pub enum NeedsReviewCause {
     LocalInstall,
     /// No repo serves it.
     NoRepoSource,
+    /// The scan's lookup of its source repo failed, so whether a repo
+    /// serves it is unknown.
+    SourceRepoUnknown,
     /// Older than the base image's version.
     VersionDowngrade,
     /// No base image package list to compare with.

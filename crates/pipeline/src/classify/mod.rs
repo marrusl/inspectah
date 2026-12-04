@@ -22,6 +22,7 @@ use inspectah_core::defaults::tables::is_platform_plumbing;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
 use inspectah_core::types::redaction::RedactionState;
+use inspectah_core::types::repo::RepoAttribution;
 use inspectah_core::types::rpm::{
     PackageEntry, PackageState, VersionChange, VersionChangeDirection,
 };
@@ -431,6 +432,16 @@ fn classify_package(
             };
         }
         _ => {}
+    }
+
+    // A failed source-repo lookup is not evidence of a missing repo: it
+    // says so, and the repo-less pass leaves the package alone.
+    if entry.repo_attribution == RepoAttribution::LookupFailed {
+        return TriageTag {
+            triage: Triage::SingleHost(TriageBucket::Investigate),
+            primary_reason: TriageReason::PackageSourceRepoUnknown,
+            annotations: Vec::new(),
+        };
     }
 
     // Empty source_repo or @commandline means unknown provenance — always Investigate.

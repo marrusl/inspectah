@@ -25,7 +25,7 @@ use inspectah_core::types::completeness::{Completeness, InspectorId};
 use inspectah_core::types::group_render::{OperatorIncludes, RenderContext};
 use inspectah_core::types::os::SystemType;
 use inspectah_core::types::redaction::RedactionKind;
-use inspectah_core::types::repo::parse_repo_sections;
+use inspectah_core::types::repo::{RepoAttribution, parse_repo_sections};
 use inspectah_core::types::rpm::{PackageEntry, RepoFile, RpmSection};
 use inspectah_core::types::selinux::{ModuleOrigin, is_boolean_name, is_module_name};
 use inspectah_core::types::units::UnitAction;
@@ -1419,6 +1419,7 @@ fn packages_section_lines(
     }
 
     lines.extend(not_carried_lines(snap, verified));
+    lines.extend(source_repo_unknown_lines(rpm));
 
     // A package the export installs from its bundled RPM needs no
     // follow-up: the TODO would ask for the RPM this file installs. Nor
@@ -1521,6 +1522,37 @@ fn not_carried_lines(snap: &InspectionSnapshot, uploads: &VerifiedUploads) -> Ve
             format!("#   {name} ({})", notes.join("; "))
         });
     }
+    lines.push(String::new());
+    lines
+}
+
+/// What the scan's failed source-repo lookup asks of the operator: the
+/// `# Source repo unknown:` block, one line per excluded added package
+/// whose lookup failed ([`RepoAttribution::LookupFailed`]). Comments only.
+/// Such a package is never repo-less: it gets no MANUAL block, no `COPY`
+/// and no upload FIXME. An included one is not installed either, since
+/// nothing says a repo serves it; its re-scan advice is its TODO line
+/// (`unit_plan::manual_follow_up_line`). Empty, with no header, when no
+/// excluded package's lookup failed.
+///
+/// [`RepoAttribution::LookupFailed`]: inspectah_core::types::repo::RepoAttribution::LookupFailed
+fn source_repo_unknown_lines(rpm: &RpmSection) -> Vec<String> {
+    let names: Vec<String> = rpm
+        .packages_added
+        .iter()
+        .filter(|p| p.repo_attribution == RepoAttribution::LookupFailed)
+        .filter(|p| !p.disposition.is_included())
+        .map(|p| language_packages::sanitize_for_comment(&format!("{}.{}", p.name, p.arch)))
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "# Source repo unknown: the scan could not look up which repository \
+         these packages came from. Re-scan with repository access. ({})",
+        names.len()
+    )];
+    lines.extend(names.into_iter().map(|name| format!("#   {name}")));
     lines.push(String::new());
     lines
 }

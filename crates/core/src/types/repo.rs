@@ -196,6 +196,11 @@ pub enum RepoAttribution {
     /// No repo value was recorded for this package.
     #[default]
     Unrecorded,
+    /// The scan's lookup of the recorded repo failed (a dnf query that
+    /// timed out or exited non-zero), so whether dnf recorded one is
+    /// unknown. `source_repo` is empty, but the package is not repo-less:
+    /// a re-scan with repository access answers it.
+    LookupFailed,
 }
 
 impl RepoAttribution {
@@ -204,7 +209,7 @@ impl RepoAttribution {
     /// For `Exact`, this returns the matched section's spelling, which
     /// differs from the host's recorded value in ASCII case only when no
     /// section is spelled as recorded and exactly one case variant is; the
-    /// originally recorded spelling is not retained. `Unrecorded` has nothing to report, so this returns `""`.
+    /// originally recorded spelling is not retained. `Unrecorded` and `LookupFailed` have nothing to report, so this returns `""`.
     pub fn recorded(&self) -> &str {
         match self {
             RepoAttribution::Exact { id } => id.as_str(),
@@ -212,7 +217,7 @@ impl RepoAttribution {
             | RepoAttribution::Ambiguous { recorded, .. }
             | RepoAttribution::Stale { recorded }
             | RepoAttribution::Pseudo { recorded, .. } => recorded,
-            RepoAttribution::Unrecorded => "",
+            RepoAttribution::Unrecorded | RepoAttribution::LookupFailed => "",
         }
     }
 }

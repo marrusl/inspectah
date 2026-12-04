@@ -1807,7 +1807,11 @@ mod tests {
             ..Default::default()
         };
         normalize_source_repos(&mut rpm.packages_added, &rpm.repo_files);
-        scan_dnf_cache_for_repoless(&exec, &mut rpm);
+        scan_dnf_cache_for_repoless(
+            &exec,
+            &mut rpm,
+            inspectah_collect::inspectors::rpm::dnf_metadata::Refresh::Finished,
+        );
 
         let pkg = &rpm.packages_added[0];
         assert!(

@@ -9,7 +9,7 @@ pub mod repos;
 mod rich_dep;
 pub mod source_repos;
 
-use dnf_metadata::LocalDnf;
+use dnf_metadata::{LocalDnf, Refresh};
 
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::traits::inspector::{
@@ -479,6 +479,27 @@ impl Inspector for RpmInspector {
             outcome: dep_tree_outcome,
         });
 
+        // 4a. Build the repository metadata cache once, under its own
+        //     budget, before the repo files are captured: on a registered
+        //     host `makecache` loads the subscription-manager plugin, which
+        //     regenerates `redhat.repo`, so the captured file is the one
+        //     the metadata queries read (`dnf_metadata`).
+        progress.emit(ProgressEvent::StepStarted {
+            inspector: inspector_id,
+            step: StepId::RefreshingRepoMetadata,
+        });
+        let (refresh, refresh_warning) = dnf_metadata::refresh(exec);
+        progress.emit(ProgressEvent::StepFinished {
+            inspector: inspector_id,
+            step: StepId::RefreshingRepoMetadata,
+            outcome: match refresh {
+                Refresh::Finished => StepOutcome::Complete,
+                Refresh::DidNotFinish => StepOutcome::Degraded {
+                    reason: "dnf makecache did not finish; package groups are unknown".into(),
+                },
+            },
+        });
+
         // 5. Collect supplementary data
         progress.emit(ProgressEvent::StepStarted {
             inspector: inspector_id,
@@ -536,30 +557,9 @@ impl Inspector for RpmInspector {
             names
         });
 
-        // 8. Build the repository metadata cache once, under its own
-        //    budget, then collect installed dnf groups from it
-        //    (`dnf_metadata`). The repo-less pass reads the same cache.
-        progress.emit(ProgressEvent::StepStarted {
-            inspector: inspector_id,
-            step: StepId::RefreshingRepoMetadata,
-        });
-        let refresh_warning = dnf_metadata::refresh(exec, dnf);
-        progress.emit(ProgressEvent::StepFinished {
-            inspector: inspector_id,
-            step: StepId::RefreshingRepoMetadata,
-            outcome: match refresh_warning {
-                None => StepOutcome::Complete,
-                Some(ref warning) => StepOutcome::Degraded {
-                    reason: if warning.code() == Some("dnf_metadata_refresh_skipped") {
-                        "dnf cannot reach its subscription server; reading the cached metadata"
-                    } else {
-                        "dnf makecache failed; reading the cached metadata"
-                    }
-                    .into(),
-                },
-            },
-        });
-        let (mut installed_groups, group_warnings) = collect_installed_groups(exec, dnf);
+        // 8. Collect installed dnf groups from the metadata step 4a
+        //    refreshed (`dnf_metadata`).
+        let (mut installed_groups, group_warnings) = collect_installed_groups(exec, refresh);
 
         // 8a. Split each group's definition by what the host has: its
         //     mandatory and default members installed (`members`) and, for
@@ -688,14 +688,24 @@ fn query_user_installed(exec: &dyn Executor, dnf: LocalDnf) -> Option<HashSet<St
 /// A failed `dnf group info` keeps every listed group, unverified.
 fn collect_installed_groups(
     exec: &dyn Executor,
-    dnf: LocalDnf,
+    refresh: Refresh,
 ) -> (Option<Vec<InstalledGroup>>, Vec<Warning>) {
-    let mut args = vec!["LC_ALL=C", "dnf"];
-    args.extend(dnf.cache_only(&["group", "list", "--installed"]));
-    let result = exec.run("env", &args);
-    if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::GroupList, &result) {
-        return (None, vec![warning]);
-    }
+    let result = match refresh.query(
+        exec,
+        DnfMetadataQuery::GroupList,
+        "env",
+        &[
+            "LC_ALL=C",
+            "dnf",
+            dnf_metadata::CACHE_ONLY,
+            "group",
+            "list",
+            "--installed",
+        ],
+    ) {
+        Ok(result) => result,
+        Err(warning) => return (None, vec![warning]),
+    };
     let group_names = parse_installed_group_names(&result.stdout);
     if group_names.is_empty() {
         return (Some(Vec::new()), Vec::new());
@@ -703,16 +713,13 @@ fn collect_installed_groups(
 
     // Batch all group names into one `dnf group info` call. Every listed
     // group is kept; only one whose block parsed completely is verified.
-    let mut args = vec!["LC_ALL=C", "dnf"];
-    let names: Vec<&str> = group_names.iter().map(|s| s.as_str()).collect();
-    args.extend(dnf.cache_only(&[&["group", "info"][..], &names].concat()));
-    let info_result = exec.run("env", &args);
-    let info_warning = dnf_metadata::query_failed(DnfMetadataQuery::GroupInfo, &info_result);
-    let mut described = if info_warning.is_none() {
-        parse_batched_group_info(&info_result.stdout)
-    } else {
-        BTreeMap::new()
-    };
+    let mut args: Vec<&str> = vec!["LC_ALL=C", "dnf", dnf_metadata::CACHE_ONLY, "group", "info"];
+    args.extend(group_names.iter().map(|s| s.as_str()));
+    let (mut described, info_warning) =
+        match refresh.query(exec, DnfMetadataQuery::GroupInfo, "env", &args) {
+            Ok(info) => (parse_batched_group_info(&info.stdout), None),
+            Err(warning) => (BTreeMap::new(), Some(warning)),
+        };
 
     let groups = group_names
         .into_iter()
@@ -3475,8 +3482,8 @@ mod tests {
                 &StepId::ResolvingSourceRepos,
                 &StepId::MappingFileOwnership,
                 &StepId::ResolvingDepTree,
-                &StepId::VerifyingIntegrity,
                 &StepId::RefreshingRepoMetadata,
+                &StepId::VerifyingIntegrity,
             ]
         );
 
@@ -5065,7 +5072,7 @@ Group: Container Management
                     ..Default::default()
                 },
             );
-        let groups = collect_installed_groups(&described, LocalDnf::default())
+        let groups = collect_installed_groups(&described, Refresh::Finished)
             .0
             .expect("groups");
         assert_eq!(
@@ -5088,7 +5095,7 @@ Group: Container Management
                     ..Default::default()
                 },
             );
-        let groups = collect_installed_groups(&failed, LocalDnf::default())
+        let groups = collect_installed_groups(&failed, Refresh::Finished)
             .0
             .expect("groups");
         assert!(
@@ -5171,6 +5178,13 @@ Group: Development Tools
                 "env LC_ALL=C dnf -C group info Development Tools",
                 ExecResult {
                     stdout: group_info_output.into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            )
+            .with_command(
+                "dnf makecache",
+                ExecResult {
                     exit_code: 0,
                     ..Default::default()
                 },
@@ -6039,6 +6053,7 @@ Group: Container Management
     #[test]
     fn slow_cold_group_list_keeps_groups_once_makecache_primed_the_cache() {
         let exec = build_rpm_mock_executor()
+            .with_cold_dnf_cache()
             .with_slow_command(
                 "env LC_ALL=C dnf group list --installed",
                 COLD_GROUP_LIST,
@@ -6097,7 +6112,7 @@ Group: Container Management
         assert_eq!(
             dnf,
             [
-                ("dnf makecache", 300),
+                ("dnf makecache", 120),
                 ("env LC_ALL=C dnf -C group list --installed", 30),
                 ("env LC_ALL=C dnf -C group info Container Management", 30),
             ]
@@ -6172,10 +6187,11 @@ Group: Container Management
         assert_eq!(found[0]["query"], "group_info");
     }
 
-    /// `dnf makecache` failing (an air-gapped host) still runs the
-    /// cache-only queries against whatever cache there is, and warns.
+    /// `dnf makecache` failing or timing out runs no metadata query: the
+    /// groups are unknown, each skipped query says why, and the refresh
+    /// warning carries the failure.
     #[test]
-    fn failed_makecache_still_reads_the_cache_and_warns() {
+    fn failed_makecache_skips_the_metadata_queries_and_warns() {
         for (result, failure) in [
             (
                 exited(1),
@@ -6183,11 +6199,11 @@ Group: Container Management
             ),
             (
                 inspectah_core::traits::executor::timed_out_result(
-                    std::time::Duration::from_secs(300),
+                    std::time::Duration::from_secs(120),
                     "dnf",
                     &["makecache"],
                 ),
-                serde_json::json!({"kind": "timed_out", "seconds": 300}),
+                serde_json::json!({"kind": "timed_out", "seconds": 120}),
             ),
         ] {
             let exec = build_rpm_mock_executor()
@@ -6195,17 +6211,29 @@ Group: Container Management
                 .with_command(
                     "env LC_ALL=C dnf -C group list --installed",
                     ok(GROUP_LIST_WITH_ENVIRONMENT),
-                )
-                .with_command(
-                    "env LC_ALL=C dnf -C group info Container Management",
-                    ok(CONTAINER_MANAGEMENT_INFO),
                 );
             let (rpm, warnings) = inspect_rpm(&exec);
-            assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
+            assert_eq!(rpm.installed_groups, None);
+            assert!(
+                !exec.command_log().iter().any(|l| l.contains(" -C ")),
+                "{:?}",
+                exec.command_log()
+            );
             let found = coded(&warnings, "dnf_metadata_refresh_failed");
             assert_eq!(found.len(), 1, "{warnings:?}");
             assert_eq!(found[0]["failure"], failure);
-            assert!(coded(&warnings, "dnf_query_failed").is_empty());
+            let skipped = coded(&warnings, "dnf_query_failed");
+            assert_eq!(skipped.len(), 1, "{warnings:?}");
+            assert_eq!(skipped[0]["query"], "group_list");
+            assert_eq!(
+                skipped[0]["failure"],
+                serde_json::json!({"kind": "refresh_did_not_finish"})
+            );
+            let message = skipped[0]["message"].as_str().unwrap();
+            assert!(
+                message.contains("skipped because the metadata refresh did not finish"),
+                "{message}"
+            );
         }
     }
 
@@ -6251,8 +6279,9 @@ Group: Container Management
         assert_eq!(inspect_rpm(&only).0.installed_groups, Some(Vec::new()));
     }
 
-    /// A host registered with subscription-manager on dnf 4.
-    fn registered(exec: MockExecutor) -> MockExecutor {
+    /// A dnf 4 host with the subscription-manager plugin's configuration
+    /// installed.
+    fn with_subscription_plugin(exec: MockExecutor) -> MockExecutor {
         exec.with_file(
             dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
             "[main]\nenabled=1\n",
@@ -6260,10 +6289,9 @@ Group: Container Management
         .with_command("dnf --version", ok("4.14.0\n"))
     }
 
-    /// The rpmdb and cache answers of a registered host, asked with the
-    /// subscription-manager plugin disabled.
-    fn registered_host_answers(exec: MockExecutor) -> MockExecutor {
-        registered(exec)
+    /// The rpmdb answers of such a host, asked with the plugin disabled.
+    fn plugin_host_rpmdb_answers(exec: MockExecutor) -> MockExecutor {
+        with_subscription_plugin(exec)
             .with_command_prefix(
                 "dnf --disableplugin=subscription-manager repoquery --installed --queryformat",
                 ok("bash x86_64 baseos\nhttpd x86_64 appstream\n\
@@ -6278,40 +6306,109 @@ Group: Container Management
                 "dnf --disableplugin=subscription-manager repoquery --requires",
                 ok(""),
             )
+    }
+
+    /// The dnf calls in `exec`'s log.
+    fn dnf_calls(exec: &MockExecutor) -> Vec<String> {
+        exec.command_log()
+            .into_iter()
+            .filter(|l| l.starts_with("dnf ") || l.contains(" dnf "))
+            .collect()
+    }
+
+    /// Where the plugin is installed, the rpmdb queries run with it
+    /// disabled, and `makecache` and every metadata query keep it, so
+    /// their repo selection is dnf's own.
+    #[test]
+    fn rpmdb_queries_disable_the_plugin_and_metadata_queries_keep_it() {
+        let exec = plugin_host_rpmdb_answers(build_rpm_mock_executor())
+            .with_command("dnf makecache", ok("Metadata cache created.\n"))
             .with_command(
-                "env LC_ALL=C dnf -C --disableplugin=subscription-manager group list --installed",
+                "env LC_ALL=C dnf -C group list --installed",
                 ok(GROUP_LIST_WITH_ENVIRONMENT),
             )
             .with_command(
-                "env LC_ALL=C dnf -C --disableplugin=subscription-manager \
-                 group info Container Management",
+                "env LC_ALL=C dnf -C group info Container Management",
                 ok(CONTAINER_MANAGEMENT_INFO),
-            )
+            );
+        let (rpm, _) = inspect_rpm(&exec);
+        assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
+        let calls = dnf_calls(&exec);
+        let (disabled, loaded): (Vec<&String>, Vec<&String>) = calls
+            .iter()
+            .partition(|l| l.contains("--disableplugin=subscription-manager"));
+        assert!(
+            disabled
+                .iter()
+                .all(|l| l.contains(" repoquery --installed ")
+                    || l.contains(" repoquery --userinstalled ")
+                    || l.contains(" repoquery --requires ")),
+            "{disabled:?}"
+        );
+        assert!(
+            disabled
+                .iter()
+                .any(|l| l.contains(" repoquery --installed ")),
+            "{disabled:?}"
+        );
+        assert!(
+            disabled
+                .iter()
+                .any(|l| l.contains(" repoquery --userinstalled ")),
+            "{disabled:?}"
+        );
+        assert_eq!(
+            loaded,
+            [
+                "dnf --version",
+                "dnf makecache",
+                "env LC_ALL=C dnf -C group list --installed",
+                "env LC_ALL=C dnf -C group info Container Management",
+            ]
+        );
     }
 
-    /// The probe `dnf_metadata::refresh` runs with the plugin loaded.
-    const PROBE: &str = "dnf -C -q repolist --enabled";
-
-    /// A registered host with its network blocked, where every dnf call
-    /// that loads the subscription-manager plugin hangs: the scan spends
-    /// only the probe's budget, skips makecache, still reads the rpmdb
-    /// and the cache, and says the refresh was skipped.
+    /// `makecache` runs before the repo files are read, so the captured
+    /// `redhat.repo` is the one the plugin regenerated in it: a missing
+    /// file it creates, or a stale one it rewrites.
     #[test]
-    fn offline_registered_host_spends_only_the_probe_budget() {
-        let exec = registered_host_answers(build_rpm_mock_executor()).with_registered_dnf_offline();
+    fn makecache_runs_before_the_repo_files_are_captured() {
+        let exec = build_rpm_mock_executor()
+            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+        inspect_rpm(&exec);
+        let events = exec.event_log();
+        let makecache = events
+            .iter()
+            .position(|e| e == "run: dnf makecache")
+            .expect("makecache ran");
+        let first_repo_read = events
+            .iter()
+            .position(|e| e.contains("/etc/yum.repos.d"))
+            .expect("the repo files were read");
+        assert!(makecache < first_repo_read, "{events:?}");
+    }
+
+    /// The plugin cannot reach its server, so every call that loads it
+    /// hangs: the scan waits only for `makecache`'s budget, runs no
+    /// metadata query, still reads the rpmdb, and says what is unknown.
+    #[test]
+    fn offline_plugin_host_waits_only_for_makecache() {
+        let exec =
+            plugin_host_rpmdb_answers(build_rpm_mock_executor()).with_subscription_plugin_offline();
         let (rpm, warnings) = inspect_rpm(&exec);
 
-        assert!(
-            exec.simulated_time() <= dnf_metadata::DNF_PROBE_TIMEOUT,
-            "{:?}: {:?}",
+        assert_eq!(
             exec.simulated_time(),
+            dnf_metadata::DNF_MAKECACHE_TIMEOUT,
+            "{:?}",
             exec.command_budgets()
         );
-        let log = exec.command_log();
-        assert!(!log.iter().any(|l| l.contains("makecache")), "{log:?}");
-
-        // The rpmdb answered: every added package has its repo, and the
-        // user-installed set split leaves from dependencies.
+        assert!(
+            !exec.command_log().iter().any(|l| l.contains(" -C ")),
+            "{:?}",
+            exec.command_log()
+        );
+        // The rpmdb answered.
         assert!(!rpm.packages_added.is_empty());
         assert!(
             rpm.packages_added.iter().all(|p| !p.source_repo.is_empty()),
@@ -6319,110 +6416,57 @@ Group: Container Management
             rpm.packages_added
         );
         assert!(rpm.leaf_packages.is_some());
-        // The cache answered.
-        assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
-
-        let skipped = coded(&warnings, "dnf_metadata_refresh_skipped");
+        // The metadata is unknown, and says so.
+        assert_eq!(rpm.installed_groups, None);
+        let refresh = coded(&warnings, "dnf_metadata_refresh_failed");
+        assert_eq!(refresh.len(), 1, "{warnings:?}");
+        assert_eq!(
+            refresh[0]["failure"],
+            serde_json::json!({"kind": "timed_out", "seconds": 120})
+        );
+        let skipped = coded(&warnings, "dnf_query_failed");
         assert_eq!(skipped.len(), 1, "{warnings:?}");
-        assert_eq!(skipped[0]["seconds"], 20);
-        assert!(coded(&warnings, "dnf_metadata_refresh_failed").is_empty());
-        assert!(coded(&warnings, "dnf_query_failed").is_empty());
+        assert_eq!(skipped[0]["failure"]["kind"], "refresh_did_not_finish");
         assert!(coded(&warnings, "dnf_source_repos_unknown").is_empty());
     }
 
-    /// On a registered host, every dnf call except the probe and
-    /// `makecache` (and `--version`, which loads no plugin) runs with the
-    /// subscription-manager plugin disabled.
+    /// A cold refresh slower than the budget, from a slow mirror, loses the
+    /// metadata answers with a warning: the cost of the shorter budget.
     #[test]
-    fn registered_host_local_dnf_calls_disable_the_subscription_plugin() {
-        let exec = registered_host_answers(build_rpm_mock_executor())
-            .with_command(PROBE, ok("repo id  repo name\nbaseos  BaseOS\n"))
-            .with_command("dnf makecache", ok("Metadata cache created.\n"));
-        inspect_rpm(&exec);
-        let dnf_calls: Vec<String> = exec
-            .command_log()
-            .into_iter()
-            .filter(|l| l.starts_with("dnf ") || l.contains(" dnf "))
-            .collect();
-        let plugin_loaded: Vec<&str> = dnf_calls
-            .iter()
-            .filter(|l| !l.contains("--disableplugin=subscription-manager"))
-            .map(String::as_str)
-            .collect();
-        assert_eq!(
-            plugin_loaded,
-            ["dnf --version", PROBE, "dnf makecache"],
-            "{dnf_calls:?}"
-        );
-        assert!(
-            dnf_calls
-                .iter()
-                .any(|l| l.contains("--disableplugin=subscription-manager repoquery --installed")),
-            "{dnf_calls:?}"
-        );
-        assert!(
-            dnf_calls
-                .iter()
-                .any(|l| l
-                    .contains("--disableplugin=subscription-manager repoquery --userinstalled")),
-            "{dnf_calls:?}"
-        );
-    }
-
-    /// Online, a registered host probes under the short budget, then
-    /// refreshes under the long one, and records its groups.
-    #[test]
-    fn online_registered_host_probes_then_refreshes() {
-        let exec = registered_host_answers(build_rpm_mock_executor())
-            .with_command(PROBE, ok("repo id  repo name\nbaseos  BaseOS\n"))
-            .with_command("dnf makecache", ok("Metadata cache created.\n"));
+    fn cold_refresh_past_the_budget_leaves_the_groups_unknown() {
+        let exec = build_rpm_mock_executor()
+            .with_cold_dnf_cache()
+            .with_slow_command(
+                "dnf makecache",
+                dnf_metadata::DNF_MAKECACHE_TIMEOUT + std::time::Duration::from_secs(10),
+                ok("Metadata cache created.\n"),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C group list --installed",
+                ok(GROUP_LIST_WITH_ENVIRONMENT),
+            );
         let (rpm, warnings) = inspect_rpm(&exec);
-        let budgets: Vec<(String, u64)> = exec
-            .command_budgets()
-            .into_iter()
-            .filter(|(l, _)| l == PROBE || l == "dnf makecache")
-            .map(|(l, b)| (l, b.as_secs()))
-            .collect();
-        assert_eq!(
-            budgets,
-            [(PROBE.to_string(), 20), ("dnf makecache".to_string(), 300)]
-        );
-        assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
-        assert!(
-            warnings
-                .iter()
-                .all(|w| !w.code().is_some_and(|c| c.starts_with("dnf_"))),
-            "{warnings:?}"
-        );
+        assert_eq!(rpm.installed_groups, None);
+        assert_eq!(coded(&warnings, "dnf_metadata_refresh_failed").len(), 1);
+        assert_eq!(exec.simulated_time(), dnf_metadata::DNF_MAKECACHE_TIMEOUT);
     }
 
-    /// A probe that exits non-zero answered: the host is reachable, so
-    /// makecache still runs.
+    /// Where the plugin configuration is absent, no call carries the
+    /// flag; nor on dnf5 with the dnf 4 plugin's file present, since dnf5
+    /// has no `--disableplugin`.
     #[test]
-    fn a_probe_that_fails_quickly_still_refreshes() {
-        let exec = registered_host_answers(build_rpm_mock_executor())
-            .with_command(PROBE, exited(1))
-            .with_command("dnf makecache", ok("Metadata cache created.\n"));
-        let (_, warnings) = inspect_rpm(&exec);
-        assert!(exec.command_log().iter().any(|l| l == "dnf makecache"));
-        assert!(coded(&warnings, "dnf_metadata_refresh_skipped").is_empty());
-    }
-
-    /// A host without the subscription-manager plugin runs no probe and
-    /// keeps its command lines as they were.
-    #[test]
-    fn unregistered_host_runs_no_probe_and_no_plugin_flags() {
+    fn no_plugin_flag_without_the_plugin_or_on_dnf5() {
         let exec = build_rpm_mock_executor()
             .with_command("dnf makecache", ok("Metadata cache created.\n"));
         inspect_rpm(&exec);
-        let log = exec.command_log();
-        assert!(!log.iter().any(|l| l == PROBE), "{log:?}");
         assert!(
-            !log.iter().any(|l| l.contains("--disableplugin")),
-            "{log:?}"
+            !exec
+                .command_log()
+                .iter()
+                .any(|l| l.contains("--disableplugin")),
+            "{:?}",
+            exec.command_log()
         );
-        // dnf5 with the dnf 4 plugin's file present: still no flags,
-        // since dnf5 has no `--disableplugin`.
         let dnf5 = build_rpm_mock_executor()
             .with_file(
                 dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
@@ -6434,32 +6478,33 @@ Group: Container Management
             !dnf5
                 .command_log()
                 .iter()
-                .any(|l| l.contains("--disableplugin") || l == PROBE),
+                .any(|l| l.contains("--disableplugin")),
             "{:?}",
             dnf5.command_log()
         );
     }
 
-    /// A source-repo query that fails even with the plugin disabled
-    /// leaves the packages' repos unknown, and says so.
+    /// A source-repo query that fails even with the plugin disabled marks
+    /// each package it asked for `LookupFailed`, not repo-less, and says
+    /// so.
     #[test]
-    fn failed_source_repo_query_warns_that_repos_are_unknown() {
+    fn failed_source_repo_query_marks_lookup_failed() {
         let timed_out = inspectah_core::traits::executor::timed_out_result(
             std::time::Duration::from_secs(30),
             "dnf",
             &["repoquery"],
         );
-        let exec = registered(build_rpm_mock_executor())
+        let exec = with_subscription_plugin(build_rpm_mock_executor())
             .with_command_prefix(
                 "dnf --disableplugin=subscription-manager repoquery --installed --queryformat",
                 timed_out,
             )
-            .with_command(PROBE, ok(""))
             .with_command("dnf makecache", ok("Metadata cache created.\n"));
         let (rpm, warnings) = inspect_rpm(&exec);
-        assert!(rpm.packages_added.iter().all(|p| p.source_repo.is_empty()));
+        assert!(!rpm.packages_added.is_empty());
         assert!(rpm.packages_added.iter().all(|p| {
-            p.repo_attribution == inspectah_core::types::repo::RepoAttribution::Unrecorded
+            p.source_repo.is_empty()
+                && p.repo_attribution == inspectah_core::types::repo::RepoAttribution::LookupFailed
         }));
         let found = coded(&warnings, "dnf_source_repos_unknown");
         assert_eq!(found.len(), 1, "{warnings:?}");
@@ -6468,6 +6513,6 @@ Group: Container Management
             serde_json::json!({"kind": "timed_out", "seconds": 30})
         );
         let message = found[0]["message"].as_str().unwrap();
-        assert!(message.contains("dnf repoquery --installed"), "{message}");
+        assert!(message.contains("some added packages"), "{message}");
     }
 }

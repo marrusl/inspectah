@@ -1,5 +1,5 @@
 //! The dnf queries that read repository metadata, the one refresh that
-//! feeds them, and how every dnf call keeps off the network.
+//! feeds them, and the rpmdb queries that keep off the network.
 //!
 //! `dnf group list`, `dnf group info`, `dnf repolist` and
 //! `dnf repoquery --available` need the host's repository metadata. With
@@ -7,65 +7,69 @@
 //! to 56 s on RHEL 9.8 (dnf 4.14 also indexes filelists) and 21 to 25 s
 //! on RHEL 10.2: past, or close to, the executor's default budget. So the
 //! rpm collector runs [`refresh`] once, with its own budget, and every
-//! metadata query after it runs cache-only ([`LocalDnf::cache_only`]), so
-//! each one answers in seconds from the same metadata. The queries that
-//! read only the rpmdb (`repoquery --installed`, `--userinstalled`,
-//! `history list`) need neither ([`LocalDnf::rpmdb_only`]).
+//! metadata query after it runs cache-only ([`CACHE_ONLY`]), so each one
+//! answers in seconds from the same metadata. These calls keep every
+//! plugin, so the repos they read are the ones dnf would use: the
+//! subscription-manager plugin regenerates `redhat.repo` and, with
+//! `disable_system_repos=1`, disables the other repos.
 //!
-//! On a host registered with subscription-manager, dnf 4 loads the
-//! subscription-manager plugin on every call, cache-only and rpmdb-only
-//! ones included, and the plugin contacts its server before dnf reads
-//! anything. With the network blocked, each call hangs there until the
-//! executor kills it. So every call except `dnf makecache` runs with that
-//! plugin disabled ([`LocalDnf`]), and [`refresh`] first asks one
-//! cache-only call with the plugin loaded, under a short budget, whether
-//! the plugin can reach its server at all.
+//! When [`refresh`] does not finish, the metadata queries are not run
+//! ([`Refresh::DidNotFinish`]): on a registered host that cannot reach
+//! its subscription server, each would wait out its own budget in the
+//! subscription-manager plugin, which contacts the server before dnf
+//! reads anything, and a host that cannot reach its repositories has no
+//! fresh metadata to give.
+//!
+//! The queries that read only the rpmdb (`repoquery --installed`,
+//! `--userinstalled`, `--requires --resolve --recursive --installed`,
+//! `history list`) load no repository at all (dnf 4.14 and 4.20 set
+//! `available_repos` only when `--installed` and `--userinstalled` are
+//! absent), so they need no plugin either: on a dnf 4 host with the
+//! subscription-manager plugin they run with it disabled
+//! ([`LocalDnf::rpmdb_only`]), and answer offline.
 
 use inspectah_core::traits::executor::{DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor};
-use inspectah_core::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning};
+use inspectah_core::types::rpm::{
+    CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure,
+};
 use inspectah_core::types::warnings::Warning;
 use std::path::Path;
 use std::time::Duration;
 
-/// The budget for `dnf makecache`. A cold RHEL 9.8 cache took 54 s to
-/// build at 40 to 59 MB/s, so this leaves room for a slow mirror, a
-/// Satellite or a proxy.
-pub const DNF_MAKECACHE_TIMEOUT: Duration = Duration::from_secs(300);
-
-/// The budget for the reachability probe [`refresh`] runs before
-/// `dnf makecache` on a registered host. Online, the probe is a
-/// cache-only `repolist` that answered in about 1 s on RHEL 9.8 and
-/// 10.2, plugin included; offline, it hangs in the plugin for as long as
-/// it is allowed. This is the whole extra cost of an offline scan.
-pub const DNF_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// The budget for `dnf makecache`. A cold refresh took 54 to 67 s on
+/// RHEL 9.8 and 21 to 30 s on RHEL 10.2, so this leaves about twice the
+/// slowest measured time. It is also the most an offline scan waits on
+/// dnf: a cold refresh slower than this, from a slow mirror, loses the
+/// metadata queries' answers, with a warning.
+pub const DNF_MAKECACHE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// dnf's cache-only option: answer from the cache [`refresh`] built, and
 /// never refresh metadata mid-scan.
 pub const CACHE_ONLY: &str = "-C";
 
-/// The dnf 4 plugin configuration that marks a host with the
-/// subscription-manager plugin installed (`dnf-plugin-subscription-manager`).
+/// The dnf 4 plugin configuration present where the subscription-manager
+/// plugin is installed (`dnf-plugin-subscription-manager`). Its presence
+/// says nothing about whether the host is registered.
 pub const SUBSCRIPTION_MANAGER_PLUGIN_CONF: &str = "/etc/dnf/plugins/subscription-manager.conf";
 
 /// Disables the subscription-manager plugin for one dnf 4 call. The
-/// plugin refreshes entitlements and `redhat.repo` from its server when
-/// dnf loads it; no query the collector runs needs that, and `makecache`,
-/// which runs with it, has just done it.
+/// plugin regenerates `redhat.repo` from its server when dnf loads it,
+/// which no rpmdb query reads.
 pub const DISABLE_SUBSCRIPTION_MANAGER: &str = "--disableplugin=subscription-manager";
 
-/// How to run dnf on this host so a call reads only local data: the
-/// rpmdb, or the metadata cache.
+/// How to run dnf on this host so an rpmdb query never reaches the
+/// network.
 ///
-/// Only the subscription-manager plugin needs disabling: the other
-/// plugins a RHEL host carries (product-id, the dnf-plugins-core
-/// commands, versionlock) reach no server in a query, and versionlock
-/// changes what a query answers, so `--noplugins` would be wrong.
+/// Only the subscription-manager plugin is disabled, and only for rpmdb
+/// queries: the other plugins a RHEL host carries (product-id, the
+/// dnf-plugins-core commands) reach no server in a query, and the
+/// metadata queries keep every plugin so their repo selection is dnf's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LocalDnf {
     /// The host's dnf 4 has the subscription-manager plugin installed.
     /// Off on dnf5, which has no `--disableplugin` option and no such
-    /// plugin, and on hosts without the plugin, so their command lines
-    /// stay as they were.
+    /// plugin, and where the plugin's configuration is absent, so those
+    /// hosts' command lines stay as they were.
     subscription_manager: bool,
 }
 
@@ -81,79 +85,100 @@ impl LocalDnf {
         }
     }
 
-    /// A host whose dnf loads the subscription-manager plugin.
+    /// A dnf 4 host with the subscription-manager plugin installed.
     #[cfg(test)]
-    pub fn registered() -> Self {
+    pub fn with_subscription_plugin() -> Self {
         Self {
             subscription_manager: true,
         }
     }
 
-    /// The options that keep a call off the network, before its command.
-    fn flags(self) -> &'static [&'static str] {
-        if self.subscription_manager {
+    /// The dnf arguments for a query that reads only the rpmdb: `args`,
+    /// after the option that keeps the subscription-manager plugin from
+    /// loading, where it is installed.
+    pub fn rpmdb_only<'a>(self, args: &[&'a str]) -> Vec<&'a str> {
+        let flags: &[&str] = if self.subscription_manager {
             &[DISABLE_SUBSCRIPTION_MANAGER]
         } else {
             &[]
-        }
-    }
-
-    /// The dnf arguments for a query that reads only the rpmdb: `args`,
-    /// after the options that keep it off the network.
-    pub fn rpmdb_only<'a>(self, args: &[&'a str]) -> Vec<&'a str> {
-        self.flags().iter().chain(args).copied().collect()
-    }
-
-    /// The dnf arguments for a query that reads the metadata cache:
-    /// `args`, after [`CACHE_ONLY`] and the options that keep it off the
-    /// network.
-    pub fn cache_only<'a>(self, args: &[&'a str]) -> Vec<&'a str> {
-        std::iter::once(&CACHE_ONLY)
-            .chain(self.flags())
-            .chain(args)
-            .copied()
-            .collect()
+        };
+        flags.iter().chain(args).copied().collect()
     }
 }
 
-/// Run `dnf makecache` once, with [`DNF_MAKECACHE_TIMEOUT`]: not
-/// `--timer`, which skips on battery or a metered link. When it fails or
-/// times out, the cache-only queries still run against whatever cache
-/// the host has, and this returns the warning saying so.
-///
-/// On a host with the subscription-manager plugin, a cache-only
-/// `repolist` with the plugin loaded goes first, under
-/// [`DNF_PROBE_TIMEOUT`]. If it times out, the plugin cannot reach its
-/// server, and neither would `makecache`: it is skipped, so an offline
-/// scan spends that budget instead of [`DNF_MAKECACHE_TIMEOUT`]. Only a
-/// timeout counts: a probe that exits non-zero (no cache yet) answered,
-/// so the host is reachable. dnf's own proxy settings apply to both.
-pub fn refresh(exec: &dyn Executor, dnf: LocalDnf) -> Option<Warning> {
-    if dnf.subscription_manager {
-        let probe = exec.run_with_timeout(
-            "dnf",
-            &[CACHE_ONLY, "-q", "repolist", "--enabled"],
-            DNF_PROBE_TIMEOUT,
-        );
-        if probe.timed_out() {
-            return Some(
-                DnfMetadataWarning::DnfMetadataRefreshSkipped {
-                    seconds: DNF_PROBE_TIMEOUT.as_secs(),
-                }
-                .into_warning(),
-            );
+/// Whether the metadata cache was refreshed, so the metadata queries can
+/// run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refresh {
+    /// `dnf makecache` finished: the cache-only queries read fresh
+    /// metadata.
+    Finished,
+    /// `dnf makecache` failed or ran out of [`DNF_MAKECACHE_TIMEOUT`]: the
+    /// metadata queries are not run, and each is recorded as unknown
+    /// ([`Refresh::query`]).
+    DidNotFinish,
+}
+
+/// The wire code of the warning [`refresh`] returns when `makecache` did
+/// not finish: how the scan's later passes read the outcome back from
+/// the snapshot's warnings ([`Refresh::recorded_in`]).
+const REFRESH_FAILED_CODE: &str = "dnf_metadata_refresh_failed";
+
+impl Refresh {
+    /// The outcome of the rpm collector's [`refresh`], read from the
+    /// scan's `warnings`: [`Refresh::DidNotFinish`] when it recorded the
+    /// refresh failure. The repo-less pass runs after collection and asks
+    /// the same metadata.
+    pub fn recorded_in(warnings: &[Warning]) -> Self {
+        if warnings
+            .iter()
+            .any(|w| w.code() == Some(REFRESH_FAILED_CODE))
+        {
+            Refresh::DidNotFinish
+        } else {
+            Refresh::Finished
         }
     }
+
+    /// Run `cmd args`, a cache-only metadata query, with the default
+    /// budget when the refresh finished. `Err` carries the warning for a
+    /// query that failed or was not run.
+    pub fn query(
+        self,
+        exec: &dyn Executor,
+        query: DnfMetadataQuery,
+        cmd: &str,
+        args: &[&str],
+    ) -> Result<ExecResult, Warning> {
+        if self == Refresh::DidNotFinish {
+            return Err(query_warning(query, QueryFailure::RefreshDidNotFinish));
+        }
+        let result = exec.run(cmd, args);
+        match CommandFailure::of(&result, DEFAULT_COMMAND_TIMEOUT) {
+            None => Ok(result),
+            Some(failure) => Err(query_warning(query, failure.into())),
+        }
+    }
+}
+
+fn query_warning(query: DnfMetadataQuery, failure: QueryFailure) -> Warning {
+    DnfMetadataWarning::DnfQueryFailed { query, failure }.into_warning()
+}
+
+/// Run `dnf makecache` once, with [`DNF_MAKECACHE_TIMEOUT`] and every
+/// plugin: not `--timer`, which skips on battery or a metered link. Run
+/// it before the repo files are captured, so the captured `redhat.repo`
+/// is the one the subscription-manager plugin regenerates. When it fails
+/// or times out, the warning says so.
+pub fn refresh(exec: &dyn Executor) -> (Refresh, Option<Warning>) {
     let result = exec.run_with_timeout("dnf", &["makecache"], DNF_MAKECACHE_TIMEOUT);
-    CommandFailure::of(&result, DNF_MAKECACHE_TIMEOUT)
-        .map(|failure| DnfMetadataWarning::DnfMetadataRefreshFailed { failure }.into_warning())
-}
-
-/// The warning for a cache-only `query` that `result` (run with the
-/// default budget) reports failed, or `None` when it succeeded.
-pub fn query_failed(query: DnfMetadataQuery, result: &ExecResult) -> Option<Warning> {
-    CommandFailure::of(result, DEFAULT_COMMAND_TIMEOUT)
-        .map(|failure| DnfMetadataWarning::DnfQueryFailed { query, failure }.into_warning())
+    match CommandFailure::of(&result, DNF_MAKECACHE_TIMEOUT) {
+        None => (Refresh::Finished, None),
+        Some(failure) => (
+            Refresh::DidNotFinish,
+            Some(DnfMetadataWarning::DnfMetadataRefreshFailed { failure }.into_warning()),
+        ),
+    }
 }
 
 /// The `dnf_source_repos_unknown` warning for a failed

@@ -30,7 +30,11 @@ fn scan_packages(exec: &MockExecutor, packages: Vec<PackageEntry>) -> Vec<Packag
         packages_added: packages,
         ..Default::default()
     };
-    scan_dnf_cache_for_repoless(exec, &mut rpm);
+    scan_dnf_cache_for_repoless(
+        exec,
+        &mut rpm,
+        inspectah_collect::inspectors::rpm::dnf_metadata::Refresh::Finished,
+    );
     rpm.packages_added
 }
 
@@ -623,7 +627,11 @@ fn repo_enabling_classification_table() {
                 .unwrap_or_default(),
             ..Default::default()
         };
-        scan_dnf_cache_for_repoless(&exec, &mut rpm);
+        scan_dnf_cache_for_repoless(
+            &exec,
+            &mut rpm,
+            inspectah_collect::inspectors::rpm::dnf_metadata::Refresh::Finished,
+        );
 
         let got = &rpm.packages_added[0];
         let label = case.label;

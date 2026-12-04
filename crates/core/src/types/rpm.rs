@@ -82,6 +82,29 @@ impl CommandFailure {
     }
 }
 
+/// Why a cache-only query has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum QueryFailure {
+    /// The executor killed it after its budget of `seconds`.
+    TimedOut { seconds: u64 },
+    /// It exited non-zero on its own, or could not be started (127).
+    Exited { exit_code: i32 },
+    /// It was not run: `dnf makecache` did not finish, and with no fresh
+    /// metadata on a host that cannot reach its repositories each query
+    /// would only wait out its own budget.
+    RefreshDidNotFinish,
+}
+
+impl From<CommandFailure> for QueryFailure {
+    fn from(failure: CommandFailure) -> Self {
+        match failure {
+            CommandFailure::TimedOut { seconds } => Self::TimedOut { seconds },
+            CommandFailure::Exited { exit_code } => Self::Exited { exit_code },
+        }
+    }
+}
+
 /// A snapshot warning about the dnf metadata the rpm collector reads,
 /// with its sentence in the catalog under its wire name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,19 +113,15 @@ pub enum DnfMetadataWarning {
     /// `dnf makecache` did not finish, so the cache-only queries read
     /// whatever metadata the host already had.
     DnfMetadataRefreshFailed { failure: CommandFailure },
-    /// A cache-only query failed, so what it answers is unknown.
+    /// A cache-only query failed or was not run, so what it answers is
+    /// unknown.
     DnfQueryFailed {
         query: DnfMetadataQuery,
-        failure: CommandFailure,
+        failure: QueryFailure,
     },
-    /// A cache-only dnf call with the subscription-manager plugin loaded
-    /// did not answer within `seconds`: the plugin could not reach its
-    /// server, so the host is offline. `dnf makecache` was skipped, and
-    /// the cache-only queries read whatever metadata the host had.
-    DnfMetadataRefreshSkipped { seconds: u64 },
-    /// `dnf repoquery --installed` failed, so the repo each added package
-    /// came from is unknown: those packages keep an empty `source_repo`
-    /// ([`RepoAttribution::Unrecorded`](crate::types::repo::RepoAttribution::Unrecorded)).
+    /// `dnf repoquery --installed` failed for some added packages, so the
+    /// repo each came from is unknown: each has
+    /// [`RepoAttribution::LookupFailed`](crate::types::repo::RepoAttribution::LookupFailed).
     DnfSourceReposUnknown { failure: CommandFailure },
 }
 

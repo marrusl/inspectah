@@ -558,7 +558,11 @@ fn scan_like(exec: &MockExecutor) -> InspectionSnapshot {
     snapshot.preserved_ssh_keys = true;
     redact(&mut snapshot, &RedactOptions::default());
     if let Some(rpm) = snapshot.rpm.as_mut() {
-        scan_dnf_cache_for_repoless(exec, rpm);
+        scan_dnf_cache_for_repoless(
+            exec,
+            rpm,
+            inspectah_collect::inspectors::rpm::dnf_metadata::Refresh::Finished,
+        );
     }
     inspectah_pipeline::defaults::decide_host(&mut snapshot);
     // The operator's refine decision for the user with keys, the host's
