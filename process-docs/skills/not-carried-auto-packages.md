@@ -176,6 +176,12 @@ closure (`unit_plan::possible_closure`: every provider, every branch,
 weak dependencies) holds a package that routes `DisabledRepo`
 (`OwnerHold::DisabledRepo`) or that no enabled repo serves by name, a
 local RPM or one from a repo the export lacks (`OwnerHold::NoRepo`).
+A closure package whose source-repo lookup failed
+(`RepoAttribution::LookupFailed`) is not evidence that no repo serves
+it: it holds the owner as `OwnerHold::SourceRepoUnknown`, whose reason
+asks to fix the lookup and re-scan, unless another closure package is
+`NoRepo`, which wins because a re-scan would not change it
+(`held_owner_with_a_failed_lookup_says_the_source_is_unknown`).
 Every closure entry found in `packages_added` counts, whatever its name:
 the collector subtracts the base image by `name.arch`, so an added
 `libvendor.i686` beside the base image's `libvendor.x86_64` is another
@@ -265,13 +271,15 @@ group states.
 Precedence: `RepoExcluded` first (until the repo is back nothing the
 operator does to the owner helps), then `DisabledRepo` (the one the
 operator can act on by including the owner), then the closure's
-`NoRepo` or `Unresolved`.
+`NoRepo`, `SourceRepoUnknown` or `Unresolved`, in that order.
 `unit_owner_holds` is every owner with its hold; `default_carried_unit_owners`
 is the ones with none. A held owner is `AutoCarriage::HeldOwner`,
 excluded by default and listed with the hold's reason
 (`OwnerHold::reason`: "needs a repo disabled on the host", "needs a
 package no enabled repo serves", "may need a package the host did not
-have", "needs a package from a repo excluded in this export"). The
+have", "needs a package from a repo excluded in this export", "needs a
+package whose repository the scan could not look up, so fix the lookup
+and re-scan"). The
 scan's defaults write the hold as the reason, `unit_owner_held { hold }`. Included by the operator, it
 installs as any auto package an operator includes does, as in beta.6.
 

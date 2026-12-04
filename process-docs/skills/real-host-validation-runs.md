@@ -2621,10 +2621,20 @@ The scan now runs the rpmdb-only calls with
 `--disableplugin=subscription-manager` (they load no repo, so they need
 no plugin), keeps the plugin on `makecache` and every `-C` query so
 repo selection (`redhat.repo` regeneration, `disable_system_repos`) is
-dnf's own, gives `makecache` 120 s, and runs no `-C` query when it does
-not finish. So an offline guest should spend about 120 s in dnf, then
-finish with `dnf_metadata_refresh_failed` and one `dnf_query_failed`
-(`refresh_did_not_finish`) per skipped query. To reproduce, drop outbound
+dnf's own, gives `makecache` 120 s, and, when it does not finish, runs
+the `-C` queries over the cache the host already has, with the plugin
+disabled (`dnf_metadata_stale`), or runs none when no repo directory
+under `/var/cache/dnf` holds `repodata/repomd.xml` or the plugin conf
+sets `disable_system_repos=1` (without the plugin dnf would read repos
+it disables). So an offline guest should spend about 120 s in dnf, then
+finish with either `dnf_metadata_stale` and its groups, or
+`dnf_metadata_refresh_failed` and one `dnf_query_failed`
+(`refresh_did_not_finish`) per skipped query. A freshly reverted rhel9
+has no cache; rhel10 has a 38-day-old one. dnf 4 loads the plugin from
+its module (`/usr/lib/python3.*/site-packages/dnf-plugins/subscription_manager.py`)
+even with `/etc/dnf/plugins/subscription-manager.conf` removed (measured
+2026-12-04: rhel9 hung 224 s that way), so the scan detects the plugin by
+the module and treats only `enabled=0` in the conf as not loaded. To reproduce, drop outbound
 traffic except the ssh subnet with nft on the guest; a host that fails
 DNS fast does not show the hang. `makecache` runs before the repo files
 are captured, so the captured `redhat.repo` is the regenerated one.
