@@ -2631,10 +2631,10 @@ finish with either `dnf_metadata_stale` and its groups, or
 `dnf_metadata_refresh_failed` and one `dnf_query_failed`
 (`refresh_did_not_finish`) per skipped query. A freshly reverted rhel9
 has no cache; rhel10 has a 38-day-old one. dnf 4 loads the plugin from
-its module (`/usr/lib/python3.*/site-packages/dnf-plugins/subscription_manager.py`)
+its module (`/usr/lib/python3.*/site-packages/dnf-plugins/subscription-manager.py`)
 even with `/etc/dnf/plugins/subscription-manager.conf` removed (measured
 2026-12-04: rhel9 hung 224 s that way), so the scan detects the plugin by
-the module and treats only `enabled=0` in the conf as not loaded. To reproduce, drop outbound
+the module (`subscription-manager.py`, hyphenated, per the package and Red Hat solution 7087835; not measured here) and treats only a false `enabled` in the conf as not loaded. The plugin reads its conf with Python `ConfigParser`, so option names match in any case (`DISABLE_SYSTEM_REPOS=1` counts) and `:` works as well as `=`. To reproduce, drop outbound
 traffic except the ssh subnet with nft on the guest; a host that fails
 DNS fast does not show the hang. `makecache` runs before the repo files
 are captured, so the captured `redhat.repo` is the regenerated one.

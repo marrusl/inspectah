@@ -55,9 +55,9 @@ budgets and each slow command's time. `with_cold_dnf_cache()` fails every
 has succeeded. `event_log()` interleaves commands with `read_file` and
 `read_dir` calls, for ordering checks. The rpm collector adds the flag
 to rpmdb-only queries only when the plugin module is installed
-(`/usr/lib/python3.*/site-packages/dnf-plugins/subscription_manager.py`,
+(`/usr/lib/python3.*/site-packages/dnf-plugins/subscription-manager.py`,
 found by listing `/usr/lib`), `/etc/dnf/plugins/subscription-manager.conf`
-does not set `enabled=0`, and `dnf --version` reports dnf 4, so such a
+does not set `enabled` false (read as `ConfigParser` does: any option-name case, `=` or `:`), and `dnf --version` reports dnf 4, so such a
 test registers the module with `dnf_metadata::with_plugin_module` and
 uses the flagged keys
 (`dnf --disableplugin=subscription-manager repoquery --installed ...`);

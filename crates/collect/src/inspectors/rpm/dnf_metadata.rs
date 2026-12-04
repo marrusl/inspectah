@@ -70,11 +70,13 @@ pub const PYTHON_LIB_PARENT: &str = "/usr/lib";
 pub const PYTHON3_LIB_PREFIX: &str = "python3.";
 
 /// The subscription-manager dnf 4 plugin module, relative to a python3
-/// library directory. dnf 4 loads every module in its plugin path that
-/// its configuration does not disable, so this file, not
-/// [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`], says the plugin is installed.
+/// library directory: `subscription-manager.py`, with a hyphen, as
+/// `dnf-plugin-subscription-manager` installs it on RHEL 9 and 10. dnf 4
+/// loads every module in its plugin path that its configuration does not
+/// disable, so this file, not [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`], says
+/// the plugin is installed.
 pub const SUBSCRIPTION_MANAGER_PLUGIN_MODULE: &str =
-    "site-packages/dnf-plugins/subscription_manager.py";
+    "site-packages/dnf-plugins/subscription-manager.py";
 
 /// Disables the subscription-manager plugin for one dnf 4 call. The
 /// plugin regenerates `redhat.repo` from its server when dnf loads it,
@@ -158,8 +160,8 @@ fn subscription_manager_module_installed(exec: &dyn Executor) -> bool {
 }
 
 /// What [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]'s `[main]` section sets, as
-/// dnf 4 reads it, with the plugin's defaults where the file or a key is
-/// absent.
+/// the plugin reads it (Python's `ConfigParser`), with the plugin's
+/// defaults where the file or a key is absent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PluginConf {
     /// `enabled`: the plugin loads unless this is false.
@@ -169,9 +171,17 @@ struct PluginConf {
     disable_system_repos: bool,
 }
 
-/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]. A missing or unreadable
-/// file is the plugin's defaults: enabled, and `disable_system_repos`
-/// off.
+/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`] as `ConfigParser` does:
+/// section names exact (`[main]`), option names in any case, `=` or `:`
+/// between name and value, whichever comes first, whitespace around
+/// both, `#` and `;` comment lines, and the last value of a repeated
+/// option. A missing or unreadable file is the plugin's defaults:
+/// enabled, and `disable_system_repos` off.
+///
+/// A value `getboolean` would refuse errs toward the plugin: `enabled`
+/// stays on, so rpmdb queries still disable it, and
+/// `disable_system_repos` counts as on, so no plugin-less query reads
+/// repos the plugin may disable.
 fn plugin_conf(exec: &dyn Executor) -> PluginConf {
     let mut conf = PluginConf {
         enabled: true,
@@ -181,31 +191,34 @@ fn plugin_conf(exec: &dyn Executor) -> PluginConf {
         return conf;
     };
     let mut in_main = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_main = line == "[main]";
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
+        if trimmed.starts_with('[') {
+            in_main = trimmed.strip_suffix(']') == Some("[main");
             continue;
-        };
+        }
         if !in_main {
             continue;
         }
-        let Some(value) = ini_bool(value.trim()) else {
+        let Some(at) = trimmed.find(['=', ':']) else {
             continue;
         };
-        match key.trim() {
-            "enabled" => conf.enabled = value,
-            "disable_system_repos" => conf.disable_system_repos = value,
+        let (key, value) = (trimmed[..at].trim(), trimmed[at + 1..].trim());
+        let value = ini_bool(value);
+        match key.to_ascii_lowercase().as_str() {
+            "enabled" => conf.enabled = value.unwrap_or(true),
+            "disable_system_repos" => conf.disable_system_repos = value.unwrap_or(true),
             _ => {}
         }
     }
     conf
 }
 
-/// An ini boolean as dnf's configuration parser reads one; `None` for a
-/// value it would not accept, which leaves the default.
+/// A boolean as `ConfigParser.getboolean` reads one, in any case; `None`
+/// for a value it refuses.
 fn ini_bool(value: &str) -> Option<bool> {
     match value.to_ascii_lowercase().as_str() {
         "1" | "yes" | "true" | "on" => Some(true),
@@ -344,15 +357,17 @@ pub fn source_repos_unknown(result: &ExecResult) -> Option<Warning> {
 
 /// `exec` with the subscription-manager plugin module installed for
 /// `python` (`python3.9` on RHEL 9, `python3.12` on RHEL 10), and no
-/// plugin configuration.
+/// plugin configuration. The path is written out as the package installs
+/// it, not built from [`SUBSCRIPTION_MANAGER_PLUGIN_MODULE`], so a wrong
+/// constant fails the tests.
 #[cfg(test)]
 pub(crate) fn with_plugin_module(
     exec: crate::executor::mock::MockExecutor,
     python: &str,
 ) -> crate::executor::mock::MockExecutor {
-    exec.with_dir(PYTHON_LIB_PARENT, vec![python, "systemd"])
+    exec.with_dir("/usr/lib", vec![python, "systemd"])
         .with_file(
-            &format!("{PYTHON_LIB_PARENT}/{python}/{SUBSCRIPTION_MANAGER_PLUGIN_MODULE}"),
+            &format!("/usr/lib/{python}/site-packages/dnf-plugins/subscription-manager.py"),
             "",
         )
 }
@@ -439,6 +454,17 @@ mod tests {
                 false,
             ),
             (
+                "module, Enabled: no (ConfigParser key case and delimiter)",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.9"),
+                        "4.14.0\n",
+                    ),
+                    "# comment\n[main]\nEnabled : no\n",
+                ),
+                false,
+            ),
+            (
                 "module, enabled=0 outside [main]",
                 conf(
                     version(
@@ -468,6 +494,39 @@ mod tests {
         ];
         for (case, exec, expected) in cases {
             assert_eq!(disables_plugin(&exec), expected, "{case}");
+        }
+    }
+
+    /// The installed module, at the literal path the RHEL 9 and RHEL 10
+    /// packages put it (`subscription-manager.py`, with a hyphen), is the
+    /// plugin; a module of another name in the same directory is not.
+    #[test]
+    fn the_installed_module_paths_are_the_plugin() {
+        for (python, dnf) in [("python3.9", "4.14.0\n"), ("python3.12", "4.20.0\n")] {
+            let installed = version(
+                MockExecutor::new()
+                    .with_dir("/usr/lib", vec![python])
+                    .with_file(
+                        &format!(
+                            "/usr/lib/{python}/site-packages/dnf-plugins/subscription-manager.py"
+                        ),
+                        "",
+                    ),
+                dnf,
+            );
+            assert!(disables_plugin(&installed), "{python}");
+            let other = version(
+                MockExecutor::new()
+                    .with_dir("/usr/lib", vec![python])
+                    .with_file(
+                        &format!(
+                            "/usr/lib/{python}/site-packages/dnf-plugins/subscription_manager.py"
+                        ),
+                        "",
+                    ),
+                dnf,
+            );
+            assert!(!disables_plugin(&other), "{python}");
         }
     }
 }

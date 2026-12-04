@@ -6601,12 +6601,27 @@ Group: Container Management
     /// ones: the queries are skipped, as with no cache at all.
     #[test]
     fn stale_cache_is_not_read_when_the_plugin_disables_system_repos() {
-        let exec = offline_host_with_stale_cache("[main]\nenabled=1\ndisable_system_repos=1\n");
-        let (rpm, warnings) = inspect_rpm(&exec);
-        assert_eq!(rpm.installed_groups, None);
-        assert!(!exec.command_log().iter().any(|l| l.contains(" -C ")));
-        assert_eq!(coded(&warnings, "dnf_metadata_refresh_failed").len(), 1);
-        assert!(coded(&warnings, "dnf_metadata_stale").is_empty());
+        // The plugin reads its configuration with Python's ConfigParser:
+        // option names in any case, `=` or `:`, its booleans.
+        for conf in [
+            "[main]\nenabled=1\ndisable_system_repos=1\n",
+            "[main]\nenabled=1\nDISABLE_SYSTEM_REPOS=1\n",
+            "[main]\nenabled = 1\nDisable_System_Repos : True\n",
+        ] {
+            let exec = offline_host_with_stale_cache(conf);
+            let (rpm, warnings) = inspect_rpm(&exec);
+            assert_eq!(rpm.installed_groups, None, "{conf}");
+            assert!(
+                !exec.command_log().iter().any(|l| l.contains(" -C ")),
+                "{conf}"
+            );
+            assert_eq!(
+                coded(&warnings, "dnf_metadata_refresh_failed").len(),
+                1,
+                "{conf}"
+            );
+            assert!(coded(&warnings, "dnf_metadata_stale").is_empty(), "{conf}");
+        }
     }
 
     /// A host without the plugin reads its stale cache with no flag.
