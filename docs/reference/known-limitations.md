@@ -213,3 +213,23 @@ the single-host view has no switch for a file-context rule.
 the other rows one at a time.
 
 **Status.** Interim.
+
+## A host that cannot refresh its dnf metadata reports groups and repositories as unknown
+
+**Symptom.** On a host that cannot reach its repositories, or on a
+registered host its subscription server, the scan records no package groups,
+does not check which repositories are enabled or what they serve, and warns
+(`dnf_metadata_refresh_failed`, and a `dnf_query_failed` for each skipped
+check). Its packages are listed one by one, and none is marked repo-less on
+that evidence.
+
+**Cause.** The scan runs `dnf makecache` once, for up to two minutes, and asks
+dnf for groups and repository contents only when it finishes. It does not
+read an older metadata cache instead: on a registered host, whether such a
+read selects the repositories dnf would use depends on the
+subscription-manager plugin's configuration.
+
+**Workaround.** Give the host repository access, run `dnf makecache`, and
+re-scan.
+
+**Status.** By design for this release.

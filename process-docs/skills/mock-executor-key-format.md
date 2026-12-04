@@ -56,8 +56,8 @@ has succeeded. `event_log()` interleaves commands with `read_file` and
 `read_dir` calls, for ordering checks. The rpm collector adds the flag
 to rpmdb-only queries only when the plugin module is installed
 (`/usr/lib/python3.*/site-packages/dnf-plugins/subscription-manager.py`,
-found by listing `/usr/lib`), `/etc/dnf/plugins/subscription-manager.conf`
-does not set `enabled` false (read only when written as the stock conf is, `PLUGIN_CONF_KEYS` in any case with `=` or `:`; any other conf counts as enabled), and `dnf --version` reports dnf 4, so such a
+found by listing `/usr/lib`) and `dnf --version` reports dnf 4; the
+plugin conf is never read. So such a
 test registers the module with `dnf_metadata::with_plugin_module` and
 uses the flagged keys
 (`dnf --disableplugin=subscription-manager repoquery --installed ...`);
