@@ -9,6 +9,9 @@ pub enum StepId {
     ResolvingDepTree,
     VerifyingIntegrity,
     MappingFileOwnership,
+    /// `dnf makecache` before the metadata queries: up to a minute on a
+    /// cold RHEL 9 cache.
+    RefreshingRepoMetadata,
     // Config sub-steps
     ApplyingRpmVerification,
     WalkingFilesystem,

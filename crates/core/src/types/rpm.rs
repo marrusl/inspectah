@@ -2,8 +2,10 @@ use super::aggregate::AggregatePrevalence;
 use super::finding::Disposition;
 use super::repo::{RepoAttribution, RepoId};
 use super::warnings::{WARNING_CODE_KEY, Warning};
+use crate::traits::executor::ExecResult;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 /// The snapshot warning a package-mode scan records when `rpm -Va` fails:
 /// it exits with neither a clean verify (0) nor a report of modified
@@ -35,6 +37,86 @@ pub fn rpm_va_failed_warning() -> Warning {
 /// Whether `warning` is the failed `rpm -Va` warning, by its code.
 pub fn is_rpm_va_failed_warning(warning: &Warning) -> bool {
     warning.code() == Some(RPM_VA_FAILED_CODE)
+}
+
+/// A dnf query the rpm collector answers from the host's repository
+/// metadata, run cache-only (`-C`) after one `dnf makecache`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DnfMetadataQuery {
+    /// `dnf -C group list --installed`: the host's package groups.
+    GroupList,
+    /// `dnf -C group info <groups>`: each listed group's members.
+    GroupInfo,
+    /// `dnf -C repolist --enabled -q`: the enabled repositories.
+    EnabledRepos,
+    /// `dnf -C repoquery --available`: what the enabled repositories serve.
+    AvailablePackages,
+}
+
+/// How a command the collector ran failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CommandFailure {
+    /// The executor killed it after its budget of `seconds`.
+    TimedOut { seconds: u64 },
+    /// It exited non-zero on its own, or could not be started (127).
+    Exited { exit_code: i32 },
+}
+
+impl CommandFailure {
+    /// How `result`, run with a budget of `budget`, failed; `None` when
+    /// it succeeded.
+    pub fn of(result: &ExecResult, budget: Duration) -> Option<Self> {
+        if result.success() {
+            None
+        } else if result.timed_out() {
+            Some(Self::TimedOut {
+                seconds: budget.as_secs(),
+            })
+        } else {
+            Some(Self::Exited {
+                exit_code: result.exit_code,
+            })
+        }
+    }
+}
+
+/// A snapshot warning about the dnf metadata the rpm collector reads,
+/// with its sentence in the catalog under its wire name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DnfMetadataWarning {
+    /// `dnf makecache` did not finish, so the cache-only queries read
+    /// whatever metadata the host already had.
+    DnfMetadataRefreshFailed { failure: CommandFailure },
+    /// A cache-only query failed, so what it answers is unknown.
+    DnfQueryFailed {
+        query: DnfMetadataQuery,
+        failure: CommandFailure,
+    },
+}
+
+impl DnfMetadataWarning {
+    /// The rpm collector's snapshot warning: the catalog sentence as its
+    /// message, its wire name as its code, and its typed fields beside
+    /// the code.
+    pub fn into_warning(self) -> Warning {
+        let mut extra: std::collections::HashMap<String, serde_json::Value> =
+            serde_json::to_value(self)
+                .and_then(serde_json::from_value)
+                .expect("an internally tagged enum serializes to an object");
+        let code = extra
+            .remove("kind")
+            .expect("an internally tagged enum carries its tag");
+        extra.insert(WARNING_CODE_KEY.into(), code);
+        Warning {
+            inspector: "rpm".into(),
+            message: crate::catalog::sentence(&self),
+            extra,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

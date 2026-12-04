@@ -411,7 +411,7 @@ fn run_pipeline_keeps_an_unneeded_repoless_auto_package_out_of_the_class() {
             ok("httpd-core.x86_64\n"),
         )
         .with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ok("repo id    repo name\nbaseos     BaseOS\nappstream  AppStream\n"),
         )
         .with_command("find /var/cache/dnf -name *.rpm -type f", ok(""));

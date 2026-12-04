@@ -1,5 +1,6 @@
 use inspectah_core::types::Disposition;
 pub mod classifier;
+pub mod dnf_metadata;
 pub mod dnf_vars;
 pub mod modules;
 pub mod parser;
@@ -15,7 +16,8 @@ use inspectah_core::traits::inspector::{
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::rpm::{
-    FileOwnershipEntry, GroupMembership, InstalledGroup, PackageEntry, PackageState, RpmSection,
+    DnfMetadataQuery, FileOwnershipEntry, GroupMembership, InstalledGroup, PackageEntry,
+    PackageState, RpmSection,
 };
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::Warning;
@@ -527,8 +529,25 @@ impl Inspector for RpmInspector {
             names
         });
 
-        // 8. Collect installed dnf groups
-        let mut installed_groups = collect_installed_groups(exec);
+        // 8. Build the repository metadata cache once, under its own
+        //    budget, then collect installed dnf groups from it
+        //    (`dnf_metadata`). The repo-less pass reads the same cache.
+        progress.emit(ProgressEvent::StepStarted {
+            inspector: inspector_id,
+            step: StepId::RefreshingRepoMetadata,
+        });
+        let refresh_warning = dnf_metadata::refresh(exec);
+        progress.emit(ProgressEvent::StepFinished {
+            inspector: inspector_id,
+            step: StepId::RefreshingRepoMetadata,
+            outcome: match refresh_warning {
+                None => StepOutcome::Complete,
+                Some(_) => StepOutcome::Degraded {
+                    reason: "dnf makecache failed; reading the cached metadata".into(),
+                },
+            },
+        });
+        let (mut installed_groups, group_warnings) = collect_installed_groups(exec);
 
         // 8a. Split each group's definition by what the host has: its
         //     mandatory and default members installed (`members`) and, for
@@ -570,6 +589,8 @@ impl Inspector for RpmInspector {
             warnings.push(inspectah_core::types::rpm::rpm_va_failed_warning());
         }
         warnings.extend(supp.gpg_key_warnings);
+        warnings.extend(refresh_warning);
+        warnings.extend(group_warnings);
         let left_out = supp.left_out;
 
         // 9a. Normalize source_repo short names to full repo IDs so
@@ -647,41 +668,38 @@ fn query_user_installed(exec: &dyn Executor) -> Option<HashSet<String>> {
     Some(names)
 }
 
-fn collect_installed_groups(exec: &dyn Executor) -> Option<Vec<InstalledGroup>> {
-    let result = exec.run("env", &["LC_ALL=C", "dnf", "group", "list", "--installed"]);
-    if result.exit_code != 0 {
-        return None;
+/// The host's installed package groups, read cache-only after
+/// [`dnf_metadata::refresh`], with a warning for each query that failed.
+///
+/// A failed `dnf group list` gives `None` (unknown), never an empty list.
+/// A failed `dnf group info` keeps every listed group, unverified.
+fn collect_installed_groups(exec: &dyn Executor) -> (Option<Vec<InstalledGroup>>, Vec<Warning>) {
+    let result = exec.run(
+        "env",
+        &[
+            "LC_ALL=C",
+            "dnf",
+            dnf_metadata::CACHE_ONLY,
+            "group",
+            "list",
+            "--installed",
+        ],
+    );
+    if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::GroupList, &result) {
+        return (None, vec![warning]);
     }
-
-    let mut group_names = Vec::new();
-    let mut in_installed = false;
-    for line in result.stdout.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("Installed") {
-            in_installed = true;
-            continue;
-        }
-        if trimmed.starts_with("Available") || trimmed.is_empty() {
-            if in_installed {
-                break;
-            }
-            continue;
-        }
-        if in_installed && !trimmed.is_empty() {
-            group_names.push(trimmed.to_string());
-        }
-    }
-
+    let group_names = parse_installed_group_names(&result.stdout);
     if group_names.is_empty() {
-        return Some(Vec::new());
+        return (Some(Vec::new()), Vec::new());
     }
 
     // Batch all group names into one `dnf group info` call. Every listed
     // group is kept; only one whose block parsed completely is verified.
-    let mut args: Vec<&str> = vec!["LC_ALL=C", "dnf", "group", "info"];
+    let mut args: Vec<&str> = vec!["LC_ALL=C", "dnf", dnf_metadata::CACHE_ONLY, "group", "info"];
     args.extend(group_names.iter().map(|s| s.as_str()));
     let info_result = exec.run("env", &args);
-    let mut described = if info_result.exit_code == 0 {
+    let info_warning = dnf_metadata::query_failed(DnfMetadataQuery::GroupInfo, &info_result);
+    let mut described = if info_warning.is_none() {
         parse_batched_group_info(&info_result.stdout)
     } else {
         BTreeMap::new()
@@ -709,7 +727,38 @@ fn collect_installed_groups(exec: &dyn Executor) -> Option<Vec<InstalledGroup>> 
         })
         .collect();
 
-    Some(groups)
+    (Some(groups), info_warning.into_iter().collect())
+}
+
+/// The header dnf 4 prints above installed environments. An environment
+/// is a set of groups, not a group: its names are skipped, so none is
+/// recorded as a group or passed to `dnf group info`.
+const INSTALLED_ENVIRONMENTS_HEADER: &str = "Installed Environment Groups:";
+
+/// The group names under the `Installed ...` headers of
+/// `dnf group list --installed` (`Installed Groups:`, `Installed Language
+/// Groups:`), leaving out the `Installed Environment Groups:` section and
+/// any `Available ...` one. dnf 4 indents each name; a line that is not
+/// indented and is no header (a subscription or metadata notice) is read
+/// as no name.
+fn parse_installed_group_names(stdout: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut in_groups = false;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("Installed") || trimmed.starts_with("Available") {
+            in_groups =
+                trimmed.starts_with("Installed") && trimmed != INSTALLED_ENVIRONMENTS_HEADER;
+            continue;
+        }
+        if in_groups && line.starts_with(char::is_whitespace) {
+            names.push(trimmed.to_string());
+        }
+    }
+    names
 }
 
 /// One group's package lists from `dnf group info`.
@@ -3366,7 +3415,7 @@ mod tests {
 
         let events = progress.events();
 
-        // Verify all 6 steps started in order
+        // Verify all 7 steps started in order
         let step_ids: Vec<&StepId> = events
             .iter()
             .filter_map(|e| match e {
@@ -3384,10 +3433,11 @@ mod tests {
                 &StepId::MappingFileOwnership,
                 &StepId::ResolvingDepTree,
                 &StepId::VerifyingIntegrity,
+                &StepId::RefreshingRepoMetadata,
             ]
         );
 
-        // Verify all 6 steps finished
+        // Verify all 7 steps finished
         let finished_ids: Vec<&StepId> = events
             .iter()
             .filter_map(|e| match e {
@@ -3395,7 +3445,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(finished_ids.len(), 6);
+        assert_eq!(finished_ids.len(), 7);
 
         // Verify PackagesFound metric emitted
         assert!(events.iter().any(|e| matches!(
@@ -4908,16 +4958,16 @@ Group: Container Management
             ..Default::default()
         };
         let described = MockExecutor::new()
-            .with_command("env LC_ALL=C dnf group list --installed", list.clone())
+            .with_command("env LC_ALL=C dnf -C group list --installed", list.clone())
             .with_command(
-                "env LC_ALL=C dnf group info A B",
+                "env LC_ALL=C dnf -C group info A B",
                 ExecResult {
                     stdout: "Group: A\n Mandatory Packages:\n   a\n".into(),
                     exit_code: 0,
                     ..Default::default()
                 },
             );
-        let groups = collect_installed_groups(&described).expect("groups");
+        let groups = collect_installed_groups(&described).0.expect("groups");
         assert_eq!(
             groups
                 .iter()
@@ -4930,15 +4980,15 @@ Group: Container Management
         );
 
         let failed = MockExecutor::new()
-            .with_command("env LC_ALL=C dnf group list --installed", list)
+            .with_command("env LC_ALL=C dnf -C group list --installed", list)
             .with_command(
-                "env LC_ALL=C dnf group info A B",
+                "env LC_ALL=C dnf -C group info A B",
                 ExecResult {
                     exit_code: 1,
                     ..Default::default()
                 },
             );
-        let groups = collect_installed_groups(&failed).expect("groups");
+        let groups = collect_installed_groups(&failed).0.expect("groups");
         assert!(
             groups
                 .iter()
@@ -5008,7 +5058,7 @@ Group: Development Tools
                 },
             )
             .with_command(
-                "env LC_ALL=C dnf group list --installed",
+                "env LC_ALL=C dnf -C group list --installed",
                 ExecResult {
                     stdout: group_list_output.into(),
                     exit_code: 0,
@@ -5016,7 +5066,7 @@ Group: Development Tools
                 },
             )
             .with_command(
-                "env LC_ALL=C dnf group info Development Tools",
+                "env LC_ALL=C dnf -C group info Development Tools",
                 ExecResult {
                     stdout: group_info_output.into(),
                     exit_code: 0,
@@ -5810,5 +5860,292 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-EPEL-$nosuchvar
             "{}",
             case.name
         );
+    }
+
+    // --- dnf repository metadata: makecache, then cache-only queries ---
+
+    /// How long a cold `dnf group list` took on RHEL 9.8 with an empty
+    /// metadata cache, and a cold `dnf makecache` there.
+    const COLD_GROUP_LIST: std::time::Duration = std::time::Duration::from_secs(56);
+    const COLD_MAKECACHE: std::time::Duration = std::time::Duration::from_secs(54);
+
+    const GROUP_LIST_WITH_ENVIRONMENT: &str = "\
+Updating Subscription Management repositories.
+Last metadata expiration check: 0:00:23 ago on Fri Dec  4 08:57:01 2026.
+Installed Environment Groups:
+   Minimal Install
+Installed Groups:
+   Container Management
+";
+
+    const CONTAINER_MANAGEMENT_INFO: &str = "\
+Group: Container Management
+ Description: Tools for managing Linux containers
+ Mandatory Packages:
+   bash
+";
+
+    fn ok(stdout: &str) -> ExecResult {
+        ExecResult {
+            stdout: stdout.into(),
+            exit_code: 0,
+            ..Default::default()
+        }
+    }
+
+    fn exited(code: i32) -> ExecResult {
+        ExecResult {
+            stderr: "Error: Cache-only enabled but no cache for 'baseos'\n".into(),
+            exit_code: code,
+            ..Default::default()
+        }
+    }
+
+    /// The rpm inspector's section and warnings over `exec`.
+    fn inspect_rpm(exec: &MockExecutor) -> (RpmSection, Vec<Warning>) {
+        let source = SourceSystem::PackageBased {
+            os_release: test_os_release(),
+        };
+        let ctx = InspectionContext {
+            source_system: &source,
+            executor: &inspectah_core::machine_state::ScreenedExecutor::new(exec),
+            rpm_state: None,
+            baseline_data: None,
+            accounts: &inspectah_core::accounts::HostAccounts::empty(),
+            ownership: &inspectah_core::ownership_recorder::OwnershipRecorder::new(),
+        };
+        let output = RpmInspector::new().inspect(&ctx, &NullProgress).unwrap();
+        match output.section {
+            SectionData::Rpm(rpm) => (rpm, output.warnings),
+            _ => panic!("expected SectionData::Rpm"),
+        }
+    }
+
+    /// The warnings carrying `code`, as their wire form.
+    fn coded(warnings: &[Warning], code: &str) -> Vec<serde_json::Value> {
+        warnings
+            .iter()
+            .filter(|w| w.code() == Some(code))
+            .map(|w| serde_json::to_value(w).unwrap())
+            .collect()
+    }
+
+    /// A cold cache: the plain group list takes longer than the default
+    /// budget, as on RHEL 9. Once `dnf makecache` has built the cache
+    /// under its own budget, the cache-only list answers, and the groups
+    /// are kept.
+    #[test]
+    fn slow_cold_group_list_keeps_groups_once_makecache_primed_the_cache() {
+        let exec = build_rpm_mock_executor()
+            .with_slow_command(
+                "env LC_ALL=C dnf group list --installed",
+                COLD_GROUP_LIST,
+                ok(GROUP_LIST_WITH_ENVIRONMENT),
+            )
+            .with_slow_command(
+                "dnf makecache",
+                COLD_MAKECACHE,
+                ok("Metadata cache created.\n"),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C group list --installed",
+                ok(GROUP_LIST_WITH_ENVIRONMENT),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C group info Container Management",
+                ok(CONTAINER_MANAGEMENT_INFO),
+            );
+        let (rpm, warnings) = inspect_rpm(&exec);
+        let groups = rpm.installed_groups.expect("groups were listed");
+        assert_eq!(
+            groups.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["Container Management"]
+        );
+        assert!(
+            coded(&warnings, "dnf_query_failed").is_empty(),
+            "{warnings:?}"
+        );
+        assert!(
+            coded(&warnings, "dnf_metadata_refresh_failed").is_empty(),
+            "{warnings:?}"
+        );
+    }
+
+    /// The metadata queries run cache-only, after one `dnf makecache` with
+    /// the long budget; nothing else gets more than the default.
+    #[test]
+    fn metadata_queries_run_cache_only_after_makecache() {
+        let exec = build_rpm_mock_executor()
+            .with_command("dnf makecache", ok("Metadata cache created.\n"))
+            .with_command(
+                "env LC_ALL=C dnf -C group list --installed",
+                ok(GROUP_LIST_WITH_ENVIRONMENT),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C group info Container Management",
+                ok(CONTAINER_MANAGEMENT_INFO),
+            );
+        inspect_rpm(&exec);
+        let budgets = exec.command_budgets();
+        let dnf: Vec<(&str, u64)> = budgets
+            .iter()
+            .filter(|(line, _)| line.contains("makecache") || line.contains(" group "))
+            .map(|(line, budget)| (line.as_str(), budget.as_secs()))
+            .collect();
+        assert_eq!(
+            dnf,
+            [
+                ("dnf makecache", 300),
+                ("env LC_ALL=C dnf -C group list --installed", 30),
+                ("env LC_ALL=C dnf -C group info Container Management", 30),
+            ]
+        );
+        assert!(
+            budgets
+                .iter()
+                .filter(|(line, _)| line != "dnf makecache")
+                .all(|(_, budget)| budget.as_secs() == 30),
+            "{budgets:?}"
+        );
+    }
+
+    /// A group list that fails even cache-only leaves the groups unknown
+    /// and says why: never an empty list.
+    #[test]
+    fn failed_group_list_records_unknown_groups_and_a_coded_warning() {
+        for (result, failure) in [
+            (
+                exited(1),
+                serde_json::json!({"kind": "exited", "exit_code": 1}),
+            ),
+            (
+                inspectah_core::traits::executor::timed_out_result(
+                    std::time::Duration::from_secs(30),
+                    "env",
+                    &["LC_ALL=C", "dnf", "-C", "group", "list", "--installed"],
+                ),
+                serde_json::json!({"kind": "timed_out", "seconds": 30}),
+            ),
+        ] {
+            let exec = build_rpm_mock_executor()
+                .with_command("dnf makecache", ok("Metadata cache created.\n"))
+                .with_command("env LC_ALL=C dnf -C group list --installed", result);
+            let (rpm, warnings) = inspect_rpm(&exec);
+            assert_eq!(rpm.installed_groups, None);
+            let found = coded(&warnings, "dnf_query_failed");
+            assert_eq!(found.len(), 1, "{warnings:?}");
+            assert_eq!(found[0]["query"], "group_list");
+            assert_eq!(found[0]["failure"], failure);
+            assert_eq!(found[0]["inspector"], "rpm");
+            let message = found[0]["message"].as_str().unwrap();
+            assert!(
+                message.contains("dnf -C group list --installed"),
+                "{message}"
+            );
+        }
+    }
+
+    /// A group info that fails leaves every group unverified and says why.
+    #[test]
+    fn failed_group_info_leaves_groups_unverified_with_a_coded_warning() {
+        let exec = build_rpm_mock_executor()
+            .with_command("dnf makecache", ok("Metadata cache created.\n"))
+            .with_command(
+                "env LC_ALL=C dnf -C group list --installed",
+                ok(GROUP_LIST_WITH_ENVIRONMENT),
+            )
+            .with_command(
+                "env LC_ALL=C dnf -C group info Container Management",
+                exited(1),
+            );
+        let (rpm, warnings) = inspect_rpm(&exec);
+        let groups = rpm.installed_groups.expect("groups were listed");
+        assert!(
+            groups
+                .iter()
+                .all(|g| g.membership == GroupMembership::Unverified)
+        );
+        let found = coded(&warnings, "dnf_query_failed");
+        assert_eq!(found.len(), 1, "{warnings:?}");
+        assert_eq!(found[0]["query"], "group_info");
+    }
+
+    /// `dnf makecache` failing (an air-gapped host) still runs the
+    /// cache-only queries against whatever cache there is, and warns.
+    #[test]
+    fn failed_makecache_still_reads_the_cache_and_warns() {
+        for (result, failure) in [
+            (
+                exited(1),
+                serde_json::json!({"kind": "exited", "exit_code": 1}),
+            ),
+            (
+                inspectah_core::traits::executor::timed_out_result(
+                    std::time::Duration::from_secs(300),
+                    "dnf",
+                    &["makecache"],
+                ),
+                serde_json::json!({"kind": "timed_out", "seconds": 300}),
+            ),
+        ] {
+            let exec = build_rpm_mock_executor()
+                .with_command("dnf makecache", result)
+                .with_command(
+                    "env LC_ALL=C dnf -C group list --installed",
+                    ok(GROUP_LIST_WITH_ENVIRONMENT),
+                )
+                .with_command(
+                    "env LC_ALL=C dnf -C group info Container Management",
+                    ok(CONTAINER_MANAGEMENT_INFO),
+                );
+            let (rpm, warnings) = inspect_rpm(&exec);
+            assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
+            let found = coded(&warnings, "dnf_metadata_refresh_failed");
+            assert_eq!(found.len(), 1, "{warnings:?}");
+            assert_eq!(found[0]["failure"], failure);
+            assert!(coded(&warnings, "dnf_query_failed").is_empty());
+        }
+    }
+
+    /// An installed environment is a set of groups, not a group: it is
+    /// neither recorded nor asked about.
+    #[test]
+    fn environment_groups_are_not_recorded_as_groups() {
+        let list = "Installed Environment Groups:\n   Minimal Install\n   Server\n\
+                    Installed Groups:\n   Container Management\n\
+                    Installed Language Groups:\n   Japanese Support [ja]\n";
+        let exec = build_rpm_mock_executor()
+            .with_command("dnf makecache", ok("Metadata cache created.\n"))
+            .with_command("env LC_ALL=C dnf -C group list --installed", ok(list))
+            .with_command_prefix(
+                "env LC_ALL=C dnf -C group info",
+                ok(CONTAINER_MANAGEMENT_INFO),
+            );
+        let (rpm, _) = inspect_rpm(&exec);
+        let names: Vec<String> = rpm
+            .installed_groups
+            .expect("groups")
+            .into_iter()
+            .map(|g| g.name)
+            .collect();
+        assert_eq!(names, ["Container Management", "Japanese Support [ja]"]);
+        let info: Vec<String> = exec
+            .command_log()
+            .into_iter()
+            .filter(|line| line.contains(" group info "))
+            .collect();
+        assert_eq!(
+            info,
+            ["env LC_ALL=C dnf -C group info Container Management Japanese Support [ja]"]
+        );
+
+        // Only environments installed: no group at all.
+        let only = build_rpm_mock_executor()
+            .with_command("dnf makecache", ok("Metadata cache created.\n"))
+            .with_command(
+                "env LC_ALL=C dnf -C group list --installed",
+                ok("Installed Environment Groups:\n   Minimal Install\n"),
+            );
+        assert_eq!(inspect_rpm(&only).0.installed_groups, Some(Vec::new()));
     }
 }

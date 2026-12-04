@@ -22,6 +22,7 @@ use crate::types::aggregate::{FleetCounts, VariantDetail, VariantsWithoutPicker,
 use crate::types::finding::InformationalRows;
 use crate::types::machine_state::CarriableMember;
 use crate::types::ownership::{AccountRef, AccountSource, Mode};
+use crate::types::rpm::{CommandFailure, DnfMetadataQuery, DnfMetadataWarning};
 use crate::types::units::UnitAction;
 use crate::types::units::UnitState;
 
@@ -294,6 +295,43 @@ fn input_warning_examples() -> Vec<InputWarning> {
         raw_hosts: hosts(&["db-1", "db-2"]),
         redacted_hosts: hosts(&["web-1"]),
     }]
+}
+
+fn dnf_metadata_warning_variant(w: &DnfMetadataWarning) -> (&'static str, &'static [&'static str]) {
+    variant_names!(
+        w,
+        DnfMetadataWarning {
+            DnfMetadataRefreshFailed,
+            DnfQueryFailed
+        }
+    )
+}
+
+/// Both warnings with each failure, and every query.
+fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
+    let timed_out = CommandFailure::TimedOut { seconds: 300 };
+    let exited = CommandFailure::Exited { exit_code: 1 };
+    let queries = every_unit_variant!(DnfMetadataQuery {
+        GroupList,
+        GroupInfo,
+        EnabledRepos,
+        AvailablePackages
+    });
+    let mut out = vec![
+        DnfMetadataWarning::DnfMetadataRefreshFailed { failure: timed_out },
+        DnfMetadataWarning::DnfMetadataRefreshFailed { failure: exited },
+    ];
+    out.extend(
+        queries
+            .into_iter()
+            .zip(
+                [exited, CommandFailure::TimedOut { seconds: 30 }]
+                    .into_iter()
+                    .cycle(),
+            )
+            .map(|(query, failure)| DnfMetadataWarning::DnfQueryFailed { query, failure }),
+    );
+    out
 }
 
 fn fleet_notice_variant(n: &FleetNotice) -> (&'static str, &'static [&'static str]) {
@@ -678,6 +716,7 @@ fn every_message() -> Vec<Value> {
     out.extend(lock_reason_examples().iter().map(json));
     out.extend(carry_advisory_examples().iter().map(json));
     out.extend(input_warning_examples().iter().map(json));
+    out.extend(dnf_metadata_warning_examples().iter().map(json));
     out.extend(fleet_notice_examples().iter().map(json));
     out.extend(fleet_counts_examples().iter().map(json));
     out.extend(variant_detail_examples().iter().map(json));
@@ -746,6 +785,11 @@ fn every_wire_name() -> BTreeSet<String> {
     for w in input_warning_examples() {
         let (variant, all) = input_warning_variant(&w);
         seen.insert(("InputWarning", variant, all));
+        names.push(wire_name(&w));
+    }
+    for w in dnf_metadata_warning_examples() {
+        let (variant, all) = dnf_metadata_warning_variant(&w);
+        seen.insert(("DnfMetadataWarning", variant, all));
         names.push(wire_name(&w));
     }
     for n in fleet_notice_examples() {
@@ -1008,6 +1052,7 @@ fn catalog_render_examples_match_fixture_messages() {
             || serde_json::from_value::<LockReason>(message.clone()).is_ok()
             || serde_json::from_value::<CarryAdvisory>(message.clone()).is_ok()
             || serde_json::from_value::<InputWarning>(message.clone()).is_ok()
+            || serde_json::from_value::<DnfMetadataWarning>(message.clone()).is_ok()
             || serde_json::from_value::<FleetNotice>(message.clone()).is_ok()
             || serde_json::from_value::<FleetCounts>(message.clone()).is_ok()
             || serde_json::from_value::<VariantDetail>(message.clone()).is_ok()

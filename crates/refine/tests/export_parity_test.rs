@@ -540,9 +540,9 @@ mod manifest_parity {
                 .package("nmap")
                 .userinstalled(&["httpd", "cockpit", "make", "strace", "nmap"])
                 .requires("cockpit", &["python3-psutil"])
-                .command("env LC_ALL=C dnf group list --installed", GROUP_LIST)
+                .command("env LC_ALL=C dnf -C group list --installed", GROUP_LIST)
                 .command(
-                    "env LC_ALL=C dnf group info Container Management Development Tools \
+                    "env LC_ALL=C dnf -C group info Container Management Development Tools \
                      System Tools Web Server",
                     info,
                 )

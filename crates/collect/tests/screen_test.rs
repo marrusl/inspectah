@@ -951,6 +951,15 @@ impl Executor for RootedHost {
         }
     }
 
+    fn run_with_timeout(
+        &self,
+        cmd: &str,
+        args: &[&str],
+        _timeout: std::time::Duration,
+    ) -> ExecResult {
+        self.run(cmd, args)
+    }
+
     fn run_with_line_callback(
         &self,
         cmd: &str,

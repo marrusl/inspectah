@@ -1786,11 +1786,11 @@ mod tests {
         };
         let exec = MockExecutor::new()
             .with_command(
-                "dnf repolist --enabled -q",
+                "dnf -C repolist --enabled -q",
                 ok("repo id  repo name\nbaseos  BaseOS\n"),
             )
             .with_command(
-                "dnf repoquery --available --queryformat %{name} %{reponame}\n -q",
+                "dnf -C repoquery --available --queryformat %{name} %{reponame}\n -q",
                 ok("bash baseos\n"),
             )
             .with_command("find /var/cache/dnf -name *.rpm -type f", ok(""));

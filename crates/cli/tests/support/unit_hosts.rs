@@ -596,7 +596,7 @@ impl UnitHost {
             let listing: String = std::iter::once("repo id    repo name\n".to_owned())
                 .chain(ids.iter().map(|id| format!("{id}    {id}\n")))
                 .collect();
-            mock = mock.with_command("dnf repolist --enabled -q", ok(&listing));
+            mock = mock.with_command("dnf -C repolist --enabled -q", ok(&listing));
         }
         if !this.available.is_empty() {
             let lines: String = this
@@ -604,7 +604,7 @@ impl UnitHost {
                 .iter()
                 .map(|(name, repo)| format!("{name} {repo}\n"))
                 .collect();
-            mock = mock.with_command_prefix("dnf repoquery --available", ok(&lines));
+            mock = mock.with_command_prefix("dnf -C repoquery --available", ok(&lines));
         }
         if let Some(classification) = &this.classification {
             let userinstalled = match &classification.userinstalled {

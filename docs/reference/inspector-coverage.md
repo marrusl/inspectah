@@ -48,13 +48,14 @@ The modernization advisory catalog (`inspectors/modernization.rs`) is not an ins
 | `dnf repoquery --userinstalled` | Leaf package classification |
 | Batched `rpm -q` requires, recommends and supplements, and an `rpm -qa` provides index | Dependency graph for leaf/auto classification. File requirements resolve through the file ownership query above. Falls back to `dnf repoquery --requires --resolve --recursive --installed` when either rpm query fails |
 | `dnf repoquery --installed` (`%{name} %{arch} %{from_repo}`) | Source repository of each package, per architecture; falls back to `rpm -qi` |
-| `dnf group list --installed`, `dnf group info` | Installed package groups |
+| `dnf makecache` | Builds the repository metadata cache once, with a 300 s budget, before the queries that need it. If it fails, they read whatever cache the host has, and the scan warns |
+| `dnf -C group list --installed`, `dnf -C group info` | Installed package groups. Installed environments are not groups and are skipped. If the list fails, the groups are unknown and the scan warns |
 | `/etc/yum.repos.d/` | Repository configuration files |
 | `gpgkey=` paths in those repo files | Imported GPG keys (a file is kept only if one of its lines begins with a PGP public key header; a file that also holds a PGP private key block is refused) |
 | `/etc/dnf/modules.d/*.module` | Enabled module streams |
 | `/etc/yum/pluginconf.d/versionlock.list`, `/etc/dnf/plugins/versionlock.list` | Version lock entries |
-| `dnf repolist --enabled` | Enabled repository list (for repo-less detection) |
-| `dnf repoquery --available` | Availability check for packages recorded against an installer pseudo-repository |
+| `dnf -C repolist --enabled` | Enabled repository list (for repo-less detection) |
+| `dnf -C repoquery --available` | Availability check for packages recorded against an installer pseudo-repository |
 | `find /var/cache/dnf -name *.rpm` | Cached RPM files for repo-less packages |
 
 **Shared ownership query.** The Storage and NonRpm inspectors need the full set of RPM-owned paths, not the per-package grouping. They run `rpm --query --all --qf '[%{FILENAMES}\n]'`, which prints one path per line and nothing else, so a path containing a space stays whole. A path recorded under `/lib`, `/lib64`, `/bin` or `/sbin` is also recorded in its `/usr` form so ownership matches on a usrmerged host. The RPM inspector itself still uses the sentinel format above for its grouped result.

@@ -5,7 +5,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use inspectah_core::traits::executor::{
-    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
+    DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
+    timed_out_result,
 };
 use std::io;
 use std::io::Read;
@@ -14,10 +15,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use wait_timeout::ChildExt;
-
-/// Per-command timeout. Commands exceeding this are killed and return
-/// exit_code=-1 with a descriptive stderr message.
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Maximum bytes read from stdout before truncation (64 MB).
 const STDOUT_SIZE_CAP: usize = 64 * 1024 * 1024;
@@ -63,7 +60,18 @@ fn resolve_command(cmd: &str) -> std::path::PathBuf {
 }
 
 impl Executor for RealExecutor {
+    /// Commands running past [`DEFAULT_COMMAND_TIMEOUT`] are killed and
+    /// return exit_code=-1 with a descriptive stderr message.
     fn run(&self, cmd: &str, args: &[&str]) -> ExecResult {
+        self.run_with_timeout(cmd, args, DEFAULT_COMMAND_TIMEOUT)
+    }
+
+    /// The child is the command itself (`env` execs its target in
+    /// place), so the kill reaches it directly. A killed dnf leaves its
+    /// pid lock files behind, and dnf 4 takes over a lock whose recorded
+    /// process is gone: on RHEL 9.8 a `dnf group list` killed mid-refresh
+    /// was followed at once by one that finished normally.
+    fn run_with_timeout(&self, cmd: &str, args: &[&str], timeout: Duration) -> ExecResult {
         // Resolve command against /usr/bin, /usr/sbin before falling
         // back to bare name. This ensures deterministic resolution
         // regardless of the ambient PATH.
@@ -117,7 +125,7 @@ impl Executor for RealExecutor {
             });
 
             // Wait for child with timeout on the main thread.
-            match child.wait_timeout(COMMAND_TIMEOUT) {
+            match child.wait_timeout(timeout) {
                 Ok(Some(status)) => {
                     let stdout_raw = stdout_thread.join().unwrap();
                     let stderr_raw = stderr_thread.join().unwrap();
@@ -145,16 +153,7 @@ impl Executor for RealExecutor {
                     // scope exits).
                     let _ = stdout_thread.join();
                     let _ = stderr_thread.join();
-                    ExecResult {
-                        stderr: format!(
-                            "command timed out after {}s: {} {}",
-                            COMMAND_TIMEOUT.as_secs(),
-                            cmd,
-                            args.join(" ")
-                        ),
-                        exit_code: -1,
-                        ..Default::default()
-                    }
+                    timed_out_result(timeout, cmd, args)
                 }
                 Err(e) => {
                     let _ = stdout_thread.join();

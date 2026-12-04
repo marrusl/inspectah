@@ -2224,6 +2224,15 @@ impl Executor for ScreenedExecutor<'_> {
         self.inner.run(cmd, args)
     }
 
+    fn run_with_timeout(
+        &self,
+        cmd: &str,
+        args: &[&str],
+        timeout: std::time::Duration,
+    ) -> ExecResult {
+        self.inner.run_with_timeout(cmd, args, timeout)
+    }
+
     fn run_passthrough_stderr(&self, cmd: &str, args: &[&str]) -> ExecResult {
         self.inner.run_passthrough_stderr(cmd, args)
     }

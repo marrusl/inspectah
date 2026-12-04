@@ -38,7 +38,7 @@ fn scan_packages(exec: &MockExecutor, packages: Vec<PackageEntry>) -> Vec<Packag
 fn build_executor(enabled_repos_stdout: &str, cache_listing_stdout: &str) -> MockExecutor {
     MockExecutor::new()
         .with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ExecResult {
                 stdout: enabled_repos_stdout.into(),
                 exit_code: 0,
@@ -226,7 +226,7 @@ fn dnf_repolist_failure_skips_named_repo_packages() {
     // processed. This prevents overfiring when dnf is unavailable.
     let exec = MockExecutor::new()
         .with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ExecResult {
                 exit_code: 1,
                 ..Default::default()
@@ -574,7 +574,7 @@ fn repo_enabling_classification_table() {
 
         let mut exec = MockExecutor::new()
             .with_command(
-                "dnf repolist --enabled -q",
+                "dnf -C repolist --enabled -q",
                 ExecResult {
                     stdout: "repo id    repo name\nappstream    RHEL 9 AppStream\n".into(),
                     exit_code: 0,
@@ -591,7 +591,7 @@ fn repo_enabling_classification_table() {
             );
         if let Some(stdout) = case.repoquery_stdout {
             exec = exec.with_command(
-                "dnf repoquery --available --queryformat %{name} %{reponame}\n -q",
+                "dnf -C repoquery --available --queryformat %{name} %{reponame}\n -q",
                 ExecResult {
                     stdout: stdout.into(),
                     exit_code: 0,

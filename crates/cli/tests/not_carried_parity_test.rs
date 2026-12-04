@@ -282,11 +282,11 @@ fn host_mock() -> MockExecutor {
         )
         // -- repo-less scan --------------------------------------------
         .with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ok("repo id    repo name\nbaseos     BaseOS\nappstream  AppStream\n"),
         )
         .with_command_prefix(
-            "dnf repoquery --available",
+            "dnf -C repoquery --available",
             ok(&format!("{ANACONDA_PACKAGE} appstream\n")),
         )
         .with_command("find /var/cache/dnf -name *.rpm -type f", ok(""))

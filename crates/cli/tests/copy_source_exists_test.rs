@@ -454,7 +454,7 @@ fn populated_host_mock(cache_dir: &Path) -> MockExecutor {
             ok("custom-tool x86_64 @commandline\nnodejs x86_64 appstream\nopenh264 x86_64 epel-cisco-openh264\n"),
         )
         .with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ok("repo id    repo name\nbaseos     BaseOS\nappstream  AppStream\n"),
         )
         .with_command(

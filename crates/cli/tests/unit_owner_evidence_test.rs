@@ -116,8 +116,8 @@ fn collected_with(
 ) -> InspectionSnapshot {
     let baseline = host.baseline();
     let exec: MockExecutor = more(host.build())
-        .with_command("dnf repolist --enabled -q", ok(enabled_repos))
-        .with_command_prefix("dnf repoquery --available", ok(""))
+        .with_command("dnf -C repolist --enabled -q", ok(enabled_repos))
+        .with_command_prefix("dnf -C repoquery --available", ok(""))
         .with_command("find /var/cache/dnf -name *.rpm -type f", ok(""));
     let inspectors: Vec<Box<dyn Inspector>> = vec![
         Box::new(RpmInspector::new()),
@@ -822,11 +822,11 @@ const TUNING_GROUP: &str = "Tuning";
 /// `dnf group info` print it.
 fn with_tuning_group(exec: MockExecutor) -> MockExecutor {
     exec.with_command(
-        "env LC_ALL=C dnf group list --installed",
+        "env LC_ALL=C dnf -C group list --installed",
         ok(&format!("Installed Groups:\n   {TUNING_GROUP}\n")),
     )
     .with_command(
-        &format!("env LC_ALL=C dnf group info {TUNING_GROUP}"),
+        &format!("env LC_ALL=C dnf -C group info {TUNING_GROUP}"),
         ok(&format!(
             "Group: {TUNING_GROUP}\n Mandatory Packages:\n   tuned\n"
         )),

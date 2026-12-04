@@ -8,9 +8,13 @@
 //! For each remaining repo-less package, scans `/var/cache/dnf/` for
 //! cached `.rpm` files matching the package NEVRA.
 
+use super::dnf_metadata;
 use inspectah_core::traits::executor::Executor;
 use inspectah_core::types::repo::RepoId;
-use inspectah_core::types::rpm::{FileOwnershipEntry, PackageEntry, RepoFile, RpmSection};
+use inspectah_core::types::rpm::{
+    DnfMetadataQuery, FileOwnershipEntry, PackageEntry, RepoFile, RpmSection,
+};
+use inspectah_core::types::warnings::Warning;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The `dnf repoquery` format that answers both "is this name available"
@@ -27,32 +31,34 @@ const COMMANDLINE_REPO: &str = "@commandline";
 /// A package that carries a repository definition is named for it.
 const RELEASE_NAME_SUFFIX: &str = "-release";
 
-/// Fetch the list of enabled repo IDs from `dnf repolist --enabled`.
+/// Fetch the list of enabled repo IDs from `dnf repolist --enabled`,
+/// cache-only (see [`dnf_metadata`]).
 ///
-/// Returns `None` if the command fails (e.g., dnf not available).
-/// Callers must distinguish "no enabled repos" (`Some(vec![])`) from
-/// "unable to determine" (`None`) to avoid treating all packages as
-/// repo-less when dnf itself is broken.
-fn get_enabled_repos(exec: &dyn Executor) -> Option<Vec<String>> {
-    let result = exec.run("dnf", &["repolist", "--enabled", "-q"]);
-    if result.exit_code != 0 {
-        return None;
+/// Returns the warning saying why if the command fails (e.g., no
+/// metadata cache). Callers must distinguish "no enabled repos"
+/// (`Ok(vec![])`) from "unable to determine" (`Err`) to avoid treating
+/// all packages as repo-less when dnf itself is broken.
+fn get_enabled_repos(exec: &dyn Executor) -> Result<Vec<String>, Warning> {
+    let result = exec.run(
+        "dnf",
+        &[dnf_metadata::CACHE_ONLY, "repolist", "--enabled", "-q"],
+    );
+    if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::EnabledRepos, &result) {
+        return Err(warning);
     }
-    Some(
-        result
-            .stdout
-            .lines()
-            .skip(1) // Skip header line
-            .filter_map(|line| {
-                let id = line.split_whitespace().next()?;
-                if id.is_empty() {
-                    None
-                } else {
-                    Some(id.to_string())
-                }
-            })
-            .collect(),
-    )
+    Ok(result
+        .stdout
+        .lines()
+        .skip(1) // Skip header line
+        .filter_map(|line| {
+            let id = line.split_whitespace().next()?;
+            if id.is_empty() {
+                None
+            } else {
+                Some(id.to_string())
+            }
+        })
+        .collect())
 }
 
 /// Check whether a package's `source_repo` short name matches any enabled
@@ -71,11 +77,11 @@ fn repo_matches_enabled(source_repo: &str, enabled_repos: &[String]) -> bool {
         .any(|full_id| full_id.to_lowercase().contains(&short))
 }
 
-/// Query `dnf repoquery --available` for every package name the host's
-/// enabled repositories serve, and the sections that serve it.
+/// Query `dnf repoquery --available`, cache-only, for every package name
+/// the host's enabled repositories serve, and the sections that serve it.
 ///
-/// Returns `None` if the command fails, so callers can tell "no enabled
-/// repo serves this name" from "we could not ask". A line that does not
+/// Returns the warning saying why if the command fails, so callers can
+/// tell "no enabled repo serves this name" from "we could not ask". A line that does not
 /// split into exactly two whitespace tokens is dropped: a host whose dnf
 /// does not print `%{reponame}` answers nothing rather than answering
 /// wrongly.
@@ -84,10 +90,13 @@ fn repo_matches_enabled(source_repo: &str, enabled_repos: &[String]) -> bool {
 /// because some line named a section — and the serving ids are collected
 /// into a `BTreeSet` so the recorded order is a property of the container
 /// rather than of the order the host happened to print.
-fn get_available_packages(exec: &dyn Executor) -> Option<HashMap<String, BTreeSet<RepoId>>> {
+fn get_available_packages(
+    exec: &dyn Executor,
+) -> Result<HashMap<String, BTreeSet<RepoId>>, Warning> {
     let result = exec.run(
         "dnf",
         &[
+            dnf_metadata::CACHE_ONLY,
             "repoquery",
             "--available",
             "--queryformat",
@@ -95,8 +104,9 @@ fn get_available_packages(exec: &dyn Executor) -> Option<HashMap<String, BTreeSe
             "-q",
         ],
     );
-    if result.exit_code != 0 {
-        return None;
+    if let Some(warning) = dnf_metadata::query_failed(DnfMetadataQuery::AvailablePackages, &result)
+    {
+        return Err(warning);
     }
     let mut by_name: HashMap<String, BTreeSet<RepoId>> = HashMap::new();
     for line in result.stdout.lines() {
@@ -109,7 +119,7 @@ fn get_available_packages(exec: &dyn Executor) -> Option<HashMap<String, BTreeSe
             .or_default()
             .insert(RepoId::new(repo));
     }
-    Some(by_name)
+    Ok(by_name)
 }
 
 /// What the two classification tests concluded about one repo-less
@@ -231,8 +241,18 @@ struct RepolessTarget {
 /// for classification: `repo_files`, `gpg_keys`, and `file_ownership`
 /// say what repository configuration the export can carry and who owns
 /// it.
-pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) {
-    let enabled_repos = get_enabled_repos(exec);
+///
+/// Returns a warning for each dnf query that failed: its answer is then
+/// unknown, which the classification above handles conservatively.
+pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) -> Vec<Warning> {
+    let mut warnings = Vec::new();
+    let enabled_repos = match get_enabled_repos(exec) {
+        Ok(answer) => Some(answer),
+        Err(warning) => {
+            warnings.push(warning);
+            None
+        }
+    };
     let RpmSection {
         packages_added,
         repo_files,
@@ -261,7 +281,7 @@ pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) {
         .collect();
 
     if candidate_indices.is_empty() {
-        return;
+        return warnings;
     }
 
     // Phase 2: repo-enabling classification, then the secondary
@@ -269,7 +289,13 @@ pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) {
     // @commandline packages are repo-less unless they are repo-enabling.
     // Empty source_repo packages are always repo-less (no info at all).
     // Only anaconda (and similar installer pseudo-repos) get the check.
-    let available = get_available_packages(exec);
+    let available = match get_available_packages(exec) {
+        Ok(answer) => Some(answer),
+        Err(warning) => {
+            warnings.push(warning);
+            None
+        }
+    };
     let mut repoless_targets: Vec<RepolessTarget> = Vec::new();
     for i in candidate_indices {
         let captured_repo_files = match classify_repo_enabling(
@@ -311,7 +337,7 @@ pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) {
     }
 
     if repoless_targets.is_empty() {
-        return;
+        return warnings;
     }
 
     // List all .rpm files in the dnf cache.
@@ -358,6 +384,7 @@ pub fn scan_dnf_cache_for_repoless(exec: &dyn Executor, rpm: &mut RpmSection) {
             pkg.repoless_annotation = format!("{reason} \u{2014} manual resolution needed");
         }
     }
+    warnings
 }
 
 #[cfg(test)]
@@ -415,7 +442,7 @@ mod tests {
     ) -> MockExecutor {
         MockExecutor::new()
             .with_command(
-                "dnf repolist --enabled -q",
+                "dnf -C repolist --enabled -q",
                 ExecResult {
                     stdout: enabled_repos_stdout.into(),
                     exit_code: 0,
@@ -423,7 +450,7 @@ mod tests {
                 },
             )
             .with_command(
-                "dnf repoquery --available --queryformat %{name} %{reponame}\n -q",
+                "dnf -C repoquery --available --queryformat %{name} %{reponame}\n -q",
                 ExecResult {
                     stdout: available_stdout.into(),
                     exit_code: 0,
@@ -679,7 +706,7 @@ mod tests {
     #[test]
     fn get_enabled_repos_parses_dnf_output() {
         let exec = MockExecutor::new().with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ExecResult {
                 stdout: "repo id                       repo name\nbaseos                        RHEL 9 BaseOS\nappstream                     RHEL 9 AppStream\n".into(),
                 exit_code: 0,
@@ -687,7 +714,7 @@ mod tests {
             },
         );
 
-        let repos = get_enabled_repos(&exec);
+        let repos = get_enabled_repos(&exec).ok();
         assert_eq!(
             repos,
             Some(vec!["baseos".to_string(), "appstream".to_string()])
@@ -697,15 +724,16 @@ mod tests {
     #[test]
     fn get_enabled_repos_returns_none_on_failure() {
         let exec = MockExecutor::new().with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ExecResult {
                 exit_code: 1,
                 ..Default::default()
             },
         );
 
-        let repos = get_enabled_repos(&exec);
-        assert!(repos.is_none(), "should return None when dnf fails");
+        let warning = get_enabled_repos(&exec).expect_err("dnf failed");
+        assert_eq!(warning.code(), Some("dnf_query_failed"));
+        assert_eq!(warning.extra["query"], "enabled_repos");
     }
 
     #[test]
@@ -715,7 +743,7 @@ mod tests {
         // should NOT be flagged (we can't confirm the repo is disabled).
         let exec = MockExecutor::new()
             .with_command(
-                "dnf repolist --enabled -q",
+                "dnf -C repolist --enabled -q",
                 ExecResult {
                     exit_code: 1,
                     ..Default::default()
@@ -794,7 +822,7 @@ mod tests {
         // When all packages have a source_repo that matches an enabled repo,
         // the find command should still be skipped (no repo-less packages).
         let exec = MockExecutor::new().with_command(
-            "dnf repolist --enabled -q",
+            "dnf -C repolist --enabled -q",
             ExecResult {
                 stdout: "repo id                       repo name\nappstream                     RHEL 9 AppStream\n".into(),
                 exit_code: 0,
@@ -809,5 +837,56 @@ mod tests {
 
         // No annotation should be set.
         assert!(packages[0].repoless_annotation.is_empty());
+    }
+
+    /// Both metadata queries run cache-only, from the cache the rpm
+    /// collector's `dnf makecache` built.
+    #[test]
+    fn metadata_queries_run_cache_only() {
+        let exec = build_repoless_executor("repo id   repo name\nbaseos    BaseOS\n", "");
+        scan_packages(
+            &exec,
+            vec![pkg("installer-tool", "1.0", "1.el9", "x86_64", "anaconda")],
+        );
+        let dnf: Vec<String> = exec
+            .command_log()
+            .into_iter()
+            .filter(|line| line.starts_with("dnf "))
+            .collect();
+        assert_eq!(
+            dnf,
+            [
+                "dnf -C repolist --enabled -q",
+                "dnf -C repoquery --available --queryformat %{name} %{reponame}\n -q",
+            ]
+        );
+    }
+
+    /// A failed metadata query is reported, one warning per query, and
+    /// its answer is unknown rather than empty.
+    #[test]
+    fn failed_metadata_queries_return_coded_warnings() {
+        let mut rpm = RpmSection {
+            packages_added: vec![pkg("local-tool", "1.0", "1.el9", "x86_64", "")],
+            ..Default::default()
+        };
+        let warnings = scan_dnf_cache_for_repoless(&MockExecutor::new(), &mut rpm);
+        let queries: Vec<(&str, &str)> = warnings
+            .iter()
+            .map(|w| {
+                (
+                    w.code().unwrap_or_default(),
+                    w.extra["query"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            queries,
+            [
+                ("dnf_query_failed", "enabled_repos"),
+                ("dnf_query_failed", "available_packages"),
+            ]
+        );
+        assert!(warnings.iter().all(|w| w.inspector == "rpm"));
     }
 }

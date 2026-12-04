@@ -727,6 +727,70 @@
     },
     {
       "message": {
+        "kind": "dnf_metadata_refresh_failed",
+        "failure": {
+          "kind": "timed_out",
+          "seconds": 300
+        }
+      },
+      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. Check that the host can reach its repositories, run dnf makecache, and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_metadata_refresh_failed",
+        "failure": {
+          "kind": "exited",
+          "exit_code": 1
+        }
+      },
+      "sentence": "dnf makecache did not finish (exit status 1), so package groups and repositories were read from the metadata the host had already cached, which may be out of date or missing. Check that the host can reach its repositories, run dnf makecache, and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_query_failed",
+        "query": "group_list",
+        "failure": {
+          "kind": "exited",
+          "exit_code": 1
+        }
+      },
+      "sentence": "dnf -C group list --installed failed, so the host's package groups are unknown and their packages are listed one by one (exit status 1). Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_query_failed",
+        "query": "group_info",
+        "failure": {
+          "kind": "timed_out",
+          "seconds": 30
+        }
+      },
+      "sentence": "dnf -C group info failed, so the members of the host's package groups are unknown and their packages are listed one by one (stopped after 30 seconds). Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_query_failed",
+        "query": "enabled_repos",
+        "failure": {
+          "kind": "exited",
+          "exit_code": 1
+        }
+      },
+      "sentence": "dnf -C repolist --enabled failed, so packages from a repository the host no longer enables are not marked repo-less (exit status 1). Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_query_failed",
+        "query": "available_packages",
+        "failure": {
+          "kind": "timed_out",
+          "seconds": 30
+        }
+      },
+      "sentence": "dnf -C repoquery --available failed, so packages whose repository could not be confirmed are treated as repo-less (stopped after 30 seconds). Run the command on the host to see why, fix the cause and re-scan."
+    },
+    {
+      "message": {
         "kind": "account_ids_differ",
         "namespace": "user",
         "name": "appsvc",

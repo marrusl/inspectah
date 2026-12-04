@@ -42,7 +42,7 @@ pub enum PipelineError {
 ///
 /// - The dnf cache pass writes `repoless_annotation`, which the defaults
 ///   read: without it a repo-less package routes by name and is not given
-///   `unknown_provenance`.
+///   `unknown_provenance`. A dnf query it could not run is a scan warning.
 /// - `decide_host` writes every single-host default, and must follow
 ///   every step that writes `repoless_annotation`.
 /// - Redaction rewrites repo file content after collection, so a
@@ -52,7 +52,8 @@ pub enum PipelineError {
 /// - A generated timer follows its cron job's decision.
 pub fn finish_scan(snapshot: &mut InspectionSnapshot, executor: &dyn Executor) {
     if let Some(rpm) = snapshot.rpm.as_mut() {
-        scan_dnf_cache_for_repoless(executor, rpm);
+        let warnings = scan_dnf_cache_for_repoless(executor, rpm);
+        snapshot.warnings.extend(warnings);
     }
     crate::defaults::decide_host(snapshot);
     inspectah_core::repo_ownership::settle_repo_ownership(snapshot);

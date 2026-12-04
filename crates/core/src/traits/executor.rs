@@ -1,5 +1,15 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long [`Executor::run`] lets a command run before it kills it.
+pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How the stderr of a command an executor killed for running past its
+/// budget begins: `command timed out after <N>s: <command line>`. Every
+/// executor writes it through [`timed_out_result`], and
+/// [`ExecResult::timed_out`] reads it, so the two cannot drift.
+const TIMED_OUT_PREFIX: &str = "command timed out after ";
 
 #[derive(Debug, Clone, Default)]
 pub struct ExecResult {
@@ -11,6 +21,32 @@ pub struct ExecResult {
 impl ExecResult {
     pub fn success(&self) -> bool {
         self.exit_code == 0
+    }
+
+    /// Whether the executor killed the command for running past its
+    /// budget, as opposed to the command exiting non-zero on its own.
+    pub fn timed_out(&self) -> bool {
+        self.exit_code == TIMED_OUT_EXIT_CODE && self.stderr.starts_with(TIMED_OUT_PREFIX)
+    }
+}
+
+/// The exit code an executor reports for a command it killed or could
+/// not wait on.
+pub const TIMED_OUT_EXIT_CODE: i32 = -1;
+
+/// The result an executor returns for a command it killed after
+/// `timeout`: no output, [`TIMED_OUT_EXIT_CODE`], and a stderr naming the
+/// budget and the command line.
+pub fn timed_out_result(timeout: Duration, cmd: &str, args: &[&str]) -> ExecResult {
+    let line = if args.is_empty() {
+        cmd.to_string()
+    } else {
+        format!("{cmd} {}", args.join(" "))
+    };
+    ExecResult {
+        stderr: format!("{TIMED_OUT_PREFIX}{}s: {line}", timeout.as_secs()),
+        exit_code: TIMED_OUT_EXIT_CODE,
+        ..Default::default()
     }
 }
 
@@ -125,7 +161,15 @@ pub fn not_a_regular_file(path: &Path) -> io::Error {
 }
 
 pub trait Executor: Send + Sync {
+    /// Run a command, killing it after [`DEFAULT_COMMAND_TIMEOUT`].
     fn run(&self, cmd: &str, args: &[&str]) -> ExecResult;
+
+    /// Run a command as [`Executor::run`] does, killing it after `timeout`
+    /// instead of the default. For a command known to take longer than
+    /// the default on some hosts, such as `dnf makecache` building a cold
+    /// metadata cache. Required, so a wrapping executor cannot forget to
+    /// pass the budget through.
+    fn run_with_timeout(&self, cmd: &str, args: &[&str], timeout: Duration) -> ExecResult;
 
     /// Run a command with stderr passed through to the terminal in real-time.
     ///

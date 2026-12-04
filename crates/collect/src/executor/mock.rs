@@ -1,10 +1,12 @@
 use inspectah_core::traits::executor::{
-    ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead, not_a_regular_file,
+    DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor, FileKind, FileMagic, FileMetadata, HostRead,
+    not_a_regular_file, timed_out_result,
 };
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// The most links one resolution follows before it fails as a loop, the
 /// kernel's `ELOOP` limit.
@@ -107,6 +109,10 @@ pub struct MockExecutor {
     /// normal command lookup. The Duration is recorded for diagnostics
     /// but does not actually sleep.
     timeout_commands: HashMap<String, std::time::Duration>,
+    /// Commands that take a simulated time to run
+    /// ([`MockExecutor::with_slow_command`]): one finishes with its result
+    /// when the call's budget covers that time, and times out otherwise.
+    slow_commands: HashMap<String, (Duration, ExecResult)>,
     /// Directories that should return a specific error kind when
     /// `read_dir` is called. Lets tests distinguish PermissionDenied
     /// from NotFound without registering actual directory entries.
@@ -132,6 +138,9 @@ pub struct MockExecutor {
     prefix_commands: HashMap<String, ExecResult>,
     /// Records every `run()` call in order (full cmd + args joined).
     command_log: Mutex<Vec<String>>,
+    /// Every `run()` and `run_with_timeout()` call in order, with the
+    /// budget it was given.
+    budget_log: Mutex<Vec<(String, Duration)>>,
 }
 
 impl MockExecutor {
@@ -154,6 +163,7 @@ impl MockExecutor {
             specials: HashSet::new(),
             dangling_links: HashSet::new(),
             timeout_commands: HashMap::new(),
+            slow_commands: HashMap::new(),
             dir_errors: HashMap::new(),
             file_errors: HashMap::new(),
             dir_iteration_errors: HashMap::new(),
@@ -161,6 +171,7 @@ impl MockExecutor {
             metadata_errors: HashMap::new(),
             prefix_commands: HashMap::new(),
             command_log: Mutex::new(Vec::new()),
+            budget_log: Mutex::new(Vec::new()),
         }
     }
 }
@@ -398,6 +409,16 @@ impl MockExecutor {
         self
     }
 
+    /// Register a command that takes `takes` to run and then answers
+    /// `result`. A call whose budget is at least `takes` gets `result`; a
+    /// shorter one times out as the real executor reports it. No call
+    /// actually waits.
+    pub fn with_slow_command(mut self, cmd_key: &str, takes: Duration, result: ExecResult) -> Self {
+        self.slow_commands
+            .insert(cmd_key.to_string(), (takes, result));
+        self
+    }
+
     /// Register a directory path that should return a specific error
     /// when `read_dir` is called. This takes priority over both the
     /// `dirs` map and the default NotFound fallback, letting tests
@@ -458,10 +479,20 @@ impl MockExecutor {
     pub fn command_log(&self) -> Vec<String> {
         self.command_log.lock().unwrap().clone()
     }
+
+    /// Every command run, in order, with the budget it was given:
+    /// [`DEFAULT_COMMAND_TIMEOUT`] for `run()`.
+    pub fn command_budgets(&self) -> Vec<(String, Duration)> {
+        self.budget_log.lock().unwrap().clone()
+    }
 }
 
 impl Executor for MockExecutor {
     fn run(&self, cmd: &str, args: &[&str]) -> ExecResult {
+        self.run_with_timeout(cmd, args, DEFAULT_COMMAND_TIMEOUT)
+    }
+
+    fn run_with_timeout(&self, cmd: &str, args: &[&str], timeout: Duration) -> ExecResult {
         let key = if args.is_empty() {
             cmd.to_string()
         } else {
@@ -470,6 +501,15 @@ impl Executor for MockExecutor {
 
         // Record every command invocation.
         self.command_log.lock().unwrap().push(key.clone());
+        self.budget_log.lock().unwrap().push((key.clone(), timeout));
+
+        if let Some((takes, result)) = self.slow_commands.get(&key) {
+            return if *takes <= timeout {
+                result.clone()
+            } else {
+                timed_out_result(timeout, cmd, args)
+            };
+        }
 
         // Check for simulated timeout before normal command lookup.
         if let Some(duration) = self.timeout_commands.get(&key) {

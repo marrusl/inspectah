@@ -1629,6 +1629,15 @@ VARIANT_ID="workstation"
             )
         }
 
+        fn run_with_timeout(
+            &self,
+            cmd: &str,
+            args: &[&str],
+            _timeout: std::time::Duration,
+        ) -> inspectah_core::traits::executor::ExecResult {
+            self.run(cmd, args)
+        }
+
         fn run_with_line_callback(
             &self,
             cmd: &str,
