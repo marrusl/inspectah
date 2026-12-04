@@ -2616,17 +2616,18 @@ repositories.` until the collector killed it, because dnf 4 loads the
 subscription-manager plugin on every call and the plugin contacts its
 server first. The scan took 8.3 min. With no cache and the network
 *up*, `dnf -C` fails in about 2 s; with the network blocked on a
-subscribed host, each call waits out its budget instead. The scan now
-runs every dnf call except `makecache` with
-`--disableplugin=subscription-manager`, and before `makecache` runs a
-plugin-loaded `dnf -C -q repolist --enabled` with a 20 s budget: if that
-times out, `makecache` is skipped (`dnf_metadata_refresh_skipped`). So an
-offline registered guest should spend about 20 s more than an online one.
-To reproduce, drop outbound traffic except the ssh subnet with nft on the
-guest; a host that fails DNS fast does not show the hang. A host without
-the plugin (no `/etc/dnf/plugins/subscription-manager.conf`) gets no probe,
-and an offline `makecache` there fails on dnf's own repo timeouts, at most
-the 300 s budget.
+subscribed host, each plugin-loaded call waits out its budget instead.
+The scan now runs the rpmdb-only calls with
+`--disableplugin=subscription-manager` (they load no repo, so they need
+no plugin), keeps the plugin on `makecache` and every `-C` query so
+repo selection (`redhat.repo` regeneration, `disable_system_repos`) is
+dnf's own, gives `makecache` 120 s, and runs no `-C` query when it does
+not finish. So an offline guest should spend about 120 s in dnf, then
+finish with `dnf_metadata_refresh_failed` and one `dnf_query_failed`
+(`refresh_did_not_finish`) per skipped query. To reproduce, drop outbound
+traffic except the ssh subnet with nft on the guest; a host that fails
+DNS fast does not show the hang. `makecache` runs before the repo files
+are captured, so the captured `redhat.repo` is the regenerated one.
 
 ## Test VM hygiene
 

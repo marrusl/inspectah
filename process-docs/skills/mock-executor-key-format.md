@@ -46,16 +46,19 @@ the real executor's timeout result otherwise; `command_budgets()` lists
 every call with its budget. `with_timeout_simulation()` times out
 whatever the budget.
 
-**3b. Offline registered host.** `with_registered_dnf_offline()` makes
+**3b. dnf host states.** `with_subscription_plugin_offline()` makes
 every `dnf` call without `--disableplugin=subscription-manager` (except
 `dnf --version`) time out at its budget, as the subscription-manager
 plugin does with the network blocked; `simulated_time()` adds up those
-budgets and each slow command's time. The rpm collector adds the flag
-only when the host has `/etc/dnf/plugins/subscription-manager.conf` and
-`dnf --version` reports dnf 4, so a test of a registered host registers
-both and uses the flagged keys
-(`dnf --disableplugin=subscription-manager repoquery ...`,
-`env LC_ALL=C dnf -C --disableplugin=subscription-manager group list ...`).
+budgets and each slow command's time. `with_cold_dnf_cache()` fails every
+` -C ` dnf call ("Cache-only enabled but no cache") until `dnf makecache`
+has succeeded. `event_log()` interleaves commands with `read_file` and
+`read_dir` calls, for ordering checks. The rpm collector adds the flag
+to rpmdb-only queries only when the host has
+`/etc/dnf/plugins/subscription-manager.conf` and `dnf --version` reports
+dnf 4, so such a test registers both and uses the flagged keys
+(`dnf --disableplugin=subscription-manager repoquery --installed ...`);
+the `-C` keys never carry it.
 
 **4. Error injection priority.** `with_file_error()` and
 `with_dir_error()` take priority over registered content. If you
