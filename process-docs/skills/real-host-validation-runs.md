@@ -2587,6 +2587,31 @@ or more that root does not: `find` cannot read them, so `-empty` is false
 and they survive `! -empty`. Run the control scan as root, or the count is
 not comparable.
 
+## A cold dnf metadata cache takes a minute on RHEL 9
+
+Measured 2026-12-04 on the `New-Oct26` snapshots. The RHEL 9.8 snapshot
+has an empty `/var/cache/dnf`: the first dnf call that needs repository
+metadata (`dnf group list`, `group info`, `repolist`,
+`repoquery --available`) rebuilds it, which took 48 to 56 s (about
+583 MB with filelists; the download is only about 7 s, the rest is dnf
+4.14 building its indexes), and `dnf makecache` alone took 54 s. The
+RHEL 10.2 snapshot carries a 38-day-stale cache that `dnf -C` answers
+from in about 1 s; a full refresh there took 21 to 25 s. With a warm
+cache any of these takes about 2 s. Calls that read only the rpmdb
+(`repoquery --installed`, `--userinstalled`, `history list`) stay fast
+either way.
+
+Before the fix, the collector's 30 s per-command budget killed the cold
+`group list` and the snapshot silently had no groups. The scan now runs
+one `dnf makecache` with a 300 s budget and every metadata query with
+`-C`, so expect the "Refreshing dnf repository metadata" step to take
+up to a minute on a freshly reverted RHEL 9 guest. A guest with no
+network hangs in `makecache` until that budget runs out, then warns
+(`dnf_metadata_refresh_failed`) and reads whatever cache it has; with
+no cache at all, `dnf -C` fails in about 2 s and the scan warns
+`dnf_query_failed`. A dnf killed mid-refresh did not block the next
+dnf call: dnf takes over a lock whose recorded process is gone.
+
 ## Test VM hygiene
 
 - Killing a local `ssh` does **not** kill the remote process. Output

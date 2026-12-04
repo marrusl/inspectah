@@ -39,6 +39,13 @@ triggers after exact match fails. If you register both an exact match
 and a prefix that covers it, the exact match always wins. Prefix
 matching uses `starts_with`, so shorter prefixes are greedier.
 
+**3a. Budgets.** `run()` gets the default budget and
+`run_with_timeout()` the one it is given. `with_slow_command(key, takes,
+result)` answers `result` only when the call's budget covers `takes`, and
+the real executor's timeout result otherwise; `command_budgets()` lists
+every call with its budget. `with_timeout_simulation()` times out
+whatever the budget.
+
 **4. Error injection priority.** `with_file_error()` and
 `with_dir_error()` take priority over registered content. If you
 register both `with_file("/etc/foo", "content")` and

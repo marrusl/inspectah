@@ -343,7 +343,7 @@ exit 1 with output is its normal report. The collector
 no output as a clean verify and exit 0 or 1 with output as a report.
 Everything else is a failed verification (`SupplementaryData::rpm_va` is
 `None`): exit 1 with nothing reported, any other exit even with output,
--1 from `RealExecutor` (a signal kill, or its 30 s `COMMAND_TIMEOUT`,
+-1 from `RealExecutor` (a signal kill, or its 30 s `DEFAULT_COMMAND_TIMEOUT`,
 which returns no stdout) and 127 (the command could not spawn). A run
 that stops partway yet exits 1 looks like a full report and cannot be
 caught.
