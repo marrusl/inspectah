@@ -422,10 +422,13 @@ you change a group through its members. A group whose members are each
 locked or from the base image reads "nothing to decide: all members are
 locked or from base", and a group action on it is refused.
 
-A group whose members are all included renders as one `dnf group install`
-line, in the scan's Containerfile, the preview and the export alike. A
-group with an excluded member renders as its included members, with a
-comment naming the reason.
+A group renders as one `dnf group install` line only when every mandatory
+and default package of its definition is installed on the host and
+included, in the scan's Containerfile, the preview and the export alike.
+Its included optional packages are installed by name as well, since a
+group install leaves them out. Any other group, one with an excluded,
+locked or missing member, renders as its included members, with a comment
+naming the reason.
 
 ### Locked items
 

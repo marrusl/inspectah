@@ -335,7 +335,7 @@ file `inspectah-<hostname>-refined.tar.gz` instead.
 
 | File | Description |
 |------|-------------|
-| `Containerfile` | Reflects the session's include/exclude decisions. Package groups render as in the preview pane: a group whose members are all included as one `dnf group install` line, any other group as its included members. |
+| `Containerfile` | Reflects the session's include/exclude decisions. Package groups render as in the preview pane: a group whose mandatory and default packages are all installed on the host and included as one `dnf group install` line, with its included optional packages by name, and any other group as its included members. |
 | `audit-report.md` | Findings and recommendations. |
 | `inspection-snapshot.json` | Projected snapshot reflecting all refinement operations applied. |
 | `schema/snapshot.schema.json` | JSON Schema placeholder. Scan writes it too. |
