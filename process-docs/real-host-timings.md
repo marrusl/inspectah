@@ -33,3 +33,25 @@ rows. How to take a time and what each row needs is in
 | 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.15 | Same request on beta.8's aggregate. Two runs, 0.15 and 0.15. Tarball 0.56 MB. |
 | 2026-12-01 | `25b66e48` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 1.21 | Same request. Two runs, both 1.21. Tarball 11.8 MB. |
 | 2026-12-01 | `v0.9.0-beta.8` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.14 | Same request on beta.8's aggregate. Two runs, 0.14 and 0.14. Tarball 0.58 MB. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 52 | No drift, default flags (no `--include-unmanaged`), first scan after a revert; base image already in root's storage. The scan printed `Inspected in 41s`. Both test guests scanned at the same time on one Mac. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 50 | No drift, second scan with a new hostname. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 64 | No drift, default flags, first scan after a revert; base image already in root's storage. The scan printed `Inspected in 53s`. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 31 | No drift, second scan with a new hostname. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 27 | Gate B re-run, fleet host A: the 2026-12-01 drift (driftify `standard` plus the recorded changes), `--include-unmanaged`. Both guests at once. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `scan` | 31 | Gate B re-run, fleet host B. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 38 | Gate B re-run, fleet host A. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `scan` | 53 | Gate B re-run, fleet host B. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `aggregate` | 0.41 | 2 hosts, the no-drift scans, no unmanaged payloads. Runs took 0.41 and 0.40. Tarball 0.55 MB, 57 packages and 13 config files merged. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `aggregate` | 0.38 | 2 hosts, the no-drift scans. Runs took 0.42 and 0.33. Tarball 0.56 MB, 59 packages and 13 config files merged. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `aggregate` | 1.7 | 2 hosts, the drifted scans. Runs took 1.76 and 1.67. Tarball 12.0 MB, now with the cached repo-less RPM. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `aggregate` | 1.6 | 2 hosts, the drifted scans. Runs took 1.60 and 1.64. Tarball 12.0 MB. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.23 | The no-drift aggregate, `--fresh`, to the first `200` from `/api/aggregate/view` (50 ms poll). Two runs, 0.26 and 0.20. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.19 | The no-drift aggregate. Two runs, both 0.19. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.37 | The drifted aggregate. Two runs, both 0.37. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine startup` | 0.34 | The drifted aggregate. Two runs, 0.31 and 0.36. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.26 | `SetInclude` of one package (`expect`) on the drifted aggregate, `curl` `time_total`. Two runs, 0.25 and 0.27. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `refine operation` | 0.19 | Same op. Two runs, 0.18 and 0.20. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 0.26 | Untouched export of the no-drift aggregate, `/api/tarball`. Two runs, 0.25 and 0.27. Tarball 0.37 MB. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 0.20 | Untouched export of the no-drift aggregate. Two runs, 0.20 and 0.19. Tarball 0.38 MB. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 9.8, aarch64, 4 vCPU, 8 GB | `export download` | 1.36 | Untouched export of the drifted aggregate. Two runs, 1.39 and 1.34. Tarball 11.8 MB. |
+| 2026-12-04 | `0c3488ac` | release, aarch64 musl | RHEL 10.2, aarch64, 4 vCPU, 8 GB | `export download` | 1.26 | Untouched export of the drifted aggregate. Two runs, 1.27 and 1.25. Tarball 11.8 MB. |
