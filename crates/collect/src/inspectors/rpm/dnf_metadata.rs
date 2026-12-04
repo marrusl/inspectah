@@ -172,21 +172,26 @@ struct PluginConf {
     disable_system_repos: bool,
 }
 
-/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`], which the plugin reads with
-/// Python's `ConfigParser`. Only a plainly written file is read for its
-/// values: `[section]` headers, each once; `name = value` or
-/// `name: value` lines (the first `=` or `:` separates), each option
-/// once per section, names in any case; blank lines; and `#` or `;`
-/// comment lines, none of them indented. In such a file `enabled` and
-/// `disable_system_repos` in `[main]` are read as `getboolean` reads
-/// them. A missing or unreadable file is the plugin's defaults: enabled,
-/// and `disable_system_repos` off.
+/// The section of [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`] the plugin reads.
+/// `ConfigParser` section names are case-sensitive.
+const PLUGIN_CONF_SECTION: &str = "[main]";
+
+/// The `[main]` keys the conf reader understands: the keys the stock
+/// `subscription-manager.conf` ships on RHEL 9 (subscription-manager
+/// 1.29.50) and RHEL 10 (1.30.12), `etc-conf/plugin/subscription-manager.conf`
+/// upstream. dnf reads `enabled` for every plugin; the plugin itself reads
+/// only `disable_system_repos`, and turns filtering on only for the exact
+/// value `1` (`subscription_manager.py`, `config()`).
+const PLUGIN_CONF_KEYS: [&str; 2] = ["enabled", "disable_system_repos"];
+
+/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]. A missing or unreadable file
+/// is the plugin's defaults: enabled, and `disable_system_repos` off.
 ///
-/// Anything else (an indented line, which `ConfigParser` reads as a
-/// continuation of the option above it; a repeated option or section,
-/// which its strict mode refuses; a line it cannot parse; or a value
-/// `getboolean` refuses) is not interpreted: the plugin counts as
-/// enabled, so rpmdb queries still disable it, and
+/// The plugin reads the file with Python's `ConfigParser`, whose
+/// continuation lines, `[DEFAULT]` inheritance and strict mode this does
+/// not reproduce. So the file is read only when it is written as the
+/// stock one is ([`read_allowlisted_plugin_conf`]); any other file counts
+/// the plugin as enabled, so rpmdb queries still disable it, and
 /// `disable_system_repos` as on, so no plugin-less query reads repos the
 /// plugin may disable.
 fn plugin_conf(exec: &dyn Executor) -> PluginConf {
@@ -197,62 +202,79 @@ fn plugin_conf(exec: &dyn Executor) -> PluginConf {
     let Ok(text) = exec.read_file(Path::new(SUBSCRIPTION_MANAGER_PLUGIN_CONF)) else {
         return defaults;
     };
-    read_plain_plugin_conf(&text).unwrap_or(PluginConf {
+    read_allowlisted_plugin_conf(&text).unwrap_or(PluginConf {
         enabled: true,
         disable_system_repos: true,
     })
 }
 
-/// [`plugin_conf`]'s reading of a plainly written file; `None` when the
-/// file holds anything it does not read.
-fn read_plain_plugin_conf(text: &str) -> Option<PluginConf> {
+/// [`plugin_conf`]'s reading of a conf written as the stock one is, or
+/// `None` for anything else. Allowed, and nothing more: blank lines;
+/// comment lines with `#` or `;` in the first column; exactly one section
+/// header, [`PLUGIN_CONF_SECTION`], before any option; and unindented
+/// `key = value` or `key: value` lines (the first `=` or `:` separates)
+/// whose key, in any case, is one of [`PLUGIN_CONF_KEYS`], each at most
+/// once. `enabled` takes a value `getboolean` accepts;
+/// `disable_system_repos` takes `0` or `1`, the values whose meaning to
+/// the plugin is plain.
+fn read_allowlisted_plugin_conf(text: &str) -> Option<PluginConf> {
     let mut conf = PluginConf {
         enabled: true,
         disable_system_repos: false,
     };
-    let mut sections: HashSet<&str> = HashSet::new();
-    let mut options: HashSet<String> = HashSet::new();
-    let mut section: Option<&str> = None;
+    let mut in_main = false;
+    let mut seen: HashSet<String> = HashSet::new();
     for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+        if line.trim().is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
         if line.starts_with(char::is_whitespace) {
             return None;
         }
-        if trimmed.starts_with('#') || trimmed.starts_with(';') {
-            continue;
-        }
-        if let Some(name) = trimmed.strip_prefix('[') {
-            let name = name.strip_suffix(']')?;
-            if !sections.insert(name) {
+        let line = line.trim_end();
+        if line.starts_with('[') {
+            if in_main || line != PLUGIN_CONF_SECTION {
                 return None;
             }
-            section = Some(name);
-            options.clear();
+            in_main = true;
             continue;
         }
-        let at = trimmed.find(['=', ':'])?;
-        let (key, value) = (
-            trimmed[..at].trim().to_ascii_lowercase(),
-            trimmed[at + 1..].trim(),
-        );
-        section?;
-        if key.is_empty() || !options.insert(key.clone()) {
+        if !in_main {
             return None;
         }
-        if section != Some("main") {
-            continue;
+        let at = line.find(['=', ':'])?;
+        let (key, value) = (
+            line[..at].trim().to_ascii_lowercase(),
+            line[at + 1..].trim(),
+        );
+        if !PLUGIN_CONF_KEYS.contains(&key.as_str()) || !seen.insert(key.clone()) {
+            return None;
         }
         match key.as_str() {
             "enabled" => conf.enabled = ini_bool(value)?,
-            "disable_system_repos" => conf.disable_system_repos = ini_bool(value)?,
-            _ => {}
+            _ => {
+                conf.disable_system_repos = match value {
+                    "1" => true,
+                    "0" => false,
+                    _ => return None,
+                }
+            }
         }
     }
-    Some(conf)
+    in_main.then_some(conf)
 }
+
+/// The stock `/etc/dnf/plugins/subscription-manager.conf`, as
+/// subscription-manager 1.29.50 (RHEL 9) and 1.30.12 (RHEL 10) ship it:
+/// `etc-conf/plugin/subscription-manager.conf` at both upstream tags.
+#[cfg(test)]
+pub(crate) const STOCK_PLUGIN_CONF: &str = "[main]
+enabled=1
+
+# When following option is set to 1, then all repositories defined outside redhat.repo will be disabled
+# every time subscription-manager plugin is triggered by dnf or yum
+disable_system_repos=0
+";
 
 /// A boolean as `ConfigParser.getboolean` reads one, in any case; `None`
 /// for a value it refuses.
@@ -509,6 +531,17 @@ mod tests {
                         "4.14.0\n",
                     ),
                     "[main]\nenabled=0\nenabled=0\n",
+                ),
+                true,
+            ),
+            (
+                "module, enabled=0 under an empty header: not read, counted enabled",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.9"),
+                        "4.14.0\n",
+                    ),
+                    "[main]\nenabled=0\n[]\n",
                 ),
                 true,
             ),

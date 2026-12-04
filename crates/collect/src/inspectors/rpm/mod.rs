@@ -6560,12 +6560,13 @@ Group: Container Management
     /// could not be refreshed.
     #[test]
     fn failed_makecache_reads_a_stale_cache_with_the_plugin_disabled() {
-        // Plainly written confs: comments, another section, any key case.
+        // Confs the allowlist reads: the stock file, and the same keys
+        // in any case, with `:`, around blank and comment lines.
         for conf in [
+            dnf_metadata::STOCK_PLUGIN_CONF,
             "[main]\nenabled=1\n",
             "[main]\nenabled=1\ndisable_system_repos=0\n",
-            "# Subscription manager\n[main]\nEnabled = 1\nDISABLE_SYSTEM_REPOS: no\n\n\
-             [other]\ndisable_system_repos=1\n",
+            "# Subscription manager\n[main]\nEnabled = yes\n\n; off\nDISABLE_SYSTEM_REPOS: 0\n",
         ] {
             let exec = offline_host_with_stale_cache(conf);
             let (rpm, warnings) = inspect_rpm(&exec);
@@ -6620,6 +6621,20 @@ Group: Container Management
             "[main]\nenabled=1\ndisable_system_repos=maybe\n",
             // A line with no separator.
             "[main]\nenabled=1\ndisable_system_repos\n",
+            // ConfigParser gives every section the options of [DEFAULT].
+            "[DEFAULT]\ndisable_system_repos=1\n\n[main]\nenabled=1\n",
+            // An empty header.
+            "[main]\nenabled=1\n[]\ndisable_system_repos=0\n",
+            // A key outside the allowlist.
+            "[main]\nenabled=1\ndisable_system_repos=0\nnotes=kept\n",
+            // A second section.
+            "[main]\nenabled=1\ndisable_system_repos=0\n\n[other]\nkey=1\n",
+            // An option before any section, and a section other than [main].
+            "disable_system_repos=0\n[main]\nenabled=1\n",
+            "[Main]\nenabled=1\ndisable_system_repos=0\n",
+            // The plugin turns filtering on only for the exact value 1, so
+            // any other spelling is not read.
+            "[main]\nenabled=1\ndisable_system_repos=no\n",
         ] {
             let exec = offline_host_with_stale_cache(conf);
             let (rpm, warnings) = inspect_rpm(&exec);
