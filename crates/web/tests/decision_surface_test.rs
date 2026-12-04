@@ -512,6 +512,7 @@ fn container_group_snapshot() -> InspectionSnapshot {
                 "containernetworking-plugins".into(),
                 "podman".into(),
             ],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
             ..Default::default()
         }]),
         ..Default::default()

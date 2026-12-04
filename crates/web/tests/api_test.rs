@@ -381,6 +381,7 @@ fn container_group_state() -> Arc<AppState> {
                 "containernetworking-plugins".into(),
                 "podman".into(),
             ],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
             ..Default::default()
         }]),
         ..Default::default()
@@ -3515,7 +3516,7 @@ async fn api_view_includes_package_groups() {
             name: "Development Tools".into(),
             members: vec!["gcc".into(), "make".into()],
             optional_installed: vec!["valgrind".into()],
-            missing_members: vec![],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
         }]),
         ..Default::default()
     });
@@ -3591,7 +3592,7 @@ async fn api_view_populates_optional_spillover_provenance() {
             name: "Development Tools".into(),
             members: vec!["gcc".into()],
             optional_installed: vec!["valgrind".into()],
-            missing_members: vec![],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
         }]),
         ..Default::default()
     });

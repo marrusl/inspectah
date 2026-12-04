@@ -418,11 +418,35 @@ pub struct InstalledGroup {
     /// installed. `dnf group install` does not install them.
     #[serde(default)]
     pub optional_installed: Vec<String>,
-    /// The mandatory and default members of the group's definition that
-    /// the host does not have installed. `dnf group install` would add
-    /// them, so a group with any renders its members by name.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub missing_members: Vec<String>,
+    /// Whether the collector read the group's definition completely, and
+    /// so whether these lists can be trusted to say what `dnf group
+    /// install` installs. A snapshot written before it was recorded has
+    /// none, which reads as [`GroupMembership::Unverified`].
+    #[serde(default)]
+    pub membership: GroupMembership,
+}
+
+/// The proof that an installed group's member lists are complete. Only a
+/// verified group may render as one `dnf group install`: without the
+/// proof, the group's selected members install by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GroupMembership {
+    /// Nothing proves the lists complete: `dnf group info` failed, did not
+    /// describe the group, or printed a line the collector does not read,
+    /// or the snapshot predates the proof, when `members` could also hold
+    /// optional packages and leave out mandatory ones the host lacked.
+    #[default]
+    Unverified,
+    /// `dnf group info` described the group and every line of its package
+    /// lists parsed: `members` holds the mandatory and default packages
+    /// the host has, `optional_installed` the optional ones, and
+    /// `missing` the mandatory and default packages the host lacks, which
+    /// `dnf group install` would add.
+    Verified {
+        #[serde(default)]
+        missing: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -756,7 +780,7 @@ mod tests {
             name: "Container Management".into(),
             members: vec!["podman".into(), "buildah".into()],
             optional_installed: vec!["python3-podman".into()],
-            missing_members: vec![],
+            membership: crate::types::rpm::GroupMembership::Verified { missing: vec![] },
         };
         let json = serde_json::to_string(&group).unwrap();
         let back: InstalledGroup = serde_json::from_str(&json).unwrap();

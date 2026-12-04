@@ -36,6 +36,10 @@ pub enum DegradationReason {
     /// A mandatory or default member of the group's definition is not
     /// installed on the host, so `dnf group install` would add it.
     MemberMissing,
+    /// Nothing proves the group's member lists complete
+    /// ([`GroupMembership::Unverified`](crate::types::rpm::GroupMembership)),
+    /// so a group install might add or leave out packages.
+    MembershipUnverified,
 }
 
 /// Carries render-time state the projected snapshot cannot hold alongside

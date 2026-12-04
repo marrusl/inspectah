@@ -144,7 +144,7 @@ fn with_group(name: &str) -> InspectionSnapshot {
             name: name.into(),
             members: vec!["vim".into()],
             optional_installed: vec!["vim".into()],
-            missing_members: vec![],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
         }]);
     }
     snap

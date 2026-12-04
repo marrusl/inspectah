@@ -65,6 +65,7 @@ fn degradation_reason_label(reason: &DegradationReason) -> &'static str {
         DegradationReason::MemberOverridden => "member overridden",
         DegradationReason::MultilibConflict => "multilib conflict",
         DegradationReason::MemberMissing => "member not installed",
+        DegradationReason::MembershipUnverified => "membership not verified",
     }
 }
 
@@ -4666,7 +4667,9 @@ mod tests {
                         name: GROUP.into(),
                         members: vec!["openh264".into()],
                         optional_installed: vec![],
-                        missing_members: vec![],
+                        membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                            missing: vec![],
+                        },
                     }]);
                     ctx.group_states
                         .insert(GROUP.into(), GroupRenderState::Renderable);
@@ -4762,7 +4765,9 @@ mod tests {
                 name: GROUP.into(),
                 members: vec!["gstreamer1".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]);
         }
         let mut ctx = RenderContext::default();
@@ -7476,13 +7481,17 @@ RUN dnf install -y \
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "make".into()],
                     optional_installed: vec![],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 },
                 InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into()],
                     optional_installed: vec![],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 },
             ],
         );
@@ -7559,7 +7568,9 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7598,7 +7609,9 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7638,7 +7651,9 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into()],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7684,13 +7699,17 @@ RUN dnf install -y \
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "make".into()],
                     optional_installed: vec![],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 },
                 InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "skopeo".into()],
                     optional_installed: vec![],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 },
             ],
         );
@@ -7766,7 +7785,9 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7802,7 +7823,9 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7839,7 +7862,9 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into(), "valgrind".into()],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7876,7 +7901,9 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into()],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7909,7 +7936,9 @@ RUN dnf install -y \
                 name: "Debug Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["gdb".into(), "strace".into()],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7955,7 +7984,9 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -7986,7 +8017,9 @@ RUN dnf install -y \
                 name: "Dev Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -8044,7 +8077,9 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]),
             ..Default::default()
         });
@@ -8097,7 +8132,9 @@ RUN dnf install -y \
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }],
         );
 
@@ -8190,13 +8227,17 @@ RUN dnf install -y \
                     name: "Development Tools".into(),
                     members: vec!["gcc".into(), "make".into()],
                     optional_installed: vec![],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 },
                 InstalledGroup {
                     name: "Build Essentials".into(),
                     members: vec!["gcc".into(), "cmake".into()],
                     optional_installed: vec![],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 },
             ]),
             ..Default::default()

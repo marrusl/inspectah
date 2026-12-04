@@ -476,7 +476,7 @@ fn batch_and_cascades_skip_locked_rows() {
         name: "tools".into(),
         members: vec!["epel-release".into(), LOCKED_PKG.into()],
         optional_installed: Vec::new(),
-        missing_members: vec![],
+        membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
     }]);
     let pkg = |name: &str| ItemId::Package {
         name: name.into(),

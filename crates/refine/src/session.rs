@@ -7843,6 +7843,9 @@ mod tests {
                 installed_groups: Some(vec![InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "buildah".into(), "skopeo".into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                     ..Default::default()
                 }]),
                 ..Default::default()
@@ -7967,6 +7970,9 @@ mod tests {
                 installed_groups: Some(vec![InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "buildah".into(), "skopeo".into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                     ..Default::default()
                 }]),
                 ..Default::default()
@@ -8012,6 +8018,9 @@ mod tests {
                 installed_groups: Some(vec![InstalledGroup {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "buildah".into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                     ..Default::default()
                 }]),
                 ..Default::default()
@@ -8261,7 +8270,9 @@ mod tests {
                     name: "Container Management".into(),
                     members: vec!["podman".into(), "buildah".into(), "skopeo".into()],
                     optional_installed: vec!["python3-podman".into()],
-                    missing_members: vec![],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                 }]),
                 ..Default::default()
             }),
@@ -8548,6 +8559,9 @@ mod tests {
                 installed_groups: Some(vec![InstalledGroup {
                     name: "Web Server".into(),
                     members: vec!["httpd".into(), "mod_ssl".into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                     ..Default::default()
                 }]),
                 ..Default::default()
@@ -8651,6 +8665,9 @@ mod tests {
                     installed_groups: Some(vec![InstalledGroup {
                         name: "Core Libs".into(),
                         members: vec!["vim".into(), "glibc".into()],
+                        membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                            missing: vec![],
+                        },
                         ..Default::default()
                     }]),
                     ..Default::default()
@@ -8719,6 +8736,9 @@ mod tests {
                     installed_groups: Some(vec![InstalledGroup {
                         name: "Core Libs".into(),
                         members: vec!["vim".into(), "glibc".into()],
+                        membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                            missing: vec![],
+                        },
                         ..Default::default()
                     }]),
                     ..Default::default()
@@ -10884,6 +10904,9 @@ mod operator_writes_with_reasons {
             installed_groups: Some(vec![InstalledGroup {
                 name: "Vendor".into(),
                 members: vec!["vendor-lib".into()],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
                 ..Default::default()
             }]),
             ..Default::default()
@@ -11039,6 +11062,9 @@ mod repo_restore_tests {
                 installed_groups: Some(vec![InstalledGroup {
                     name: "tools".into(),
                     members: vec!["grpx".into(), "other".into()],
+                    membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                        missing: vec![],
+                    },
                     ..Default::default()
                 }]),
                 ..Default::default()

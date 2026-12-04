@@ -250,7 +250,7 @@ pub fn with_groups() -> InspectionSnapshot {
         name: "Web Server".into(),
         members: vec!["httpd".into(), "mod_ssl".into()],
         optional_installed: vec!["custom-agent".into()],
-        missing_members: vec![],
+        membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
     }]);
     snap
 }

@@ -15,7 +15,7 @@ use inspectah_core::traits::inspector::{
 use inspectah_core::traits::progress::ProgressSink;
 use inspectah_core::types::completeness::{InspectorId, SectionData, SourceSystemKind};
 use inspectah_core::types::rpm::{
-    FileOwnershipEntry, InstalledGroup, PackageEntry, PackageState, RpmSection,
+    FileOwnershipEntry, GroupMembership, InstalledGroup, PackageEntry, PackageState, RpmSection,
 };
 use inspectah_core::types::system::SourceSystem;
 use inspectah_core::types::warnings::Warning;
@@ -531,18 +531,21 @@ impl Inspector for RpmInspector {
         let mut installed_groups = collect_installed_groups(exec);
 
         // 8a. Split each group's definition by what the host has: its
-        //     mandatory and default members installed (`members`) and not
-        //     (`missing_members`, which `dnf group install` would add), and
-        //     its optional members installed.
+        //     mandatory and default members installed (`members`) and, for
+        //     a verified definition, not (`missing`, which `dnf group
+        //     install` would add), and its optional members installed.
         if let Some(ref mut groups) = installed_groups {
             let installed_names: HashSet<&str> =
                 host_packages.iter().map(|p| p.name.as_str()).collect();
             for group in groups.iter_mut() {
-                let (members, missing) = std::mem::take(&mut group.members)
-                    .into_iter()
-                    .partition(|name| installed_names.contains(name.as_str()));
+                let (members, absent): (Vec<String>, Vec<String>) =
+                    std::mem::take(&mut group.members)
+                        .into_iter()
+                        .partition(|name| installed_names.contains(name.as_str()));
                 group.members = members;
-                group.missing_members = missing;
+                if let GroupMembership::Verified { missing } = &mut group.membership {
+                    *missing = absent;
+                }
                 group
                     .optional_installed
                     .retain(|name| installed_names.contains(name.as_str()));
@@ -673,16 +676,38 @@ fn collect_installed_groups(exec: &dyn Executor) -> Option<Vec<InstalledGroup>> 
         return Some(Vec::new());
     }
 
-    // Batch all group names into one `dnf group info` call.
+    // Batch all group names into one `dnf group info` call. Every listed
+    // group is kept; only one whose block parsed completely is verified.
     let mut args: Vec<&str> = vec!["LC_ALL=C", "dnf", "group", "info"];
     args.extend(group_names.iter().map(|s| s.as_str()));
     let info_result = exec.run("env", &args);
-    if info_result.exit_code != 0 {
-        return Some(Vec::new());
-    }
+    let mut described = if info_result.exit_code == 0 {
+        parse_batched_group_info(&info_result.stdout)
+    } else {
+        BTreeMap::new()
+    };
 
-    // Parse the combined output by splitting on `Group:` headers.
-    let groups = parse_batched_group_info(&info_result.stdout);
+    let groups = group_names
+        .into_iter()
+        .map(|name| match described.remove(&name) {
+            Some(ParsedGroup { packages, complete }) => InstalledGroup {
+                name,
+                members: packages.required,
+                optional_installed: packages.optional,
+                membership: if complete {
+                    GroupMembership::Verified {
+                        missing: Vec::new(),
+                    }
+                } else {
+                    GroupMembership::Unverified
+                },
+            },
+            None => InstalledGroup {
+                name,
+                ..Default::default()
+            },
+        })
+        .collect();
 
     Some(groups)
 }
@@ -696,40 +721,77 @@ struct GroupPackages {
     optional: Vec<String>,
 }
 
-/// The package section a `dnf group info` line belongs to.
+/// One group's `dnf group info` block as parsed: its package lists, and
+/// whether every line of them was read.
+#[derive(Debug, Default, PartialEq)]
+struct ParsedGroup {
+    packages: GroupPackages,
+    /// No line inside a package list was one the parser does not read,
+    /// and no package list was one it does not know.
+    complete: bool,
+}
+
+/// The package list a `dnf group info` line belongs to.
 #[derive(Clone, Copy, PartialEq)]
 enum GroupSection {
     Required,
     Optional,
-    /// Conditional packages, or any other list: not read. A conditional
-    /// package is installed with the group only when the package it names
-    /// is, which this does not model.
+    /// Conditional packages: not read. A conditional package is installed
+    /// with the group only when the package it names is, which this does
+    /// not model.
+    Conditional,
+    /// Outside any package list: the description and other fields.
     Other,
 }
 
-fn parse_group_info_packages(stdout: &str) -> GroupPackages {
-    let mut packages = GroupPackages::default();
+/// Whether `word` reads as one package name: an alphanumeric first
+/// character, then letters, digits and `._+-` only. Anything else inside a
+/// package list (a marker, a second word) is a line the parser does not
+/// read.
+fn is_package_name(word: &str) -> bool {
+    let mut chars = word.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+}
+
+fn parse_group_info_packages(stdout: &str) -> ParsedGroup {
+    let mut parsed = ParsedGroup {
+        complete: true,
+        ..Default::default()
+    };
+    let packages = &mut parsed.packages;
     let mut section = GroupSection::Other;
     for line in stdout.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("Mandatory Packages:") || trimmed.starts_with("Default Packages:") {
-            section = GroupSection::Required;
-            continue;
-        }
-        if trimmed.starts_with("Optional Packages:") {
-            section = GroupSection::Optional;
-            continue;
-        }
-        if trimmed.is_empty() || trimmed.ends_with(':') {
+        if trimmed.is_empty() {
             section = GroupSection::Other;
+            continue;
+        }
+        if let Some(header) = trimmed.strip_suffix(':') {
+            section = match header {
+                "Mandatory Packages" | "Default Packages" => GroupSection::Required,
+                "Optional Packages" => GroupSection::Optional,
+                "Conditional Packages" => GroupSection::Conditional,
+                // A package list this does not know: what the group
+                // installs is not fully read.
+                _ if header.ends_with("Packages") => {
+                    parsed.complete = false;
+                    GroupSection::Conditional
+                }
+                _ => GroupSection::Other,
+            };
             continue;
         }
         let list = match section {
             GroupSection::Required => &mut packages.required,
             GroupSection::Optional => &mut packages.optional,
-            GroupSection::Other => continue,
+            GroupSection::Conditional | GroupSection::Other => continue,
         };
-        list.push(trimmed.to_string());
+        if is_package_name(trimmed) {
+            list.push(trimmed.to_string());
+        } else {
+            parsed.complete = false;
+        }
     }
     for list in [&mut packages.required, &mut packages.optional] {
         list.sort();
@@ -738,53 +800,38 @@ fn parse_group_info_packages(stdout: &str) -> GroupPackages {
     // A package both lists name is installed by the group.
     let required = packages.required.clone();
     packages.optional.retain(|name| !required.contains(name));
-    packages
+    parsed
 }
 
-/// Parse batched `dnf group info group1 group2 ...` output into
-/// per-group `InstalledGroup` structs by splitting on `Group:` headers.
+/// Parse batched `dnf group info group1 group2 ...` output into each
+/// described group's [`ParsedGroup`], by name, by splitting on `Group:`
+/// headers.
 ///
 /// DNF outputs each group block starting with `Group: <name>`, followed
-/// by Description, package lists, etc. We split on these headers and
-/// feed each block to `parse_group_info_packages`.
-fn parse_batched_group_info(stdout: &str) -> Vec<InstalledGroup> {
-    let mut groups = Vec::new();
-    let mut current_name: Option<String> = None;
-    let mut current_block = String::new();
-
+/// by Description, package lists, etc. A name described twice is kept,
+/// incomplete: which block is the group's is not known.
+fn parse_batched_group_info(stdout: &str) -> BTreeMap<String, ParsedGroup> {
+    let mut groups: BTreeMap<String, ParsedGroup> = BTreeMap::new();
+    let mut blocks: Vec<(String, String)> = Vec::new();
     for line in stdout.lines() {
-        let trimmed = line.trim();
-        if let Some(name) = trimmed.strip_prefix("Group:") {
-            // Flush previous group.
-            if let Some(prev_name) = current_name.take() {
-                let packages = parse_group_info_packages(&current_block);
-                groups.push(InstalledGroup {
-                    name: prev_name,
-                    members: packages.required,
-                    optional_installed: packages.optional,
-                    ..Default::default()
-                });
-            }
-            current_name = Some(name.trim().to_string());
-            current_block.clear();
+        if let Some(name) = line.trim().strip_prefix("Group:") {
+            blocks.push((name.trim().to_string(), String::new()));
             continue;
         }
-        if current_name.is_some() {
-            current_block.push_str(line);
-            current_block.push('\n');
+        if let Some((_, block)) = blocks.last_mut() {
+            block.push_str(line);
+            block.push('\n');
         }
     }
-    // Flush last group.
-    if let Some(name) = current_name {
-        let packages = parse_group_info_packages(&current_block);
-        groups.push(InstalledGroup {
-            name,
-            members: packages.required,
-            optional_installed: packages.optional,
-            ..Default::default()
-        });
+    for (name, block) in blocks {
+        let parsed = parse_group_info_packages(&block);
+        match groups.entry(name) {
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(parsed);
+            }
+            std::collections::btree_map::Entry::Occupied(mut e) => e.get_mut().complete = false,
+        }
     }
-
     groups
 }
 
@@ -4755,9 +4802,10 @@ Group: Container Management
    toolbox
    udica
 ";
-        let packages = parse_group_info_packages(stdout);
+        let parsed = parse_group_info_packages(stdout);
+        assert!(parsed.complete);
         assert_eq!(
-            packages,
+            parsed.packages,
             GroupPackages {
                 required: vec![
                     "buildah".into(),
@@ -4771,10 +4819,84 @@ Group: Container Management
         );
     }
 
+    /// A line inside a package list that is not one package name, or a
+    /// package list the parser does not know, leaves the block incomplete.
+    #[test]
+    fn group_info_with_an_unread_line_is_incomplete() {
+        for block in [
+            " Mandatory Packages:\n   podman\n   =buildah\n",
+            " Default Packages:\n   podman extra\n",
+            " Mandatory Packages:\n   podman\n Recommended Packages:\n   crun\n",
+        ] {
+            assert!(!parse_group_info_packages(block).complete, "{block}");
+        }
+        let wrapped = " Description: Tools for managing\n   Linux containers\n \
+                       Mandatory Packages:\n   podman\n \
+                       Conditional Packages:\n   foo if bar\n";
+        assert!(
+            parse_group_info_packages(wrapped).complete,
+            "a description and conditional packages are not package lists it reads"
+        );
+    }
+
+    /// A group the info output describes twice, and one it does not
+    /// describe, are unverified; info failing leaves every group so.
+    #[test]
+    fn groups_the_info_does_not_describe_once_are_unverified() {
+        let parsed = parse_batched_group_info(
+            "Group: A\n Mandatory Packages:\n   a\nGroup: A\n Mandatory Packages:\n   b\n",
+        );
+        assert!(!parsed["A"].complete);
+
+        let list = ExecResult {
+            stdout: "Installed Groups:\n   A\n   B\n".into(),
+            exit_code: 0,
+            ..Default::default()
+        };
+        let described = MockExecutor::new()
+            .with_command("env LC_ALL=C dnf group list --installed", list.clone())
+            .with_command(
+                "env LC_ALL=C dnf group info A B",
+                ExecResult {
+                    stdout: "Group: A\n Mandatory Packages:\n   a\n".into(),
+                    exit_code: 0,
+                    ..Default::default()
+                },
+            );
+        let groups = collect_installed_groups(&described).expect("groups");
+        assert_eq!(
+            groups
+                .iter()
+                .map(|g| (g.name.as_str(), g.membership.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("A", GroupMembership::Verified { missing: vec![] }),
+                ("B", GroupMembership::Unverified),
+            ]
+        );
+
+        let failed = MockExecutor::new()
+            .with_command("env LC_ALL=C dnf group list --installed", list)
+            .with_command(
+                "env LC_ALL=C dnf group info A B",
+                ExecResult {
+                    exit_code: 1,
+                    ..Default::default()
+                },
+            );
+        let groups = collect_installed_groups(&failed).expect("groups");
+        assert!(
+            groups
+                .iter()
+                .all(|g| g.membership == GroupMembership::Unverified)
+        );
+    }
+
     #[test]
     fn test_parse_group_info_empty() {
-        let packages = parse_group_info_packages("");
-        assert_eq!(packages, GroupPackages::default());
+        let parsed = parse_group_info_packages("");
+        assert!(parsed.complete);
+        assert_eq!(parsed.packages, GroupPackages::default());
     }
 
     #[test]
@@ -4870,7 +4992,12 @@ Group: Development Tools
             // bash and vim-enhanced, and only bash and vim-enhanced are
             // installed; of the optional httpd, gdb and strace, only httpd.
             assert_eq!(groups[0].members, vec!["bash", "vim-enhanced"]);
-            assert_eq!(groups[0].missing_members, vec!["gcc", "make"]);
+            assert_eq!(
+                groups[0].membership,
+                GroupMembership::Verified {
+                    missing: vec!["gcc".into(), "make".into()]
+                }
+            );
             assert_eq!(groups[0].optional_installed, vec!["httpd"]);
         } else {
             panic!("expected SectionData::Rpm");

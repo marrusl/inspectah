@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::types::Disposition;
 use crate::types::group_render::{DegradationReason, GroupRenderState};
-use crate::types::rpm::{InstalledGroup, PackageEntry, RpmSection};
+use crate::types::rpm::{GroupMembership, InstalledGroup, PackageEntry, RpmSection};
 
 /// Context needed to evaluate a single group's rendering state.
 pub struct GroupEvalContext<'a> {
@@ -110,11 +110,14 @@ pub fn untouched_group_states(rpm: &RpmSection) -> HashMap<String, GroupRenderSt
 /// 5. Excluded — group-level exclude with all non-locked members off
 /// 6. Member excluded — a member excluded without group op, or a locked
 ///    or informational member, which no include reaches
-/// 7. Member missing — a mandatory or default member the host does not
-///    have ([`InstalledGroup::missing_members`]), which a group install
-///    would add
-/// 8. Renderable — every mandatory and default member installed and
-///    included (one the base image ships counts as installed)
+/// 7. Membership unverified — nothing proves the member lists complete
+///    ([`GroupMembership::Unverified`])
+/// 8. Member missing — a mandatory or default member the host does not
+///    have ([`GroupMembership::Verified`]'s `missing`), which a group
+///    install would add
+/// 9. Renderable — the lists verified, and every mandatory and default
+///    member installed and included (one the base image ships counts as
+///    installed)
 pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
     // Priority 1: ungrouped dissolves the group entirely.
     if ctx.ungrouped {
@@ -188,15 +191,19 @@ pub fn derive_group_state(ctx: &GroupEvalContext) -> GroupRenderState {
         };
     }
 
-    // Priority 7: a member the host lacks, which a group install adds.
-    if !ctx.group.missing_members.is_empty() {
-        return GroupRenderState::Degraded {
-            reason: DegradationReason::MemberMissing,
-        };
+    // Priorities 7 to 9: only a verified definition with no member the
+    // host lacks installs as a group.
+    match &ctx.group.membership {
+        GroupMembership::Unverified => GroupRenderState::Degraded {
+            reason: DegradationReason::MembershipUnverified,
+        },
+        GroupMembership::Verified { missing } if !missing.is_empty() => {
+            GroupRenderState::Degraded {
+                reason: DegradationReason::MemberMissing,
+            }
+        }
+        GroupMembership::Verified { .. } => GroupRenderState::Renderable,
     }
-
-    // Priority 8: everything checks out.
-    GroupRenderState::Renderable
 }
 
 #[cfg(test)]
@@ -209,7 +216,7 @@ mod tests {
             name: name.into(),
             members: members.iter().map(|s| s.to_string()).collect(),
             optional_installed: vec![],
-            missing_members: vec![],
+            membership: GroupMembership::Verified { missing: vec![] },
         }
     }
 
@@ -360,6 +367,27 @@ mod tests {
         );
     }
 
+    /// A group whose member lists nothing proves complete installs its
+    /// members by name, every one included or not.
+    #[test]
+    fn an_unverified_group_does_not_render() {
+        let mut dev = group("Dev Tools", &["gcc", "make"]);
+        dev.membership = GroupMembership::Unverified;
+        let ctx = GroupEvalContext {
+            group: &dev,
+            packages: &packages_all_included(&["gcc", "make"]),
+            ungrouped: false,
+            group_excluded: false,
+            divergent_overrides: &HashSet::new(),
+        };
+        assert_eq!(
+            derive_group_state(&ctx),
+            GroupRenderState::Degraded {
+                reason: DegradationReason::MembershipUnverified
+            }
+        );
+    }
+
     /// Every member locked is still nothing to decide.
     #[test]
     fn all_members_locked_is_inert() {
@@ -379,7 +407,9 @@ mod tests {
     #[test]
     fn a_missing_default_member_keeps_the_group_from_rendering() {
         let mut dev = group("Dev Tools", &["make"]);
-        dev.missing_members = vec!["gdb".into()];
+        dev.membership = GroupMembership::Verified {
+            missing: vec!["gdb".into()],
+        };
         let ctx = GroupEvalContext {
             group: &dev,
             packages: &packages_all_included(&["make"]),

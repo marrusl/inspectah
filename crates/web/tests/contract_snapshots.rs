@@ -391,7 +391,7 @@ async fn grouped_view_contract() {
                 "apr-util".into(),
             ],
             optional_installed: vec![],
-            missing_members: vec![],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
         }]),
         ..Default::default()
     });

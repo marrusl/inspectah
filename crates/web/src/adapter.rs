@@ -280,6 +280,7 @@ pub fn build_web_view(session: &RefineSession) -> ViewResponse {
                         DegradationReason::MemberOverridden => "member_overridden",
                         DegradationReason::MultilibConflict => "multilib_conflict",
                         DegradationReason::MemberMissing => "member_missing",
+                        DegradationReason::MembershipUnverified => "membership_unverified",
                     };
                     ("degraded".to_string(), Some(reason_str.to_string()))
                 }
@@ -2507,7 +2508,9 @@ mod tests {
                 name: "Development Tools".into(),
                 members: vec!["gcc".into(), "make".into()],
                 optional_installed: vec!["valgrind".into()],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]),
             ..Default::default()
         });
@@ -2564,7 +2567,9 @@ mod tests {
                 name: "Development Tools".into(),
                 members: vec!["gcc".into()],
                 optional_installed: vec!["valgrind".into(), "strace".into(), "ltrace".into()],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]),
             ..Default::default()
         });
@@ -2631,7 +2636,9 @@ mod tests {
                     "apr-util".into(),
                 ],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]),
             ..Default::default()
         });
@@ -2738,7 +2745,9 @@ mod tests {
                     "podman".into(),
                 ],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]),
             ..Default::default()
         });
@@ -2817,7 +2826,9 @@ mod tests {
                     "orphan-base-pkg".into(),
                 ],
                 optional_installed: vec![],
-                missing_members: vec![],
+                membership: inspectah_core::types::rpm::GroupMembership::Verified {
+                    missing: vec![],
+                },
             }]),
             ..Default::default()
         });

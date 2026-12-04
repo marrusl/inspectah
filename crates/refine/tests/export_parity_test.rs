@@ -515,6 +515,16 @@ mod manifest_parity {
     /// The groups host scanned, its scan tarball and its untouched refine
     /// export in `dir`, and the scan's Containerfile.
     fn groups_scan(dir: &Path) -> (InspectionSnapshot, PathBuf, PathBuf, String) {
+        groups_scan_with(dir, GROUP_INFO, |_| {})
+    }
+
+    /// [`groups_scan`], with `dnf group info` printing `info`, and `edit`
+    /// applied to the scanned snapshot before its tarball is written.
+    fn groups_scan_with(
+        dir: &Path,
+        info: &'static str,
+        edit: impl Fn(&mut InspectionSnapshot),
+    ) -> (InspectionSnapshot, PathBuf, PathBuf, String) {
         let cache = tempfile::tempdir().expect("the dnf cache");
         let rpm = cache.path().join(CACHED_RPM);
         std::fs::write(&rpm, b"cached RPM bytes\n").expect("the cached RPM");
@@ -534,7 +544,7 @@ mod manifest_parity {
                 .command(
                     "env LC_ALL=C dnf group info Container Management Development Tools \
                      System Tools Web Server",
-                    GROUP_INFO,
+                    info,
                 )
         };
         let mut snap = unit_hosts::scan_unredacted(host());
@@ -556,6 +566,8 @@ mod manifest_parity {
             "the fixture's installed groups are the case under test"
         );
 
+        edit(&mut snap);
+
         let empty_root = tempfile::tempdir().expect("host root");
         let exec = inspectah_collect::executor::mock::MockExecutor::new();
         let scan = scan_tarball(&mut snap, empty_root.path(), &exec, dir);
@@ -565,6 +577,43 @@ mod manifest_parity {
         };
         let containerfile = String::from_utf8(bytes).expect("UTF-8");
         (snap, scan, export, containerfile)
+    }
+
+    /// `snap`'s installed groups as a scan before the membership proof
+    /// recorded them, through their JSON: each group's `members` and
+    /// `optional_installed` and nothing else, and with `fold_optional`, the
+    /// optional packages listed among `members`, as the collector listed
+    /// them then.
+    fn as_older_scan(snap: &mut InspectionSnapshot, fold_optional: bool) {
+        let rpm = snap.rpm.as_mut().expect("an rpm section");
+        let mut groups = serde_json::to_value(&rpm.installed_groups).expect("serializes");
+        for group in groups.as_array_mut().expect("the groups") {
+            let group = group.as_object_mut().expect("a group");
+            group.retain(|k, _| ["name", "members", "optional_installed"].contains(&k.as_str()));
+            if fold_optional {
+                let optional = group.insert("optional_installed".into(), serde_json::json!([]));
+                let members = group["members"].as_array_mut().expect("members");
+                members.extend(
+                    optional
+                        .and_then(|o| o.as_array().cloned())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        rpm.installed_groups = serde_json::from_value(groups).expect("the older groups load");
+    }
+
+    /// The `membership` the snapshot records for the group `name`, as JSON.
+    fn membership_of(snap: &InspectionSnapshot, name: &str) -> serde_json::Value {
+        let groups = serde_json::to_value(&snap.rpm.as_ref().expect("rpm").installed_groups)
+            .expect("serializes");
+        groups
+            .as_array()
+            .expect("the groups")
+            .iter()
+            .find(|g| g["name"] == name)
+            .map(|g| g["membership"].clone())
+            .unwrap_or_else(|| panic!("a group {name}"))
     }
 
     /// The operands of every `RUN <verb> -y` instruction in
@@ -685,11 +734,93 @@ mod manifest_parity {
             vec!["System Tools", "Web Server"],
             "{containerfile}"
         );
+        for group in ["System Tools", "Web Server"] {
+            assert_eq!(
+                membership_of(&snap, group)["kind"],
+                "verified",
+                "the scan records the proof that {group} was read completely"
+            );
+        }
         assert!(
             !install_operands(&containerfile, "dnf install").contains(&"httpd".to_owned()),
             "the group installs its member:\n{containerfile}"
         );
         assert_every_included_package_installed(&snap, &containerfile);
+    }
+
+    /// A scan from before the membership proof, whose group lacks a
+    /// default member the host no longer has, installs the group's members
+    /// by name: nothing proves the group install adds nothing.
+    #[test]
+    fn older_snapshot_group_with_an_absent_default_member_installs_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (snap, scan, export, containerfile) =
+            groups_scan_with(dir.path(), GROUP_INFO, |s| as_older_scan(s, false));
+        assert!(
+            install_operands(&containerfile, "dnf group install").is_empty(),
+            "no unproved group is installed as a group:\n{containerfile}"
+        );
+        assert!(
+            install_operands(&containerfile, "dnf install").contains(&"make".to_owned()),
+            "{containerfile}"
+        );
+        assert_every_included_package_installed(&snap, &containerfile);
+        assert_parity("older groups host", &scan, &export);
+    }
+
+    /// A scan from before the membership proof, which listed a group's
+    /// optional packages among its members, installs an included optional
+    /// package by name.
+    #[test]
+    fn older_snapshot_with_an_optional_member_in_members_installs_it_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (snap, _, _, containerfile) =
+            groups_scan_with(dir.path(), GROUP_INFO, |s| as_older_scan(s, true));
+        assert!(
+            install_operands(&containerfile, "dnf install").contains(&"nmap".to_owned()),
+            "the optional package is installed by name:\n{containerfile}"
+        );
+        assert_every_included_package_installed(&snap, &containerfile);
+    }
+
+    /// `dnf group info` for the groups host with a package list the
+    /// collector does not know inside `Web Server`'s block.
+    const GROUP_INFO_PARTIAL: &str = "Group: Container Management\n \
+        Description: Tools for managing Linux containers\n \
+        Mandatory Packages:\n   buildah\n   containernetworking-plugins\n   podman\n \
+        Optional Packages:\n   python3-psutil\n\
+        Group: Development Tools\n \
+        Description: A basic development environment\n \
+        Mandatory Packages:\n   make\n \
+        Default Packages:\n   gdb\n\
+        Group: System Tools\n \
+        Description: Various system tools\n \
+        Mandatory Packages:\n   strace\n \
+        Optional Packages:\n   nmap\n\
+        Group: Web Server\n \
+        Description: Allows the system to act as a web server\n \
+        Mandatory Packages:\n   httpd\n \
+        Extra Packages:\n   mod_ssl\n";
+
+    /// A group whose `dnf group info` block the collector cannot read
+    /// completely is unverified, and its members are installed by name.
+    #[test]
+    fn partially_parsed_group_is_unverified_and_installs_by_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (snap, scan, export, containerfile) =
+            groups_scan_with(dir.path(), GROUP_INFO_PARTIAL, |_| {});
+        assert_eq!(membership_of(&snap, "Web Server")["kind"], "unverified");
+        assert!(
+            !install_operands(&containerfile, "dnf group install")
+                .contains(&"Web Server".to_owned()),
+            "{containerfile}"
+        );
+        assert!(
+            install_operands(&containerfile, "dnf install").contains(&"httpd".to_owned()),
+            "{containerfile}"
+        );
+        assert_every_included_package_installed(&snap, &containerfile);
+        assert_parity("partial groups host", &scan, &export);
     }
 
     /// The defaults host scanned as `hostname`, its tarball written as the

@@ -1475,6 +1475,7 @@ fn container_management_session() -> RefineSession {
                 "containernetworking-plugins".into(),
                 "podman".into(),
             ],
+            membership: inspectah_core::types::rpm::GroupMembership::Verified { missing: vec![] },
             ..Default::default()
         }]),
         ..Default::default()
