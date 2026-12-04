@@ -363,7 +363,9 @@ host. A direct `POST /api/tarball` names the file
 after the aggregate's label. The export stages `unmanaged/` from the aggregate
 tarball's payload store, writing only the selected version of each included
 path, and carries the store under `aggregate/unmanaged/`, so a re-opened
-export can still select another version. See
+export can still select another version. It carries the aggregate's
+`repoless-packages/` too, so including a repo-less package whose cached RPM
+a host's scan held installs it from that file. See
 [Output Artifacts](../reference/output-artifacts.md#aggregate-tarball).
 
 ## Understand consensus

@@ -279,8 +279,8 @@ host in a minority is not dropped silently.
 
 A fleet tarball holds every host's hostname, iSCSI initiator name, Salt
 minion id and NVMe host ids, each with the hosts that hold it, and its
-`aggregate/unmanaged/` store holds the unmanaged files the member scans
-shipped. Reports, notices, warnings and Containerfile comments name the
+`aggregate/unmanaged/` store and `repoless-packages/` hold the unmanaged
+files and cached RPMs the member scans shipped. Reports, notices, warnings and Containerfile comments name the
 path, the file and the hosts, never these values; refine shows them. Store
 and share a fleet tarball, and any export of it, as you would an inventory
 of those machines.

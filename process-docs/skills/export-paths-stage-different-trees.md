@@ -97,7 +97,17 @@ store file instead, each a regular file named by a digest or the export
 fails, and `render_refine_export` then calls `stage_fleet_unmanaged` over
 the projected snapshot. So a refined fleet ships the bytes of whichever
 offered variant the operator selected, and a missing or mismatched store
-file refuses the export naming the path. The fleet parity case
+file refuses the export naming the path.
+
+A fleet's `repoless-packages/` is the aggregate command's too. The same
+`PayloadStore` read holds each input's cached RPMs, by name, at the names
+`render::repoless::carried_cached_rpms` gives for that input's snapshot;
+`record_held` clears `repoless_cached` on any input row whose RPM no input
+held, before the merge, so the fleet renders the repo-less advice and no
+`COPY` of a file it lacks; `write_fleet_rpms` writes
+`carried_cached_rpms(merged)` into the tarball. Refine's export of the
+aggregate extracts `repoless-packages/` as it does for a scan, from the
+same set, so the two agree (spec § 12.2). The fleet parity case
 (`untouched_fleet_parity_with_offered_payload`) holds an included
 offered payload. A keyed row whose bytes no input held, and a fleet's
 regular-file row with no key at all (no input's bundler wrote it), are

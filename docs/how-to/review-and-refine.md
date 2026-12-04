@@ -422,6 +422,11 @@ you change a group through its members. A group whose members are each
 locked or from the base image reads "nothing to decide: all members are
 locked or from base", and a group action on it is refused.
 
+A group whose members are all included renders as one `dnf group install`
+line, in the scan's Containerfile, the preview and the export alike. A
+group with an excluded member renders as its included members, with a
+comment naming the reason.
+
 ### Locked items
 
 Some items display as locked: the row has no checkbox, and a lock badge
@@ -649,12 +654,6 @@ When an export comes with warnings, such as an uploaded RPM the export
 could not verify, the dialog stays open after the download as
 "Downloaded, with warnings" and lists them. It does not repeat the
 not-carried notice it showed before the download.
-
-One difference exists today between the preview pane and the Export
-dialog: package groups render as their individual members in the exported
-Containerfile instead of a single `dnf group install` line. The image that
-results installs the same packages either way; only the Containerfile's
-wording differs.
 
 ## Work with aggregate data
 

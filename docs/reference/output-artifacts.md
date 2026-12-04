@@ -302,11 +302,12 @@ Beyond what a scan writes, an aggregate tarball holds:
 |---|---|
 | `aggregate/unmanaged/<sha256>` | The payload store: one file per unmanaged file version the aggregate offers, read from the input tarballs, named by its SHA-256 and checked against it. The bytes come from the first host, in hostname order, that holds them. |
 | `unmanaged/` | Staged from the store: the selected version of each included unmanaged path, and each included link that wins its path. A version no input held is never staged. |
+| `repoless-packages/` | The cached RPM of each repo-less package the fleet carries, included or not, read from the input tarballs' `repoless-packages/`, as a scan tarball carries its own. The bytes come from the first host, in hostname order, that holds the file. A package whose RPM no input holds gets no `COPY`; the Containerfile says how to supply it. |
 
 The snapshot and the store hold member content: every host's hostname,
 iSCSI initiator name, Salt minion id and NVMe host ids, each host's version
-of the other carriable machine-state files, and the unmanaged files the
-member scans shipped. Treat an aggregate tarball, and any refine export of
+of the other carriable machine-state files, and the unmanaged files and
+cached RPMs the member scans shipped. Treat an aggregate tarball, and any refine export of
 it, as private fleet inventory.
 
 ### `--json-only` mode
@@ -334,7 +335,7 @@ file `inspectah-<hostname>-refined.tar.gz` instead.
 
 | File | Description |
 |------|-------------|
-| `Containerfile` | Reflects the session's include/exclude decisions. Package groups render as individual members, not a single `dnf group install` line, unlike the preview pane. |
+| `Containerfile` | Reflects the session's include/exclude decisions. Package groups render as in the preview pane: a group whose members are all included as one `dnf group install` line, any other group as its included members. |
 | `audit-report.md` | Findings and recommendations. |
 | `inspection-snapshot.json` | Projected snapshot reflecting all refinement operations applied. |
 | `schema/snapshot.schema.json` | JSON Schema placeholder. Scan writes it too. |
@@ -595,5 +596,6 @@ over two scans of the sample host.*
 
 An aggregate tarball has the same structure as a scan tarball, plus
 `aggregate/unmanaged/` when any input carried unmanaged files. This sample
-was recorded before aggregates carried unmanaged files, from scans taken
-without `--include-unmanaged`, so it has neither `unmanaged/` nor the store.
+was recorded before aggregates carried unmanaged files and cached RPMs,
+from scans taken without `--include-unmanaged`, so it has neither
+`unmanaged/`, the store nor `repoless-packages/`.

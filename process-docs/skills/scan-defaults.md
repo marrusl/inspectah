@@ -140,6 +140,8 @@ pull nothing in, and can move their dependencies from `installed_with` to
   `repoless-packages/`, and every refine export carries it the same way,
   included or not (spec § 12.2's parity). A `COPY` names it only once the
   operator includes the package; the scan's own Containerfile does not.
+  An aggregate tarball carries its inputs' cached RPMs the same way
+  (`export-paths-stage-different-trees.md`).
 - **Scan test helpers must run `decide_host`** before a snapshot is
   written or reloaded: machine-state validation refuses a member path
   whose row does not name its member.

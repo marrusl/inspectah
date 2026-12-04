@@ -76,6 +76,8 @@ Each module defines the data model for a snapshot section:
 
 **Core traits:** `crates/core/src/traits/` — Inspector, Executor, Renderer, Detector, Progress
 
+**Group state:** `crates/core/src/group_state.rs`: `derive_group_state`, the one rule for how an installed DNF group renders (`GroupRenderState`), and `untouched_group_states`, the states with no operator op, which `render_all` passes the scan's Containerfile so it renders groups as an untouched refine export does (spec § 12.2). Refine evaluates the same rule over its timeline.
+
 **Core data containers:** `snapshot.rs`, `pipeline.rs`, `baseline.rs` at `crates/core/src/`. `baseline.rs` also holds the named unit lists `TARGET_NEEDED_UNITS` and `TMP_MOUNT` (units the export never switches off, with the `target_needs_unit` rule) and `STOCK_STATE`; the lists a default reads, `RUNTIME_UPDATERS` and `INCOMPATIBLE_SERVICES`, are in `defaults/tables.rs`
 
 **Machine-state class:** `crates/core/src/machine_state.rs` (the rule table, `classify_path`, `normal_path`, the content sniffs, the `ScreenedExecutor` read gate, `validate`) and `crates/core/src/types/machine_state.rs` (members, notices, `WithheldConfigEntry`, `WithheldUnmanagedEntry`); `crates/pipeline/src/render/machine_state.rs` builds the provisioning surfaces; `crates/collect/clippy.toml` refuses the direct routes around the gate (see `machine-state-class.md`)
@@ -170,7 +172,7 @@ Artifact generators invoked after triage decisions finalized:
 
 **Section grouping:** `crates/pipeline/src/section_group.rs` — groups findings into report sections
 
-**Fleet payload store:** `crates/pipeline/src/fleet_payloads.rs`: `PayloadStore`, which the aggregate command fills from each input tarball's `unmanaged/` before the merge, in hostname order (a keyed row's bytes are held only from a regular-file entry at its path that hashes to its key; a mismatch or a link, hard link or special file there is a `PayloadWarning`; an escaping entry or a second entry at a keyed path refuses that input, under `archive-extraction-confinement.md`), then `record_held` sets `UnmanagedFile.bytes_held` on every input row and `write_fleet_store` writes the offered keys to `aggregate/unmanaged/<digest>` (`FLEET_PAYLOAD_STORE_DIR`) in the aggregate tarball. A keyed row no input held is not offered (`UnmanagedFile::is_offered`) and is withheld as `WithheldWhy::PayloadNotInInputs`
+**Fleet payload store:** `crates/pipeline/src/fleet_payloads.rs`: `PayloadStore`, which the aggregate command fills from each input tarball's `unmanaged/` before the merge, in hostname order (a keyed row's bytes are held only from a regular-file entry at its path that hashes to its key; a mismatch or a link, hard link or special file there is a `PayloadWarning`; an escaping entry or a second entry at a keyed path refuses that input, under `archive-extraction-confinement.md`), then `record_held` sets `UnmanagedFile.bytes_held` on every input row and `write_fleet_store` writes the offered keys to `aggregate/unmanaged/<digest>` (`FLEET_PAYLOAD_STORE_DIR`) in the aggregate tarball. A keyed row no input held is not offered (`UnmanagedFile::is_offered`) and is withheld as `WithheldWhy::PayloadNotInInputs`. The same read holds each input's cached repo-less RPMs (`repoless-packages/<name>` for `render::repoless::carried_cached_rpms`, kept by name from the first holder and stored by digest; a missing, non-regular or differing copy is a `PayloadWarning`); `record_held` clears `repoless_cached` where no input held the RPM, and `write_fleet_rpms` writes the fleet's `repoless-packages/`
 
 **Pipeline orchestration:** `crates/pipeline/src/orchestrate.rs`: `run_pipeline` chains collect, validate, redact, render and tarball. `finish_scan` is the scan's last snapshot change after redaction (repo-less cache annotation, then `decide_host`, then the reconciliation passes `settle_repo_ownership` and `exclude_timers_of_excluded_cron_jobs`), called by both `run_pipeline` and the scan command; nothing after it writes a disposition.
 
@@ -226,7 +228,7 @@ Playwright end-to-end tests live beside `src/`, in `crates/web/ui/e2e/`.
 - `autosave.rs` — Periodic auto-save during interactive triage
 - `projection/` — Decision projection for renderer consumption
 - `tarball.rs`, `repo_index.rs` — Snapshot archive I/O
-- `baseline_summary.rs`, `group_state.rs`, `types.rs`: baseline summary, section-group state, shared refine types
+- `baseline_summary.rs`, `types.rs`: baseline summary, shared refine types; `group_state` is re-exported from core
 
 ## Tests
 
