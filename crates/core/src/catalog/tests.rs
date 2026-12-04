@@ -228,7 +228,8 @@ fn default_reason_examples() -> Vec<DefaultReason> {
         DisabledRepo,
         NoRepo,
         Unresolved,
-        RepoExcluded
+        RepoExcluded,
+        SourceRepoUnknown
     });
     out.extend(
         holds

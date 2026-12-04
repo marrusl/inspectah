@@ -81,7 +81,8 @@
         "disabled_repo": "needs a repo disabled on the host",
         "no_repo": "needs a package no enabled repo serves",
         "unresolved": "may need a package the host did not have",
-        "repo_excluded": "needs a package from a repo excluded in this export"
+        "repo_excluded": "needs a package from a repo excluded in this export",
+        "source_repo_unknown": "needs a package whose repository the scan could not look up, so fix the lookup and re-scan"
       }
     }
   },

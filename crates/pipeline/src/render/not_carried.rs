@@ -302,6 +302,9 @@ pub fn hold_reason(hold: OwnerHold) -> &'static str {
         OwnerHold::NoRepo => "needs a package no enabled repo serves",
         OwnerHold::Unresolved => "may need a package the host did not have",
         OwnerHold::RepoExcluded => "needs a package from a repo excluded in this export",
+        OwnerHold::SourceRepoUnknown => {
+            "needs a package whose repository the scan could not look up, so fix the lookup and re-scan"
+        }
     }
 }
 
@@ -458,7 +461,12 @@ pub fn named_unit_owners(
         .filter(|(id, hold)| match hold {
             None => true,
             Some(OwnerHold::RepoExcluded) => operator.contains(id),
-            Some(OwnerHold::DisabledRepo | OwnerHold::NoRepo | OwnerHold::Unresolved) => false,
+            Some(
+                OwnerHold::DisabledRepo
+                | OwnerHold::NoRepo
+                | OwnerHold::Unresolved
+                | OwnerHold::SourceRepoUnknown,
+            ) => false,
         })
         .map(|(id, _)| id)
         .collect()
@@ -580,6 +588,12 @@ fn owner_hold(
         match route_for(rpm, repos, entry) {
             PackageRoute::DisabledRepo(_) => return Some(OwnerHold::DisabledRepo),
             PackageRoute::ByName if is_package_installable(entry) => {}
+            // Unknown, not absent: a package no repo serves still wins.
+            _ if entry.repo_attribution.lookup_failed() => {
+                if hold != Some(OwnerHold::NoRepo) {
+                    hold = Some(OwnerHold::SourceRepoUnknown);
+                }
+            }
             _ => hold = Some(OwnerHold::NoRepo),
         }
     }

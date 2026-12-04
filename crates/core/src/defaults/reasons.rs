@@ -142,6 +142,11 @@ pub enum OwnerHold {
     /// cannot install from: the operator excluded it in refine, or its
     /// file is not staged.
     RepoExcluded,
+    /// A package installing it may pull in has no known source repo: the
+    /// scan's lookup failed
+    /// ([`RepoAttribution::LookupFailed`](crate::types::repo::RepoAttribution::LookupFailed)),
+    /// so whether a repo serves it is unknown until a re-scan answers it.
+    SourceRepoUnknown,
 }
 
 /// Why the repo ownership reconciliation excludes a repo file or key.

@@ -232,6 +232,13 @@
     },
     {
       "message": {
+        "kind": "unit_owner_held",
+        "hold": "source_repo_unknown"
+      },
+      "sentence": "This package owns an enabled unit, but it needs a package whose repository the scan could not look up, so fix the lookup and re-scan."
+    },
+    {
+      "message": {
         "kind": "not_on_every_host"
       },
       "sentence": "Not every host in the fleet has this item."

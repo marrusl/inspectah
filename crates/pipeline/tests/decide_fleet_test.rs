@@ -2754,6 +2754,65 @@ fn held_owner_unit_owner_held() {
     );
 }
 
+/// A unit owner whose dependency's source-repo lookup failed is held for
+/// that, not for a missing repo: nothing shows that no repo serves the
+/// dependency, so the reason says the lookup failed and asks for a
+/// re-scan, in the disposition and in every surface that gives it.
+#[test]
+fn held_owner_with_a_failed_lookup_says_the_source_is_unknown() {
+    use inspectah_core::types::repo::RepoAttribution;
+    use inspectah_pipeline::render::not_carried::{not_carried_notice, not_carried_packages};
+    let host = || {
+        let mut rpm = leaf_rpm(
+            &["httpd", "rhc", "vendor-lib"],
+            &["httpd"],
+            &[("httpd", &[])],
+        );
+        for pkg in &mut rpm.packages_added {
+            if pkg.name == "vendor-lib" {
+                pkg.source_repo = String::new();
+                pkg.repo_attribution = RepoAttribution::LookupFailed {
+                    cause: Default::default(),
+                };
+            }
+        }
+        rpm.dep_closures = Some(
+            [
+                ("httpd.x86_64".to_string(), Vec::new()),
+                ("rhc.x86_64".to_string(), vec!["vendor-lib.x86_64".into()]),
+                ("vendor-lib.x86_64".to_string(), Vec::new()),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        with_enabled_rhcd(rpm)
+    };
+    let fleet = rpm_and_units_fleet(&[("a", host()), ("b", host())]);
+    let disposition = serde_json::to_value(&package_row(&fleet, "rhc").disposition).unwrap();
+    assert_eq!(disposition["include"], false, "{disposition}");
+    assert_eq!(
+        disposition["reason"],
+        serde_json::json!({"kind": "unit_owner_held", "hold": "source_repo_unknown"})
+    );
+    let uploads = Default::default();
+    let list = not_carried_packages(&fleet, &uploads);
+    let rhc = list
+        .iter()
+        .find(|p| p.display_name() == "rhc")
+        .expect("the held owner is listed");
+    let reason = rhc.reason();
+    assert!(
+        reason.contains("whose repository the scan could not look up"),
+        "{reason}"
+    );
+    assert!(!reason.contains("no enabled repo"), "{reason}");
+    let notice = not_carried_notice(&fleet, &uploads).expect("a notice names the held owner");
+    assert!(
+        format!("{notice:?}").contains("whose repository the scan could not look up"),
+        "{notice:?}"
+    );
+}
+
 /// Excluding a parent leaves its dependency's row as it was: the intent
 /// cascade is not taken (spec § 6.3, § 13). Here every host's operator
 /// excluded `httpd` in refine.
