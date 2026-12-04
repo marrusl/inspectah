@@ -2605,12 +2605,28 @@ Before the fix, the collector's 30 s per-command budget killed the cold
 `group list` and the snapshot silently had no groups. The scan now runs
 one `dnf makecache` with a 300 s budget and every metadata query with
 `-C`, so expect the "Refreshing dnf repository metadata" step to take
-up to a minute on a freshly reverted RHEL 9 guest. A guest with no
-network hangs in `makecache` until that budget runs out, then warns
-(`dnf_metadata_refresh_failed`) and reads whatever cache it has; with
-no cache at all, `dnf -C` fails in about 2 s and the scan warns
-`dnf_query_failed`. A dnf killed mid-refresh did not block the next
-dnf call: dnf takes over a lock whose recorded process is gone.
+up to a minute on a freshly reverted RHEL 9 guest. A dnf killed
+mid-refresh did not block the next dnf call: dnf takes over a lock whose
+recorded process is gone.
+
+**A registered guest with no network** (all outbound traffic but ssh
+dropped, measured 2026-12-04 on rhel9): every dnf call, `-C` and
+rpmdb-only ones included, hung at `Updating Subscription Management
+repositories.` until the collector killed it, because dnf 4 loads the
+subscription-manager plugin on every call and the plugin contacts its
+server first. The scan took 8.3 min. With no cache and the network
+*up*, `dnf -C` fails in about 2 s; with the network blocked on a
+subscribed host, each call waits out its budget instead. The scan now
+runs every dnf call except `makecache` with
+`--disableplugin=subscription-manager`, and before `makecache` runs a
+plugin-loaded `dnf -C -q repolist --enabled` with a 20 s budget: if that
+times out, `makecache` is skipped (`dnf_metadata_refresh_skipped`). So an
+offline registered guest should spend about 20 s more than an online one.
+To reproduce, drop outbound traffic except the ssh subnet with nft on the
+guest; a host that fails DNS fast does not show the hang. A host without
+the plugin (no `/etc/dnf/plugins/subscription-manager.conf`) gets no probe,
+and an offline `makecache` there fails on dnf's own repo timeouts, at most
+the 300 s budget.
 
 ## Test VM hygiene
 
