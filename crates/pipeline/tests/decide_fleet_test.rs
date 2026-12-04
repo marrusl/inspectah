@@ -4540,78 +4540,122 @@ fn usr_entries_survive_the_merge() {
     assert!(!row("/usr/lib/vendor/agent").disposition.is_included());
 }
 
-/// One host's source-repo lookup failed for a package another host knows
-/// the repo of. Only the safety of the outcome is pinned here, for any
-/// payload the merge keeps: whichever host is first, the row is excluded
-/// by default, and an operator who includes it gets either an install by
-/// name from the known repo or the re-scan TODO, never a repo-less route.
-/// Which of the two it gets is not pinned: the merge picks the payload by
-/// prevalence and then payload hash, so a tie between one failed and one
-/// known host keeps the failed payload for some package versions (here
-/// 3 and 6) and drops the repo the other host knows.
-#[test]
-fn failed_lookup_on_one_host_and_a_known_repo_on_another_stays_safe() {
+/// A host's package row whose source-repo lookup failed, at `version`,
+/// excluded for review as the single-host defaults leave it.
+fn lookup_failed_row(version: &str) -> PackageEntry {
     use inspectah_core::defaults::reasons::NeedsReviewCause;
     use inspectah_core::types::repo::RepoAttribution;
-    for version in ["1", "2", "3", "4", "5", "6"] {
-        let failed = PackageEntry {
-            version: version.into(),
-            repo_attribution: RepoAttribution::LookupFailed {
-                cause: Default::default(),
-            },
-            ..package(
-                "mystery-tool",
-                Disposition::decided(
-                    false,
-                    Some(DefaultReason::NeedsReview {
-                        cause: NeedsReviewCause::SourceRepoUnknown,
-                    }),
-                ),
-            )
-        };
+    PackageEntry {
+        version: version.into(),
+        repo_attribution: RepoAttribution::LookupFailed {
+            cause: Default::default(),
+        },
+        ..package(
+            "mystery-tool",
+            Disposition::decided(
+                false,
+                Some(DefaultReason::NeedsReview {
+                    cause: NeedsReviewCause::SourceRepoUnknown,
+                }),
+            ),
+        )
+    }
+}
+
+/// The package versions to run each case at: the payload hash breaks a
+/// prevalence tie, and at versions 3 and 6 the failed payload's hash is
+/// the lower one.
+const LOOKUP_VERSIONS: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+
+/// A failed lookup carries no information, so the record whose source
+/// is known wins the merge whatever the payload hashes and host order,
+/// and even when more hosts failed than knew; the known host's include
+/// is the fleet's, and an included row installs by name.
+#[test]
+fn a_known_source_beats_a_failed_lookup() {
+    for version in LOOKUP_VERSIONS {
+        let failed = lookup_failed_row(version);
         let known = PackageEntry {
             version: version.into(),
             ..added("mystery-tool")
         };
-        let mut winners = Vec::new();
-        for order in [
-            [("a", vec![failed.clone()]), ("b", vec![known.clone()])],
-            [("a", vec![known.clone()]), ("b", vec![failed.clone()])],
-        ] {
+        let fleets = [
+            vec![("a", vec![failed.clone()]), ("b", vec![known.clone()])],
+            vec![("a", vec![known.clone()]), ("b", vec![failed.clone()])],
+            vec![
+                ("a", vec![failed.clone()]),
+                ("b", vec![known.clone()]),
+                ("c", vec![failed.clone()]),
+            ],
+        ];
+        for order in fleets {
             let fleet = packages_fleet(&order);
             let row = package_row(&fleet, "mystery-tool");
-            assert!(!row.disposition.is_included(), "{version}: {row:?}");
-            winners.push(row.repo_attribution.clone());
+            let case = format!("version {version}, {} hosts", order.len());
+            assert!(!row.repo_attribution.lookup_failed(), "{case}: {row:?}");
+            assert_eq!(row.source_repo, "baseos", "{case}");
+            assert_eq!(row.disposition, Disposition::included(), "{case}");
 
-            let mut included = fleet.clone();
-            for pkg in &mut included.rpm.as_mut().unwrap().packages_added {
-                pkg.disposition = Disposition::decided(true, None);
-            }
-            let containerfile = inspectah_pipeline::render::containerfile::render_containerfile(
-                &included, None, None,
-            );
-            let todo = containerfile.contains(
-                "# TODO: 'mystery-tool.x86_64': source repo unknown, the scan could not look \
-                 up its repository. Re-scan with repository access.",
-            );
-            let installed = containerfile
-                .lines()
-                .any(|l| l.trim() == "mystery-tool \\" || l.trim() == "mystery-tool");
-            if row.repo_attribution.lookup_failed() {
-                assert!(todo && !installed, "{version}: {containerfile}");
-            } else {
-                assert_eq!(row.source_repo, "baseos", "{version}");
-                assert!(installed && !todo, "{version}: {containerfile}");
-            }
-            assert!(!containerfile.contains("# MANUAL"), "{containerfile}");
+            let containerfile =
+                inspectah_pipeline::render::containerfile::render_containerfile(&fleet, None, None);
             assert!(
-                !containerfile.contains("COPY repoless-packages"),
-                "{containerfile}"
+                containerfile
+                    .lines()
+                    .any(|l| l.trim() == "mystery-tool \\" || l.trim() == "mystery-tool"),
+                "{case}: {containerfile}"
             );
+            assert!(!containerfile.contains("source repo unknown"), "{case}");
+            assert!(!containerfile.contains("# Source repo unknown"), "{case}");
         }
+    }
+}
+
+/// The merged default reason is the known hosts': a known host's own
+/// exclusion stands alone, not joined with the failed host's
+/// unknown-source reason into `not_included_on_every_host`.
+#[test]
+fn the_merged_reason_comes_from_the_known_hosts() {
+    use inspectah_core::defaults::reasons::NeedsReviewCause;
+    let downgrade = Disposition::decided(
+        false,
+        Some(DefaultReason::NeedsReview {
+            cause: NeedsReviewCause::VersionDowngrade,
+        }),
+    );
+    for version in LOOKUP_VERSIONS {
+        let known = PackageEntry {
+            version: version.into(),
+            source_repo: "baseos".into(),
+            ..package("mystery-tool", downgrade.clone())
+        };
+        let fleet = packages_fleet(&[("a", vec![lookup_failed_row(version)]), ("b", vec![known])]);
         assert_eq!(
-            winners[0], winners[1],
-            "{version}: host order chose the payload"
+            package_row(&fleet, "mystery-tool").disposition,
+            downgrade,
+            "version {version}"
         );
     }
+}
+
+/// When every host's lookup failed, the row stays unknown: excluded for
+/// review with the unknown-source reason, and re-scan advice when
+/// included.
+#[test]
+fn every_host_failing_its_lookup_stays_unknown() {
+    use inspectah_core::defaults::reasons::NeedsReviewCause;
+    let fleet = packages_fleet(&[
+        ("a", vec![lookup_failed_row("1")]),
+        ("b", vec![lookup_failed_row("1")]),
+    ]);
+    let row = package_row(&fleet, "mystery-tool");
+    assert!(row.repo_attribution.lookup_failed(), "{row:?}");
+    assert_eq!(
+        row.disposition,
+        Disposition::decided(
+            false,
+            Some(DefaultReason::NeedsReview {
+                cause: NeedsReviewCause::SourceRepoUnknown,
+            }),
+        )
+    );
 }

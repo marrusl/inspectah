@@ -566,6 +566,9 @@ struct Recorder<'a> {
     /// The host's leaf facts; `None` when its scan has no leaf data.
     leaves: Option<LeafFacts<'a>>,
     contributions: BTreeMap<ItemKey, Vec<HostContribution>>,
+    /// Each item and host whose row is missing the fact its decision
+    /// rests on (`AggregateMergeable::fact_unknown`).
+    unknown: BTreeSet<(ItemKey, String)>,
 }
 
 impl Recorder<'_> {
@@ -668,6 +671,9 @@ impl RowVisitor for Recorder<'_> {
                 kind,
                 key: row.identity_key().into_owned(),
             };
+            if row.fact_unknown() {
+                self.unknown.insert((item.clone(), self.host.to_string()));
+            }
             self.record(item, disposition);
         }
     }
@@ -691,21 +697,51 @@ pub(super) fn record_contributions(
     class: &ClassPaths,
 ) -> BTreeMap<ItemKey, Vec<HostContribution>> {
     let mut contributions = BTreeMap::new();
+    let mut unknown = BTreeSet::new();
     for (host, name) in hosts.iter().zip(hostnames) {
         let mut recorder = Recorder {
             host: name,
             class,
             leaves: host.rpm.as_ref().and_then(leaf_facts),
             contributions,
+            unknown,
         };
         visit_rows(host, &mut recorder);
         recorder.record_own_mergers(host);
         recorder.record_preset_votes(host);
         recorder.record_failed_carriable_reads(host);
         contributions = recorder.contributions;
+        unknown = recorder.unknown;
     }
+    silence_unknown_beside_known(&mut contributions, &unknown);
     join_installed_with_parents(&mut contributions);
     contributions
+}
+
+/// A host whose row is missing the fact its decision rests on (a package
+/// whose source-repo lookup failed) carries no information beside a host
+/// that has it: its untouched include or exclusion becomes no decision
+/// whenever another host of the item knows the fact, so the known hosts'
+/// decisions are the fleet's. Its edits stand, and when every host's fact
+/// is unknown, every host's decision counts as it is.
+fn silence_unknown_beside_known(
+    contributions: &mut BTreeMap<ItemKey, Vec<HostContribution>>,
+    unknown: &BTreeSet<(ItemKey, String)>,
+) {
+    for (item, hosts) in contributions.iter_mut() {
+        let is_unknown = |host: &str| unknown.contains(&(item.clone(), host.to_string()));
+        if hosts.iter().all(|c| is_unknown(&c.host)) {
+            continue;
+        }
+        for c in hosts.iter_mut().filter(|c| is_unknown(&c.host)) {
+            if matches!(
+                c.contribution,
+                Contribution::Included | Contribution::Excluded { .. }
+            ) {
+                c.contribution = Contribution::NoDecision;
+            }
+        }
+    }
 }
 
 /// Gives every host's `installed_with` contribution to a package the

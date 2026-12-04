@@ -59,6 +59,16 @@ pub trait AggregateMergeable: Clone {
         true
     }
 
+    /// Whether this host's row is missing the fact its decision rests on,
+    /// so it carries no information beside a host that has it: a package
+    /// whose source-repo lookup failed. Such a host's untouched decision
+    /// neither includes nor vetoes while another host knows the fact
+    /// (`facts::record_contributions`), and its payload loses to the
+    /// known one ([`Self::usable_payload`]).
+    fn fact_unknown(&self) -> bool {
+        false
+    }
+
     /// The row's acknowledgement flag, for a type that has one. Like the
     /// disposition, it is a decision, not part of the payload, so
     /// [`payload_of`] clears it.
@@ -252,6 +262,17 @@ impl AggregateMergeable for PackageEntry {
 
     fn disposition_mut(&mut self) -> Option<&mut Disposition> {
         Some(&mut self.disposition)
+    }
+
+    /// A failed source-repo lookup carries no information, so a record
+    /// whose source is known wins over it whatever the prevalence or hash
+    /// order; only when every host's lookup failed is it kept.
+    fn usable_payload(&self) -> bool {
+        !self.fact_unknown()
+    }
+
+    fn fact_unknown(&self) -> bool {
+        self.repo_attribution.lookup_failed()
     }
 }
 
