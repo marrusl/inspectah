@@ -112,6 +112,9 @@ pub enum NeedsReviewCause {
     /// The scan's lookup of its source repo failed, so whether a repo
     /// serves it is unknown.
     SourceRepoUnknown,
+    /// The scan could not run dnf to look up its source repo, so whether
+    /// a repo serves it is unknown until dnf is usable.
+    DnfUnavailable,
     /// Older than the base image's version.
     VersionDowngrade,
     /// No base image package list to compare with.

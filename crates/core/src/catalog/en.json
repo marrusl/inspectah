@@ -59,6 +59,7 @@
         "local_install": "it was installed from a local RPM",
         "no_repo_source": "no repo serves it",
         "source_repo_unknown": "the scan could not look up which repository it came from, so re-scan with repository access",
+        "dnf_unavailable": "the scan could not run dnf to look up which repository it came from, so make the dnf command usable on the host, then re-scan",
         "version_downgrade": "it is older than the base image's version",
         "no_baseline": "there is no base image package list to compare it with"
       }
@@ -379,6 +380,10 @@
         "exited": "exit status {exit_code}"
       }
     }
+  },
+  "dnf_unavailable": {
+    "label": "dnf unavailable",
+    "sentence": "dnf could not be run (exit status 127), so the repository the added packages were installed from is unknown. They are not treated as repo-less and are not carried by default. Make the dnf command usable on the host, then re-scan with repository access."
   },
   "account_ids_differ": {
     "label": "Account ids differ",

@@ -153,6 +153,11 @@ pub enum DnfMetadataWarning {
     /// repo each came from is unknown: each has
     /// [`RepoAttribution::LookupFailed`](crate::types::repo::RepoAttribution::LookupFailed).
     DnfSourceReposUnknown { failure: CommandFailure },
+    /// `dnf repoquery --installed` could not be run (exit status 127), so
+    /// the repo every added package was installed from is unknown: each
+    /// has [`RepoAttribution::LookupFailed`](crate::types::repo::RepoAttribution::LookupFailed)
+    /// with [`LookupFailure::DnfUnavailable`](crate::types::repo::LookupFailure::DnfUnavailable).
+    DnfUnavailable,
 }
 
 impl DnfMetadataWarning {

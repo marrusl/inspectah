@@ -10,7 +10,7 @@ use inspectah_core::defaults::tables::is_runtime_updater;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::advisory::CarryAdvisory;
 use inspectah_core::types::redaction::{RedactionKind, RedactionState};
-use inspectah_core::types::repo::RepoAttribution;
+use inspectah_core::types::repo::{LookupFailure, RepoAttribution};
 use inspectah_core::types::rpm::{PackageEntry, PackageState, RpmSection};
 use inspectah_core::types::scheduled::TimerTrigger;
 use inspectah_core::types::units::{
@@ -50,7 +50,7 @@ enum ManualFollowUpReason {
     NoRepo,
     MissingSourceRepo,
     /// The scan's source-repo lookup failed: not repo-less, unknown.
-    SourceRepoUnknown,
+    SourceRepoUnknown(LookupFailure),
 }
 
 fn package_display_name(pkg: &PackageEntry) -> String {
@@ -75,8 +75,8 @@ fn manual_follow_up_reason(pkg: &PackageEntry) -> Option<ManualFollowUpReason> {
     match pkg.state {
         PackageState::LocalInstall => Some(ManualFollowUpReason::LocalInstall),
         PackageState::NoRepo => Some(ManualFollowUpReason::NoRepo),
-        _ if pkg.repo_attribution == RepoAttribution::LookupFailed => {
-            Some(ManualFollowUpReason::SourceRepoUnknown)
+        _ if let RepoAttribution::LookupFailed { cause } = pkg.repo_attribution => {
+            Some(ManualFollowUpReason::SourceRepoUnknown(cause))
         }
         _ if pkg.source_repo.is_empty() => Some(ManualFollowUpReason::MissingSourceRepo),
         // `@commandline` is not a repo: the package arrived by local RPM
@@ -116,11 +116,18 @@ pub(crate) fn manual_follow_up_line(pkg: &PackageEntry) -> Option<String> {
             "# TODO: '{}' has no recorded repository source. Verify how to reinstall it in the image.",
             package_display_name(pkg)
         )),
-        Some(ManualFollowUpReason::SourceRepoUnknown) => Some(format!(
+        Some(ManualFollowUpReason::SourceRepoUnknown(LookupFailure::QueryFailed)) => Some(format!(
             "# TODO: '{}': source repo unknown, the scan could not look up its repository. \
              Re-scan with repository access.",
             package_display_name(pkg)
         )),
+        Some(ManualFollowUpReason::SourceRepoUnknown(LookupFailure::DnfUnavailable)) => {
+            Some(format!(
+                "# TODO: '{}': source repo unknown, dnf could not be run on the host. \
+                 Make the dnf command usable on the host, then re-scan.",
+                package_display_name(pkg)
+            ))
+        }
         None => None,
     }
 }

@@ -6508,7 +6508,10 @@ Group: Container Management
         assert!(!rpm.packages_added.is_empty());
         assert!(rpm.packages_added.iter().all(|p| {
             p.source_repo.is_empty()
-                && p.repo_attribution == inspectah_core::types::repo::RepoAttribution::LookupFailed
+                && p.repo_attribution
+                    == inspectah_core::types::repo::RepoAttribution::LookupFailed {
+                        cause: inspectah_core::types::repo::LookupFailure::QueryFailed,
+                    }
         }));
         let found = coded(&warnings, "dnf_source_repos_unknown");
         assert_eq!(found.len(), 1, "{warnings:?}");

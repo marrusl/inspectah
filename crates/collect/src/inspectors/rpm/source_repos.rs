@@ -122,12 +122,16 @@ pub fn populate_source_repos(
         try_rpm_source_repo(executor, &names, &name_set, &mut records);
     }
 
+    let cause = failed
+        .as_ref()
+        .map(|f| dnf_metadata::lookup_failure(&f.result))
+        .unwrap_or_default();
     let mut lookup_failed = false;
     for pkg in packages.iter_mut() {
         match records.repo_of(pkg) {
             Some(repo) => pkg.source_repo = repo.to_string(),
             None if failed.as_ref().is_some_and(|f| f.names.contains(&pkg.name)) => {
-                pkg.repo_attribution = RepoAttribution::LookupFailed;
+                pkg.repo_attribution = RepoAttribution::LookupFailed { cause };
                 lookup_failed = true;
             }
             None => {}
@@ -314,7 +318,7 @@ pub fn normalize_source_repos(packages: &mut [PackageEntry], repo_files: &[RepoF
 
     for pkg in packages.iter_mut() {
         // A failed lookup stays one: an empty value is not "unrecorded".
-        if pkg.repo_attribution == RepoAttribution::LookupFailed {
+        if pkg.repo_attribution.lookup_failed() {
             continue;
         }
         pkg.repo_attribution = classify_recorded_repo(&pkg.source_repo, &sections);
@@ -1149,11 +1153,10 @@ From repo   : @commandline
             warning.extra["failure"],
             serde_json::json!({"kind": "exited", "exit_code": 1})
         );
-        assert!(
-            probe_failed
-                .iter()
-                .all(|p| p.repo_attribution == RepoAttribution::LookupFailed)
-        );
+        assert!(probe_failed.iter().all(|p| p.repo_attribution
+            == RepoAttribution::LookupFailed {
+                cause: inspectah_core::types::repo::LookupFailure::QueryFailed,
+            }));
 
         // A later batch fails: only its packages are unknown.
         let exec = MockExecutor::new()
@@ -1171,13 +1174,19 @@ From repo   : @commandline
             RepoAttribution::Unrecorded
         );
         assert!(batch_failed[1..].iter().all(|p| {
-            p.source_repo.is_empty() && p.repo_attribution == RepoAttribution::LookupFailed
+            p.source_repo.is_empty()
+                && p.repo_attribution
+                    == RepoAttribution::LookupFailed {
+                        cause: inspectah_core::types::repo::LookupFailure::QueryFailed,
+                    }
         }));
         // Normalizing against the repo files keeps a failed lookup.
         normalize_source_repos(&mut batch_failed, &[]);
         assert_eq!(
             batch_failed[1].repo_attribution,
-            RepoAttribution::LookupFailed
+            RepoAttribution::LookupFailed {
+                cause: inspectah_core::types::repo::LookupFailure::QueryFailed,
+            }
         );
 
         // Every query answers: no warning, even for a package dnf

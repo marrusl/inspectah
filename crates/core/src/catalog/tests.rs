@@ -211,6 +211,7 @@ fn default_reason_examples() -> Vec<DefaultReason> {
         LocalInstall,
         NoRepoSource,
         SourceRepoUnknown,
+        DnfUnavailable,
         VersionDowngrade,
         NoBaseline,
     });
@@ -305,7 +306,8 @@ fn dnf_metadata_warning_variant(w: &DnfMetadataWarning) -> (&'static str, &'stat
             DnfMetadataRefreshFailed,
             DnfMetadataStale,
             DnfQueryFailed,
-            DnfSourceReposUnknown
+            DnfSourceReposUnknown,
+            DnfUnavailable
         }
     )
 }
@@ -343,6 +345,7 @@ fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
     out.extend(
         [timed_out, exited].map(|failure| DnfMetadataWarning::DnfSourceReposUnknown { failure }),
     );
+    out.push(DnfMetadataWarning::DnfUnavailable);
     out
 }
 

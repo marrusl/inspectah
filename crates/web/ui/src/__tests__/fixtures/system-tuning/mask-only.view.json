@@ -36,7 +36,7 @@
       }
     }
   ],
-  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Source repo unknown: the scan could not look up which repository these packages came from. Re-scan with repository access. (1)\n#   bash.x86_64\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/sysctl.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; getfacl is not installed, so ACLs were not checked; getcap is not installed, so capabilities were not checked; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
+  "containerfile_preview": "# FROM line omitted — target image could not be determined. Use --base-image to specify.\n\n# Source repo unknown: dnf could not be run on the host, so the scan could not look up which repository these packages came from. Make the dnf command usable on the host, then re-scan. (1)\n#   bash.x86_64\n\n# === Configuration Files ===\n# 1 config file(s) captured\n\nRUN for p in /etc/sysctl.d; do \\\n      [ ! -L \"$p\" ] || { echo \"inspectah: $p is a symlink in the image but a directory on the source host, so the next COPY would replace the link. Move the export's files under it to the path the link points to, or exclude them, then rebuild.\" >&2; exit 1; }; \\\n    done\nCOPY config/etc/ /etc/\n\n# Carried file ownership: 1 path falling back to root for an owner or group; getfacl is not installed, so ACLs were not checked; getcap is not installed, so capabilities were not checked; audit-report.md lists each.\n\n# === Validate bootc compatibility ===\nRUN bootc container lint\n",
   "declined_generated": [],
   "flatpaks": [],
   "generated_timers": [],
@@ -62,7 +62,7 @@
           "include": false,
           "kind": "decided",
           "reason": {
-            "cause": "source_repo_unknown",
+            "cause": "dnf_unavailable",
             "kind": "needs_review"
           }
         },
@@ -70,6 +70,7 @@
         "name": "bash",
         "release": "3.el9",
         "repo_attribution": {
+          "cause": "dnf_unavailable",
           "kind": "lookup_failed"
         },
         "source_repo": "",
@@ -78,7 +79,7 @@
       },
       "level": "plain",
       "triage": {
-        "primary_reason": "package_source_repo_unknown",
+        "primary_reason": "package_dnf_unavailable",
         "triage": {
           "investigate": null,
           "mode": "single_host"

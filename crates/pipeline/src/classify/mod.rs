@@ -22,7 +22,7 @@ use inspectah_core::defaults::tables::is_platform_plumbing;
 use inspectah_core::snapshot::InspectionSnapshot;
 use inspectah_core::types::config::{ConfigCategory, ConfigFileKind};
 use inspectah_core::types::redaction::RedactionState;
-use inspectah_core::types::repo::RepoAttribution;
+use inspectah_core::types::repo::{LookupFailure, RepoAttribution};
 use inspectah_core::types::rpm::{
     PackageEntry, PackageState, VersionChange, VersionChangeDirection,
 };
@@ -436,10 +436,13 @@ fn classify_package(
 
     // A failed source-repo lookup is not evidence of a missing repo: it
     // says so, and the repo-less pass leaves the package alone.
-    if entry.repo_attribution == RepoAttribution::LookupFailed {
+    if let RepoAttribution::LookupFailed { cause } = entry.repo_attribution {
         return TriageTag {
             triage: Triage::SingleHost(TriageBucket::Investigate),
-            primary_reason: TriageReason::PackageSourceRepoUnknown,
+            primary_reason: match cause {
+                LookupFailure::QueryFailed => TriageReason::PackageSourceRepoUnknown,
+                LookupFailure::DnfUnavailable => TriageReason::PackageDnfUnavailable,
+            },
             annotations: Vec::new(),
         };
     }

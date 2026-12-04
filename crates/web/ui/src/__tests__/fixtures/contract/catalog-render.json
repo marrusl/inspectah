@@ -168,6 +168,13 @@
     {
       "message": {
         "kind": "needs_review",
+        "cause": "dnf_unavailable"
+      },
+      "sentence": "This package needs review: the scan could not run dnf to look up which repository it came from, so make the dnf command usable on the host, then re-scan."
+    },
+    {
+      "message": {
+        "kind": "needs_review",
         "cause": "version_downgrade"
       },
       "sentence": "This package needs review: it is older than the base image's version."
@@ -771,6 +778,12 @@
         }
       },
       "sentence": "dnf makecache did not finish (exit status 1), so package groups and repository contents were read from the metadata cache the host already had, which may be out of date. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
+    },
+    {
+      "message": {
+        "kind": "dnf_unavailable"
+      },
+      "sentence": "dnf could not be run (exit status 127), so the repository the added packages were installed from is unknown. They are not treated as repo-less and are not carried by default. Make the dnf command usable on the host, then re-scan with repository access."
     },
     {
       "message": {

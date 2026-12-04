@@ -68,6 +68,9 @@ pub enum TriageReason {
     /// The scan's source-repo lookup failed for it
     /// ([`RepoAttribution::LookupFailed`](inspectah_core::types::repo::RepoAttribution::LookupFailed)).
     PackageSourceRepoUnknown,
+    /// The scan could not run dnf to look up its source repo
+    /// ([`LookupFailure::DnfUnavailable`](inspectah_core::types::repo::LookupFailure::DnfUnavailable)).
+    PackageDnfUnavailable,
     PackageConfigCaptured,
     ConfigDefault,
     ConfigBaselineMatch,
@@ -124,6 +127,9 @@ impl TriageReason {
             Self::PackageNoRepoSource => "Unknown origin \u{2014} no repository source",
             Self::PackageSourceRepoUnknown => {
                 "Source repo unknown \u{2014} re-scan with repository access"
+            }
+            Self::PackageDnfUnavailable => {
+                "Source repo unknown \u{2014} make dnf usable on the host, then re-scan"
             }
             Self::PackageConfigCaptured => "Contents captured via config files",
             Self::ConfigDefault => "RPM default \u{2014} unmodified",
@@ -184,6 +190,7 @@ impl TriageTag {
             TriageReason::PackageLocalInstall => Some(NeedsReviewCause::LocalInstall),
             TriageReason::PackageNoRepoSource => Some(NeedsReviewCause::NoRepoSource),
             TriageReason::PackageSourceRepoUnknown => Some(NeedsReviewCause::SourceRepoUnknown),
+            TriageReason::PackageDnfUnavailable => Some(NeedsReviewCause::DnfUnavailable),
             TriageReason::PackageVersionChanged => Some(NeedsReviewCause::VersionDowngrade),
             TriageReason::PackageProvenanceUnavailable => Some(NeedsReviewCause::NoBaseline),
             _ => None,

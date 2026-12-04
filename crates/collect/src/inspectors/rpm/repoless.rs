@@ -272,7 +272,7 @@ pub fn scan_dnf_cache_for_repoless(
         .enumerate()
         .filter(|(_, p)| {
             // A failed lookup is not evidence of a missing repo.
-            if p.repo_attribution == RepoAttribution::LookupFailed {
+            if p.repo_attribution.lookup_failed() {
                 false
             } else if p.source_repo.is_empty() {
                 true // Always a candidate: no repo recorded
@@ -1033,7 +1033,9 @@ mod tests {
     #[test]
     fn lookup_failed_package_is_not_repoless() {
         let mut unknown = pkg("mystery", "1.0", "1.el9", "x86_64", "");
-        unknown.repo_attribution = RepoAttribution::LookupFailed;
+        unknown.repo_attribution = RepoAttribution::LookupFailed {
+            cause: inspectah_core::types::repo::LookupFailure::QueryFailed,
+        };
         let mut unrecorded = pkg("orphan", "1.0", "1.el9", "x86_64", "");
         unrecorded.repo_attribution = RepoAttribution::Unrecorded;
         let exec = MockExecutor::new()

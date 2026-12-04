@@ -197,10 +197,37 @@ pub enum RepoAttribution {
     #[default]
     Unrecorded,
     /// The scan's lookup of the recorded repo failed (a dnf query that
-    /// timed out or exited non-zero), so whether dnf recorded one is
-    /// unknown. `source_repo` is empty, but the package is not repo-less:
-    /// a re-scan with repository access answers it.
-    LookupFailed,
+    /// timed out or exited non-zero, or dnf could not be run), so whether
+    /// dnf recorded one is unknown. `source_repo` is empty, but the
+    /// package is not repo-less: a re-scan that can run dnf answers it.
+    LookupFailed {
+        /// Why, which decides the advice. Absent reads as
+        /// [`LookupFailure::QueryFailed`].
+        #[serde(default)]
+        cause: LookupFailure,
+    },
+}
+
+/// Why a package's source-repo lookup failed
+/// ([`RepoAttribution::LookupFailed`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LookupFailure {
+    /// dnf ran and failed or timed out: a re-scan with repository access
+    /// answers it.
+    #[default]
+    QueryFailed,
+    /// dnf could not be run at all (exit status 127: not installed or not
+    /// executable). Repository access alone does not help: the dnf
+    /// command has to be made usable first.
+    DnfUnavailable,
+}
+
+impl RepoAttribution {
+    /// Whether the scan's lookup of this package's repo failed.
+    pub fn lookup_failed(&self) -> bool {
+        matches!(self, RepoAttribution::LookupFailed { .. })
+    }
 }
 
 impl RepoAttribution {
@@ -217,7 +244,7 @@ impl RepoAttribution {
             | RepoAttribution::Ambiguous { recorded, .. }
             | RepoAttribution::Stale { recorded }
             | RepoAttribution::Pseudo { recorded, .. } => recorded,
-            RepoAttribution::Unrecorded | RepoAttribution::LookupFailed => "",
+            RepoAttribution::Unrecorded | RepoAttribution::LookupFailed { .. } => "",
         }
     }
 }

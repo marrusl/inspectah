@@ -34,6 +34,7 @@
 //! ([`LocalDnf::rpmdb_only`]), and answer offline.
 
 use inspectah_core::traits::executor::{DEFAULT_COMMAND_TIMEOUT, ExecResult, Executor};
+use inspectah_core::types::repo::LookupFailure;
 use inspectah_core::types::rpm::{
     CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure,
 };
@@ -312,11 +313,33 @@ fn has_metadata_cache(exec: &dyn Executor) -> bool {
         .any(|name| exec.file_exists(&Path::new(DNF_CACHE_DIR).join(name).join(CACHED_REPOMD)))
 }
 
-/// The `dnf_source_repos_unknown` warning for a failed
-/// `dnf repoquery --installed` (run with the default budget).
+/// The exit status of a command that could not be run: the shell's
+/// "command not found", which the executors also give when they cannot
+/// start one.
+pub const COMMAND_NOT_FOUND_EXIT: i32 = 127;
+
+/// Why a failed `dnf repoquery --installed` (run with the default
+/// budget) left its packages' repos unknown: dnf could not be run at all,
+/// or it ran and failed.
+pub fn lookup_failure(result: &ExecResult) -> LookupFailure {
+    match CommandFailure::of(result, DEFAULT_COMMAND_TIMEOUT) {
+        Some(CommandFailure::Exited {
+            exit_code: COMMAND_NOT_FOUND_EXIT,
+        }) => LookupFailure::DnfUnavailable,
+        _ => LookupFailure::QueryFailed,
+    }
+}
+
+/// The warning for a failed `dnf repoquery --installed` (run with the
+/// default budget): `dnf_unavailable` when dnf could not be run,
+/// `dnf_source_repos_unknown` otherwise.
 pub fn source_repos_unknown(result: &ExecResult) -> Option<Warning> {
-    CommandFailure::of(result, DEFAULT_COMMAND_TIMEOUT)
-        .map(|failure| DnfMetadataWarning::DnfSourceReposUnknown { failure }.into_warning())
+    let failure = CommandFailure::of(result, DEFAULT_COMMAND_TIMEOUT)?;
+    let warning = match lookup_failure(result) {
+        LookupFailure::DnfUnavailable => DnfMetadataWarning::DnfUnavailable,
+        LookupFailure::QueryFailed => DnfMetadataWarning::DnfSourceReposUnknown { failure },
+    };
+    Some(warning.into_warning())
 }
 
 /// `exec` with the subscription-manager plugin module installed for

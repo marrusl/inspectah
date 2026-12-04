@@ -547,6 +547,24 @@ fn pipeline_with_failed_lookup(
     partial: bool,
     cached: bool,
 ) -> (InspectionSnapshot, String, Vec<String>) {
+    pipeline_with_lookup_failing_as(
+        partial,
+        cached,
+        ExecResult {
+            stderr: "Error: rpmdb open failed\n".into(),
+            exit_code: 1,
+            ..Default::default()
+        },
+    )
+}
+
+/// As [`pipeline_with_failed_lookup`], with the failed query answering
+/// `failed`.
+fn pipeline_with_lookup_failing_as(
+    partial: bool,
+    cached: bool,
+    failed: ExecResult,
+) -> (InspectionSnapshot, String, Vec<String>) {
     fn ok(stdout: &str) -> ExecResult {
         ExecResult {
             stdout: stdout.into(),
@@ -554,11 +572,6 @@ fn pipeline_with_failed_lookup(
             ..Default::default()
         }
     }
-    let failed = ExecResult {
-        stderr: "Error: rpmdb open failed\n".into(),
-        exit_code: 1,
-        ..Default::default()
-    };
     const QUERY: &str = "dnf repoquery --installed --queryformat %{name} %{arch} %{from_repo}\n";
     let mut exec = MockExecutor::new()
         .with_command(
@@ -641,7 +654,7 @@ fn a_failed_source_repo_lookup_is_never_repoless() {
             let unknown: Vec<&str> = rpm
                 .packages_added
                 .iter()
-                .filter(|p| p.repo_attribution == RepoAttribution::LookupFailed)
+                .filter(|p| p.repo_attribution.lookup_failed())
                 .map(|p| p.name.as_str())
                 .collect();
             let expected: &[&str] = if partial {
@@ -819,5 +832,59 @@ fn the_repoless_pass_skips_its_queries_without_the_refresh_warning() {
         ["refresh_did_not_finish", "refresh_did_not_finish"],
         "{:?}",
         snapshot.warnings
+    );
+}
+
+/// A host where dnf cannot be run at all (exit 127) gets advice to make
+/// the dnf command usable before re-scanning, in the warning, the
+/// review cause, the Containerfile block and an included package's TODO;
+/// re-scanning with repository access alone would fail again.
+#[test]
+fn a_lookup_with_no_dnf_says_to_make_dnf_usable() {
+    let not_found = ExecResult {
+        stderr: "env: 'dnf': No such file or directory\n".into(),
+        exit_code: 127,
+        ..Default::default()
+    };
+    let (snapshot, containerfile, _) = pipeline_with_lookup_failing_as(false, false, not_found);
+    let rpm = snapshot.rpm.as_ref().expect("rpm section");
+    for pkg in &rpm.packages_added {
+        let cause = serde_json::to_value(&pkg.disposition).unwrap()["reason"]["cause"].clone();
+        assert_eq!(
+            cause, "dnf_unavailable",
+            "{}: {:?}",
+            pkg.name, pkg.disposition
+        );
+    }
+    let warning = snapshot
+        .warnings
+        .iter()
+        .find(|w| w.code() == Some("dnf_unavailable"))
+        .unwrap_or_else(|| panic!("{:?}", snapshot.warnings));
+    assert!(
+        warning.message.contains("Make the dnf command usable"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        containerfile.contains(
+            "# Source repo unknown: dnf could not be run on the host, so the scan could not \
+             look up which repository these packages came from. Make the dnf command usable \
+             on the host, then re-scan. (3)"
+        ),
+        "{containerfile}"
+    );
+
+    let mut included = snapshot.clone();
+    for pkg in included.rpm.as_mut().unwrap().packages_added.iter_mut() {
+        pkg.disposition = Disposition::decided(true, None);
+    }
+    let containerfile = render::containerfile::render_containerfile(&included, None, None);
+    assert!(
+        containerfile.contains(
+            "# TODO: 'mystery-tool.x86_64': source repo unknown, dnf could not be run on the \
+             host. Make the dnf command usable on the host, then re-scan."
+        ),
+        "{containerfile}"
     );
 }
