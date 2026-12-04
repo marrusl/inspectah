@@ -2634,7 +2634,7 @@ has no cache; rhel10 has a 38-day-old one. dnf 4 loads the plugin from
 its module (`/usr/lib/python3.*/site-packages/dnf-plugins/subscription-manager.py`)
 even with `/etc/dnf/plugins/subscription-manager.conf` removed (measured
 2026-12-04: rhel9 hung 224 s that way), so the scan detects the plugin by
-the module (`subscription-manager.py`, hyphenated, per the package and Red Hat solution 7087835; not measured here) and treats only a false `enabled` in the conf as not loaded. The plugin reads its conf with Python `ConfigParser`, so option names match in any case (`DISABLE_SYSTEM_REPOS=1` counts) and `:` works as well as `=`. To reproduce, drop outbound
+the module (`subscription-manager.py`, hyphenated, per the package and Red Hat solution 7087835; not measured here) and treats only a false `enabled` in the conf as not loaded. The plugin reads its conf with Python `ConfigParser`, so option names match in any case (`DISABLE_SYSTEM_REPOS=1` counts) and `:` works as well as `=`. Only a plainly written conf is read for its values: an indented line (a `ConfigParser` continuation), a repeated option or section (refused by its strict mode), a line it cannot parse or a value `getboolean` refuses makes the scan count the plugin enabled and `disable_system_repos` on, so the stale read is skipped. To reproduce, drop outbound
 traffic except the ssh subnet with nft on the guest; a host that fails
 DNS fast does not show the hang. `makecache` runs before the repo files
 are captured, so the captured `redhat.repo` is the regenerated one.

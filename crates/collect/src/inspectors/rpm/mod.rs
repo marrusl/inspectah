@@ -6560,9 +6560,12 @@ Group: Container Management
     /// could not be refreshed.
     #[test]
     fn failed_makecache_reads_a_stale_cache_with_the_plugin_disabled() {
+        // Plainly written confs: comments, another section, any key case.
         for conf in [
             "[main]\nenabled=1\n",
             "[main]\nenabled=1\ndisable_system_repos=0\n",
+            "# Subscription manager\n[main]\nEnabled = 1\nDISABLE_SYSTEM_REPOS: no\n\n\
+             [other]\ndisable_system_repos=1\n",
         ] {
             let exec = offline_host_with_stale_cache(conf);
             let (rpm, warnings) = inspect_rpm(&exec);
@@ -6607,6 +6610,16 @@ Group: Container Management
             "[main]\nenabled=1\ndisable_system_repos=1\n",
             "[main]\nenabled=1\nDISABLE_SYSTEM_REPOS=1\n",
             "[main]\nenabled = 1\nDisable_System_Repos : True\n",
+            // An indented line continues the option above it, so the
+            // plugin reads disable_system_repos=1 here.
+            "[main]\nenabled=1\ndisable_system_repos=1\nnotes = preserved text\n    \
+             DISABLE_SYSTEM_REPOS=0\n",
+            // A repeated option: ConfigParser's strict mode refuses it.
+            "[main]\nenabled=1\ndisable_system_repos=0\ndisable_system_repos=0\n",
+            // A value getboolean refuses.
+            "[main]\nenabled=1\ndisable_system_repos=maybe\n",
+            // A line with no separator.
+            "[main]\nenabled=1\ndisable_system_repos\n",
         ] {
             let exec = offline_host_with_stale_cache(conf);
             let (rpm, warnings) = inspect_rpm(&exec);

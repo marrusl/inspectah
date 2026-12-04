@@ -39,6 +39,7 @@ use inspectah_core::types::rpm::{
     CommandFailure, DnfMetadataQuery, DnfMetadataWarning, QueryFailure,
 };
 use inspectah_core::types::warnings::Warning;
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -171,50 +172,86 @@ struct PluginConf {
     disable_system_repos: bool,
 }
 
-/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`] as `ConfigParser` does:
-/// section names exact (`[main]`), option names in any case, `=` or `:`
-/// between name and value, whichever comes first, whitespace around
-/// both, `#` and `;` comment lines, and the last value of a repeated
-/// option. A missing or unreadable file is the plugin's defaults:
-/// enabled, and `disable_system_repos` off.
+/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`], which the plugin reads with
+/// Python's `ConfigParser`. Only a plainly written file is read for its
+/// values: `[section]` headers, each once; `name = value` or
+/// `name: value` lines (the first `=` or `:` separates), each option
+/// once per section, names in any case; blank lines; and `#` or `;`
+/// comment lines, none of them indented. In such a file `enabled` and
+/// `disable_system_repos` in `[main]` are read as `getboolean` reads
+/// them. A missing or unreadable file is the plugin's defaults: enabled,
+/// and `disable_system_repos` off.
 ///
-/// A value `getboolean` would refuse errs toward the plugin: `enabled`
-/// stays on, so rpmdb queries still disable it, and
-/// `disable_system_repos` counts as on, so no plugin-less query reads
-/// repos the plugin may disable.
+/// Anything else (an indented line, which `ConfigParser` reads as a
+/// continuation of the option above it; a repeated option or section,
+/// which its strict mode refuses; a line it cannot parse; or a value
+/// `getboolean` refuses) is not interpreted: the plugin counts as
+/// enabled, so rpmdb queries still disable it, and
+/// `disable_system_repos` as on, so no plugin-less query reads repos the
+/// plugin may disable.
 fn plugin_conf(exec: &dyn Executor) -> PluginConf {
-    let mut conf = PluginConf {
+    let defaults = PluginConf {
         enabled: true,
         disable_system_repos: false,
     };
     let Ok(text) = exec.read_file(Path::new(SUBSCRIPTION_MANAGER_PLUGIN_CONF)) else {
-        return conf;
+        return defaults;
     };
-    let mut in_main = false;
+    read_plain_plugin_conf(&text).unwrap_or(PluginConf {
+        enabled: true,
+        disable_system_repos: true,
+    })
+}
+
+/// [`plugin_conf`]'s reading of a plainly written file; `None` when the
+/// file holds anything it does not read.
+fn read_plain_plugin_conf(text: &str) -> Option<PluginConf> {
+    let mut conf = PluginConf {
+        enabled: true,
+        disable_system_repos: false,
+    };
+    let mut sections: HashSet<&str> = HashSet::new();
+    let mut options: HashSet<String> = HashSet::new();
+    let mut section: Option<&str> = None;
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+        if trimmed.is_empty() {
             continue;
         }
-        if trimmed.starts_with('[') {
-            in_main = trimmed.strip_suffix(']') == Some("[main");
+        if line.starts_with(char::is_whitespace) {
+            return None;
+        }
+        if trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
-        if !in_main {
+        if let Some(name) = trimmed.strip_prefix('[') {
+            let name = name.strip_suffix(']')?;
+            if !sections.insert(name) {
+                return None;
+            }
+            section = Some(name);
+            options.clear();
             continue;
         }
-        let Some(at) = trimmed.find(['=', ':']) else {
+        let at = trimmed.find(['=', ':'])?;
+        let (key, value) = (
+            trimmed[..at].trim().to_ascii_lowercase(),
+            trimmed[at + 1..].trim(),
+        );
+        section?;
+        if key.is_empty() || !options.insert(key.clone()) {
+            return None;
+        }
+        if section != Some("main") {
             continue;
-        };
-        let (key, value) = (trimmed[..at].trim(), trimmed[at + 1..].trim());
-        let value = ini_bool(value);
-        match key.to_ascii_lowercase().as_str() {
-            "enabled" => conf.enabled = value.unwrap_or(true),
-            "disable_system_repos" => conf.disable_system_repos = value.unwrap_or(true),
+        }
+        match key.as_str() {
+            "enabled" => conf.enabled = ini_bool(value)?,
+            "disable_system_repos" => conf.disable_system_repos = ini_bool(value)?,
             _ => {}
         }
     }
-    conf
+    Some(conf)
 }
 
 /// A boolean as `ConfigParser.getboolean` reads one, in any case; `None`
@@ -463,6 +500,17 @@ mod tests {
                     "# comment\n[main]\nEnabled : no\n",
                 ),
                 false,
+            ),
+            (
+                "module, enabled=0 repeated: not read, counted enabled",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.9"),
+                        "4.14.0\n",
+                    ),
+                    "[main]\nenabled=0\nenabled=0\n",
+                ),
+                true,
             ),
             (
                 "module, enabled=0 outside [main]",
