@@ -6279,14 +6279,15 @@ Group: Container Management
         assert_eq!(inspect_rpm(&only).0.installed_groups, Some(Vec::new()));
     }
 
-    /// A dnf 4 host with the subscription-manager plugin's configuration
-    /// installed.
+    /// A dnf 4 host with the subscription-manager plugin installed and
+    /// enabled.
     fn with_subscription_plugin(exec: MockExecutor) -> MockExecutor {
-        exec.with_file(
-            dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
-            "[main]\nenabled=1\n",
-        )
-        .with_command("dnf --version", ok("4.14.0\n"))
+        dnf_metadata::with_plugin_module(exec, "python3.9")
+            .with_file(
+                dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "[main]\nenabled=1\n",
+            )
+            .with_command("dnf --version", ok("4.14.0\n"))
     }
 
     /// The rpmdb answers of such a host, asked with the plugin disabled.
@@ -6451,9 +6452,9 @@ Group: Container Management
         assert_eq!(exec.simulated_time(), dnf_metadata::DNF_MAKECACHE_TIMEOUT);
     }
 
-    /// Where the plugin configuration is absent, no call carries the
-    /// flag; nor on dnf5 with the dnf 4 plugin's file present, since dnf5
-    /// has no `--disableplugin`.
+    /// Where the plugin is not installed, no call carries the flag; nor
+    /// on dnf5 with the dnf 4 plugin's files present, since dnf5 has no
+    /// `--disableplugin`.
     #[test]
     fn no_plugin_flag_without_the_plugin_or_on_dnf5() {
         let exec = build_rpm_mock_executor()
@@ -6467,7 +6468,7 @@ Group: Container Management
             "{:?}",
             exec.command_log()
         );
-        let dnf5 = build_rpm_mock_executor()
+        let dnf5 = dnf_metadata::with_plugin_module(build_rpm_mock_executor(), "python3.14")
             .with_file(
                 dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
                 "[main]\nenabled=1\n",

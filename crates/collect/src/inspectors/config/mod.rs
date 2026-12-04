@@ -1833,7 +1833,8 @@ mod tests {
     fn plugin_host_history_query_disables_the_subscription_plugin() {
         let exec = with_ghost_query(MockExecutor::new(), "")
             .with_dir("/etc", vec![])
-            .with_subscription_plugin_offline()
+            .with_subscription_plugin_offline();
+        let exec = crate::inspectors::rpm::dnf_metadata::with_plugin_module(exec, "python3.9")
             .with_file(
                 crate::inspectors::rpm::dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
                 "[main]\nenabled=1\n",

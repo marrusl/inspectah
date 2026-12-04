@@ -47,10 +47,28 @@ pub const DNF_MAKECACHE_TIMEOUT: Duration = Duration::from_secs(120);
 /// never refresh metadata mid-scan.
 pub const CACHE_ONLY: &str = "-C";
 
-/// The dnf 4 plugin configuration present where the subscription-manager
-/// plugin is installed (`dnf-plugin-subscription-manager`). Its presence
-/// says nothing about whether the host is registered.
+/// The subscription-manager plugin's configuration. dnf 4 loads the
+/// plugin without it: only an explicit `enabled=0` in `[main]` keeps it
+/// from loading ([`plugin_conf`]). Its presence says nothing about
+/// whether the host is registered.
 pub const SUBSCRIPTION_MANAGER_PLUGIN_CONF: &str = "/etc/dnf/plugins/subscription-manager.conf";
+
+/// The directory holding each python3 library directory: dnf 4's plugin
+/// path is `<python3 purelib>/dnf-plugins`, which is
+/// `/usr/lib/python3.9/site-packages/dnf-plugins` on RHEL 9 and
+/// `/usr/lib/python3.12/site-packages/dnf-plugins` on RHEL 10.
+pub const PYTHON_LIB_PARENT: &str = "/usr/lib";
+
+/// The name prefix of a python3 library directory under
+/// [`PYTHON_LIB_PARENT`] (`python3.9`, `python3.12`).
+pub const PYTHON3_LIB_PREFIX: &str = "python3.";
+
+/// The subscription-manager dnf 4 plugin module, relative to a python3
+/// library directory. dnf 4 loads every module in its plugin path that
+/// its configuration does not disable, so this file, not
+/// [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`], says the plugin is installed.
+pub const SUBSCRIPTION_MANAGER_PLUGIN_MODULE: &str =
+    "site-packages/dnf-plugins/subscription_manager.py";
 
 /// Disables the subscription-manager plugin for one dnf 4 call. The
 /// plugin regenerates `redhat.repo` from its server when dnf loads it,
@@ -66,26 +84,28 @@ pub const DISABLE_SUBSCRIPTION_MANAGER: &str = "--disableplugin=subscription-man
 /// metadata queries keep every plugin so their repo selection is dnf's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LocalDnf {
-    /// The host's dnf 4 has the subscription-manager plugin installed.
-    /// Off on dnf5, which has no `--disableplugin` option and no such
-    /// plugin, and where the plugin's configuration is absent, so those
-    /// hosts' command lines stay as they were.
+    /// dnf 4 loads the subscription-manager plugin on this host: its
+    /// module is installed and its configuration does not set
+    /// `enabled=0`. Off on dnf5, which has no `--disableplugin` option
+    /// and no such plugin, so those hosts' command lines stay as they
+    /// were.
     subscription_manager: bool,
 }
 
 impl LocalDnf {
-    /// Read the host: one file check, and `dnf --version` (which dnf 4
-    /// answers before it loads any plugin) only where the plugin is
-    /// installed.
+    /// Read the host: the plugin module's directory, its configuration,
+    /// and `dnf --version` (which dnf 4 answers before it loads any
+    /// plugin) only where the module is installed.
     pub fn detect(exec: &dyn Executor) -> Self {
-        let subscription_manager = exec.file_exists(Path::new(SUBSCRIPTION_MANAGER_PLUGIN_CONF))
+        let subscription_manager = subscription_manager_module_installed(exec)
+            && plugin_conf(exec).enabled
             && super::dnf_vars::detect_flavor(exec) == super::dnf_vars::DnfFlavor::Dnf4;
         Self {
             subscription_manager,
         }
     }
 
-    /// A dnf 4 host with the subscription-manager plugin installed.
+    /// A dnf 4 host that loads the subscription-manager plugin.
     #[cfg(test)]
     pub fn with_subscription_plugin() -> Self {
         Self {
@@ -103,6 +123,71 @@ impl LocalDnf {
             &[]
         };
         flags.iter().chain(args).copied().collect()
+    }
+}
+
+/// Whether the subscription-manager plugin module is in a python3
+/// library directory under [`PYTHON_LIB_PARENT`].
+fn subscription_manager_module_installed(exec: &dyn Executor) -> bool {
+    let Ok(entries) = exec.read_dir(Path::new(PYTHON_LIB_PARENT)) else {
+        return false;
+    };
+    entries
+        .iter()
+        .filter(|name| name.starts_with(PYTHON3_LIB_PREFIX))
+        .any(|name| {
+            exec.file_exists(
+                &Path::new(PYTHON_LIB_PARENT)
+                    .join(name)
+                    .join(SUBSCRIPTION_MANAGER_PLUGIN_MODULE),
+            )
+        })
+}
+
+/// What [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]'s `[main]` section sets, as
+/// dnf 4 reads it, with dnf's default where the file or a key is absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PluginConf {
+    /// `enabled`: the plugin loads unless this is false.
+    enabled: bool,
+}
+
+/// Read [`SUBSCRIPTION_MANAGER_PLUGIN_CONF`]. A missing or unreadable
+/// file is dnf's default: enabled.
+fn plugin_conf(exec: &dyn Executor) -> PluginConf {
+    let mut conf = PluginConf { enabled: true };
+    let Ok(text) = exec.read_file(Path::new(SUBSCRIPTION_MANAGER_PLUGIN_CONF)) else {
+        return conf;
+    };
+    let mut in_main = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_main = line == "[main]";
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if !in_main {
+            continue;
+        }
+        let Some(value) = ini_bool(value.trim()) else {
+            continue;
+        };
+        if key.trim() == "enabled" {
+            conf.enabled = value;
+        }
+    }
+    conf
+}
+
+/// An ini boolean as dnf's configuration parser reads one; `None` for a
+/// value it would not accept, which leaves the default.
+fn ini_bool(value: &str) -> Option<bool> {
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "yes" | "true" | "on" => Some(true),
+        "0" | "no" | "false" | "off" => Some(false),
+        _ => None,
     }
 }
 
@@ -186,4 +271,134 @@ pub fn refresh(exec: &dyn Executor) -> (Refresh, Option<Warning>) {
 pub fn source_repos_unknown(result: &ExecResult) -> Option<Warning> {
     CommandFailure::of(result, DEFAULT_COMMAND_TIMEOUT)
         .map(|failure| DnfMetadataWarning::DnfSourceReposUnknown { failure }.into_warning())
+}
+
+/// `exec` with the subscription-manager plugin module installed for
+/// `python` (`python3.9` on RHEL 9, `python3.12` on RHEL 10), and no
+/// plugin configuration.
+#[cfg(test)]
+pub(crate) fn with_plugin_module(
+    exec: crate::executor::mock::MockExecutor,
+    python: &str,
+) -> crate::executor::mock::MockExecutor {
+    exec.with_dir(PYTHON_LIB_PARENT, vec![python, "systemd"])
+        .with_file(
+            &format!("{PYTHON_LIB_PARENT}/{python}/{SUBSCRIPTION_MANAGER_PLUGIN_MODULE}"),
+            "",
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::mock::MockExecutor;
+
+    fn version(exec: MockExecutor, stdout: &str) -> MockExecutor {
+        exec.with_command(
+            "dnf --version",
+            ExecResult {
+                stdout: stdout.into(),
+                exit_code: 0,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Whether an rpmdb query on `exec` carries the disabling option.
+    fn disables_plugin(exec: &MockExecutor) -> bool {
+        LocalDnf::detect(exec)
+            .rpmdb_only(&["history", "list"])
+            .contains(&DISABLE_SUBSCRIPTION_MANAGER)
+    }
+
+    /// dnf 4 loads the plugin from its module whether or not its
+    /// configuration exists, and only `enabled=0` (or another false
+    /// value) keeps it out; the configuration without the module loads
+    /// nothing, and dnf5 has neither the plugin nor the option.
+    #[test]
+    fn the_plugin_is_detected_by_its_module() {
+        let conf =
+            |exec: MockExecutor, text: &str| exec.with_file(SUBSCRIPTION_MANAGER_PLUGIN_CONF, text);
+        let cases: Vec<(&str, MockExecutor, bool)> = vec![
+            (
+                "RHEL 9 module, no conf",
+                version(
+                    with_plugin_module(MockExecutor::new(), "python3.9"),
+                    "4.14.0\n",
+                ),
+                true,
+            ),
+            (
+                "RHEL 10 module, no conf",
+                version(
+                    with_plugin_module(MockExecutor::new(), "python3.12"),
+                    "4.20.0\n",
+                ),
+                true,
+            ),
+            (
+                "module, enabled=1",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.9"),
+                        "4.14.0\n",
+                    ),
+                    "[main]\nenabled=1\n",
+                ),
+                true,
+            ),
+            (
+                "module, enabled=0",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.9"),
+                        "4.14.0\n",
+                    ),
+                    "[main]\nenabled = 0\ndisable_system_repos=0\n",
+                ),
+                false,
+            ),
+            (
+                "module, enabled=False",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.12"),
+                        "4.20.0\n",
+                    ),
+                    "[main]\nenabled=False\n",
+                ),
+                false,
+            ),
+            (
+                "module, enabled=0 outside [main]",
+                conf(
+                    version(
+                        with_plugin_module(MockExecutor::new(), "python3.9"),
+                        "4.14.0\n",
+                    ),
+                    "[main]\nenabled=1\n[other]\nenabled=0\n",
+                ),
+                true,
+            ),
+            (
+                "conf, no module",
+                conf(
+                    version(MockExecutor::new(), "4.14.0\n"),
+                    "[main]\nenabled=1\n",
+                ),
+                false,
+            ),
+            (
+                "module under dnf5",
+                version(
+                    with_plugin_module(MockExecutor::new(), "python3.14"),
+                    "dnf5 version 5.2.8.1\n",
+                ),
+                false,
+            ),
+        ];
+        for (case, exec, expected) in cases {
+            assert_eq!(disables_plugin(&exec), expected, "{case}");
+        }
+    }
 }

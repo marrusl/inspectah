@@ -907,12 +907,14 @@ mod tests {
                 pkg("orphan", "1.0", "1", "x86_64", ""),
             ]
         };
-        let exec = MockExecutor::new()
-            .with_subscription_plugin_offline()
-            .with_file(
-                dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
-                "[main]\nenabled=1\n",
-            );
+        let exec = dnf_metadata::with_plugin_module(
+            MockExecutor::new().with_subscription_plugin_offline(),
+            "python3.9",
+        )
+        .with_file(
+            dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+            "[main]\nenabled=1\n",
+        );
         let mut rpm = RpmSection {
             packages_added: packages(),
             ..Default::default()
@@ -943,7 +945,7 @@ mod tests {
 
         // After a refresh that finished, the same queries run with the
         // plugin loaded: no `--disableplugin`.
-        let online = MockExecutor::new()
+        let online = dnf_metadata::with_plugin_module(MockExecutor::new(), "python3.9")
             .with_file(
                 dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
                 "[main]\nenabled=1\n",
