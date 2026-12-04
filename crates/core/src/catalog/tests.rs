@@ -305,7 +305,6 @@ fn dnf_metadata_warning_variant(w: &DnfMetadataWarning) -> (&'static str, &'stat
         w,
         DnfMetadataWarning {
             DnfMetadataRefreshFailed,
-            DnfMetadataStale,
             DnfQueryFailed,
             DnfSourceReposUnknown,
             DnfUnavailable
@@ -326,8 +325,6 @@ fn dnf_metadata_warning_examples() -> Vec<DnfMetadataWarning> {
     let mut out = vec![
         DnfMetadataWarning::DnfMetadataRefreshFailed { failure: timed_out },
         DnfMetadataWarning::DnfMetadataRefreshFailed { failure: exited },
-        DnfMetadataWarning::DnfMetadataStale { failure: timed_out },
-        DnfMetadataWarning::DnfMetadataStale { failure: exited },
     ];
     out.extend(
         queries

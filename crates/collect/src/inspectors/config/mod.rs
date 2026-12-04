@@ -1836,7 +1836,7 @@ mod tests {
             .with_subscription_plugin_offline();
         let exec = crate::inspectors::rpm::dnf_metadata::with_plugin_module(exec, "python3.9")
             .with_file(
-                crate::inspectors::rpm::dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "/etc/dnf/plugins/subscription-manager.conf",
                 "[main]\nenabled=1\n",
             )
             .with_command(

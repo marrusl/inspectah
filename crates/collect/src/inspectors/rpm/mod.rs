@@ -488,15 +488,12 @@ impl Inspector for RpmInspector {
             inspector: inspector_id,
             step: StepId::RefreshingRepoMetadata,
         });
-        let (refresh, refresh_warning) = dnf_metadata::refresh(exec, dnf);
+        let (refresh, refresh_warning) = dnf_metadata::refresh(exec);
         progress.emit(ProgressEvent::StepFinished {
             inspector: inspector_id,
             step: StepId::RefreshingRepoMetadata,
             outcome: match refresh {
                 Refresh::Finished => StepOutcome::Complete,
-                Refresh::Stale { .. } => StepOutcome::Degraded {
-                    reason: "dnf makecache did not finish; reading the cached metadata".into(),
-                },
                 Refresh::DidNotFinish => StepOutcome::Degraded {
                     reason: "dnf makecache did not finish; package groups are unknown".into(),
                 },
@@ -6287,7 +6284,7 @@ Group: Container Management
     fn with_subscription_plugin(exec: MockExecutor) -> MockExecutor {
         dnf_metadata::with_plugin_module(exec, "python3.9")
             .with_file(
-                dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "/etc/dnf/plugins/subscription-manager.conf",
                 "[main]\nenabled=1\n",
             )
             .with_command("dnf --version", ok("4.14.0\n"))
@@ -6473,7 +6470,7 @@ Group: Container Management
         );
         let dnf5 = dnf_metadata::with_plugin_module(build_rpm_mock_executor(), "python3.14")
             .with_file(
-                dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF,
+                "/etc/dnf/plugins/subscription-manager.conf",
                 "[main]\nenabled=1\n",
             )
             .with_command("dnf --version", ok("dnf5 version 5.2.8.1\n"));
@@ -6535,143 +6532,51 @@ Group: Container Management
         )
     }
 
-    /// An offline plugin host whose `makecache` hangs but whose cache
-    /// holds metadata from an earlier refresh, under the plugin
-    /// configuration `conf`.
-    fn offline_host_with_stale_cache(conf: &str) -> MockExecutor {
-        with_stale_cache(plugin_host_rpmdb_answers(build_rpm_mock_executor()))
-            .with_subscription_plugin_offline()
-            .with_file(dnf_metadata::SUBSCRIPTION_MANAGER_PLUGIN_CONF, conf)
-            .with_command(
-                "env LC_ALL=C dnf --disableplugin=subscription-manager -C group list --installed",
-                ok(GROUP_LIST_WITH_ENVIRONMENT),
-            )
-            .with_command(
-                "env LC_ALL=C dnf --disableplugin=subscription-manager -C group info \
-                 Container Management",
-                ok(CONTAINER_MANAGEMENT_INFO),
-            )
-    }
-
-    /// When `makecache` does not finish and a cache exists, the metadata
-    /// queries read it cache-only with the plugin disabled, as long as
-    /// the plugin would not have disabled the system repos: the groups
-    /// are known, and a coded warning says they come from a cache that
-    /// could not be refreshed.
+    /// When `makecache` does not finish, no metadata query runs, even
+    /// with a metadata cache on disk that could answer them and whatever
+    /// the plugin's configuration says: the groups are unknown, with the
+    /// refresh warning and one skipped-query warning.
     #[test]
-    fn failed_makecache_reads_a_stale_cache_with_the_plugin_disabled() {
-        // Confs the allowlist reads: the stock file, and the same keys
-        // in any case, with `:`, around blank and comment lines.
-        for conf in [
-            dnf_metadata::STOCK_PLUGIN_CONF,
-            "[main]\nenabled=1\n",
-            "[main]\nenabled=1\ndisable_system_repos=0\n",
-            "# Subscription manager\n[main]\nEnabled = yes\n\n; off\nDISABLE_SYSTEM_REPOS: 0\n",
-        ] {
-            let exec = offline_host_with_stale_cache(conf);
-            let (rpm, warnings) = inspect_rpm(&exec);
-            let groups = rpm.installed_groups.expect("groups read from the cache");
-            assert_eq!(groups.len(), 1, "{conf}: {groups:?}");
-            assert_eq!(groups[0].name, "Container Management");
-            let stale = coded(&warnings, "dnf_metadata_stale");
-            assert_eq!(stale.len(), 1, "{conf}: {warnings:?}");
-            assert_eq!(
-                stale[0]["failure"],
-                serde_json::json!({"kind": "timed_out", "seconds": 120})
-            );
-            assert!(coded(&warnings, "dnf_metadata_refresh_failed").is_empty());
-            assert!(
-                coded(&warnings, "dnf_query_failed").is_empty(),
-                "{warnings:?}"
-            );
-            let metadata: Vec<String> = exec
-                .command_log()
-                .into_iter()
-                .filter(|l| l.contains(" -C "))
-                .collect();
-            assert!(
-                metadata
-                    .iter()
-                    .all(|l| l.contains(" dnf --disableplugin=subscription-manager -C ")),
-                "{metadata:?}"
-            );
-            // Only makecache waited.
-            assert_eq!(exec.simulated_time(), dnf_metadata::DNF_MAKECACHE_TIMEOUT);
+    fn failed_makecache_never_reads_a_stale_cache() {
+        let confs = [
+            None,
+            Some("[main]\nenabled=1\n\ndisable_system_repos=0\n"),
+            Some("[main]\nenabled=1\ndisable_system_repos=1\n"),
+            Some("[main]\nenabled=0\n"),
+        ];
+        for conf in confs {
+            for plugin in [false, true] {
+                let mut exec = with_stale_cache(build_rpm_mock_executor())
+                    .with_command("dnf makecache", exited(1));
+                if plugin {
+                    exec = plugin_host_rpmdb_answers(exec);
+                }
+                if let Some(conf) = conf {
+                    exec = exec.with_file("/etc/dnf/plugins/subscription-manager.conf", conf);
+                }
+                for key in [
+                    "env LC_ALL=C dnf -C group list --installed",
+                    "env LC_ALL=C dnf --disableplugin=subscription-manager -C group list \
+                     --installed",
+                ] {
+                    exec = exec.with_command(key, ok(GROUP_LIST_WITH_ENVIRONMENT));
+                }
+                let case = format!("plugin {plugin}, conf {conf:?}");
+                let (rpm, warnings) = inspect_rpm(&exec);
+                assert_eq!(rpm.installed_groups, None, "{case}");
+                assert!(
+                    !exec.command_log().iter().any(|l| l.contains(" -C ")),
+                    "{case}: {:?}",
+                    exec.command_log()
+                );
+                assert_eq!(
+                    coded(&warnings, "dnf_metadata_refresh_failed").len(),
+                    1,
+                    "{case}"
+                );
+                assert_eq!(coded(&warnings, "dnf_query_failed").len(), 1, "{case}");
+                assert!(coded(&warnings, "dnf_metadata_stale").is_empty(), "{case}");
+            }
         }
-    }
-
-    /// With `disable_system_repos=1` the plugin decides which repos are
-    /// enabled, so a plugin-less read of the cache could read the wrong
-    /// ones: the queries are skipped, as with no cache at all.
-    #[test]
-    fn stale_cache_is_not_read_when_the_plugin_disables_system_repos() {
-        // The plugin reads its configuration with Python's ConfigParser:
-        // option names in any case, `=` or `:`, its booleans.
-        for conf in [
-            "[main]\nenabled=1\ndisable_system_repos=1\n",
-            "[main]\nenabled=1\nDISABLE_SYSTEM_REPOS=1\n",
-            "[main]\nenabled = 1\nDisable_System_Repos : True\n",
-            // An indented line continues the option above it, so the
-            // plugin reads disable_system_repos=1 here.
-            "[main]\nenabled=1\ndisable_system_repos=1\nnotes = preserved text\n    \
-             DISABLE_SYSTEM_REPOS=0\n",
-            // A repeated option: ConfigParser's strict mode refuses it.
-            "[main]\nenabled=1\ndisable_system_repos=0\ndisable_system_repos=0\n",
-            // A value getboolean refuses.
-            "[main]\nenabled=1\ndisable_system_repos=maybe\n",
-            // A line with no separator.
-            "[main]\nenabled=1\ndisable_system_repos\n",
-            // ConfigParser gives every section the options of [DEFAULT].
-            "[DEFAULT]\ndisable_system_repos=1\n\n[main]\nenabled=1\n",
-            // An empty header.
-            "[main]\nenabled=1\n[]\ndisable_system_repos=0\n",
-            // A key outside the allowlist.
-            "[main]\nenabled=1\ndisable_system_repos=0\nnotes=kept\n",
-            // A second section.
-            "[main]\nenabled=1\ndisable_system_repos=0\n\n[other]\nkey=1\n",
-            // An option before any section, and a section other than [main].
-            "disable_system_repos=0\n[main]\nenabled=1\n",
-            "[Main]\nenabled=1\ndisable_system_repos=0\n",
-            // The plugin turns filtering on only for the exact value 1, so
-            // any other spelling is not read.
-            "[main]\nenabled=1\ndisable_system_repos=no\n",
-        ] {
-            let exec = offline_host_with_stale_cache(conf);
-            let (rpm, warnings) = inspect_rpm(&exec);
-            assert_eq!(rpm.installed_groups, None, "{conf}");
-            assert!(
-                !exec.command_log().iter().any(|l| l.contains(" -C ")),
-                "{conf}"
-            );
-            assert_eq!(
-                coded(&warnings, "dnf_metadata_refresh_failed").len(),
-                1,
-                "{conf}"
-            );
-            assert!(coded(&warnings, "dnf_metadata_stale").is_empty(), "{conf}");
-        }
-    }
-
-    /// A host without the plugin reads its stale cache with no flag.
-    #[test]
-    fn stale_cache_without_the_plugin_is_read_as_is() {
-        let exec = with_stale_cache(build_rpm_mock_executor())
-            .with_command("dnf makecache", exited(1))
-            .with_command(
-                "env LC_ALL=C dnf -C group list --installed",
-                ok(GROUP_LIST_WITH_ENVIRONMENT),
-            )
-            .with_command(
-                "env LC_ALL=C dnf -C group info Container Management",
-                ok(CONTAINER_MANAGEMENT_INFO),
-            );
-        let (rpm, warnings) = inspect_rpm(&exec);
-        assert!(rpm.installed_groups.is_some_and(|g| g.len() == 1));
-        let stale = coded(&warnings, "dnf_metadata_stale");
-        assert_eq!(stale.len(), 1, "{warnings:?}");
-        assert_eq!(
-            stale[0]["failure"],
-            serde_json::json!({"kind": "exited", "exit_code": 1})
-        );
     }
 }

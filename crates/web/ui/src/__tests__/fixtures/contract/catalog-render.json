@@ -768,26 +768,6 @@
     },
     {
       "message": {
-        "kind": "dnf_metadata_stale",
-        "failure": {
-          "kind": "timed_out",
-          "seconds": 300
-        }
-      },
-      "sentence": "dnf makecache did not finish (stopped after 300 seconds), so the scan asked dnf for package groups and repository contents from the metadata cache the host already had and the repository configuration on disk, with the subscription-manager plugin disabled. The cache may be out of date, the repositories enabled on disk may differ from those the plugin would set up, and a query the cache cannot answer has its own warning. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
-    },
-    {
-      "message": {
-        "kind": "dnf_metadata_stale",
-        "failure": {
-          "kind": "exited",
-          "exit_code": 1
-        }
-      },
-      "sentence": "dnf makecache did not finish (exit status 1), so the scan asked dnf for package groups and repository contents from the metadata cache the host already had and the repository configuration on disk, with the subscription-manager plugin disabled. The cache may be out of date, the repositories enabled on disk may differ from those the plugin would set up, and a query the cache cannot answer has its own warning. The host may not reach its repositories, or on a registered host its subscription server. Check that it can, run dnf makecache, and re-scan."
-    },
-    {
-      "message": {
         "kind": "dnf_unavailable"
       },
       "sentence": "dnf could not be run (exit status 127), so the repository the added packages were installed from is unknown. They are not treated as repo-less and are not carried by default. Make the dnf command usable on the host, then re-scan with repository access."

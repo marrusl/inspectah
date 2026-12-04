@@ -67,17 +67,8 @@ pub enum MetadataRefresh {
     /// never reaches the scan's repo-less pass.
     #[default]
     Finished,
-    /// `dnf makecache` failed or ran out of its budget, and the host has
-    /// a metadata cache from an earlier refresh: the queries read it
-    /// cache-only, which may be out of date, with the
-    /// subscription-manager plugin disabled where it loads
-    /// (`disable_subscription_manager`), since it would wait on its
-    /// server again.
-    Stale { disable_subscription_manager: bool },
-    /// `dnf makecache` failed or ran out of its budget, and the host has
-    /// no cache to read, or its subscription-manager plugin decides which
-    /// repos are enabled (`disable_system_repos`): the metadata queries
-    /// are not run, and each is recorded as unknown.
+    /// `dnf makecache` failed or ran out of its budget: the metadata
+    /// queries are not run, and each is recorded as unknown.
     DidNotFinish,
 }
 
@@ -140,13 +131,6 @@ pub enum DnfMetadataWarning {
     /// `dnf makecache` did not finish, so the cache-only queries were not
     /// run.
     DnfMetadataRefreshFailed { failure: CommandFailure },
-    /// `dnf makecache` did not finish, so the queries ask the metadata
-    /// cache the host already had and the repository configuration on
-    /// disk, without the subscription-manager plugin: the cache may be
-    /// out of date, and the repos enabled on disk may differ from those
-    /// the plugin would regenerate. Recorded before the queries run; a
-    /// query that fails has its own warning.
-    DnfMetadataStale { failure: CommandFailure },
     /// A cache-only query failed or was not run, so what it answers is
     /// unknown.
     DnfQueryFailed {
